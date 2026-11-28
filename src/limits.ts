@@ -1722,7 +1722,7 @@ const DEFINITIONS = [
       description:
         "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 16.7 MB at the change cap, against about 4.2 MB for npm and 3.4 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
       structuralTest:
-        'src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts at the change cap',
+        'src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts',
     },
     test: 'src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor',
   },

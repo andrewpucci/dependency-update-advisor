@@ -2030,45 +2030,41 @@ function grownFloors(floor: ReturnType<typeof floorPacket>) {
 
 // Building and validating the three floor packets takes about 3.4 s locally, so it shares the
 // filled-packet allowance.
-test(
-  'the packet floor is the largest required-only packet T4 accepts at the change cap',
-  FILLED,
-  () => {
-    const changes = limit('packet.changes');
-    const caps = {
-      listEntries: limit('packet.listEntries'),
-      idCodeUnits: limit('packet.idCodeUnits'),
-      identityBytes: limit('packet.identityBytes'),
-    };
-    expect(FLOOR_EVIDENCE_REASONS).toEqual(EVIDENCE_REASONS);
-    const bytes = Object.fromEntries(
-      FLOOR_SHAPES.map((shape) => {
-        const floor = floorPacket(changes, caps, shape);
-        const result = validateReviewPacket(floor.packet, floor.expected);
-        expect(result.ok, shape).toBe(true);
-        if (!result.ok) throw new Error(`${shape} floor packet rejected`);
-        expect(result.packet.changes).toHaveLength(changes);
-        // T4 keeps the packet as built, so its size is the bytes it accepts.
-        return [shape, Buffer.byteLength(JSON.stringify(result.packet))];
-      }),
-    );
-    // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
-    expect(bytes).toEqual({ npm: 4_231_491, actions: 3_355_071, uv: 16_708_676 });
-    expect(limit('packet.floorBytes')).toBe(bytes.uv);
-    // One more change is past the change cap.
-    const more = floorPacket(changes + 1, caps);
-    expect(validateReviewPacket(more.packet, more.expected).ok).toBe(false);
-    // Every required field is at its cap: one more character, unit or entry anywhere in a floor
-    // packet is rejected. A cap that grows without the floor packet following fails here.
-    for (const shape of FLOOR_SHAPES) {
-      for (const { where, floor } of grownFloors(floorPacket(2, caps, shape)))
-        expect(validateReviewPacket(floor.packet, floor.expected).ok, `${shape} ${where}`).toBe(
-          false,
-        );
-    }
-    // The floor follows each cap it fills.
-    for (const key of Object.keys(caps) as (keyof typeof caps)[])
-      expect(floorBytes(changes, { ...caps, [key]: caps[key] + 1 }), key).toBeGreaterThan(bytes.uv);
-    expect(floorBytes(changes - 1, caps)).toBeLessThan(bytes.uv);
-  },
-);
+test('the packet floor is the largest required-only packet T4 accepts', FILLED, () => {
+  const changes = limit('packet.changes');
+  const caps = {
+    listEntries: limit('packet.listEntries'),
+    idCodeUnits: limit('packet.idCodeUnits'),
+    identityBytes: limit('packet.identityBytes'),
+  };
+  expect(FLOOR_EVIDENCE_REASONS).toEqual(EVIDENCE_REASONS);
+  const bytes = Object.fromEntries(
+    FLOOR_SHAPES.map((shape) => {
+      const floor = floorPacket(changes, caps, shape);
+      const result = validateReviewPacket(floor.packet, floor.expected);
+      expect(result.ok, shape).toBe(true);
+      if (!result.ok) throw new Error(`${shape} floor packet rejected`);
+      expect(result.packet.changes).toHaveLength(changes);
+      // T4 keeps the packet as built, so its size is the bytes it accepts.
+      return [shape, Buffer.byteLength(JSON.stringify(result.packet))];
+    }),
+  );
+  // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
+  expect(bytes).toEqual({ npm: 4_231_491, actions: 3_355_071, uv: 16_708_676 });
+  expect(limit('packet.floorBytes')).toBe(bytes.uv);
+  // One more change is past the change cap.
+  const more = floorPacket(changes + 1, caps);
+  expect(validateReviewPacket(more.packet, more.expected).ok).toBe(false);
+  // Every required field is at its cap: one more character, unit or entry anywhere in a floor
+  // packet is rejected. A cap that grows without the floor packet following fails here.
+  for (const shape of FLOOR_SHAPES) {
+    for (const { where, floor } of grownFloors(floorPacket(2, caps, shape)))
+      expect(validateReviewPacket(floor.packet, floor.expected).ok, `${shape} ${where}`).toBe(
+        false,
+      );
+  }
+  // The floor follows each cap it fills.
+  for (const key of Object.keys(caps) as (keyof typeof caps)[])
+    expect(floorBytes(changes, { ...caps, [key]: caps[key] + 1 }), key).toBeGreaterThan(bytes.uv);
+  expect(floorBytes(changes - 1, caps)).toBeLessThan(bytes.uv);
+});
