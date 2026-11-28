@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
-import { PACKET_LIMITS } from './schema.js';
+import { packetLimits } from './schema.js';
 import { COMPARE_PAGE_SIZES, RELEASE_PAGE_SIZES, byteWork } from './evidence/upstream-read.js';
 import { DISCOVERY_PAGE_SIZES } from './evidence/advisory-read.js';
 import {
@@ -55,12 +55,12 @@ const derived = (
   test: PENDING_AUDIT,
 });
 
-test('PACKET_LIMITS is a frozen view of the register with the same values and keys', () => {
-  const keys = Object.keys(PACKET_LIMITS) as (keyof typeof PACKET_LIMITS)[];
+test('packetLimits() is a frozen view of the register with the same values and keys', () => {
+  const keys = Object.keys(packetLimits()) as (keyof ReturnType<typeof packetLimits>)[];
   for (const key of keys) {
-    expect(PACKET_LIMITS[key]).toBe(limit(`packet.${key}`));
+    expect(packetLimits()[key]).toBe(limit(`packet.${key}`));
   }
-  expect(Object.isFrozen(PACKET_LIMITS)).toBe(true);
+  expect(Object.isFrozen(packetLimits())).toBe(true);
   const packetIds = [...REGISTER.keys()].filter((id) => id.startsWith('packet.')).sort();
   expect(packetIds).toEqual(keys.map((key) => `packet.${key}`).sort());
   expect(packetIds).toHaveLength(15);
@@ -320,8 +320,8 @@ test('copies wired: the candidate bound is one entry read by config and context,
 test('moved limits that mirror a packet bound are derived from it', () => {
   expect(dependents(REGISTER, 'packet.changes')).toContain('advisories.maxLookups');
   expect(dependents(REGISTER, 'packet.findings')).toContain('research.maxFindings');
-  expect(limit('advisories.maxLookups')).toBe(2 * PACKET_LIMITS.changes);
-  expect(limit('research.maxFindings')).toBe(PACKET_LIMITS.findings);
+  expect(limit('advisories.maxLookups')).toBe(2 * packetLimits().changes);
+  expect(limit('research.maxFindings')).toBe(packetLimits().findings);
 });
 
 test('derived packet bounds keep their formulas and the values the analysis caps give', () => {

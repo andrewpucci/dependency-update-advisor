@@ -8,7 +8,7 @@ import { npmScenario } from '../tests/parity/npm-inventory.js';
 import { leaves } from '../tests/parity/shares.js';
 import { collectionRegistryRequests } from './budget.js';
 import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
-import { createEvidenceCollectors, openEvidenceSession, W2_EVIDENCE_LIMITS } from './collection.js';
+import { createEvidenceCollectors, openEvidenceSession, w2EvidenceLimits } from './collection.js';
 import type { DependabotRootsOutcome } from './dependabot-roots.js';
 import type { GithubReadSession } from './github-read.js';
 import { REGISTER } from './limits.js';
@@ -64,7 +64,7 @@ async function uvPipeline(
     dependabot: (dependabot ?? configured)(configRevision),
     registryFetch,
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   const trusted = { binding, baseSha: binding.baseSha, contextRevision: configRevision, context };
   const result = await assembleReviewPacket({
@@ -75,7 +75,7 @@ async function uvPipeline(
         binding,
         fetch: fixture.fetch,
         now: () => 0,
-        deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+        deadline: w2EvidenceLimits().totalTimeoutMs,
       });
       if (opened.kind !== 'ready') throw new Error('expected a D1 session');
       return opened.session;
@@ -112,7 +112,7 @@ test('gives the collectors the snapshot revision, exact roots, and the configure
     expect.objectContaining({
       roots: ['web'],
       configRevision: revision,
-      limits: W2_EVIDENCE_LIMITS.npm,
+      limits: w2EvidenceLimits().npm,
     }),
     expect.anything(),
   );
@@ -120,7 +120,7 @@ test('gives the collectors the snapshot revision, exact roots, and the configure
     expect.objectContaining({
       roots: ['py', '.'],
       configRevision: revision,
-      limits: W2_EVIDENCE_LIMITS.uv,
+      limits: w2EvidenceLimits().uv,
     }),
     expect.anything(),
   );
@@ -185,7 +185,7 @@ test('never turns a collector without an inventory into an empty fragment', asyn
     dependabot: configured(configRevision),
     registryFetch: async () => new Response(null, { status: 500 }),
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   const obsolete = {
     discoverFiles: async () => ({ kind: 'obsolete' }),
@@ -240,7 +240,7 @@ test('keeps the registry capability separate from the GitHub fetch', async () =>
     dependabot: configured(configRevision),
     registryFetch,
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   const notApplicable = (ecosystem: 'actions' | 'uv') => async () => ({
     kind: 'complete' as const,
@@ -263,7 +263,7 @@ test('keeps the registry capability separate from the GitHub fetch', async () =>
           return fixture.fetch(url, init);
         },
         now: () => 0,
-        deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+        deadline: w2EvidenceLimits().totalTimeoutMs,
       });
       if (opened.kind !== 'ready') throw new Error('expected a D1 session');
       return opened.session;
@@ -287,7 +287,7 @@ test('maps a failed or exhausted session to unavailable instead of throwing', as
       binding: fixture.input.binding,
       fetch: async () => new Response(null, { status: 500 }),
       now: () => 0,
-      deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+      deadline: w2EvidenceLimits().totalTimeoutMs,
     }),
   ).resolves.toEqual({ kind: 'unavailable' });
 });
@@ -298,7 +298,7 @@ async function readySession() {
     binding: fixture.input.binding,
     fetch: fixture.fetch,
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   if (opened.kind !== 'ready') throw new Error('expected a D1 session');
   const { binding, configRevision } = fixture.input;
@@ -309,7 +309,7 @@ async function readySession() {
       dependabot: configured(configRevision),
       registryFetch: async () => new Response('{}'),
       now: () => 0,
-      deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+      deadline: w2EvidenceLimits().totalTimeoutMs,
     }),
   };
 }
@@ -384,7 +384,7 @@ test('reports an unusable N2 result as unavailable, not as the unenriched invent
     binding: fixture.binding,
     fetch: fixture.fetch,
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   if (opened.kind !== 'ready') throw new Error('expected a D1 session');
   const configRevision = fixture.expected.contextRevision;
@@ -393,7 +393,7 @@ test('reports an unusable N2 result as unavailable, not as the unenriched invent
     dependabot: configured(configRevision),
     registryFetch: async () => new Response('{}'),
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   vi.mocked(npmGraphModule.enrichNpmEvidence).mockResolvedValueOnce({
     kind: 'unavailable',
@@ -440,7 +440,7 @@ test.each([
       binding: fixture.binding,
       fetch: fixture.fetch,
       now: () => 0,
-      deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+      deadline: w2EvidenceLimits().totalTimeoutMs,
     });
     if (opened.kind !== 'ready') throw new Error('expected a D1 session');
     const configRevision = fixture.expected.contextRevision;
@@ -459,7 +459,7 @@ test.each([
     const members = seen[0]?.changes.filter((c) => c.ecosystem === 'npm' && !('basis' in c));
     expect(members?.length).toBeGreaterThan(0);
     const share = collectionRegistryRequests(members?.length ?? 0);
-    expect(share).toBeLessThan(W2_EVIDENCE_LIMITS.registry.maxRequests);
+    expect(share).toBeLessThan(w2EvidenceLimits().registry.maxRequests);
     expect(npmGraphModule.enrichNpmEvidence).toHaveBeenCalledWith(
       expect.objectContaining({
         limits: expect.objectContaining({
@@ -510,7 +510,7 @@ test('hands the authentic npm inventory to the caller for upstream research', as
     binding: fixture.binding,
     fetch: fixture.fetch,
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   if (opened.kind !== 'ready') throw new Error('expected a D1 session');
   const configRevision = fixture.expected.contextRevision;
@@ -521,7 +521,7 @@ test('hands the authentic npm inventory to the caller for upstream research', as
     registryFetch: async () => new Response('{}'),
     onNpmInventory: (inventory) => seen.push(inventory),
     now: () => 0,
-    deadline: W2_EVIDENCE_LIMITS.totalTimeoutMs,
+    deadline: w2EvidenceLimits().totalTimeoutMs,
   });
   await collectors.npm(opened.session);
   expect(seen).toHaveLength(1);
@@ -547,9 +547,9 @@ test('opens the evidence session with a request timeout no longer than the time 
 });
 
 test('wires every W2 reader limit to its own register entry', () => {
-  // Each value's path under W2_EVIDENCE_LIMITS names its register id: session.maxPages is
+  // Each value's path under w2EvidenceLimits() names its register id: session.maxPages is
   // w2.session.maxPages. The values are read from the register, never from a production constant.
-  const wired = leaves(W2_EVIDENCE_LIMITS, 'w2');
+  const wired = leaves(w2EvidenceLimits(), 'w2');
   for (const [id, value] of wired) expect(value, id).toBe(REGISTER.get(id)?.value);
   // Every w2 register entry is wired, so none is left to a hard-coded value.
   expect(wired.map(([id]) => id).sort()).toEqual(

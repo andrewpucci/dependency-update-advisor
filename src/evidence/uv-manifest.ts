@@ -1,4 +1,4 @@
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { byCodeUnit } from './common.js';
 import {
   debit,
@@ -35,7 +35,7 @@ export function normalizeName(value: unknown): string {
   const name = text(value);
   need(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/u.test(name));
   const normalized = name.toLowerCase().replace(/[-_.]+/gu, '-');
-  need(Buffer.byteLength(normalized) <= PACKET_LIMITS.identityBytes, 'unsupported');
+  need(Buffer.byteLength(normalized) <= packetLimits().identityBytes, 'unsupported');
   return normalized;
 }
 class Cursor {

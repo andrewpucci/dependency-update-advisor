@@ -7,11 +7,6 @@ import { limit } from './limits.js';
 const MAX_CONTEXT_DEPENDENCIES = limit('context.maxDependencies');
 const MAX_CONTEXT_ID_CODE_UNITS = limit('context.maxIdCodeUnits');
 const MAX_CONTEXT_PATH_BYTES = limit('context.maxPathBytes');
-const MAX_SOURCE_CONTEXT_BYTES = limit('context.maxSourceContextBytes');
-const MAX_TRACKED_PATH_ENTRIES = limit('context.maxTrackedPathEntries');
-const MAX_SOURCE_CANDIDATES = limit('context.maxSourceCandidates');
-export const MAX_SOURCE_FILE_BYTES = limit('context.maxSourceFileBytes');
-export const MAX_TOTAL_SOURCE_READ_BYTES = limit('context.maxTotalSourceReadBytes');
 const MAX_SOURCE_EXCERPT_CODE_UNITS = limit('context.maxSourceExcerptCodeUnits');
 const MAX_SOURCE_FACTS_PER_DEPENDENCY = limit('context.maxSourceFactsPerDependency');
 const REASONS = [
@@ -213,7 +208,9 @@ function fitsContextBudget(result: SourceContextSuccess): boolean {
       reasons: REASONS,
     })),
   };
-  return Buffer.byteLength(JSON.stringify(reserved), 'utf8') <= MAX_SOURCE_CONTEXT_BYTES;
+  return (
+    Buffer.byteLength(JSON.stringify(reserved), 'utf8') <= limit('context.maxSourceContextBytes')
+  );
 }
 
 function validDependencies(dependencies: readonly DependencyIdentity[]): boolean {
@@ -246,7 +243,7 @@ function validateContextConfig(
   if (!Array.isArray(context.sourceRoots)) return failure('config', 'context.sourceRoots');
   if (
     !Array.isArray(context.excerptFiles) ||
-    context.excerptFiles.length > MAX_SOURCE_CANDIDATES ||
+    context.excerptFiles.length > limit('context.maxSourceCandidates') ||
     new Set(context.excerptFiles).size !== context.excerptFiles.length
   )
     return failure('config', 'context.excerptFiles');
@@ -540,7 +537,7 @@ async function readSource(
     try {
       const stat = await handle.stat();
       if (!stat.isFile()) return failure('path', 'context.excerptFiles');
-      const bytes = Buffer.alloc(Math.min(MAX_SOURCE_FILE_BYTES + 1, remaining));
+      const bytes = Buffer.alloc(Math.min(limit('context.maxSourceFileBytes') + 1, remaining));
       let count = 0;
       while (count < bytes.length && count < stat.size) {
         const { bytesRead } = await handle.read({
@@ -552,7 +549,7 @@ async function readSource(
         if (!bytesRead) return failure('read', 'context.excerptFiles');
         count += bytesRead;
       }
-      if (count > MAX_SOURCE_FILE_BYTES)
+      if (count > limit('context.maxSourceFileBytes'))
         return { ok: true, bytes: count, reason: 'file-byte-limit' };
       if (count < stat.size) return { ok: true, bytes: count, reason: 'total-read-limit' };
       if (count !== stat.size) return failure('read', 'context.excerptFiles');
@@ -624,7 +621,7 @@ async function trackedCandidates(
   let entries = 0;
   try {
     for await (const path of trackedFiles) {
-      if (++entries > MAX_TRACKED_PATH_ENTRIES) {
+      if (++entries > limit('context.maxTrackedPathEntries')) {
         addReason(result, 'inventory-limit');
         break;
       }
@@ -632,7 +629,7 @@ async function trackedCandidates(
       // never equal a configured literal path, so they are skipped rather than fatal.
       if (!canonicalPath(path, true, true)) return failure('path');
       if (!selected.has(path) || candidates.has(path)) continue;
-      if (candidates.size >= MAX_SOURCE_CANDIDATES) {
+      if (candidates.size >= limit('context.maxSourceCandidates')) {
         addReason(result, 'candidate-limit');
         break;
       }
@@ -737,7 +734,7 @@ export async function collectSourceContext(
     const source = await readSource(
       validated.checkoutRoot,
       path,
-      MAX_TOTAL_SOURCE_READ_BYTES - bytesRead,
+      limit('context.maxTotalSourceReadBytes') - bytesRead,
     );
     if (!source.ok) return source;
     bytesRead += source.bytes;

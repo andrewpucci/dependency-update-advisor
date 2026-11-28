@@ -1,18 +1,20 @@
 import { Composer, Parser, isMap, isSeq } from 'yaml';
 import type { RepositoryIdentity } from './event.js';
 import { expand, preflight, YamlFailure } from './evidence/actions-yaml.js';
-import { limit } from './limits.js';
+import { limit, perRun } from './limits.js';
 import type { EvidenceReason } from './schema.js';
 
 /** Bounds on the Dependabot configuration file and the roots read from it. */
-export const DEPENDABOT_ROOT_LIMITS = Object.freeze({
-  maxFileBytes: limit('dependabot.maxFileBytes'),
-  maxYamlNodes: limit('dependabot.maxYamlNodes'),
-  maxYamlDepth: limit('dependabot.maxYamlDepth'),
-  maxAliasExpansions: limit('dependabot.maxAliasExpansions'),
-  maxUpdates: limit('dependabot.maxUpdates'),
-  maxRoots: limit('dependabot.maxRoots'),
-});
+export const dependabotRootLimits = perRun(() =>
+  Object.freeze({
+    maxFileBytes: limit('dependabot.maxFileBytes'),
+    maxYamlNodes: limit('dependabot.maxYamlNodes'),
+    maxYamlDepth: limit('dependabot.maxYamlDepth'),
+    maxAliasExpansions: limit('dependabot.maxAliasExpansions'),
+    maxUpdates: limit('dependabot.maxUpdates'),
+    maxRoots: limit('dependabot.maxRoots'),
+  }),
+);
 
 const MAX_PATH_BYTES = limit('dependabot.maxPathBytes');
 
@@ -66,7 +68,7 @@ function settle(collected: Collected): EcosystemRoots {
     ? 'malformed'
     : collected.unsupported
       ? 'unsupported'
-      : collected.roots.size > DEPENDABOT_ROOT_LIMITS.maxRoots
+      : collected.roots.size > dependabotRootLimits().maxRoots
         ? 'budget'
         : null;
   if (reason) return Object.freeze({ kind: 'unavailable', reason });
@@ -92,7 +94,7 @@ function extract(document: unknown): DependabotRoots {
   if (!(document instanceof Map) || document.get('version') !== 2) fail('malformed');
   const updates: unknown = document.get('updates');
   if (!Array.isArray(updates)) fail('malformed');
-  if (updates.length > DEPENDABOT_ROOT_LIMITS.maxUpdates) fail('budget');
+  if (updates.length > dependabotRootLimits().maxUpdates) fail('budget');
   const collected: Record<Ecosystem, Collected> = {
     npm: { roots: new Set(), malformed: false, unsupported: false },
     uv: { roots: new Set(), malformed: false, unsupported: false },
@@ -104,10 +106,10 @@ function extract(document: unknown): DependabotRoots {
 /** Parses bounded Dependabot configuration bytes into exact npm and uv roots; never echoes input. */
 export function parseDependabotRoots(bytes: Uint8Array): DependabotRoots {
   try {
-    if (bytes.byteLength > DEPENDABOT_ROOT_LIMITS.maxFileBytes) fail('budget');
+    if (bytes.byteLength > dependabotRootLimits().maxFileBytes) fail('budget');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const budget = { nodes: 0, aliases: 0, occurrences: 0 };
-    const limits = { ...DEPENDABOT_ROOT_LIMITS, maxOccurrences: 0 };
+    const limits = { ...dependabotRootLimits(), maxOccurrences: 0 };
     const tokens = [];
     let documentTokens = 0;
     for (const token of new Parser().parse(text)) {

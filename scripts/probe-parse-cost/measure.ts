@@ -49,7 +49,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
 const core = await load<typeof Core>('scripts/probe-parse-cost/core.ts');
-const { W2_EVIDENCE_LIMITS } = await load<typeof Collection>('src/collection.ts');
+const { w2EvidenceLimits } = await load<typeof Collection>('src/collection.ts');
 const { parseDependabotRoots } = await load<typeof DependabotRoots>('src/dependabot-roots.ts');
 const { createGithubReadSession } = await load<typeof GithubRead>('src/github-read.ts');
 const { expand, preflight, readWorkflow } = await load<typeof ActionsYaml>(
@@ -145,9 +145,9 @@ const malformed = (result: unknown) =>
   (result as { reason?: unknown }).reason === 'malformed';
 
 function sessionSeries(): Promise<Series[]> {
-  return jsonSeries(W2_EVIDENCE_LIMITS.session.maxResponseBytes, async (shape, body, bytes) => {
+  return jsonSeries(w2EvidenceLimits().session.maxResponseBytes, async (shape, body, bytes) => {
     const limits = {
-      ...W2_EVIDENCE_LIMITS.session,
+      ...w2EvidenceLimits().session,
       maxJsonEntries: LIFTED,
       maxResponseBytes: bytes,
       maxTotalBytes: LIFTED,
@@ -161,9 +161,9 @@ function sessionSeries(): Promise<Series[]> {
 }
 
 function registrySeries(): Promise<Series[]> {
-  return jsonSeries(W2_EVIDENCE_LIMITS.registry.maxResponseBytes, async (shape, body, bytes) => {
+  return jsonSeries(w2EvidenceLimits().registry.maxResponseBytes, async (shape, body, bytes) => {
     const limits = {
-      ...W2_EVIDENCE_LIMITS.registry,
+      ...w2EvidenceLimits().registry,
       maxRequests: 1,
       maxJsonEntries: LIFTED,
       maxResponseBytes: bytes,
@@ -224,9 +224,9 @@ function npmSession(
 
 function npmSeries(): Promise<Series[]> {
   const { binding: scenario, expected } = npmScenario();
-  return jsonSeries(W2_EVIDENCE_LIMITS.npm.maxFileBytes, async (shape, body, bytes) => {
+  return jsonSeries(w2EvidenceLimits().npm.maxFileBytes, async (shape, body, bytes) => {
     const limits = {
-      ...W2_EVIDENCE_LIMITS.npm,
+      ...w2EvidenceLimits().npm,
       maxFileBytes: bytes,
       maxJsonEntries: LIFTED,
       maxRoots: 1,
@@ -324,8 +324,8 @@ function researchBytesSeries(): Series[] {
 function tomlSeries(): Series[] {
   return (Object.keys(core.TOML_UNITS) as Core.TomlShape[]).map((shape) => ({
     shape,
-    points: sizes(W2_EVIDENCE_LIMITS.uv.maxFileBytes).map((size) => {
-      const limits = { ...W2_EVIDENCE_LIMITS.uv, maxFileBytes: size, maxTomlEntries: LIFTED };
+    points: sizes(w2EvidenceLimits().uv.maxFileBytes).map((size) => {
+      const limits = { ...w2EvidenceLimits().uv, maxFileBytes: size, maxTomlEntries: LIFTED };
       const bytes = encode(core.tomlDocument(shape, size));
       const budget = { entries: 0, packages: 0, declarations: 0, edges: 0 };
       expectWalked(readToml(bytes, limits, budget).kind === 'parsed', `toml ${shape}`);
@@ -338,9 +338,9 @@ function workflowSeries(shape: Core.WorkflowShape): Series[] {
   return [
     {
       shape,
-      points: sizes(W2_EVIDENCE_LIMITS.actions.maxFileBytes).map((size) => {
+      points: sizes(w2EvidenceLimits().actions.maxFileBytes).map((size) => {
         const limits = {
-          ...W2_EVIDENCE_LIMITS.actions,
+          ...w2EvidenceLimits().actions,
           maxFileBytes: size,
           maxYamlNodes: LIFTED,
           maxAliasExpansions: LIFTED,
@@ -430,7 +430,7 @@ function dependabotSeries(shape: Core.DependabotShape): Series[] {
 
 /** Collection limits that admit the whole input; the byte cap is the register's. */
 const UV_COLLECTION = {
-  ...W2_EVIDENCE_LIMITS.uv,
+  ...w2EvidenceLimits().uv,
   maxTomlEntries: LIFTED,
   maxPackages: LIFTED,
   maxDeclarations: LIFTED,
@@ -456,7 +456,7 @@ async function uvGraphSeries(): Promise<Series[]> {
   for (const shape of core.GRAPH_SHAPES) {
     const points: Point[] = [];
     for (
-      let size = W2_EVIDENCE_LIMITS.uv.maxFileBytes;
+      let size = w2EvidenceLimits().uv.maxFileBytes;
       size >= smallest;
       size = Math.floor(size / 2)
     ) {
@@ -489,9 +489,9 @@ async function npmGraphSeries(): Promise<Series[]> {
   const series: Series[] = [];
   for (const shape of core.GRAPH_SHAPES) {
     const points: Point[] = [];
-    for (const size of sizes(W2_EVIDENCE_LIMITS.npm.maxFileBytes)) {
+    for (const size of sizes(w2EvidenceLimits().npm.maxFileBytes)) {
       const limits = {
-        ...W2_EVIDENCE_LIMITS.npm,
+        ...w2EvidenceLimits().npm,
         maxFileBytes: size,
         maxJsonEntries: LIFTED,
         maxRoots: 1,
@@ -534,7 +534,7 @@ async function npmGraphSeries(): Promise<Series[]> {
 async function claimSeries(): Promise<Series[]> {
   const input = await uvGraphFixture();
   const cap = limit('uv.maxCorroborationCodeUnits');
-  const half = Math.floor(W2_EVIDENCE_LIMITS.graph.maxGraphWork / 2);
+  const half = Math.floor(w2EvidenceLimits().graph.maxGraphWork / 2);
   const point = (shape: Core.ClaimShape, length: number, total: number): Point => {
     const line = core.claimLine(shape, length);
     const text = Array.from({ length: Math.floor(total / (length + 1)) }, () => line).join('\n');

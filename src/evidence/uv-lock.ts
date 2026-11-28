@@ -1,4 +1,4 @@
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { byCodeUnit } from './common.js';
 import { normalizeName, optionalTable, parseRequirement, type UvExtra } from './uv-manifest.js';
 import {
@@ -56,7 +56,7 @@ export type UvLock = {
 };
 function url(value: unknown): string {
   const raw = text(value);
-  need(Buffer.byteLength(raw) <= PACKET_LIMITS.identityBytes, 'unsupported');
+  need(Buffer.byteLength(raw) <= packetLimits().identityBytes, 'unsupported');
   const parsed = new URL(raw);
   need(
     !/[\\\s]/u.test(raw) &&
@@ -79,7 +79,7 @@ function source(value: unknown): UvSource {
 }
 function version(value: unknown): string {
   const raw = text(value);
-  need(Buffer.byteLength(raw) <= PACKET_LIMITS.identityBytes, 'unsupported');
+  need(Buffer.byteLength(raw) <= packetLimits().identityBytes, 'unsupported');
   need(/^[A-Za-z0-9][A-Za-z0-9.!+_-]*$/u.test(raw));
   return raw;
 }

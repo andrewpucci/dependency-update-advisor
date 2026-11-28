@@ -12,7 +12,7 @@ import { analysisDocument } from '../tests/parity/analysis.js';
 import { snapshotReads, treeEntry } from '../tests/parity/snapshot-reads.js';
 import { upstreamScenario } from '../tests/parity/upstream.js';
 import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
-import { ANALYSIS_LIMITS } from './analysis/contract.js';
+import { analysisLimits } from './analysis/contract.js';
 import { analyzeMistralBatch } from './analysis/mistral.js';
 import type { EventReads, RepositoryIdentity, ReviewIdentity } from './event.js';
 import { createEventReads } from './adapters.js';
@@ -176,7 +176,7 @@ function withFollowups(document: ReturnType<typeof analysisDocument>, perUnit: n
             description:
               `Follow-up ${index} for ${entry.unitId}: ${'Confirm the recorded evidence with a fresh lookup. '.repeat(5)}`.slice(
                 0,
-                ANALYSIS_LIMITS.followupBytes,
+                analysisLimits().followupBytes,
               ),
             blocking: false,
             references: [] as unknown[],

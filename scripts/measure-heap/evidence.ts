@@ -32,7 +32,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // Loaded by path, not by a static import, so Node can run this file directly (see check.ts).
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
-const { W2_EVIDENCE_LIMITS } = await load<typeof Collection>('src/collection.ts');
+const { w2EvidenceLimits } = await load<typeof Collection>('src/collection.ts');
 const { createGithubReadSession } = await load<typeof GithubRead>('src/github-read.ts');
 const { createGithubTransport } = await load<typeof Runtime>('src/runtime.ts');
 const { createAdvisoryReader, createMalwareReader } = await load<typeof Advisory>(
@@ -110,7 +110,7 @@ const reads: Record<string, () => Promise<unknown>> = {
   transport: () => createGithubTransport({ token: 'stub', fetch, now }).readRepository(repository),
   session: () =>
     createGithubReadSession(
-      { binding, limits: { ...W2_EVIDENCE_LIMITS.session, totalTimeoutMs: WINDOW_MS } },
+      { binding, limits: { ...w2EvidenceLimits().session, totalTimeoutMs: WINDOW_MS } },
       { fetch, now },
     ),
   advisory: async () => {

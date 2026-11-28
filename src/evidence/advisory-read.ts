@@ -1,5 +1,5 @@
 import { types } from 'node:util';
-import { PACKET_LIMITS, type EvidenceReason, type EvidenceStatus } from '../schema.js';
+import { packetLimits, type EvidenceReason, type EvidenceStatus } from '../schema.js';
 import { divisorChain, freeze, isPlainObject } from './common.js';
 import { BoundedClock, boundedGet } from './bounded-request.js';
 import { waitForRetry, type GithubQuotaGuard } from './github-quota.js';
@@ -104,7 +104,7 @@ export function advisoryText(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
-    Buffer.byteLength(value) <= PACKET_LIMITS.identityBytes &&
+    Buffer.byteLength(value) <= packetLimits().identityBytes &&
     !/[\p{Cc}\p{Cs}]/u.test(value)
   );
 }
@@ -189,7 +189,6 @@ export const OSV_QUERY_URL = 'https://api.osv.dev/v1/query';
 const DISCOVERY_PAGE_SIZE = String(limit('advisory.discovery.pageSize'));
 const DISCOVERY_URL_CAP = limit('advisory.discovery.urlBytes');
 const DISCOVERY_CURSOR_HEADROOM = limit('advisory.discovery.cursorHeadroomBytes');
-const SPELLING_CEILING = limit('advisory.discovery.spellingCeiling');
 /**
  * The page sizes a discovery read retries at when a page does not fit the per-response cap: a
  * divisor chain from the register page size down to 1, as the compare and release ladders use.
@@ -231,7 +230,10 @@ export function canonicalName(ecosystem: AdvisoryTarget['ecosystem'], name: stri
  */
 export function pipSpellings(name: string): string[] {
   const parts = name.split('-');
-  advisoryCheck(PIP_SEPARATORS.length ** (parts.length - 1) <= SPELLING_CEILING, 'unsupported');
+  advisoryCheck(
+    PIP_SEPARATORS.length ** (parts.length - 1) <= limit('advisory.discovery.spellingCeiling'),
+    'unsupported',
+  );
   let spellings = [parts[0]];
   for (const part of parts.slice(1))
     spellings = spellings.flatMap((s) => PIP_SEPARATORS.map((sep) => s + sep + part));
@@ -270,7 +272,7 @@ export function discoveryUrls(
 /** An advisory may list one package several times; GitHub does not say which range matched. */
 function joinRanges(ranges: readonly string[]): string {
   const range = ranges.join(' || ');
-  advisoryCheck(Buffer.byteLength(range) <= PACKET_LIMITS.identityBytes, 'budget');
+  advisoryCheck(Buffer.byteLength(range) <= packetLimits().identityBytes, 'budget');
   return range;
 }
 function severityOf(value: unknown): AdvisoryRecord['severity'] | undefined {
@@ -875,7 +877,7 @@ class Reader implements AdvisoryReader {
     cite: (url: string) => void,
   ) {
     const url = versionedUrl(t, this.kind, forms.length ? forms : [t.name]);
-    advisoryCheck(url.length <= PACKET_LIMITS.identityBytes, 'unsupported');
+    advisoryCheck(url.length <= packetLimits().identityBytes, 'unsupported');
     cite(url);
     await this.github(url, (value) => this.retain(records, normalize(value, t, this.kind)));
   }
@@ -942,7 +944,7 @@ class Reader implements AdvisoryReader {
         }
         const key = targetKey(t);
         // A target whose own URL is over the citation bound is left to `read`, which refuses it.
-        const long = versionedUrl(t, this.kind).length > PACKET_LIMITS.identityBytes;
+        const long = versionedUrl(t, this.kind).length > packetLimits().identityBytes;
         if (!this.settled.has(key) && !long) pending.set(key, t);
       }
       const targets = [...pending.values()];

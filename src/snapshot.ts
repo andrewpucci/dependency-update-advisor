@@ -5,15 +5,13 @@ import { dirname, join, relative, sep } from 'node:path';
 import { loadTrustedReviewConfig, MAX_CONFIG_BYTES, type ConfigResult } from './config.js';
 import {
   collectSourceContext,
-  MAX_SOURCE_FILE_BYTES,
-  MAX_TOTAL_SOURCE_READ_BYTES,
   sourceContextCandidates,
   validateSourceContextInput,
   type SourceContextResult,
 } from './context.js';
 import { record, type RepositoryIdentity } from './event.js';
 import {
-  DEPENDABOT_ROOT_LIMITS,
+  dependabotRootLimits,
   parseDependabotRoots,
   type DependabotRootsOutcome,
 } from './dependabot-roots.js';
@@ -22,7 +20,6 @@ import type { EvidenceReason } from './schema.js';
 import { limit } from './limits.js';
 
 const MAX_BLOB_BYTES = limit('snapshot.maxBlobBytes');
-const MAX_TREE_ENTRIES = limit('snapshot.maxTreeEntries');
 const CONFIG_PATH = '.github/dependabot-review.json';
 
 type SnapshotRead<T> =
@@ -297,7 +294,7 @@ class Tree {
     this.active();
     if (result.kind !== 'available') throw new Unavailable(result.reason);
     this.count += result.value.length;
-    if (this.count > MAX_TREE_ENTRIES) throw new Unavailable();
+    if (this.count > limit('snapshot.maxTreeEntries')) throw new Unavailable();
     const names = new Set<string>();
     for (const value of result.value) {
       if (!validName(value.path) || names.has(value.path)) throw new Unavailable();
@@ -420,7 +417,7 @@ class Materializer {
     }
     const bytes =
       content === 'payload'
-        ? await this.payload(entry, options.limit ?? MAX_SOURCE_FILE_BYTES)
+        ? await this.payload(entry, options.limit ?? limit('context.maxSourceFileBytes'))
         : content === 'limit-placeholder'
           ? new Uint8Array((options.limit ?? 0) + 1)
           : new Uint8Array();
@@ -447,18 +444,18 @@ class Materializer {
    * downloading a source blob that C2 would never inspect.
    */
   async materializeSourceFiles(paths: readonly string[], unread: Set<string>): Promise<void> {
-    let remaining = MAX_TOTAL_SOURCE_READ_BYTES;
+    let remaining = limit('context.maxTotalSourceReadBytes');
     for (const [index, path] of paths.entries()) {
       if (remaining === 0) return;
       const entry = await this.tree.get(path);
       if (!entry || entry.kind !== 'file') continue;
-      const sourceReadBytes = Math.min(entry.size!, MAX_SOURCE_FILE_BYTES + 1);
+      const sourceReadBytes = Math.min(entry.size!, limit('context.maxSourceFileBytes') + 1);
       if (sourceReadBytes > remaining) {
         await this.materialize(path, 'limit-placeholder', { limit: remaining });
         return;
       }
       const stopped = await shareStop(() =>
-        this.materialize(path, 'payload', { limit: MAX_SOURCE_FILE_BYTES }),
+        this.materialize(path, 'payload', { limit: limit('context.maxSourceFileBytes') }),
       );
       if (stopped) {
         for (const rest of paths.slice(index)) unread.add(rest);
@@ -534,7 +531,7 @@ async function readDependabotRoots(
     if (found.length === 0) return Object.freeze({ kind: 'absent', revision });
     const [file] = found;
     if (found.length > 1 || file.kind !== 'file') return unusable('unsupported');
-    if ((file.size ?? Infinity) > DEPENDABOT_ROOT_LIMITS.maxFileBytes) return unusable('budget');
+    if ((file.size ?? Infinity) > dependabotRootLimits().maxFileBytes) return unusable('budget');
     const parsed = parseDependabotRoots(await materializer.bytes(file));
     return Object.freeze(parsed.kind === 'roots' ? { ...parsed, revision } : parsed);
   } catch (error) {

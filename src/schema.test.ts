@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { EVIDENCE_REASONS, PACKET_LIMITS, validateReviewPacket } from './schema.js';
+import { EVIDENCE_REASONS, packetLimits, validateReviewPacket } from './schema.js';
 import { FLOOR_EVIDENCE_REASONS, FLOOR_SHAPES, floorBytes, floorPacket, limit } from './limits.js';
 
 const HEAD = 'a'.repeat(40);
@@ -944,7 +944,7 @@ function manyVerdicts() {
 
 test('accepts exactly 1,024 verdicts and rejects one beyond without trimming', () => {
   const f = manyVerdicts();
-  expect(PACKET_LIMITS.reachability).toBe(1_024);
+  expect(packetLimits().reachability).toBe(1_024);
   const reachability = f.verdicts.slice(0, 1_024);
   expect(accepted({ ...f, packet: { ...f.packet, reachability } }).reachability).toHaveLength(
     1_024,
@@ -1371,7 +1371,7 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
   const f = findingFixture();
   // Filled to the cap through every finding's text fields: the rationale and both action lists,
   // each entry at most one byte under the text cap, so one more byte still fits a field.
-  const room = PACKET_LIMITS.textBytes - 1;
+  const room = packetLimits().textBytes - 1;
   const texts = new Map<number, string>();
   const text = (bytes: number) => {
     let value = texts.get(bytes);
@@ -1381,7 +1381,7 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
     }
     return value;
   };
-  const findings = Array.from({ length: PACKET_LIMITS.findings }, (_, i) => ({
+  const findings = Array.from({ length: packetLimits().findings }, (_, i) => ({
     ...f.finding,
     id: `finding:${i}`,
     rationale: 'a',
@@ -1393,10 +1393,10 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
   // and both lists full. When the field caps keep every packet below the register's byte cap
   // (limit:packet.bytes is sized from runner heap, not from the fields), the exact check is
   // exercised at the largest cap they can fill, on a schema loaded with that cap.
-  const listBytes = PACKET_LIMITS.listEntries * (room + 3) - 1;
+  const listBytes = packetLimits().listEntries * (room + 3) - 1;
   const filled =
     Buffer.byteLength(JSON.stringify(packet)) + findings.length * (room - 1 + 2 * listBytes);
-  const cap = Math.min(PACKET_LIMITS.bytes, filled - 1);
+  const cap = Math.min(packetLimits().bytes, filled - 1);
   vi.resetModules();
   vi.doMock('./limits.js', async (importOriginal) => {
     const original = await importOriginal<typeof import('./limits.js')>();
@@ -1408,7 +1408,7 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
   });
   const schema = await import('./schema.js');
   vi.doUnmock('./limits.js');
-  expect(schema.PACKET_LIMITS.bytes).toBe(cap);
+  expect(schema.packetLimits().bytes).toBe(cap);
   let remaining = cap - Buffer.byteLength(JSON.stringify(packet));
   // A new list entry costs its text plus two quotes and, after the first, a comma.
   const entryCost = (list: string[]) => (list.length ? 3 : 2);
@@ -1417,7 +1417,7 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
     finding.rationale += text(extra);
     remaining -= extra;
     for (const list of [finding.remediation, finding.validation])
-      while (list.length < PACKET_LIMITS.listEntries && remaining > entryCost(list)) {
+      while (list.length < packetLimits().listEntries && remaining > entryCost(list)) {
         const bytes = Math.min(room, remaining - entryCost(list));
         remaining -= bytes + entryCost(list);
         list.push(text(bytes));
@@ -1426,8 +1426,8 @@ test('enforces the exact serialized packet budget including multibyte text', FIL
   expect(remaining).toBe(0);
   expect(Buffer.byteLength(JSON.stringify(packet))).toBe(cap);
   const result = schema.validateReviewPacket(packet, f.expected);
-  expect(result.ok && result.packet.findings).toHaveLength(PACKET_LIMITS.findings);
-  const last = findings.find((f) => Buffer.byteLength(f.rationale) < PACKET_LIMITS.textBytes);
+  expect(result.ok && result.packet.findings).toHaveLength(packetLimits().findings);
+  const last = findings.find((f) => Buffer.byteLength(f.rationale) < packetLimits().textBytes);
   if (!last) throw new Error('expected room in a single field');
   last.rationale += 'a';
   expect(schema.validateReviewPacket(packet, f.expected)).toEqual({
@@ -1458,7 +1458,7 @@ test('enforces 256-code-unit IDs and 1024-byte identity strings', () => {
 test('enforces text and reference-list bounds independently of the packet size', () => {
   const f = findingFixture();
   // Two-byte text filled to exactly the text cap.
-  const text = PACKET_LIMITS.textBytes;
+  const text = packetLimits().textBytes;
   f.finding.rationale = 'é'.repeat(Math.floor(text / 2)) + 'a'.repeat(text % 2);
   expect(accepted(f).findings).toHaveLength(1);
   f.finding.rationale += 'a';
@@ -1619,9 +1619,9 @@ test('enforces the context fact count independently of excerpt and packet bounds
 
 test('enforces exactly the serialized context byte cap across 128 dependencies', () => {
   const f = npmFixture(128);
-  const excerpt = PACKET_LIMITS.excerptCodeUnits;
+  const excerpt = packetLimits().excerptCodeUnits;
   // Enough facts per dependency that their excerpts can reach the cap.
-  const facts = Math.ceil(PACKET_LIMITS.contextBytes / (128 * excerpt)) + 1;
+  const facts = Math.ceil(packetLimits().contextBytes / (128 * excerpt)) + 1;
   const context = {
     ok: true,
     status: 'available',
@@ -1639,7 +1639,7 @@ test('enforces exactly the serialized context byte cap across 128 dependencies',
       })),
     })),
   };
-  let remaining = PACKET_LIMITS.contextBytes - Buffer.byteLength(JSON.stringify(context));
+  let remaining = packetLimits().contextBytes - Buffer.byteLength(JSON.stringify(context));
   for (const fact of context.dependencies.flatMap((d) => d.facts)) {
     const extra = Math.min(excerpt - 1, remaining);
     fact.excerpt += 'a'.repeat(extra);

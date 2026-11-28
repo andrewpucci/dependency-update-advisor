@@ -8,70 +8,72 @@ import { collectUvMetadata } from './evidence/uv.js';
 import { reconcileUvGraph } from './evidence/uv-graph.js';
 import type { ResearchCache } from './evidence/research-cache.js';
 import { createGithubReadSession, type GithubReadSession } from './github-read.js';
-import { limit } from './limits.js';
+import { limit, perRun } from './limits.js';
 import type { Ecosystem, EvidenceReason } from './schema.js';
 
 /**
- * Reader limits inside the envelope split (see `EVIDENCE_READ_ALLOCATION`); every reader's time is
+ * Reader limits inside the envelope split (see `evidenceReadAllocation()`); every reader's time is
  * what remains of the 240,000 ms total. Parse and retention limits reuse the values the reader
  * integration tests use.
  */
-export const W2_EVIDENCE_LIMITS = Object.freeze({
-  session: Object.freeze({
-    maxRequests: limit('w2.session.maxRequests'),
-    maxPages: limit('w2.session.maxPages'),
-    maxFiles: limit('w2.session.maxFiles'),
-    maxJsonEntries: limit('w2.session.maxJsonEntries'),
-    maxResponseBytes: limit('w2.session.maxResponseBytes'),
-    maxFileBytes: limit('w2.session.maxFileBytes'),
-    maxTotalBytes: limit('w2.session.maxTotalBytes'),
-    maxRetainedBytes: limit('w2.session.maxRetainedBytes'),
-    requestTimeoutMs: limit('w2.session.requestTimeoutMs'),
+export const w2EvidenceLimits = perRun(() =>
+  Object.freeze({
+    session: Object.freeze({
+      maxRequests: limit('w2.session.maxRequests'),
+      maxPages: limit('w2.session.maxPages'),
+      maxFiles: limit('w2.session.maxFiles'),
+      maxJsonEntries: limit('w2.session.maxJsonEntries'),
+      maxResponseBytes: limit('w2.session.maxResponseBytes'),
+      maxFileBytes: limit('w2.session.maxFileBytes'),
+      maxTotalBytes: limit('w2.session.maxTotalBytes'),
+      maxRetainedBytes: limit('w2.session.maxRetainedBytes'),
+      requestTimeoutMs: limit('w2.session.requestTimeoutMs'),
+    }),
+    npm: Object.freeze({
+      maxFileBytes: limit('w2.npm.maxFileBytes'),
+      maxJsonDepth: limit('w2.npm.maxJsonDepth'),
+      maxJsonEntries: limit('w2.npm.maxJsonEntries'),
+      maxRoots: limit('w2.npm.maxRoots'),
+      maxRetainedBytes: limit('w2.npm.maxRetainedBytes'),
+    }),
+    actions: Object.freeze({
+      maxFileBytes: limit('w2.actions.maxFileBytes'),
+      maxWorkflows: limit('w2.actions.maxWorkflows'),
+      maxYamlNodes: limit('w2.actions.maxYamlNodes'),
+      maxYamlDepth: limit('w2.actions.maxYamlDepth'),
+      maxAliasExpansions: limit('w2.actions.maxAliasExpansions'),
+      maxOccurrences: limit('w2.actions.maxOccurrences'),
+      maxRetainedBytes: limit('w2.actions.maxRetainedBytes'),
+    }),
+    uv: Object.freeze({
+      maxFileBytes: limit('w2.uv.maxFileBytes'),
+      maxTomlDepth: limit('w2.uv.maxTomlDepth'),
+      maxTomlEntries: limit('w2.uv.maxTomlEntries'),
+      maxPackages: limit('w2.uv.maxPackages'),
+      maxDeclarations: limit('w2.uv.maxDeclarations'),
+      maxEdges: limit('w2.uv.maxEdges'),
+      maxStringBytes: limit('w2.uv.maxStringBytes'),
+      maxRequirementTokens: limit('w2.uv.maxRequirementTokens'),
+      maxMarkerDepth: limit('w2.uv.maxMarkerDepth'),
+      maxRoots: limit('w2.uv.maxRoots'),
+      maxRetainedBytes: limit('w2.uv.maxRetainedBytes'),
+    }),
+    graph: Object.freeze({
+      maxGraphWork: limit('w2.graph.maxGraphWork'),
+      maxRetainedBytes: limit('w2.graph.maxRetainedBytes'),
+    }),
+    registry: Object.freeze({
+      // The ceiling; the reader opens with the share scaled from npm members under it.
+      maxRequests: limit('w2.registry.maxRequests'),
+      maxResponseBytes: limit('w2.registry.maxResponseBytes'),
+      maxTotalBytes: limit('w2.registry.maxTotalBytes'),
+      maxJsonEntries: limit('w2.registry.maxJsonEntries'),
+      maxJsonDepth: limit('w2.registry.maxJsonDepth'),
+      requestTimeoutMs: limit('w2.registry.requestTimeoutMs'),
+    }),
+    totalTimeoutMs: limit('w2.totalTimeoutMs'),
   }),
-  npm: Object.freeze({
-    maxFileBytes: limit('w2.npm.maxFileBytes'),
-    maxJsonDepth: limit('w2.npm.maxJsonDepth'),
-    maxJsonEntries: limit('w2.npm.maxJsonEntries'),
-    maxRoots: limit('w2.npm.maxRoots'),
-    maxRetainedBytes: limit('w2.npm.maxRetainedBytes'),
-  }),
-  actions: Object.freeze({
-    maxFileBytes: limit('w2.actions.maxFileBytes'),
-    maxWorkflows: limit('w2.actions.maxWorkflows'),
-    maxYamlNodes: limit('w2.actions.maxYamlNodes'),
-    maxYamlDepth: limit('w2.actions.maxYamlDepth'),
-    maxAliasExpansions: limit('w2.actions.maxAliasExpansions'),
-    maxOccurrences: limit('w2.actions.maxOccurrences'),
-    maxRetainedBytes: limit('w2.actions.maxRetainedBytes'),
-  }),
-  uv: Object.freeze({
-    maxFileBytes: limit('w2.uv.maxFileBytes'),
-    maxTomlDepth: limit('w2.uv.maxTomlDepth'),
-    maxTomlEntries: limit('w2.uv.maxTomlEntries'),
-    maxPackages: limit('w2.uv.maxPackages'),
-    maxDeclarations: limit('w2.uv.maxDeclarations'),
-    maxEdges: limit('w2.uv.maxEdges'),
-    maxStringBytes: limit('w2.uv.maxStringBytes'),
-    maxRequirementTokens: limit('w2.uv.maxRequirementTokens'),
-    maxMarkerDepth: limit('w2.uv.maxMarkerDepth'),
-    maxRoots: limit('w2.uv.maxRoots'),
-    maxRetainedBytes: limit('w2.uv.maxRetainedBytes'),
-  }),
-  graph: Object.freeze({
-    maxGraphWork: limit('w2.graph.maxGraphWork'),
-    maxRetainedBytes: limit('w2.graph.maxRetainedBytes'),
-  }),
-  registry: Object.freeze({
-    // The ceiling; the reader opens with the share scaled from npm members under it.
-    maxRequests: limit('w2.registry.maxRequests'),
-    maxResponseBytes: limit('w2.registry.maxResponseBytes'),
-    maxTotalBytes: limit('w2.registry.maxTotalBytes'),
-    maxJsonEntries: limit('w2.registry.maxJsonEntries'),
-    maxJsonDepth: limit('w2.registry.maxJsonDepth'),
-    requestTimeoutMs: limit('w2.registry.requestTimeoutMs'),
-  }),
-  totalTimeoutMs: limit('w2.totalTimeoutMs'),
-});
+);
 
 type Clock = () => number;
 export type EvidenceSessionResult =
@@ -110,7 +112,7 @@ type Collector = (session: GithubReadSession) => Promise<Fragment | Unavailable>
 
 /** A request may not be allowed longer than the whole read, so near the deadline both shrink. */
 function timeouts(requestTimeoutMs: number, left: number) {
-  const totalTimeoutMs = Math.min(W2_EVIDENCE_LIMITS.totalTimeoutMs, left);
+  const totalTimeoutMs = Math.min(w2EvidenceLimits().totalTimeoutMs, left);
   return { totalTimeoutMs, requestTimeoutMs: Math.min(requestTimeoutMs, totalTimeoutMs) };
 }
 
@@ -133,8 +135,8 @@ export async function openEvidenceSession(
     {
       binding: input.binding,
       limits: {
-        ...W2_EVIDENCE_LIMITS.session,
-        ...timeouts(W2_EVIDENCE_LIMITS.session.requestTimeoutMs, remaining(input)),
+        ...w2EvidenceLimits().session,
+        ...timeouts(w2EvidenceLimits().session.requestTimeoutMs, remaining(input)),
       },
     },
     { fetch: input.fetch, now: input.now },
@@ -195,7 +197,7 @@ export function createEvidenceCollectors(
         binding,
         roots: [...roots.roots],
         configRevision: roots.configRevision,
-        limits: { ...W2_EVIDENCE_LIMITS.npm },
+        limits: { ...w2EvidenceLimits().npm },
       },
       { session },
     );
@@ -210,10 +212,10 @@ export function createEvidenceCollectors(
         inventory,
         binding,
         limits: {
-          ...W2_EVIDENCE_LIMITS.graph,
-          ...W2_EVIDENCE_LIMITS.registry,
+          ...w2EvidenceLimits().graph,
+          ...w2EvidenceLimits().registry,
           maxRequests: collectionRegistryRequests(npmMembers),
-          ...timeouts(W2_EVIDENCE_LIMITS.registry.requestTimeoutMs, total),
+          ...timeouts(w2EvidenceLimits().registry.requestTimeoutMs, total),
         },
       },
       {
@@ -239,7 +241,7 @@ export function createEvidenceCollectors(
 
   const actions: Collector = async (session) => {
     const inventory = await collectActionsInventory(
-      { binding, limits: { ...W2_EVIDENCE_LIMITS.actions } },
+      { binding, limits: { ...w2EvidenceLimits().actions } },
       { session },
     );
     if (inventory.kind !== 'inventory') return noInventory(inventory);
@@ -262,7 +264,7 @@ export function createEvidenceCollectors(
         binding,
         roots: [...roots.roots],
         configRevision: roots.configRevision,
-        limits: { ...W2_EVIDENCE_LIMITS.uv },
+        limits: { ...w2EvidenceLimits().uv },
       },
       { session },
     );
@@ -270,7 +272,7 @@ export function createEvidenceCollectors(
     const graph = reconcileUvGraph({
       binding,
       metadata,
-      limits: { ...W2_EVIDENCE_LIMITS.graph },
+      limits: { ...w2EvidenceLimits().graph },
     });
     if (graph.kind !== 'inventory') return noInventory(graph);
     return {

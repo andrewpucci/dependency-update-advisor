@@ -6,7 +6,7 @@ import {
   type ReviewBinding,
   type RepositoryIdentity,
 } from './event.js';
-import { PACKET_LIMITS, type EvidenceReason } from './schema.js';
+import { packetLimits, type EvidenceReason } from './schema.js';
 import { limit } from './limits.js';
 
 export type GithubReadLimits = Readonly<{
@@ -188,7 +188,7 @@ function canonicalPath(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
-    Buffer.byteLength(value, 'utf8') <= PACKET_LIMITS.identityBytes &&
+    Buffer.byteLength(value, 'utf8') <= packetLimits().identityBytes &&
     !value.includes('\\') &&
     !Array.from(value).some(
       (c) => c.charCodeAt(0) < CHAR_CODE.firstPrintable || c.charCodeAt(0) === CHAR_CODE.delete,
@@ -791,7 +791,7 @@ export async function createGithubReadSession(
       binding.headRepository.owner,
       binding.headRepository.name,
     ]) {
-      if (Buffer.byteLength(value, 'utf8') > PACKET_LIMITS.identityBytes)
+      if (Buffer.byteLength(value, 'utf8') > packetLimits().identityBytes)
         return { kind: 'invalid' };
     }
   } catch {

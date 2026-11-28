@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding, type RepositoryIdentity } from '../event.js';
 import type { GithubComparison, GithubFileChange, GithubReadSession } from '../github-read.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import type {
   ActionsSide,
   EvidenceReason,
@@ -575,10 +575,10 @@ function splitSource(source: PacketSource, changes: PacketChange[]) {
   if (!members.length)
     return source.provenance.kind === 'upstream' ? [] : [{ ...source, memberIds: [] }];
   const result: PacketSource[] = [];
-  for (let i = 0; i < members.length; i += PACKET_LIMITS.listEntries) {
-    const memberIds = members.slice(i, i + PACKET_LIMITS.listEntries),
+  for (let i = 0; i < members.length; i += packetLimits().listEntries) {
+    const memberIds = members.slice(i, i + packetLimits().listEntries),
       group = new Set(memberIds);
-    const id = i === 0 ? source.id : `${source.id}:${i / PACKET_LIMITS.listEntries}`;
+    const id = i === 0 ? source.id : `${source.id}:${i / packetLimits().listEntries}`;
     const provenance =
       source.provenance.kind === 'upstream'
         ? {

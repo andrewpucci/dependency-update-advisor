@@ -6,7 +6,7 @@ import {
   type UpstreamDependencies,
 } from './upstream-read.js';
 import { createResearchCache } from './research-cache.js';
-import { RESEARCH_CACHE_LIMITS } from '../budget.js';
+import { researchCacheLimits } from '../budget.js';
 import { limit, UPSTREAM_TAG_CANDIDATES } from '../limits.js';
 import {
   collectTargetRelease,
@@ -352,7 +352,7 @@ test('a missing proposed tag ends the package comparison before any base tag is 
       '/git/ref/tags/v1.0.0': { ref: 'refs/tags/v1.0.0', object: { type: 'commit', sha } },
     },
     {},
-    { cache: createResearchCache(RESEARCH_CACHE_LIMITS) },
+    { cache: createResearchCache(researchCacheLimits()) },
   );
   const release = await collectTargetRelease(target, f.reader);
   expect(release.status).toBe('unavailable');

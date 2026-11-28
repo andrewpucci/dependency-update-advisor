@@ -4,7 +4,7 @@ import { limit } from '../limits.js';
 import type { AssessmentState } from '../policy.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type UnitInventory } from '../units.js';
 import {
-  ANALYSIS_LIMITS,
+  analysisLimits,
   prepareAnalysisRun,
   prepareRunBatch,
   type PreparationResult,
@@ -26,9 +26,6 @@ export type UnitRecord = Readonly<{
   batchId: string | null;
   assessment: ValidatedAssessment | null;
 }>;
-const MAX_CALLS = limit('analysis.maxCalls');
-const MAX_CONCURRENT_CALLS = limit('analysis.maxConcurrentCalls');
-const PUBLICATION_RESERVE_MS = limit('analysis.publicationReserveMs');
 type Dependencies = Readonly<{
   now: () => number;
   analyze: typeof analyzeMistralBatch;
@@ -80,7 +77,7 @@ export async function analyzeDecisionUnits(
   // Analysis gets the job time that remains: the caller's deadline, which already leaves the final
   // freshness allowance, less the publication reserve. No cap from its own start shortens it, so
   // time evidence left unspent goes to analysis; limit:analysis.maxAnalysisMs is the least it gets.
-  const deadlineMs = selectedOptions.deadlineMs - PUBLICATION_RESERVE_MS;
+  const deadlineMs = selectedOptions.deadlineMs - limit('analysis.publicationReserveMs');
   const { records, dispatched, splits, maxSplitDepth, durations } = await scheduleBatches(
     snapshot,
     { ...selectedOptions, deadlineMs },
@@ -155,8 +152,8 @@ async function scheduleBatches(
     maxSplitDepth: 0,
     durations: [],
   };
-  for (let index = 0; index < unitIds.length; index += ANALYSIS_LIMITS.maxUnits)
-    state.queue.push({ ids: unitIds.slice(index, index + ANALYSIS_LIMITS.maxUnits), depth: 0 });
+  for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits)
+    state.queue.push({ ids: unitIds.slice(index, index + analysisLimits().maxUnits), depth: 0 });
   while (state.queue.length) {
     const { wave, preparationFailure } = prepareWave(state, snapshot, options, analyze, now);
     await collectWave(state, wave);
@@ -177,9 +174,9 @@ function prepareWave(
 ) {
   const wave: WaveEntry[] = [];
   while (
-    wave.length < MAX_CONCURRENT_CALLS &&
+    wave.length < limit('analysis.maxConcurrentCalls') &&
     state.queue.length &&
-    state.calls < MAX_CALLS &&
+    state.calls < limit('analysis.maxCalls') &&
     now() < options.deadlineMs &&
     !options.signal?.aborted
   ) {
@@ -217,7 +214,7 @@ function prepareBatch(
   ids: string[],
 ): PreparationResult & { runWide?: true } {
   const { inventory, config, evaluatedAt } = snapshot;
-  state.run ??= prepareAnalysisRun({ inventory, config, evaluatedAt, limits: ANALYSIS_LIMITS });
+  state.run ??= prepareAnalysisRun({ inventory, config, evaluatedAt, limits: analysisLimits() });
   return state.run.kind === 'ready'
     ? prepareRunBatch(state.run.run, ids)
     : { ...state.run, runWide: true };

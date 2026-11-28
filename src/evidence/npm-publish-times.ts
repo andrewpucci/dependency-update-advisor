@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { types } from 'node:util';
 import parser, { type Token } from 'stream-json/parser.js';
-import { PACKET_LIMITS, type EvidenceReason } from '../schema.js';
+import { packetLimits, type EvidenceReason } from '../schema.js';
 import { advisoryCheck, AdvisoryFailure, advisoryText } from './advisory-read.js';
 import { freeze, isPlainObject } from './common.js';
 import {
@@ -153,7 +153,7 @@ function extractor(t: Target, limits: PublishTimeLimits, spend: () => void) {
       if (text.length <= keyLimit) text = (text + value).slice(0, keyLimit + 1);
     } else if (capture) {
       text += value;
-      advisoryCheck(Buffer.byteLength(text) <= PACKET_LIMITS.identityBytes, 'budget');
+      advisoryCheck(Buffer.byteLength(text) <= packetLimits().identityBytes, 'budget');
     }
   }
   function finishString() {
@@ -311,8 +311,8 @@ class TimeReader {
               ]);
               if (part.done) break;
               debitBytes(part.value.byteLength);
-              for (let i = 0; i < part.value.length; i += PACKET_LIMITS.textBytes)
-                yield decoder.decode(part.value.subarray(i, i + PACKET_LIMITS.textBytes), {
+              for (let i = 0; i < part.value.length; i += packetLimits().textBytes)
+                yield decoder.decode(part.value.subarray(i, i + packetLimits().textBytes), {
                   stream: true,
                 });
             }

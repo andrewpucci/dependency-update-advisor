@@ -1,4 +1,4 @@
-import { PACKET_LIMITS, type EvidenceReason } from '../schema.js';
+import { packetLimits, type EvidenceReason } from '../schema.js';
 import { advisoryCheck, AdvisoryFailure, copyAdvisoryData, advisoryText } from './advisory-read.js';
 import { isPlainObject, freeze } from './common.js';
 import type { PublishTimeLimits } from './npm-publish-times.js';
@@ -102,7 +102,7 @@ function boundedDescription(value: unknown) {
     bytes = 0;
   for (const point of clean) {
     const next = Buffer.byteLength(point);
-    if (bytes + next > PACKET_LIMITS.textBytes) break;
+    if (bytes + next > packetLimits().textBytes) break;
     description += point;
     bytes += next;
   }
@@ -264,7 +264,7 @@ class MetadataReader {
           {
             ...this.limits,
             maxPages: this.limits.maxRequests,
-            maxFindings: PACKET_LIMITS.findings,
+            maxFindings: packetLimits().findings,
           },
           this.work,
         );

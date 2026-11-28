@@ -28,9 +28,9 @@ import { fileURLToPath } from 'node:url';
 import { test, vi } from 'vite-plus/test';
 import { authenticatedFetch, researchFetch } from '../../src/adapters.js';
 import {
-  EVIDENCE_READ_ALLOCATION,
-  EVIDENCE_READ_ENVELOPE,
-  RESEARCH_CACHE_LIMITS,
+  evidenceReadAllocation,
+  evidenceReadEnvelope,
+  researchCacheLimits,
 } from '../../src/budget.js';
 import { createEvidenceCollectors, openEvidenceSession } from '../../src/collection.js';
 import { parseReviewBinding } from '../../src/event.js';
@@ -65,13 +65,20 @@ vi.mock('../../src/limits.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/limits.js')>();
   const { scaledDefinitions } = await import('../../src/measurement/scale.js');
   const factor = Number(process.env.MEASURE_SCALE ?? '1');
-  const register = actual.buildRegister(scaledDefinitions(actual.REGISTER, factor));
+  const definitions = scaledDefinitions(actual.REGISTER, factor);
+  const register = actual.buildRegister(definitions);
   const limitEntry = (id: string) => {
     const entry = register.get(id);
     if (entry === undefined) throw new Error(`unknown limit id: ${id}`);
     return entry;
   };
-  return { ...actual, REGISTER: register, limitEntry, limit: (id: string) => limitEntry(id).value };
+  return {
+    ...actual,
+    REGISTER: register,
+    runLimits: () => ({ definitions, register }),
+    limitEntry,
+    limit: (id: string) => limitEntry(id).value,
+  };
 });
 
 // Each research reader's requests count against its allocation share.
@@ -283,7 +290,7 @@ test('measure research read demand', async () => {
   const base = recorder.wrap(observeRequests(observed, (url, init) => fetch(url, init)));
   const { binding: bound, repository } = await binding(token, pr);
   const started = now();
-  const deadline = started + EVIDENCE_READ_ENVELOPE.totalTimeoutMs;
+  const deadline = started + evidenceReadEnvelope().totalTimeoutMs;
   // Freshness reads never run here (isCurrent is always true), so transport is all snapshot.
   const transport = createGithubTransport({
     token,
@@ -295,7 +302,7 @@ test('measure research read demand', async () => {
   const reopened = reopenPullRequest(labelShare('session', base), pr);
   let npmInventory: unknown = null;
   // As in the pipeline: one cache shared by collection's registry reads and research.
-  const researchCache = createResearchCache(RESEARCH_CACHE_LIMITS);
+  const researchCache = createResearchCache(researchCacheLimits());
   // Research's real quota guard, kept here so the report can say how often it refused.
   const quota = createGithubQuotaGuard({
     reserve: limit('research.githubQuota.reserve'),
@@ -373,8 +380,8 @@ test('measure research read demand', async () => {
     scale: Number(env.MEASURE_SCALE ?? '1'),
     reopenedPullReads: reopened.rewrites(),
     effectiveLimits: {
-      envelope: EVIDENCE_READ_ENVELOPE,
-      allocation: EVIDENCE_READ_ALLOCATION,
+      envelope: evidenceReadEnvelope(),
+      allocation: evidenceReadAllocation(),
       researchMaxAttempts: limit('research.maxAttempts'),
       researchMaxRetainedBytes: limit('research.maxRetainedBytes'),
     },

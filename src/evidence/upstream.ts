@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from '../event.js';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketChange,
   type PacketSource,
   type EvidenceReason,
@@ -124,10 +124,10 @@ function validateEvidence(input: UpstreamInput, change: ReadonlyData<PacketChang
       isPlainObject(entry) && ['available', 'partial', 'unavailable'].includes(entry.status),
     );
     requireUpstream(
-      Array.isArray(entry.reasons) && entry.reasons.length <= PACKET_LIMITS.listEntries,
+      Array.isArray(entry.reasons) && entry.reasons.length <= packetLimits().listEntries,
     );
     requireUpstream(
-      Array.isArray(entry.sourceIds) && entry.sourceIds.length <= PACKET_LIMITS.listEntries,
+      Array.isArray(entry.sourceIds) && entry.sourceIds.length <= packetLimits().listEntries,
     );
     requireUpstream(entry.status !== 'available' || entry.sourceIds.length > 0);
     requireUpstream(
@@ -141,7 +141,7 @@ function validateChange(input: UpstreamInput, change: ReadonlyData<PacketChange>
   requireUpstream(upstreamText(change.id) && ['npm', 'uv', 'actions'].includes(change.ecosystem));
   requireUpstream(['direct', 'transitive', 'unknown'].includes(change.role));
   requireUpstream(isPlainObject(change.evidence));
-  requireUpstream(change.id.length <= PACKET_LIMITS.idCodeUnits);
+  requireUpstream(change.id.length <= packetLimits().idCodeUnits);
   requireUpstream(['update', 'addition', 'removal'].includes(change.kind));
   requireUpstream(
     change.kind === 'update'
@@ -158,9 +158,11 @@ function prepare(value: unknown, limits: UpstreamLimits): UpstreamInput {
   requireUpstream(isPlainObject(cloned));
   const input = cloned as unknown as UpstreamInput;
   requireUpstream(isDeepStrictEqual(parseReviewBinding(input.binding), input.binding));
-  requireUpstream(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
-  requireUpstream(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
-  requireUpstream(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
+  requireUpstream(Array.isArray(input.changes) && input.changes.length <= packetLimits().changes);
+  requireUpstream(Array.isArray(input.sources) && input.sources.length <= packetLimits().sources);
+  requireUpstream(
+    Array.isArray(input.findings) && input.findings.length <= packetLimits().findings,
+  );
   requireUpstream(new Set(input.sources.map((s) => s.id)).size === input.sources.length);
   requireUpstream(new Set(input.changes.map((c) => c.id)).size === input.changes.length);
   for (const change of input.changes) validateChange(input, change);
@@ -256,7 +258,7 @@ export function upstreamExcerpt(text: string) {
     bytes = 0;
   for (const point of clean) {
     const next = Buffer.byteLength(point);
-    if (bytes + next > PACKET_LIMITS.textBytes) break;
+    if (bytes + next > packetLimits().textBytes) break;
     excerpt += point;
     bytes += next;
   }
@@ -336,11 +338,11 @@ function outputBytes(output: UpstreamEnrichment, current?: PacketChange) {
 }
 function bounds(output: UpstreamEnrichment, limits: UpstreamLimits, current?: PacketChange) {
   requireUpstream(
-    output.sources.length <= PACKET_LIMITS.sources && output.attempts.length <= limits.maxAttempts,
+    output.sources.length <= packetLimits().sources && output.attempts.length <= limits.maxAttempts,
     'budget',
   );
   requireUpstream(
-    outputBytes(output, current) <= Math.min(limits.maxRetainedBytes, PACKET_LIMITS.bytes),
+    outputBytes(output, current) <= Math.min(limits.maxRetainedBytes, packetLimits().bytes),
     'budget',
   );
 }
@@ -402,7 +404,7 @@ function metadataCoverage(
     const previous = change.evidence.upstream;
     if (previous.status !== 'available') {
       const merged = [...new Set([...previous.sourceIds, ...sourceIds])];
-      requireUpstream(merged.length <= PACKET_LIMITS.listEntries, 'budget');
+      requireUpstream(merged.length <= packetLimits().listEntries, 'budget');
       change.evidence.upstream = {
         status: sourceIds.length || previous.status === 'partial' ? 'partial' : 'unavailable',
         sourceIds: merged,
@@ -556,7 +558,7 @@ function researchCoverage(change: PacketChange, research: UpstreamResearch, adde
   }
   if (previous.status === 'available') return;
   const sourceIds = [...new Set([...previous.sourceIds, ...added.map((s) => s.id)])];
-  requireUpstream(sourceIds.length <= PACKET_LIMITS.listEntries, 'budget');
+  requireUpstream(sourceIds.length <= packetLimits().listEntries, 'budget');
   change.evidence.upstream = {
     status: sourceIds.length ? 'partial' : 'unavailable',
     sourceIds,

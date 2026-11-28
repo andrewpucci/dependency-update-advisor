@@ -5,7 +5,7 @@ import {
   type PacketExpected,
   type ReviewPacket,
   type EvidenceReason,
-  PACKET_LIMITS,
+  packetLimits,
 } from './schema.js';
 import { formDecisionUnits } from './units.js';
 import { evaluateUnitPolicy, summarizeDecisionCoverage } from './units.js';
@@ -1034,7 +1034,7 @@ test('assessed required gaps remain explicit even with relaxed advice; optional 
 });
 
 test('keeps the entire accepted 128-change inventory; T4 overflow has no usable packet', () => {
-  const f = fixture(Array.from({ length: PACKET_LIMITS.changes }, (_, i) => npm(`package-${i}`)));
+  const f = fixture(Array.from({ length: packetLimits().changes }, (_, i) => npm(`package-${i}`)));
   const inventory = formDecisionUnits(accepted(f));
   expect(inventory.units).toHaveLength(128);
   const result = summarizeDecisionCoverage(inventory, parseReviewConfig('{"version":1}'), 0);
@@ -1053,11 +1053,11 @@ test.each(['proof_count', 'path_length'])(
     const template = f.packet.relationships[0];
     if (template.ecosystem !== 'npm') throw new Error('expected npm proof');
     f.packet.relationships = Array.from(
-      { length: limit === 'proof_count' ? PACKET_LIMITS.relationships : 1 },
+      { length: limit === 'proof_count' ? packetLimits().relationships : 1 },
       (_, i) => {
         const proof = structuredClone(template);
         const intermediates = Array.from(
-          { length: limit === 'path_length' ? PACKET_LIMITS.pathInstances - 2 : 1 },
+          { length: limit === 'path_length' ? packetLimits().pathInstances - 2 : 1 },
           (_, j) => ({
             ...proof.path[0],
             name: `middle-${i}-${j}`,

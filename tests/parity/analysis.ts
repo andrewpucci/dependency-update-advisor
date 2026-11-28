@@ -7,7 +7,7 @@ import { validateReviewPacket } from '../../src/schema.js';
 import { formDecisionUnits } from '../../src/units.js';
 import { policySignalScenario, type SignalScenarioOptions } from './policy-signals.js';
 import {
-  ANALYSIS_LIMITS,
+  analysisLimits,
   prepareAnalysisBatch,
   preparedSnapshot,
   type PreparedAnalysisBatch,
@@ -35,7 +35,7 @@ export async function analysisScenario(options: SignalScenarioOptions = {}) {
 
 export async function preparedAnalysis(options: SignalScenarioOptions = {}) {
   const scenario = await analysisScenario(options);
-  const result = prepareAnalysisBatch({ ...scenario.input, limits: ANALYSIS_LIMITS });
+  const result = prepareAnalysisBatch({ ...scenario.input, limits: analysisLimits() });
   if (result.kind !== 'prepared') throw new Error('synthetic analysis preparation failed');
   return { ...scenario, batch: result.batch };
 }
@@ -148,7 +148,7 @@ export async function analysisWithContext(
       ...input,
       config,
       inventory: formDecisionUnits(packet.packet),
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
     });
     if (prepared.kind !== 'prepared') throw new Error('context preparation');
     return { batch: prepared.batch, context };

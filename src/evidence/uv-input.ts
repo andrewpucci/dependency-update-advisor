@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from '../event.js';
-import { PACKET_LIMITS, type EvidenceReason } from '../schema.js';
+import { packetLimits, type EvidenceReason } from '../schema.js';
 import { isEvidencePath, isPlainObject, byCodeUnit } from './common.js';
 import type { UvMetadata, UvMetadataResult, UvFileSnapshot } from './uv.js';
 import type { UvLock, UvPackage, UvSelector, UvSource } from './uv-lock.js';
@@ -427,5 +427,5 @@ export function parseGraphInput(value: unknown) {
   };
 }
 export function boundedIdentity(s: string) {
-  return Buffer.byteLength(s) <= PACKET_LIMITS.identityBytes;
+  return Buffer.byteLength(s) <= packetLimits().identityBytes;
 }

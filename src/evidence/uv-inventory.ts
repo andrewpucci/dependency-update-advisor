@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { UvSide } from '../schema.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { byCodeUnit } from './common.js';
 import type { UvMetadata, UvRootSnapshot, UvGap } from './uv.js';
 import type { GraphWork } from './uv-input.js';
@@ -43,7 +43,7 @@ export function uvInstance(
   if (
     ![p.name, p.version, p.source.url, ...node.extras].every(boundedIdentity) ||
     (marker !== null && !boundedIdentity(marker)) ||
-    node.extras.length > PACKET_LIMITS.listEntries
+    node.extras.length > packetLimits().listEntries
   )
     return null;
   return {

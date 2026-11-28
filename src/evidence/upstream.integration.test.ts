@@ -8,7 +8,7 @@ import { enrichUpstream } from './upstream.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { createAdvisoryReader } from './advisory-read.js';
 import { enrichAdvisories } from './advisories.js';
-import { PACKET_LIMITS, validateReviewPacket } from '../schema.js';
+import { packetLimits, validateReviewPacket } from '../schema.js';
 import { formDecisionUnits, evaluateUnitPolicy } from '../units.js';
 import { parseReviewConfig } from '../config.js';
 
@@ -177,7 +177,7 @@ test('clipped target notes beside an unavailable comparison keep the whole enric
         return response;
       const data = await response.json();
       // Notes one sentence longer than the packet text cap, so they must be clipped.
-      const notes = 'Long notes. '.repeat(Math.ceil(PACKET_LIMITS.textBytes / 12) + 1);
+      const notes = 'Long notes. '.repeat(Math.ceil(packetLimits().textBytes / 12) + 1);
       const long = (r: Record<string, unknown>) => ({ ...r, body: notes });
       return Response.json(Array.isArray(data) ? data.map(long) : long(data));
     },

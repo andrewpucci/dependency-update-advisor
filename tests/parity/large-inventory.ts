@@ -1,6 +1,6 @@
 import { analyzeDecisionUnits } from '../../src/analysis/batches.js';
 import {
-  ANALYSIS_LIMITS,
+  analysisLimits,
   preparedSnapshot,
   type PreparedAnalysisBatch,
 } from '../../src/analysis/contract.js';
@@ -147,7 +147,7 @@ function stubReply(
     const followups = Array.from({ length: state.followupsPerUnit }, (_, index) => ({
       description: truncateUtf8(
         index === 0 ? base : `${base} (${index + 1})`,
-        ANALYSIS_LIMITS.followupBytes,
+        analysisLimits().followupBytes,
       ),
       blocking: false,
       references,

@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vite-plus/test';
 import { createNpmRegistryReader } from './npm-registry.js';
 import { createResearchCache, type ResearchCache } from './research-cache.js';
 import { createUpstreamReader } from './upstream-read.js';
-import { EVIDENCE_READ_ALLOCATION } from '../budget.js';
+import { evidenceReadAllocation } from '../budget.js';
 import { createGithubQuotaGuard } from './github-quota.js';
 import { limit } from '../limits.js';
 
@@ -427,10 +427,10 @@ async function expectRequestShare(share: number) {
   reader.close();
 }
 test('upstream reader spends exactly its request share and refuses the request past it', async () => {
-  await expectRequestShare(EVIDENCE_READ_ALLOCATION.upstream.maxRequests);
+  await expectRequestShare(evidenceReadAllocation().upstream.maxRequests);
 });
 test('signals upstream reader spends exactly its request share and refuses the request past it', async () => {
-  await expectRequestShare(EVIDENCE_READ_ALLOCATION.signals.readers.upstream.maxRequests);
+  await expectRequestShare(evidenceReadAllocation().signals.readers.upstream.maxRequests);
 });
 /** Two npm reads whose bodies total `total + overflow` bytes; each body alone fits the share. */
 function byteShareReader(total: number, overflow: number) {
@@ -446,7 +446,7 @@ function byteShareReader(total: number, overflow: number) {
   );
 }
 test('upstream reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.upstream.maxTotalBytes;
+  const total = evidenceReadAllocation().upstream.maxTotalBytes;
   const exact = byteShareReader(total, 0);
   await exact.reader.read(versionTarget('1.0.0'));
   expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });
@@ -464,7 +464,7 @@ test('upstream reader accepts a byte share exactly and refuses the byte past it'
   over.reader.close();
 });
 test('signals upstream reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.signals.readers.upstream.maxTotalBytes;
+  const total = evidenceReadAllocation().signals.readers.upstream.maxTotalBytes;
   const exact = byteShareReader(total, 0);
   await exact.reader.read(versionTarget('1.0.0'));
   expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });

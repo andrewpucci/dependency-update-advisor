@@ -1,9 +1,9 @@
 import { reviewPacket, type AssessmentInput } from './assessment.js';
 import {
-  EVIDENCE_READ_ENVELOPE,
+  evidenceReadEnvelope,
   FRESHNESS_ALLOWANCE_MS,
   JOB_WINDOW_MS,
-  RESEARCH_CACHE_LIMITS,
+  researchCacheLimits,
 } from './budget.js';
 import { createResearchCache } from './evidence/research-cache.js';
 import {
@@ -448,7 +448,7 @@ async function evaluateEvidence(
   const isCurrent = () => state() === 'current';
   let evidenceSession: EvidenceSessionResult['kind'] = 'ready';
   let npmInventory: unknown = null;
-  const evidenceDeadline = started + EVIDENCE_READ_ENVELOPE.totalTimeoutMs;
+  const evidenceDeadline = started + evidenceReadEnvelope().totalTimeoutMs;
   let snapshot: Awaited<ReturnType<typeof withTrustedSnapshot<Outcome>>>;
   try {
     snapshot = await withTrustedSnapshot(
@@ -461,7 +461,7 @@ async function evaluateEvidence(
       },
       async (trusted): Promise<Outcome> => {
         // Public registry and research reads share one cache for this run; GitHub reads never do.
-        const researchCache = createResearchCache(RESEARCH_CACHE_LIMITS);
+        const researchCache = createResearchCache(researchCacheLimits());
         const collectors = createEvidenceCollectors({
           binding,
           dependabot: await trusted.dependabotRoots(),

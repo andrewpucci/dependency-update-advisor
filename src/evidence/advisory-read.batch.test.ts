@@ -11,7 +11,7 @@ import {
 } from './advisory-read.js';
 import { BATCH_PAGE_SIZES, BATCH_URL_BYTES } from './batches.js';
 import { limit } from '../limits.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 
 // Every record here is synthetic unless its test names a recorded fixture.
 const limits = {
@@ -305,7 +305,7 @@ test('a continuation URL over the batch URL cap is budget, and the batch falls b
   // Enough long names to fill one batch's first URL close to the cap less the cursor headroom.
   const count = Math.ceil(BATCH_URL_BYTES / 80);
   const targets = Array.from({ length: count }, (_, i) => npm(`p${i}-${'x'.repeat(80)}`));
-  const cursor = 'c'.repeat(PACKET_LIMITS.identityBytes);
+  const cursor = 'c'.repeat(packetLimits().identityBytes);
   const fake = server((u) => {
     if (!isBatch(u) || u.searchParams.has('after')) return Response.json([]);
     return Response.json([], { headers: { link: `<${page2(u, cursor)}>; rel="next"` } });

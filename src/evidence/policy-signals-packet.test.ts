@@ -12,11 +12,11 @@ import type { PacketChange } from '../schema.js';
 const cap = vi.hoisted(() => ({ bytes: Infinity }));
 vi.mock('../schema.js', async (original) => {
   const actual = await original<typeof import('../schema.js')>();
-  const limits = { ...actual.PACKET_LIMITS };
+  const limits = { ...actual.packetLimits() };
   Object.defineProperty(limits, 'bytes', {
-    get: () => Math.min(cap.bytes, actual.PACKET_LIMITS.bytes),
+    get: () => Math.min(cap.bytes, actual.packetLimits().bytes),
   });
-  return { ...actual, PACKET_LIMITS: limits };
+  return { ...actual, packetLimits: () => limits };
 });
 
 const packetBytes = ({ changes, sources, findings }: SignalEnrichment) =>

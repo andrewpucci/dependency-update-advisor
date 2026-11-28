@@ -293,6 +293,14 @@ export function buildRegister(
   );
 }
 
+/** The definitions a built register came from, with each setting at the value it holds there. */
+export function definitionsOf(register: ReadonlyMap<string, Limit>): LimitDefinition[] {
+  // A built register carries each derived entry's resolved value; a definition must not.
+  return [...register.values()].map(({ value, ...entry }): LimitDefinition =>
+    entry.basis.kind === 'derived' ? entry : { ...entry, value },
+  );
+}
+
 function inputsOf(definition: Limit): readonly string[] {
   return definition.basis.kind === 'derived' ? definition.basis.inputs : [];
 }
@@ -478,10 +486,7 @@ function withinMaximum(register: ReadonlyMap<string, Limit>, id: string): boolea
  * approved 2026-11-28, #383).
  */
 export function settingProblems(register: ReadonlyMap<string, Limit>): string[] {
-  // A built register carries each derived entry's resolved value; a definition must not.
-  const definitions = [...register.values()].map(({ value, ...entry }): LimitDefinition =>
-    entry.basis.kind === 'derived' ? entry : { ...entry, value },
-  );
+  const definitions = definitionsOf(register);
   const defaults = buildRegister(definitions);
   const problems = settingProblemsAt(defaults, 'at the defaults');
   for (const entry of defaults.values()) {
@@ -499,9 +504,7 @@ export function settingProblems(register: ReadonlyMap<string, Limit>): string[] 
 
 /** The largest value a setting may take, other settings at their defaults; see settingProblems. */
 export function hardMaximum(register: ReadonlyMap<string, Limit>, id: string): number {
-  const definitions = [...register.values()].map(({ value, ...entry }): LimitDefinition =>
-    entry.basis.kind === 'derived' ? entry : { ...entry, value },
-  );
+  const definitions = definitionsOf(register);
   const entry = register.get(id);
   const setting = entry?.configurable;
   if (entry === undefined || setting === undefined) return Number.NaN;
@@ -2685,7 +2688,7 @@ export const DEFINITIONS = [
         'Caps GitHub snapshot and freshness requests together against the shared GitHub rate limit.',
       effect:
         'Each part is capped separately; the transport total is reached only when both are spent, and then each read returns budget.',
-      test: 'none: sum of the snapshot and freshness shares; runtime.ts compares each share separately (src/runtime.ts:186 ++spent.requests > limits.maxRequests, with limits = W2_GITHUB_LIMITS.snapshot or .freshness, runtime.ts:16-21), and budget.test.ts:62-64 only asserts the sum',
+      test: 'none: sum of the snapshot and freshness shares; runtime.ts compares each share separately (src/runtime.ts:186 ++spent.requests > limits.maxRequests, with limits = w2GithubLimits().snapshot or .freshness, runtime.ts:16-21), and budget.test.ts:62-64 only asserts the sum',
     },
   ),
   derived(
@@ -5903,7 +5906,12 @@ export type RunLimits = Readonly<{
   register: ReadonlyMap<string, Limit>;
 }>;
 
-const DEFAULT_RUN: RunLimits = Object.freeze({ definitions: DEFINITIONS, register: REGISTER });
+// Read back from REGISTER, so a register the heap probe's hooks rebuild (scripts/measure-heap)
+// is the default run's in full.
+const DEFAULT_RUN: RunLimits = Object.freeze({
+  definitions: definitionsOf(REGISTER),
+  register: REGISTER,
+});
 const RUN = new AsyncLocalStorage<RunLimits>();
 
 /**

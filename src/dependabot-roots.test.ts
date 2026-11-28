@@ -1,11 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { limit } from './limits.js';
 import { Composer } from 'yaml';
-import {
-  collectorRoots,
-  DEPENDABOT_ROOT_LIMITS,
-  parseDependabotRoots,
-} from './dependabot-roots.js';
+import { collectorRoots, dependabotRootLimits, parseDependabotRoots } from './dependabot-roots.js';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const sentinel = 'SENTINEL-IGNORED-VALUE';
@@ -151,7 +147,7 @@ test.each([
 
 // `budget` or `unsupported` would mean the second document was inspected; a compose call means it was composed.
 test.each([
-  ['an over-budget', `---\nx: [${'1,'.repeat(DEPENDABOT_ROOT_LIMITS.maxYamlNodes)}]\n`],
+  ['an over-budget', `---\nx: [${'1,'.repeat(dependabotRootLimits().maxYamlNodes)}]\n`],
   ['an empty', '---\n'],
   ['a tagged', '--- !custom\n'],
 ])('rejects %s second document before inspecting or composing it', (_label, second) => {
@@ -177,7 +173,7 @@ test('does not fail an ignored ecosystem entry whose directory is mistyped', () 
 test.each([
   [
     'bytes',
-    encode(`version: 2\nupdates: []\n#${'x'.repeat(DEPENDABOT_ROOT_LIMITS.maxFileBytes)}\n`),
+    encode(`version: 2\nupdates: []\n#${'x'.repeat(dependabotRootLimits().maxFileBytes)}\n`),
   ],
   [
     // 250 aliases of a 101-node sequence: few source nodes, more expanded nodes than the budget.
@@ -193,14 +189,14 @@ test.each([
   [
     'YAML depth',
     encode(
-      `version: 2\nupdates: ${'['.repeat(DEPENDABOT_ROOT_LIMITS.maxYamlDepth + 1)}${']'.repeat(DEPENDABOT_ROOT_LIMITS.maxYamlDepth + 1)}\n`,
+      `version: 2\nupdates: ${'['.repeat(dependabotRootLimits().maxYamlDepth + 1)}${']'.repeat(dependabotRootLimits().maxYamlDepth + 1)}\n`,
     ),
   ],
   [
     'update entries',
     encode(
       file(
-        ...Array.from({ length: DEPENDABOT_ROOT_LIMITS.maxUpdates + 1 }, () =>
+        ...Array.from({ length: dependabotRootLimits().maxUpdates + 1 }, () =>
           update('cargo', '/'),
         ),
       ),
@@ -212,7 +208,7 @@ test.each([
 
 test('limits the roots per ecosystem after deduplication', () => {
   const many = Array.from(
-    { length: DEPENDABOT_ROOT_LIMITS.maxRoots + 1 },
+    { length: dependabotRootLimits().maxRoots + 1 },
     (_, index) => `/p${index}`,
   );
   expect(
@@ -224,7 +220,7 @@ test('limits the roots per ecosystem after deduplication', () => {
   });
   expect(
     parseDependabotRoots(
-      encode(file(update('npm', many.slice(0, DEPENDABOT_ROOT_LIMITS.maxRoots)))),
+      encode(file(update('npm', many.slice(0, dependabotRootLimits().maxRoots)))),
     ),
   ).toMatchObject({ npm: { kind: 'roots' } });
 });
@@ -238,14 +234,14 @@ test('expands aliases until the node budget refuses one more', () => {
     );
   const parses = (count: number) => parseDependabotRoots(at(count)).kind === 'roots';
   let most = 0;
-  let refused = DEPENDABOT_ROOT_LIMITS.maxYamlNodes;
+  let refused = dependabotRootLimits().maxYamlNodes;
   while (refused - most > 1) {
     const middle = Math.floor((most + refused) / 2);
     if (parses(middle)) most = middle;
     else refused = middle;
   }
   expect(most).toBeGreaterThan(0);
-  expect(most + 1).toBeLessThan(DEPENDABOT_ROOT_LIMITS.maxAliasExpansions);
+  expect(most + 1).toBeLessThan(dependabotRootLimits().maxAliasExpansions);
   expect(parseDependabotRoots(at(most))).toEqual({
     kind: 'roots',
     npm: { kind: 'roots', roots: ['web'] },
@@ -310,7 +306,7 @@ test('a config of the largest recorded legitimate size, 82,528 bytes, is read', 
 });
 
 test('exposes the parsing limits', () => {
-  expect(DEPENDABOT_ROOT_LIMITS).toEqual({
+  expect(dependabotRootLimits()).toEqual({
     // The largest blob one response carries (L11, item 12 and its review follow-up); it was 65,536.
     maxFileBytes: limit('snapshot.maxReadableBlobBytes'),
     maxYamlNodes: 20_000,
@@ -384,13 +380,13 @@ test('accepts values exactly at each limit', () => {
   expect(parseDependabotRoots(encode(file(update('npm', longest))))).toMatchObject({
     npm: { kind: 'roots', roots: [longest.slice(1)] },
   });
-  const entries = Array.from({ length: DEPENDABOT_ROOT_LIMITS.maxUpdates }, () =>
+  const entries = Array.from({ length: dependabotRootLimits().maxUpdates }, () =>
     update('cargo', '/'),
   );
   expect(parseDependabotRoots(encode(file(...entries)))).toMatchObject({ kind: 'roots' });
-  const padding = `#${'x'.repeat(DEPENDABOT_ROOT_LIMITS.maxFileBytes - 'version: 2\nupdates: []\n#\n'.length)}\n`;
+  const padding = `#${'x'.repeat(dependabotRootLimits().maxFileBytes - 'version: 2\nupdates: []\n#\n'.length)}\n`;
   const atLimit = encode(`version: 2\nupdates: []\n${padding}`);
-  expect(atLimit.byteLength).toBe(DEPENDABOT_ROOT_LIMITS.maxFileBytes);
+  expect(atLimit.byteLength).toBe(dependabotRootLimits().maxFileBytes);
   expect(parseDependabotRoots(atLimit)).toMatchObject({ kind: 'roots' });
   expect(parseDependabotRoots(new Uint8Array([...atLimit, 10]))).toEqual({
     kind: 'unavailable',
@@ -409,7 +405,7 @@ test('puts no ignored value in a failure result', () => {
 
 test('does not charge comments or blank lines against the node cap', () => {
   const bytes = encode(`${file(update('npm', '/'))}${'#\n'.repeat(30_000)}`);
-  expect(bytes.byteLength).toBeLessThanOrEqual(DEPENDABOT_ROOT_LIMITS.maxFileBytes);
+  expect(bytes.byteLength).toBeLessThanOrEqual(dependabotRootLimits().maxFileBytes);
   expect(parseDependabotRoots(bytes)).toMatchObject({
     kind: 'roots',
     npm: { kind: 'roots', roots: ['.'] },

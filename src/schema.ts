@@ -8,25 +8,27 @@ import {
   type RepositoryIdentity,
   type ReviewBinding,
 } from './event.js';
-import { limit } from './limits.js';
+import { limit, perRun } from './limits.js';
 
-export const PACKET_LIMITS = Object.freeze({
-  bytes: limit('packet.bytes'),
-  floorBytes: limit('packet.floorBytes'),
-  changes: limit('packet.changes'),
-  sources: limit('packet.sources'),
-  findings: limit('packet.findings'),
-  relationships: limit('packet.relationships'),
-  reachability: limit('packet.reachability'),
-  pathInstances: limit('packet.pathInstances'),
-  idCodeUnits: limit('packet.idCodeUnits'),
-  identityBytes: limit('packet.identityBytes'),
-  textBytes: limit('packet.textBytes'),
-  listEntries: limit('packet.listEntries'),
-  contextBytes: limit('packet.contextBytes'),
-  excerptCodeUnits: limit('packet.excerptCodeUnits'),
-  facts: limit('packet.facts'),
-});
+export const packetLimits = perRun(() =>
+  Object.freeze({
+    bytes: limit('packet.bytes'),
+    floorBytes: limit('packet.floorBytes'),
+    changes: limit('packet.changes'),
+    sources: limit('packet.sources'),
+    findings: limit('packet.findings'),
+    relationships: limit('packet.relationships'),
+    reachability: limit('packet.reachability'),
+    pathInstances: limit('packet.pathInstances'),
+    idCodeUnits: limit('packet.idCodeUnits'),
+    identityBytes: limit('packet.identityBytes'),
+    textBytes: limit('packet.textBytes'),
+    listEntries: limit('packet.listEntries'),
+    contextBytes: limit('packet.contextBytes'),
+    excerptCodeUnits: limit('packet.excerptCodeUnits'),
+    facts: limit('packet.facts'),
+  }),
+);
 const ECOSYSTEMS = ['npm', 'actions', 'uv'] as const;
 const DIRECT_ROLES = ['production', 'development', 'peer', 'optional'] as const;
 const REASONS = [
@@ -319,7 +321,7 @@ function array(value: unknown, limit: number, field: Field): unknown[] {
 function text(
   value: unknown,
   field: Field,
-  bytes: number = PACKET_LIMITS.identityBytes,
+  bytes: number = packetLimits().identityBytes,
   units: number = bytes,
   multiline = false,
   tabs = false,
@@ -349,7 +351,7 @@ function text(
   return value;
 }
 function id(value: unknown, field: Field) {
-  return text(value, field, PACKET_LIMITS.identityBytes, PACKET_LIMITS.idCodeUnits);
+  return text(value, field, packetLimits().identityBytes, packetLimits().idCodeUnits);
 }
 function choice<const T extends readonly string[]>(
   value: unknown,
@@ -365,13 +367,13 @@ function distinct<T>(values: T[], field: Field): T[] {
 }
 function ids(value: unknown, field: Field) {
   return distinct(
-    array(value, PACKET_LIMITS.listEntries, field).map((v) => id(v, field)),
+    array(value, packetLimits().listEntries, field).map((v) => id(v, field)),
     field,
   );
 }
 function reasons(value: unknown, field: Field) {
   return distinct(
-    array(value, PACKET_LIMITS.listEntries, field).map((v) => choice(v, REASONS, field)),
+    array(value, packetLimits().listEntries, field).map((v) => choice(v, REASONS, field)),
     field,
   );
 }
@@ -481,14 +483,14 @@ function context(value: unknown): PacketContext {
   const status = choice(r.status, ['available', 'partial', 'unavailable', 'disabled'], 'context');
   const limits = (v: unknown) =>
     distinct(
-      array(v, PACKET_LIMITS.listEntries, 'context').map((x) =>
+      array(v, packetLimits().listEntries, 'context').map((x) =>
         choice(x, CONTEXT_REASONS, 'context'),
       ),
       'context',
     );
-  const dependencies = array(r.dependencies, PACKET_LIMITS.changes, 'context').map((v) => {
+  const dependencies = array(r.dependencies, packetLimits().changes, 'context').map((v) => {
     const d = object(v, ['id', 'name', 'status', 'reasons', 'facts'], [], 'context');
-    const facts = array(d.facts, PACKET_LIMITS.facts, 'context').map((v) => {
+    const facts = array(d.facts, packetLimits().facts, 'context').map((v) => {
       const f = object(v, ['kind', 'path', 'excerpt', 'excerptTruncated'], [], 'context');
       requireValue(f.kind === 'package-usage', 'context');
       const file = path(f.path, 'context');
@@ -503,8 +505,8 @@ function context(value: unknown): PacketContext {
         excerpt: text(
           f.excerpt,
           'context',
-          PACKET_LIMITS.textBytes,
-          PACKET_LIMITS.excerptCodeUnits,
+          packetLimits().textBytes,
+          packetLimits().excerptCodeUnits,
           false,
           true,
         ),
@@ -536,7 +538,7 @@ function context(value: unknown): PacketContext {
     'context',
   );
   requireValue(
-    Buffer.byteLength(JSON.stringify(result)) <= PACKET_LIMITS.contextBytes,
+    Buffer.byteLength(JSON.stringify(result)) <= packetLimits().contextBytes,
     'context',
     'budget',
   );
@@ -691,7 +693,7 @@ function upstreamProvenance(value: unknown): Extract<SourceProvenance, { kind: '
     ['advisoryId', 'affectedRange'],
     'sources',
   );
-  const subjects = array(r.subjects, PACKET_LIMITS.listEntries, 'sources').map((v) => {
+  const subjects = array(r.subjects, packetLimits().listEntries, 'sources').map((v) => {
     const t = object(v, ['memberId', 'side', 'value'], [], 'sources');
     return {
       memberId: id(t.memberId, 'sources'),
@@ -713,12 +715,12 @@ function upstreamProvenance(value: unknown): Extract<SourceProvenance, { kind: '
   return {
     kind: 'upstream',
     url: url(r.url, 'sources'),
-    title: text(r.title, 'sources', PACKET_LIMITS.textBytes),
+    title: text(r.title, 'sources', packetLimits().textBytes),
     excerpt: text(
       r.excerpt,
       'sources',
-      PACKET_LIMITS.textBytes,
-      PACKET_LIMITS.textBytes,
+      packetLimits().textBytes,
+      packetLimits().textBytes,
       true,
       true,
     ),
@@ -1188,14 +1190,14 @@ function finding(value: unknown): Finding {
   const refs = ids(r.references, 'findings');
   requireValue(refs.length > 0, 'findings', 'reference');
   const actions = (v: unknown) =>
-    array(v, PACKET_LIMITS.listEntries, 'findings').map((t) =>
-      text(t, 'findings', PACKET_LIMITS.textBytes),
+    array(v, packetLimits().listEntries, 'findings').map((t) =>
+      text(t, 'findings', packetLimits().textBytes),
     );
   const base = {
     id: id(r.id, 'findings'),
     memberId: id(r.memberId, 'findings'),
     references: refs,
-    rationale: text(r.rationale, 'findings', PACKET_LIMITS.textBytes),
+    rationale: text(r.rationale, 'findings', packetLimits().textBytes),
     remediation: actions(r.remediation),
     validation: actions(r.validation),
   };
@@ -1260,7 +1262,7 @@ function finding(value: unknown): Finding {
     case 'releaseMetadata':
       return { ...base, ...releaseMetadata(r) };
     case 'informational':
-      return { ...base, kind, detail: text(r.detail, 'findings', PACKET_LIMITS.textBytes) };
+      return { ...base, kind, detail: text(r.detail, 'findings', packetLimits().textBytes) };
   }
 }
 function releaseMetadata(
@@ -1284,7 +1286,7 @@ function releaseMetadata(
     deprecated = {
       marker: choice(d.marker, ['deprecated', 'yanked'], 'findings'),
       ...(d.reason !== undefined
-        ? { reason: text(d.reason, 'findings', PACKET_LIMITS.textBytes) }
+        ? { reason: text(d.reason, 'findings', packetLimits().textBytes) }
         : {}),
     };
   }
@@ -1494,7 +1496,7 @@ function relationship(value: unknown): RelationshipProof {
     sourceId: id(r.sourceId, 'relationships'),
   };
   requireValue(base.fromId !== base.toId, 'relationships', 'reference');
-  const steps = array(r.path, PACKET_LIMITS.pathInstances, 'relationships');
+  const steps = array(r.path, packetLimits().pathInstances, 'relationships');
   requireValue(steps.length >= 2, 'relationships');
   return ecosystem === 'npm'
     ? { ...base, ecosystem, path: steps.map((v) => npmSide(v, 'relationships')) }
@@ -1835,15 +1837,15 @@ export function validateReviewPacket(candidate: unknown, trusted: unknown): Pack
     requireValue(isDeepStrictEqual(ctxRevision, e.contextRevision), 'contextRevision', 'identity');
     const ctx = context(r.context);
     requireValue(isDeepStrictEqual(ctx, e.context), 'context', 'identity');
-    const changes = array(r.changes, PACKET_LIMITS.changes, 'changes').map(change);
-    const findings = array(r.findings, PACKET_LIMITS.findings, 'findings').map(finding);
-    const relationships = array(r.relationships, PACKET_LIMITS.relationships, 'relationships').map(
+    const changes = array(r.changes, packetLimits().changes, 'changes').map(change);
+    const findings = array(r.findings, packetLimits().findings, 'findings').map(finding);
+    const relationships = array(r.relationships, packetLimits().relationships, 'relationships').map(
       relationship,
     );
-    const reachability = array(r.reachability, PACKET_LIMITS.reachability, 'reachability').map(
+    const reachability = array(r.reachability, packetLimits().reachability, 'reachability').map(
       reachabilityVerdict,
     );
-    const sources = array(r.sources, PACKET_LIMITS.sources, 'sources').map((v) => source(v, e));
+    const sources = array(r.sources, packetLimits().sources, 'sources').map((v) => source(v, e));
     distinct(
       sources.map((s) => s.id),
       'sources',
@@ -1869,7 +1871,7 @@ export function validateReviewPacket(candidate: unknown, trusted: unknown): Pack
       context: ctx,
     };
     requireValue(
-      Buffer.byteLength(JSON.stringify(packet)) <= PACKET_LIMITS.bytes,
+      Buffer.byteLength(JSON.stringify(packet)) <= packetLimits().bytes,
       'packet',
       'budget',
     );

@@ -1,15 +1,15 @@
 import { expect, test } from 'vite-plus/test';
 import {
   collectionRegistryRequests,
-  COLLECTION_REGISTRY_SHARE_PARAMETERS,
-  EVIDENCE_READ_ALLOCATION,
-  EVIDENCE_READ_ENVELOPE,
+  collectionRegistryShareParameters,
+  evidenceReadAllocation,
+  evidenceReadEnvelope,
   FRESHNESS_ALLOWANCE_MS,
   JOB_BUDGET_MS,
   JOB_WINDOW_MS,
   PRE_STARTUP_ALLOWANCE_MS,
-  RESEARCH_CACHE_LIMITS,
-  RESEARCH_SHARE_PARAMETERS,
+  researchCacheLimits,
+  researchShareParameters,
   researchShareUnits,
   researchShares,
 } from './budget.js';
@@ -25,7 +25,7 @@ test('records the job window as the budget less the pre-startup allowance', () =
 });
 
 test('records the evidence-read envelope', () => {
-  expect(EVIDENCE_READ_ENVELOPE).toEqual({
+  expect(evidenceReadEnvelope()).toEqual({
     // The advisory, upstream byte, and PyPI metadata ceilings (#467) raise the envelope sums:
     // 1,520 + (221 − 80) + (256 − 16) + (256 − 40) requests, the last the malware ceiling, and
     // 54 MiB − 15 MiB − 0.5 MiB + 76,800,000 + 9,484,288 bytes. The structural freshness share
@@ -42,7 +42,7 @@ test('records the evidence-read envelope', () => {
 });
 
 test('splits the envelope with nothing unallocated or over-allocated', () => {
-  expect(EVIDENCE_READ_ALLOCATION).toEqual({
+  expect(evidenceReadAllocation()).toEqual({
     transport: {
       maxRequests: 217,
       maxTotalBytes: 26 * MiB,
@@ -65,17 +65,17 @@ test('splits the envelope with nothing unallocated or over-allocated', () => {
       },
     },
   });
-  const shares = Object.values(EVIDENCE_READ_ALLOCATION);
+  const shares = Object.values(evidenceReadAllocation());
   expect(shares.reduce((sum, share) => sum + share.maxRequests, 0)).toBe(
-    EVIDENCE_READ_ENVELOPE.maxRequests,
+    evidenceReadEnvelope().maxRequests,
   );
   expect(shares.reduce((sum, share) => sum + share.maxTotalBytes, 0)).toBe(
-    EVIDENCE_READ_ENVELOPE.maxTotalBytes,
+    evidenceReadEnvelope().maxTotalBytes,
   );
 });
 
 test('divides the transport share exactly between snapshot reads and freshness reads', () => {
-  const { transport } = EVIDENCE_READ_ALLOCATION;
+  const { transport } = evidenceReadAllocation();
   expect(transport.snapshot.maxRequests + transport.freshness.maxRequests).toBe(
     transport.maxRequests,
   );
@@ -85,7 +85,7 @@ test('divides the transport share exactly between snapshot reads and freshness r
 });
 
 test('divides the signals share exactly between its five readers', () => {
-  const { signals } = EVIDENCE_READ_ALLOCATION;
+  const { signals } = evidenceReadAllocation();
   const readers = Object.values(signals.readers);
   expect(readers).toHaveLength(5);
   expect(readers.reduce((sum, reader) => sum + reader.maxRequests, 0)).toBe(signals.maxRequests);
@@ -172,7 +172,7 @@ const UV30_UNITS: Units = {
 test('shares the fit keeps at their ceilings stay there for any change', () => {
   for (const units of [NO_UNITS, ONE_UNITS, R1_UNITS, R276_UNITS, UV30_UNITS]) {
     const shares = researchShares(units);
-    const { advisory, signals } = EVIDENCE_READ_ALLOCATION;
+    const { advisory, signals } = evidenceReadAllocation();
     // Every byte share but upstream's and the PyPI metadata reader's (#467) stays at its ceiling.
     expect(shares.advisory.maxTotalBytes).toBe(advisory.maxTotalBytes);
     for (const reader of READERS.filter((name) => name !== 'metadata'))
@@ -186,7 +186,7 @@ test('shares the fit keeps at their ceilings stay there for any change', () => {
 });
 
 test('the upstream byte and PyPI metadata shares grow with uv members up to their ceilings', () => {
-  const { upstream, signals } = EVIDENCE_READ_ALLOCATION;
+  const { upstream, signals } = evidenceReadAllocation();
   const metadata = signals.readers.metadata;
   const upstreamRate = registered('research.share.upstream.bytes.rate.direct');
   const requestBase = registered('research.share.signals.metadata.requests.base');
@@ -290,7 +290,7 @@ const fittedRequests = (shares: ReturnType<typeof researchShares>): FittedReques
 });
 
 test('the fitted values give a one-member change a smaller share than R1 #276', () => {
-  const { upstream, advisory, signals } = EVIDENCE_READ_ALLOCATION;
+  const { upstream, advisory, signals } = evidenceReadAllocation();
   const small = researchShares(ONE_UNITS);
   const large = researchShares(R276_UNITS);
   // One direct member: 9 + 5.9 = 14.9, 3 + 3 = 6, 2 + 2 + 1 = 5, and 2 + 1.2 = 3.2, rounded up.
@@ -320,8 +320,8 @@ test('the fitted values give a one-member change a smaller share than R1 #276', 
 });
 
 test('the collection registry share scales with npm members and stops at its ceiling', () => {
-  const ceiling = EVIDENCE_READ_ALLOCATION.registry.maxRequests;
-  expect(COLLECTION_REGISTRY_SHARE_PARAMETERS).toEqual({
+  const ceiling = evidenceReadAllocation().registry.maxRequests;
+  expect(collectionRegistryShareParameters()).toEqual({
     base: REGISTER.get('collection.share.registry.requests.base')?.value,
     ceiling,
     rates: { npm: REGISTER.get('collection.share.registry.requests.rate.npm')?.value },
@@ -407,7 +407,7 @@ test('a one-member change gets a smaller share than the 92 members of R1', () =>
 test('a request share is at least 1 and a byte share at least one full response', () => {
   const shares = researchShares(NO_UNITS, testParameters(0, 10 * MiB, { role: 0, eligible: 0 }));
   expect(shares.upstream.maxRequests).toBe(1);
-  expect(shares.upstream.maxTotalBytes).toBe(EVIDENCE_READ_ENVELOPE.maxResponseBytes);
+  expect(shares.upstream.maxTotalBytes).toBe(evidenceReadEnvelope().maxResponseBytes);
   // A ceiling below one response caps the byte floor.
   const small = researchShares(NO_UNITS, testParameters(0, 100, { role: 0, eligible: 0 }));
   expect(small.upstream.maxTotalBytes).toBe(100);
@@ -530,10 +530,10 @@ test('decimal rates are computed exactly before rounding up', () => {
 
 test('reads every scaled-share base and rate from its own register entry', () => {
   const shares = [
-    ['upstream', RESEARCH_SHARE_PARAMETERS.upstream],
-    ['advisory', RESEARCH_SHARE_PARAMETERS.advisory],
+    ['upstream', researchShareParameters().upstream],
+    ['advisory', researchShareParameters().advisory],
     ...(['malware', 'publishTimes', 'registry', 'metadata', 'upstream'] as const).map(
-      (reader) => [`signals.${reader}`, RESEARCH_SHARE_PARAMETERS.signals[reader]] as const,
+      (reader) => [`signals.${reader}`, researchShareParameters().signals[reader]] as const,
     ),
   ] as const;
   for (const [share, parameters] of shares)
@@ -580,9 +580,9 @@ test('a share dimension kept at its ceiling has no rate entries', () => {
 test('wires every budget constant, share ceiling, and computed share to its register entry', () => {
   // Each value's path names its register id, and every register id under these prefixes is wired.
   const wired = [
-    ...leaves(EVIDENCE_READ_ENVELOPE, 'evidence.envelope'),
-    ...leaves(EVIDENCE_READ_ALLOCATION, 'evidence.allocation'),
-    ...leaves(RESEARCH_CACHE_LIMITS, 'research.cache'),
+    ...leaves(evidenceReadEnvelope(), 'evidence.envelope'),
+    ...leaves(evidenceReadAllocation(), 'evidence.allocation'),
+    ...leaves(researchCacheLimits(), 'research.cache'),
   ];
   for (const [id, value] of wired) expect(value, id).toBe(registered(id));
   const prefixes = ['evidence.envelope.', 'evidence.allocation.', 'research.cache.'];
@@ -598,7 +598,7 @@ test('wires every budget constant, share ceiling, and computed share to its regi
   // The scaled shares: their ceilings are the allocation entries, and what the share function
   // computes from the production parameters is what it computes from the register's.
   const fromRegister = registerShareParameters();
-  expect(RESEARCH_SHARE_PARAMETERS).toEqual(fromRegister);
+  expect(researchShareParameters()).toEqual(fromRegister);
   for (const units of [NO_UNITS, ONE_UNITS, R1_UNITS, R276_UNITS])
     expect(researchShares(units)).toEqual(researchShares(units, fromRegister));
   // The byte floor is one full response at the register's envelope response cap.
@@ -610,7 +610,7 @@ test('wires every budget constant, share ceiling, and computed share to its regi
     ceiling: registered('evidence.allocation.registry.maxRequests'),
     rates: { npm: registered('collection.share.registry.requests.rate.npm') },
   };
-  expect(COLLECTION_REGISTRY_SHARE_PARAMETERS).toEqual(registryShare);
+  expect(collectionRegistryShareParameters()).toEqual(registryShare);
   for (const count of [0, 1, 105, 100_000])
     expect(collectionRegistryRequests(count), String(count)).toBe(
       collectionRegistryRequests(count, registryShare),

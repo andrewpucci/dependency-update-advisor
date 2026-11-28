@@ -1,5 +1,5 @@
 import { freeze } from '../evidence/common.js';
-import { limit } from '../limits.js';
+import { limit, perRun } from '../limits.js';
 import {
   prepareRun,
   projectBatch,
@@ -11,21 +11,23 @@ import {
 import { parseAssessments, rejectedAnalysis, type AnalysisResult } from './validation.js';
 export type { AnalysisResult, ValidatedAssessment, ResolvedReference } from './validation.js';
 
-export const ANALYSIS_LIMITS = Object.freeze({
-  maxUnits: limit('analysis.maxUnits'),
-  sourceBytes: limit('analysis.sourceBytes'),
-  unitBytes: limit('analysis.unitBytes'),
-  requestBytes: limit('analysis.requestBytes'),
-  completionTokens: limit('analysis.completionTokens'),
-  requestTimeoutMs: limit('analysis.requestTimeoutMs'),
-  responseBytes: limit('analysis.responseBytes'),
-  textBytes: limit('analysis.textBytes'),
-  featureBytes: limit('analysis.featureBytes'),
-  followupBytes: limit('analysis.followupBytes'),
-  steps: limit('analysis.steps'),
-  references: limit('analysis.references'),
-});
-export type AnalysisLimits = { readonly [K in keyof typeof ANALYSIS_LIMITS]: number };
+export const analysisLimits = perRun(() =>
+  Object.freeze({
+    maxUnits: limit('analysis.maxUnits'),
+    sourceBytes: limit('analysis.sourceBytes'),
+    unitBytes: limit('analysis.unitBytes'),
+    requestBytes: limit('analysis.requestBytes'),
+    completionTokens: limit('analysis.completionTokens'),
+    requestTimeoutMs: limit('analysis.requestTimeoutMs'),
+    responseBytes: limit('analysis.responseBytes'),
+    textBytes: limit('analysis.textBytes'),
+    featureBytes: limit('analysis.featureBytes'),
+    followupBytes: limit('analysis.followupBytes'),
+    steps: limit('analysis.steps'),
+    references: limit('analysis.references'),
+  }),
+);
+export type AnalysisLimits = { readonly [K in keyof ReturnType<typeof analysisLimits>]: number };
 export type AnalysisCategory =
   | 'input'
   | 'configuration'
@@ -66,7 +68,7 @@ const snapshots = new WeakMap<PreparedAnalysisBatch, BatchSnapshot>();
 
 /** Caller establishes T4/C1 provenance; preparation owns policy, aliases and a detached snapshot. */
 export function prepareAnalysisBatch(value: unknown): PreparationResult {
-  return ownedBatch(projectBatch(value, ANALYSIS_LIMITS));
+  return ownedBatch(projectBatch(value, analysisLimits()));
 }
 
 export type PreparedAnalysisRun = Readonly<object>;
@@ -76,7 +78,7 @@ const runs = new WeakMap<PreparedAnalysisRun, PreparedRun>();
 export function prepareAnalysisRun(
   value: unknown,
 ): { kind: 'ready'; run: PreparedAnalysisRun } | AnalysisFailure {
-  const result = prepareRun(value, ANALYSIS_LIMITS);
+  const result = prepareRun(value, analysisLimits());
   if ('kind' in result) return result;
   const run = Object.freeze({});
   runs.set(run, result);

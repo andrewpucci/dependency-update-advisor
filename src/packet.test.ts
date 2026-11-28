@@ -9,13 +9,13 @@ import { formDecisionUnits } from './units.js';
 const cap = vi.hoisted(() => ({ bytes: Infinity }));
 vi.mock('./schema.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./schema.js')>();
-  const limits = { ...original.PACKET_LIMITS };
+  const limits = { ...original.packetLimits() };
   Object.defineProperty(limits, 'bytes', {
-    get: () => Math.min(cap.bytes, original.PACKET_LIMITS.bytes),
+    get: () => Math.min(cap.bytes, original.packetLimits().bytes),
   });
   return {
     ...original,
-    PACKET_LIMITS: limits,
+    packetLimits: () => limits,
     validateReviewPacket: vi.fn(original.validateReviewPacket),
   };
 });
@@ -418,13 +418,13 @@ test('over the byte ceiling with the count under the cap, optional evidence is d
     );
     expect(validations()).toHaveBeenCalledTimes(1);
     expect(Buffer.byteLength(JSON.stringify(result.packet))).toBeLessThanOrEqual(
-      schema.PACKET_LIMITS.bytes,
+      schema.packetLimits().bytes,
     );
     expect(result.droppedOptional.length).toBeGreaterThan(0);
     expect(result.packet.changes).toHaveLength(128);
     expect(
       Buffer.byteLength(JSON.stringify(result.packet)) + Buffer.byteLength(full),
-    ).toBeGreaterThan(schema.PACKET_LIMITS.bytes);
+    ).toBeGreaterThan(schema.packetLimits().bytes);
   } finally {
     cap.bytes = Infinity;
   }

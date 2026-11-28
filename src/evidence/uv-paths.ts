@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type ReachabilityVerdict,
   type UvSide,
   type RelationshipProof,
@@ -139,7 +139,7 @@ function groupingProof(
   if (start.sourceId !== end.sourceId) return 'source_split';
   const path = pathTo(context, side, start, end, work);
   if (!path) return 'missing_relationship';
-  if (path.length > PACKET_LIMITS.pathInstances) return 'path_limit';
+  if (path.length > packetLimits().pathInstances) return 'path_limit';
   return {
     ecosystem: 'uv',
     fromId: anchor.id,
@@ -202,7 +202,7 @@ function ambiguityProofs(
       start &&
       start.sourceId === end.sourceId &&
       path &&
-      path.length <= PACKET_LIMITS.pathInstances
+      path.length <= packetLimits().pathInstances
     )
       proofs.push({
         ecosystem: 'uv',
@@ -365,7 +365,7 @@ export function proveUvRelationships(
   maxBytes: number,
   summary: UvObservation,
 ) {
-  if (result.changes.length > PACKET_LIMITS.changes) {
+  if (result.changes.length > packetLimits().changes) {
     summary.reason = 'budget';
     return;
   }

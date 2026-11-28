@@ -1,5 +1,5 @@
 import { DECIMAL_RADIX } from './format.js';
-import { limit, REGISTER } from './limits.js';
+import { limit, perRun, runLimits } from './limits.js';
 
 /** The runner's wall-clock limit for the job, mirroring the workflow's `timeout-minutes`. */
 export const JOB_BUDGET_MS = limit('job.budget');
@@ -21,94 +21,100 @@ export const JOB_WINDOW_MS = limit('job.window');
 export const FRESHNESS_ALLOWANCE_MS = limit('job.freshnessAllowance');
 
 /** Bounds for all pre-analysis evidence reads. Time is shared; every reader gets what remains. */
-export const EVIDENCE_READ_ENVELOPE = Object.freeze({
-  maxRequests: limit('evidence.envelope.maxRequests'),
-  maxResponseBytes: limit('evidence.envelope.maxResponseBytes'),
-  maxTotalBytes: limit('evidence.envelope.maxTotalBytes'),
-  requestTimeoutMs: limit('evidence.envelope.requestTimeoutMs'),
-  totalTimeoutMs: limit('evidence.envelope.totalTimeoutMs'),
-});
+export const evidenceReadEnvelope = perRun(() =>
+  Object.freeze({
+    maxRequests: limit('evidence.envelope.maxRequests'),
+    maxResponseBytes: limit('evidence.envelope.maxResponseBytes'),
+    maxTotalBytes: limit('evidence.envelope.maxTotalBytes'),
+    requestTimeoutMs: limit('evidence.envelope.requestTimeoutMs'),
+    totalTimeoutMs: limit('evidence.envelope.totalTimeoutMs'),
+  }),
+);
 
 /**
  * How the envelope is divided between readers. A larger pull request exhausts a share and ends
  * incomplete with a `budget` reason; no reader borrows from another.
  */
-export const EVIDENCE_READ_ALLOCATION = Object.freeze({
-  // The snapshot covers C1's excerpt files (one blob read each) with their directories; freshness
-  // reads are reserved separately so a heavy snapshot can never starve the checks that keep a
-  // result valid.
-  transport: Object.freeze({
-    maxRequests: limit('evidence.allocation.transport.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.transport.maxTotalBytes'),
-    snapshot: Object.freeze({
-      maxRequests: limit('evidence.allocation.transport.snapshot.maxRequests'),
-      maxTotalBytes: limit('evidence.allocation.transport.snapshot.maxTotalBytes'),
-    }),
-    freshness: Object.freeze({
-      maxRequests: limit('evidence.allocation.transport.freshness.maxRequests'),
-      maxTotalBytes: limit('evidence.allocation.transport.freshness.maxTotalBytes'),
-    }),
-  }),
-  session: Object.freeze({
-    maxRequests: limit('evidence.allocation.session.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.session.maxTotalBytes'),
-  }),
-  registry: Object.freeze({
-    maxRequests: limit('evidence.allocation.registry.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.registry.maxTotalBytes'),
-  }),
-  // Research shares scale with the change (`researchShares`, from the B12 fit), and these entries
-  // are their ceilings; the collection registry share above scales the same way on npm members
-  // (`collectionRegistryRequests`). An unpaginated, single-URL pip or Actions malware lookup takes
-  // 2 requests (stored-name discovery, then the versioned query), and the malware ceiling is 2 per
-  // packet change; long pip spelling sets or paginated lookups take more, and the fitted malware
-  // share binds long before that ceiling. Actions reviewed lookups take 3 per update, so the
-  // advisory ceiling, derived from the evidence deadline, covers about a third as many Actions
-  // updates as it has requests (#467). S1's Package Name Form Amendment states the per-lookup costs.
-  upstream: Object.freeze({
-    maxRequests: limit('evidence.allocation.upstream.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.upstream.maxTotalBytes'),
-  }),
-  advisory: Object.freeze({
-    maxRequests: limit('evidence.allocation.advisory.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.advisory.maxTotalBytes'),
-  }),
-  signals: Object.freeze({
-    maxRequests: limit('evidence.allocation.signals.maxRequests'),
-    maxTotalBytes: limit('evidence.allocation.signals.maxTotalBytes'),
-    readers: Object.freeze({
-      malware: Object.freeze({
-        maxRequests: limit('evidence.allocation.signals.readers.malware.maxRequests'),
-        maxTotalBytes: limit('evidence.allocation.signals.readers.malware.maxTotalBytes'),
+export const evidenceReadAllocation = perRun(() =>
+  Object.freeze({
+    // The snapshot covers C1's excerpt files (one blob read each) with their directories; freshness
+    // reads are reserved separately so a heavy snapshot can never starve the checks that keep a
+    // result valid.
+    transport: Object.freeze({
+      maxRequests: limit('evidence.allocation.transport.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.transport.maxTotalBytes'),
+      snapshot: Object.freeze({
+        maxRequests: limit('evidence.allocation.transport.snapshot.maxRequests'),
+        maxTotalBytes: limit('evidence.allocation.transport.snapshot.maxTotalBytes'),
       }),
-      publishTimes: Object.freeze({
-        maxRequests: limit('evidence.allocation.signals.readers.publishTimes.maxRequests'),
-        maxTotalBytes: limit('evidence.allocation.signals.readers.publishTimes.maxTotalBytes'),
-      }),
-      registry: Object.freeze({
-        maxRequests: limit('evidence.allocation.signals.readers.registry.maxRequests'),
-        maxTotalBytes: limit('evidence.allocation.signals.readers.registry.maxTotalBytes'),
-      }),
-      metadata: Object.freeze({
-        maxRequests: limit('evidence.allocation.signals.readers.metadata.maxRequests'),
-        maxTotalBytes: limit('evidence.allocation.signals.readers.metadata.maxTotalBytes'),
-      }),
-      upstream: Object.freeze({
-        maxRequests: limit('evidence.allocation.signals.readers.upstream.maxRequests'),
-        maxTotalBytes: limit('evidence.allocation.signals.readers.upstream.maxTotalBytes'),
+      freshness: Object.freeze({
+        maxRequests: limit('evidence.allocation.transport.freshness.maxRequests'),
+        maxTotalBytes: limit('evidence.allocation.transport.freshness.maxTotalBytes'),
       }),
     }),
+    session: Object.freeze({
+      maxRequests: limit('evidence.allocation.session.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.session.maxTotalBytes'),
+    }),
+    registry: Object.freeze({
+      maxRequests: limit('evidence.allocation.registry.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.registry.maxTotalBytes'),
+    }),
+    // Research shares scale with the change (`researchShares`, from the B12 fit), and these entries
+    // are their ceilings; the collection registry share above scales the same way on npm members
+    // (`collectionRegistryRequests`). An unpaginated, single-URL pip or Actions malware lookup takes
+    // 2 requests (stored-name discovery, then the versioned query), and the malware ceiling is 2 per
+    // packet change; long pip spelling sets or paginated lookups take more, and the fitted malware
+    // share binds long before that ceiling. Actions reviewed lookups take 3 per update, so the
+    // advisory ceiling, derived from the evidence deadline, covers about a third as many Actions
+    // updates as it has requests (#467). S1's Package Name Form Amendment states the per-lookup costs.
+    upstream: Object.freeze({
+      maxRequests: limit('evidence.allocation.upstream.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.upstream.maxTotalBytes'),
+    }),
+    advisory: Object.freeze({
+      maxRequests: limit('evidence.allocation.advisory.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.advisory.maxTotalBytes'),
+    }),
+    signals: Object.freeze({
+      maxRequests: limit('evidence.allocation.signals.maxRequests'),
+      maxTotalBytes: limit('evidence.allocation.signals.maxTotalBytes'),
+      readers: Object.freeze({
+        malware: Object.freeze({
+          maxRequests: limit('evidence.allocation.signals.readers.malware.maxRequests'),
+          maxTotalBytes: limit('evidence.allocation.signals.readers.malware.maxTotalBytes'),
+        }),
+        publishTimes: Object.freeze({
+          maxRequests: limit('evidence.allocation.signals.readers.publishTimes.maxRequests'),
+          maxTotalBytes: limit('evidence.allocation.signals.readers.publishTimes.maxTotalBytes'),
+        }),
+        registry: Object.freeze({
+          maxRequests: limit('evidence.allocation.signals.readers.registry.maxRequests'),
+          maxTotalBytes: limit('evidence.allocation.signals.readers.registry.maxTotalBytes'),
+        }),
+        metadata: Object.freeze({
+          maxRequests: limit('evidence.allocation.signals.readers.metadata.maxRequests'),
+          maxTotalBytes: limit('evidence.allocation.signals.readers.metadata.maxTotalBytes'),
+        }),
+        upstream: Object.freeze({
+          maxRequests: limit('evidence.allocation.signals.readers.upstream.maxRequests'),
+          maxTotalBytes: limit('evidence.allocation.signals.readers.upstream.maxTotalBytes'),
+        }),
+      }),
+    }),
   }),
-});
+);
 
 /**
  * Bounds for the run-scoped research cache. An entry is at most one response, and the cache never
  * holds more than the registry and research shares that fill it can fetch.
  */
-export const RESEARCH_CACHE_LIMITS = Object.freeze({
-  maxEntryBytes: limit('research.cache.maxEntryBytes'),
-  maxTotalBytes: limit('research.cache.maxTotalBytes'),
-});
+export const researchCacheLimits = perRun(() =>
+  Object.freeze({
+    maxEntryBytes: limit('research.cache.maxEntryBytes'),
+    maxTotalBytes: limit('research.cache.maxTotalBytes'),
+  }),
+);
 
 const SIGNAL_READERS = ['malware', 'publishTimes', 'registry', 'metadata', 'upstream'] as const;
 type SignalReader = (typeof SIGNAL_READERS)[number];
@@ -155,7 +161,7 @@ function dimensionParameters(
     // #383); `scaled` reads only the rates a dimension has.
     rates: Object.fromEntries(
       units.flatMap((unit) => {
-        const rate = REGISTER.get(`research.share.${share}.${dimension}.rate.${unit}`);
+        const rate = runLimits().register.get(`research.share.${share}.${dimension}.rate.${unit}`);
         return rate === undefined ? [] : [[unit, rate.value]];
       }),
     ),
@@ -170,18 +176,20 @@ function shareParameters(share: ScaledShare, ceiling: ResearchShare): ShareParam
 }
 
 /** The register's scaled-share parameters; the allocation entries are the ceilings. */
-export const RESEARCH_SHARE_PARAMETERS: ResearchShareParameters = Object.freeze({
-  upstream: shareParameters('upstream', EVIDENCE_READ_ALLOCATION.upstream),
-  advisory: shareParameters('advisory', EVIDENCE_READ_ALLOCATION.advisory),
-  signals: Object.freeze(
-    Object.fromEntries(
-      SIGNAL_READERS.map((reader) => [
-        reader,
-        shareParameters(`signals.${reader}`, EVIDENCE_READ_ALLOCATION.signals.readers[reader]),
-      ]),
-    ) as Record<SignalReader, ShareParameters>,
-  ),
-});
+export const researchShareParameters = perRun((): ResearchShareParameters =>
+  Object.freeze({
+    upstream: shareParameters('upstream', evidenceReadAllocation().upstream),
+    advisory: shareParameters('advisory', evidenceReadAllocation().advisory),
+    signals: Object.freeze(
+      Object.fromEntries(
+        SIGNAL_READERS.map((reader) => [
+          reader,
+          shareParameters(`signals.${reader}`, evidenceReadAllocation().signals.readers[reader]),
+        ]),
+      ) as Record<SignalReader, ShareParameters>,
+    ),
+  }),
+);
 
 type ChangeFacts = Readonly<{
   ecosystem: string;
@@ -268,7 +276,7 @@ function share(
   units: ResearchShareUnits,
   eligible = 0,
 ): ResearchShare {
-  const responseFloor = Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, parameters.bytes.ceiling);
+  const responseFloor = Math.min(evidenceReadEnvelope().maxResponseBytes, parameters.bytes.ceiling);
   return {
     maxRequests: scaled(parameters.requests, units, eligible, 1),
     maxTotalBytes: scaled(parameters.bytes, units, eligible, responseFloor),
@@ -282,7 +290,7 @@ function share(
  */
 export function researchShares(
   units: ResearchShareUnits,
-  parameters: ResearchShareParameters = RESEARCH_SHARE_PARAMETERS,
+  parameters: ResearchShareParameters = researchShareParameters(),
 ): ResearchShares {
   const readers = Object.fromEntries(
     SIGNAL_READERS.map((reader) => [
@@ -310,12 +318,13 @@ export type CollectionRegistryShareParameters = Readonly<{
 }>;
 
 /** The register's collection registry request share, capped by the registry allocation. */
-export const COLLECTION_REGISTRY_SHARE_PARAMETERS: CollectionRegistryShareParameters =
+export const collectionRegistryShareParameters = perRun((): CollectionRegistryShareParameters =>
   Object.freeze({
     base: limit('collection.share.registry.requests.base'),
-    ceiling: EVIDENCE_READ_ALLOCATION.registry.maxRequests,
+    ceiling: evidenceReadAllocation().registry.maxRequests,
     rates: Object.freeze({ npm: limit('collection.share.registry.requests.rate.npm') }),
-  });
+  }),
+);
 
 /**
  * The collection registry reader's request share for a trusted npm inventory of `npmMembers`
@@ -324,7 +333,7 @@ export const COLLECTION_REGISTRY_SHARE_PARAMETERS: CollectionRegistryShareParame
  */
 export function collectionRegistryRequests(
   npmMembers: number,
-  parameters: CollectionRegistryShareParameters = COLLECTION_REGISTRY_SHARE_PARAMETERS,
+  parameters: CollectionRegistryShareParameters = collectionRegistryShareParameters(),
 ): number {
   if (!Number.isSafeInteger(npmMembers) || npmMembers < 0)
     throw new Error('collectionRegistryRequests: invalid npm member count');

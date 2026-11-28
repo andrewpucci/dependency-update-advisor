@@ -1,6 +1,6 @@
 import {
-  EVIDENCE_READ_ENVELOPE,
-  RESEARCH_CACHE_LIMITS,
+  evidenceReadEnvelope,
+  researchCacheLimits,
   researchShareUnits,
   researchShares,
   type ResearchShareParameters,
@@ -96,12 +96,11 @@ export type ResearchResult =
 
 const MAX_JSON_ENTRIES = limit('research.maxJsonEntries');
 const MAX_JSON_DEPTH = limit('research.maxJsonDepth');
-const MAX_RETAINED_BYTES = limit('research.maxRetainedBytes');
 
 function remaining(input: Pick<ResearchInput, 'now' | 'deadline'>): number {
   return Math.max(
     1,
-    Math.min(EVIDENCE_READ_ENVELOPE.totalTimeoutMs, Math.floor(input.deadline - input.now())),
+    Math.min(evidenceReadEnvelope().totalTimeoutMs, Math.floor(input.deadline - input.now())),
   );
 }
 
@@ -115,16 +114,16 @@ function limits(
     maxPages: maxRequests,
     maxTagCandidates: limit('research.maxTagCandidates'),
     maxTagDepth: limit('research.maxTagDepth'),
-    maxResponseBytes: Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, maxTotalBytes),
+    maxResponseBytes: Math.min(evidenceReadEnvelope().maxResponseBytes, maxTotalBytes),
     maxTotalBytes,
     maxJsonEntries: MAX_JSON_ENTRIES,
     maxJsonDepth: MAX_JSON_DEPTH,
     maxWork: limit('research.maxWork'),
-    maxRetainedBytes: MAX_RETAINED_BYTES,
+    maxRetainedBytes: limit('research.maxRetainedBytes'),
     maxAttempts: limit('research.maxAttempts'),
     maxFindings: limit('research.maxFindings'),
     // A request may not be allowed longer than the whole read, so near the deadline both shrink.
-    requestTimeoutMs: Math.min(EVIDENCE_READ_ENVELOPE.requestTimeoutMs, remaining(input)),
+    requestTimeoutMs: Math.min(evidenceReadEnvelope().requestTimeoutMs, remaining(input)),
     totalTimeoutMs: remaining(input),
   };
 }
@@ -329,7 +328,7 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     now: input.now,
     fetch: input.fetch,
     signal: input.signal,
-    cache: input.cache ?? createResearchCache(RESEARCH_CACHE_LIMITS),
+    cache: input.cache ?? createResearchCache(researchCacheLimits()),
     // One guard for every research reader; snapshot, session, and freshness reads never get it.
     quota:
       input.quota ??

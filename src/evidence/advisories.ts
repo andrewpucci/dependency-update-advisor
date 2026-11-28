@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { GithubComparison } from '../github-read.js';
 import { parseReviewBinding, type ReviewBinding } from '../event.js';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketChange,
   type PacketSource,
   type EvidenceReason,
@@ -374,7 +374,7 @@ function instanceKey(instance: NonNullable<ReadonlyData<PacketChange>['from']>) 
 function validateChangeShape(c: ReadonlyData<PacketChange>) {
   advisoryCheck(
     advisoryText(c.id) &&
-      c.id.length <= PACKET_LIMITS.idCodeUnits &&
+      c.id.length <= packetLimits().idCodeUnits &&
       ['npm', 'uv', 'actions'].includes(c.ecosystem),
   );
   advisoryCheck(['direct', 'transitive', 'unknown'].includes(c.role) && isPlainObject(c.evidence));
@@ -434,11 +434,11 @@ function validateChanges(input: AdvisoryInput) {
 }
 function validateSources(input: AdvisoryInput) {
   for (const s of input.sources) {
-    advisoryCheck(advisoryText(s.id) && s.id.length <= PACKET_LIMITS.idCodeUnits);
+    advisoryCheck(advisoryText(s.id) && s.id.length <= packetLimits().idCodeUnits);
     advisoryCheck(
       Array.isArray(s.ecosystems) &&
         Array.isArray(s.memberIds) &&
-        s.memberIds.length <= PACKET_LIMITS.listEntries,
+        s.memberIds.length <= packetLimits().listEntries,
     );
     advisoryCheck(s.memberIds.every((id) => input.changes.some((c) => c.id === id)));
     const p = s.provenance;
@@ -452,14 +452,14 @@ function validateSources(input: AdvisoryInput) {
         !url.password &&
         !/[\p{Cc}\p{Cs}]/u.test(p.url),
     );
-    advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= PACKET_LIMITS.listEntries);
+    advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= packetLimits().listEntries);
   }
   for (const f of input.findings) {
     advisoryCheck(input.changes.some((c) => c.id === f.memberId));
     advisoryCheck(
       Array.isArray(f.references) &&
         f.references.length > 0 &&
-        f.references.length <= PACKET_LIMITS.listEntries,
+        f.references.length <= packetLimits().listEntries,
     );
     advisoryCheck(
       f.references.every((id) =>
@@ -481,7 +481,7 @@ function validateProofs(input: AdvisoryInput) {
     advisoryCheck(
       Array.isArray(p.sourceIds) &&
         p.sourceIds.length > 0 &&
-        p.sourceIds.length <= PACKET_LIMITS.listEntries,
+        p.sourceIds.length <= packetLimits().listEntries,
     );
     advisoryCheck(
       new Set(p.sourceIds).size === p.sourceIds.length &&
@@ -492,7 +492,7 @@ function validateProofs(input: AdvisoryInput) {
 function validateGaps(input: AdvisoryInput) {
   if (input.identityGaps === undefined) return;
   advisoryCheck(
-    Array.isArray(input.identityGaps) && input.identityGaps.length <= 2 * PACKET_LIMITS.changes,
+    Array.isArray(input.identityGaps) && input.identityGaps.length <= 2 * packetLimits().changes,
   );
   const sides = new Set<string>();
   for (const g of input.identityGaps) {
@@ -513,9 +513,9 @@ function validateGaps(input: AdvisoryInput) {
 }
 function validate(input: AdvisoryInput) {
   advisoryCheck(parseReviewBinding(input.binding));
-  advisoryCheck(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
-  advisoryCheck(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
-  advisoryCheck(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
+  advisoryCheck(Array.isArray(input.changes) && input.changes.length <= packetLimits().changes);
+  advisoryCheck(Array.isArray(input.sources) && input.sources.length <= packetLimits().sources);
+  advisoryCheck(Array.isArray(input.findings) && input.findings.length <= packetLimits().findings);
   advisoryCheck(
     Array.isArray(input.publicIdentities) &&
       input.publicIdentities.length <= limit('advisories.maxLookups'),
@@ -529,7 +529,7 @@ function validate(input: AdvisoryInput) {
   );
   advisoryCheck(
     input.comparisons === undefined ||
-      (Array.isArray(input.comparisons) && input.comparisons.length <= PACKET_LIMITS.listEntries),
+      (Array.isArray(input.comparisons) && input.comparisons.length <= packetLimits().listEntries),
   );
   for (const c of input.comparisons ?? []) {
     const b = input.binding;
@@ -718,10 +718,10 @@ export async function enrichAdvisories(
 }
 function fits(output: AdvisoryEnrichment, input: AdvisoryInput) {
   return (
-    output.sources.length <= PACKET_LIMITS.sources &&
+    output.sources.length <= packetLimits().sources &&
     output.findings.length <=
-      Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) &&
+      Math.min(packetLimits().findings, input.findings.length + input.limits.maxFindings) &&
     Buffer.byteLength(JSON.stringify(output)) <=
-      Math.min(input.limits.maxRetainedBytes, PACKET_LIMITS.bytes)
+      Math.min(input.limits.maxRetainedBytes, packetLimits().bytes)
   );
 }

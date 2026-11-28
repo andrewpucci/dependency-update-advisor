@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketChange,
   type PacketSource,
   type EvidenceReason,
@@ -122,7 +122,7 @@ export function recordSignal(
 ): PacketSource {
   advisoryCheck(signalSubject(change, side));
   const excerpt = known ? JSON.stringify(known.value) : '';
-  if (known && excerpt.length > PACKET_LIMITS.excerptCodeUnits) {
+  if (known && excerpt.length > packetLimits().excerptCodeUnits) {
     known = null;
     reason = 'truncated';
   }
@@ -176,7 +176,7 @@ const OPTIONAL_CATEGORIES = [
 /**
  * Attempts need no runtime cap: each member's come from fixed call sites over its sides and the
  * categories (at most 15 by reading the collectors; tests pin it), with no loop over untrusted
- * data, and members are bounded by `PACKET_LIMITS.changes`.
+ * data, and members are bounded by `packetLimits().changes`.
  */
 export const SIGNAL_ATTEMPTS_PER_MEMBER = limit('signals.attemptsPerMember');
 const PACKET_FIELDS = new Set(['changes', 'sources', 'findings']);
@@ -201,19 +201,19 @@ export function enrichmentBytes(output: SignalEnrichment): { packet: number; ret
   };
 }
 function fitsBytes(input: PolicySignalInput, bytes: { packet: number; retained: number }) {
-  return bytes.packet <= PACKET_LIMITS.bytes && bytes.retained <= input.limits.maxRetainedBytes;
+  return bytes.packet <= packetLimits().bytes && bytes.retained <= input.limits.maxRetainedBytes;
 }
 export function signalBounds(input: PolicySignalInput, output: SignalEnrichment) {
   advisoryCheck(
     output.changes.every((c) =>
-      Object.values(c.evidence).every((e) => e.sourceIds.length <= PACKET_LIMITS.listEntries),
+      Object.values(c.evidence).every((e) => e.sourceIds.length <= packetLimits().listEntries),
     ),
     'budget',
   );
   advisoryCheck(
-    output.sources.length <= PACKET_LIMITS.sources &&
+    output.sources.length <= packetLimits().sources &&
       output.findings.length <=
-        Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) &&
+        Math.min(packetLimits().findings, input.findings.length + input.limits.maxFindings) &&
       fitsBytes(input, enrichmentBytes(output)),
     'budget',
   );

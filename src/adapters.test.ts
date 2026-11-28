@@ -6,7 +6,7 @@ import {
   publicFetch,
   researchFetch,
 } from './adapters.js';
-import { createGithubTransport, W2_GITHUB_LIMITS } from './runtime.js';
+import { createGithubTransport, w2GithubLimits } from './runtime.js';
 import { createGithubSnapshotReads } from './snapshot.js';
 import { createTestClaimStore } from './review.js';
 import { ReadFailure } from './event.js';
@@ -111,13 +111,13 @@ test('keeps event verification reads available after the snapshot share is exhau
   const transport = transportFor(() => new Response('{"ok":true}'));
   const reads = createEventReads(transport, createTestClaimStore());
   const snapshot = createGithubSnapshotReads(transport);
-  for (let index = 0; index < W2_GITHUB_LIMITS.snapshot.maxRequests; index += 1)
+  for (let index = 0; index < w2GithubLimits().snapshot.maxRequests; index += 1)
     await snapshot.readBlob(repository, 'a'.repeat(40));
   await expect(snapshot.readBlob(repository, 'a'.repeat(40))).resolves.toEqual({
     kind: 'unavailable',
     reason: 'budget',
   });
-  for (let index = 0; index < W2_GITHUB_LIMITS.freshness.maxRequests; index += 1)
+  for (let index = 0; index < w2GithubLimits().freshness.maxRequests; index += 1)
     await expect(reads.readRun(repository, 401)).resolves.toEqual({ ok: true });
   await expect(reads.readRun(repository, 401)).rejects.toThrow();
 });

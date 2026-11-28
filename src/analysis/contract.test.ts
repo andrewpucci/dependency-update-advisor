@@ -15,7 +15,7 @@ import {
   prepareAnalysisBatch,
   prepareAnalysisRun,
   prepareRunBatch,
-  ANALYSIS_LIMITS,
+  analysisLimits,
   type PreparedAnalysisBatch,
 } from './contract.js';
 
@@ -203,7 +203,7 @@ test('a coverage-rule hold can name its actual gap without inventing an availabl
       policy: { verdicts: { incompleteEvidence: 'do_not_merge' } },
     }),
   );
-  const ready = prepareAnalysisBatch({ ...input, config, limits: ANALYSIS_LIMITS });
+  const ready = prepareAnalysisBatch({ ...input, config, limits: analysisLimits() });
   if (ready.kind !== 'prepared') throw new Error('preparation');
   const document = analysisDocument(ready.batch);
   expect(document.assessments.some((entry) => entry.verdict === 'do_not_merge')).toBe(true);
@@ -263,7 +263,7 @@ test('permits exact immutable inventory-file references without requiring an ups
   const ready = prepareAnalysisBatch({
     ...input,
     inventory: formDecisionUnits(packet.packet),
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (ready.kind !== 'prepared') throw new Error('preparation');
   const batch = ready.batch;
@@ -295,8 +295,8 @@ test('the retry time never reaches the model request', async () => {
       packet: { ...input.inventory.packet, retryAfter: '2026-11-21T00:01:00Z' },
     },
   };
-  const plain = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
-  const timed = prepareAnalysisBatch({ ...retried, limits: ANALYSIS_LIMITS });
+  const plain = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  const timed = prepareAnalysisBatch({ ...retried, limits: analysisLimits() });
   if (plain.kind !== 'prepared' || timed.kind !== 'prepared') throw new Error('fixture failed');
   expect(JSON.stringify(timed.batch.request)).not.toContain('retryAfter');
   expect(JSON.stringify(timed.batch.request)).not.toContain('2026-11-21T00:01:00Z');
@@ -340,11 +340,11 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   ] as const;
   expect(input.unitIds).toHaveLength(3);
   const { inventory, config, evaluatedAt } = input;
-  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: ANALYSIS_LIMITS });
+  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: analysisLimits() });
   if (run.kind !== 'ready') throw new Error('fixture failed');
   for (const [unitIds, digest, requestBytes, requestHash] of pinned) {
     for (const result of [
-      prepareAnalysisBatch({ ...input, unitIds, limits: ANALYSIS_LIMITS }),
+      prepareAnalysisBatch({ ...input, unitIds, limits: analysisLimits() }),
       prepareRunBatch(run.run, [...unitIds]),
     ]) {
       if (result.kind !== 'prepared') throw new Error('fixture failed');
@@ -361,7 +361,7 @@ test('a run handle is owned, detached from its caller, and checks each selection
   const { input } = await analysisScenario();
   const { config, evaluatedAt } = input;
   const inventory = structuredClone(input.inventory);
-  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: ANALYSIS_LIMITS });
+  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: analysisLimits() });
   if (run.kind !== 'ready') throw new Error('fixture failed');
   const [first] = input.unitIds;
   expect(prepareRunBatch({}, [first])).toEqual({
@@ -383,7 +383,7 @@ test('a run handle is owned, detached from its caller, and checks each selection
       config,
       evaluatedAt,
       unitIds: [first],
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
     }).kind,
   ).toBe('invalid');
 });

@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { createResearchCache } from './research-cache.js';
-import { RESEARCH_CACHE_LIMITS } from '../budget.js';
+import { researchCacheLimits } from '../budget.js';
 
 const LIMITS = { maxEntryBytes: 1024, maxTotalBytes: 4096 };
 
@@ -100,8 +100,8 @@ test('separate caches share nothing', async () => {
   expect(cacheB.lookup(key)).toBeUndefined();
 });
 test('stores an entry of exactly the register entry cap and passes one byte more through', async () => {
-  const { maxEntryBytes } = RESEARCH_CACHE_LIMITS;
-  const cache = createResearchCache({ ...RESEARCH_CACHE_LIMITS });
+  const { maxEntryBytes } = researchCacheLimits();
+  const cache = createResearchCache({ ...researchCacheLimits() });
   const atLimit = cache.key('GET', 'https://registry.npmjs.org/entry-at-cap');
   await cache.store(atLimit, new Response(new Uint8Array(maxEntryBytes), { status: 200 }));
   expect(cache.lookup(atLimit)).toBeDefined();
@@ -115,8 +115,8 @@ test('stores an entry of exactly the register entry cap and passes one byte more
   expect(cache.lookup(overLimit)).toBeUndefined();
 });
 test('stores entries up to exactly the register total and passes the next byte through', async () => {
-  const { maxEntryBytes, maxTotalBytes } = RESEARCH_CACHE_LIMITS;
-  const cache = createResearchCache({ ...RESEARCH_CACHE_LIMITS });
+  const { maxEntryBytes, maxTotalBytes } = researchCacheLimits();
+  const cache = createResearchCache({ ...researchCacheLimits() });
   let stored = 0;
   for (let i = 0; stored < maxTotalBytes; i++) {
     const size = Math.min(maxEntryBytes, maxTotalBytes - stored);
