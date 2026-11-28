@@ -22,7 +22,11 @@ export async function resolve(specifier, context, next) {
 
 function override(source, pair) {
   const [id, value] = pair.split('=');
-  const quoted = id.replace(/\./g, '\\.');
+  // Register ids are dotted identifiers and values are digit literals; anything else is refused
+  // rather than spliced into the pattern or the source.
+  if (!/^[A-Za-z0-9._-]+$/u.test(id ?? '') || !/^[0-9_]+$/u.test(value ?? ''))
+    throw new Error(`HEAP_LIMIT_OVERRIDES: malformed pair ${pair}`);
+  const quoted = id.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   for (const pattern of [
     new RegExp(`(id: '${quoted}',\\s*value: )[0-9_]+`),
     new RegExp(`(unjustified\\(\\s*'${quoted}',\\s*)[0-9_]+`),
