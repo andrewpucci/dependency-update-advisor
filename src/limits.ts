@@ -2103,7 +2103,10 @@ const DEFINITIONS = [
       'A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.',
     effect:
       'The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.',
-    basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
+    basis: {
+      kind: 'unjustified',
+      note: 'stopped (L11, Q27(a), #383): the approved basis is adopter config with default 128 and a hard maximum from a render test at that count and the GitHub quota, but the register measured the decision-unit expansion heap (limit:runner.unitExpansionHeapBytes) and sized limit:packet.floorBytes at this count, and the expansion grows with the relationship limits, about the square of the change count, so a setting above 128 takes limit:packet.bytes down by an amount no register term states. The hard maximum is a new value. Value unchanged',
+    },
     test: 'src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet',
   },
   derived(
@@ -2290,7 +2293,10 @@ const DEFINITIONS = [
       'Repository excerpts are untrusted text that is passed to the analysis model; an unbounded excerpt would grow the model input and the packet.',
     effect:
       'An over-long excerpt rejects the context with budget on context. Policy signals mark an over-long known value as truncated and drop it.',
-    basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
+    basis: {
+      kind: 'unjustified',
+      note: 'stopped (L11, Q27(a), #383): the approved basis is adopter config with default 500 and a hard maximum of (limit:packet.contextBytes − the per-fact overhead) ÷ 6, which is 19,817, but an excerpt must also fit limit:packet.textBytes (3,782 UTF-8 bytes, src/schema.ts context), so an excerpt of three-byte characters is refused past 1,260 code units, and limit:signals.reasonCodeUnits, which follows this setting, would then put finding rationales past limit:packet.textBytes. The hard maximum is a new value. Value unchanged',
+    },
     test: 'src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts',
   },
   derived(
@@ -3494,7 +3500,7 @@ const DEFINITIONS = [
     effect:
       'Files past the cap are not read, are recorded as skipped, and add a budget gap; changes from files already read are kept.',
     test: 'src/evidence/actions.test.ts > workflow limits and later read failures retain earlier changes',
-    note: 'awaiting L8 measurement',
+    note: 'stopped (L11, Q9(a), #383): the approved basis is adopter config, coverage, with a hard maximum of the session request share over the reads per workflow. Each workflow read costs 5 GitHub reads a side (commit, the root, .github and workflows trees, and the blob, with no reuse between files, src/github-read.ts readFile), 10 for base and head, so limit:evidence.allocation.session.maxRequests (160) gives 16, below the default of 20. Value unchanged',
   }),
   unjustified('w2.actions.maxYamlNodes', 100_000, 'count', {
     protects:
