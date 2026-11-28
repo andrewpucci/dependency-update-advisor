@@ -31,6 +31,22 @@ Dependabot document gives one, so the window's only maximum is structural: the
 days ECMAScript time values span on each side of the epoch, past which the
 window cannot end at a time a `Date` can represent.
 
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): the v1 file gains an optional
+`limits` object. Its fields are the adopter settings of the register entries
+that set `configurable` (SPEC-limit-register section 5). Each is an integer;
+an omitted field uses the register default. The register holds each default
+and bound, cited by id, and `docs/budget-guide.md` lists them. The reviewer
+evaluates the register at the adopter's settings and never goes past a
+setting. A run that reaches one stops that work as the entry's `effect`
+states and keeps completed results. A value outside its hard bounds, or a
+combination that breaks a joint bound or the packet floor, is invalid config
+under requirement 8 and is never clamped. Settings do not apply to the reads
+that load this file. A default change reaches only adopters who left that
+field unset. The job timeout is a workflow input, not a field. Parse-safety
+bounds, platform limits, schema and identity bounds, and freshness allowances
+are never fields.
+
 The [C3 policy contract](SPEC-advisory-policy.md) defines applicability.
 
 ## Objective

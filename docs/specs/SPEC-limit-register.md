@@ -661,6 +661,20 @@ cite the id, so no spec changes with the value.
   - an explicit setting equal to the old default survives a default change in
     a test that changes the default.
 
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): the first test checks the stop the
+entry's `effect` names, which is `budget` for most settings and another
+category for some (`call_budget`, `deadline`, a truncated reply,
+`file-byte-limit`, `total-read-limit`, `unsupported`). For a setting that
+stops no work (`limit:analysis.maxUnits` packs batches,
+`limit:analysis.maxConcurrentCalls` bounds calls in flight), it checks that
+the run honours the setting. The second test reads each hard maximum from
+the register evaluated at the test's settings, tests a joint maximum on the
+sum of its settings, and adds a two-setting case for each joint maximum, a
+packet floor case and a lowered-setting case. The third test changes a
+default in a copy of the register definitions and parses twice: an unset
+setting gets the new default, and one set to the old default keeps it.
+
 ## Boundaries
 
 - **Always:** keep one basis per entry; name what each limit protects; keep

@@ -183,6 +183,23 @@ approved lines that cite the deleted bound keep their wording;
 check:limits lists them as superseded citations
 (`scripts/limits/superseded-citations.json`).
 
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): `limits` is an optional object
+with only the fields the register names. Each is a safe integer, without
+coercion; `null` is invalid. Validation has two passes. First, the document
+contract in the published schema: types, unknown keys, and a minimum of 1.
+Second, the register built at the explicit settings: each hard minimum and
+maximum, each joint maximum, `limit:packet.bytes` at or above
+`limit:packet.floorBytes`, every derived value finite, and the
+`excerptFiles` count against `limit:context.maxSourceCandidates`. A failure
+has category `limits` and names the field, the broken register id and the
+settings that share it, never a value. A success returns only the explicit
+settings, with provenance, and the register built from them; defaults are
+never written into the result. `limit:config.maxBytes` and the reads that
+load the file use the default register. Register-evaluated bounds are
+outside JSON Schema document validation, like the raw byte cap, and the
+agreement fixtures cover only the document contract.
+
 Each named verdict accepts only `merge`, `merge_with_followups`, or
 `do_not_merge`. Preserve which rules were explicitly overridden so C3 can
 distinguish local choices from defaults, including an override equal to the
