@@ -1,7 +1,7 @@
 import { ALIAS_RADIX } from '../format.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
-import { parseReviewConfig, type ConfigResult } from '../config.js';
+import { parseReviewConfig, runsWith, type ConfigResult } from '../config.js';
 import { byCodeUnit, freeze, isPlainObject } from '../evidence/common.js';
 import {
   formDecisionUnits,
@@ -160,7 +160,11 @@ function runInput(value: unknown, keys: readonly string[], ceilings: AnalysisLim
   const config = input.config as ConfigResult;
   requireValue(config.ok && config.config.analysis, 'configuration');
   const parsed = parseReviewConfig(JSON.stringify(config.config));
-  requireValue(parsed.ok && isDeepStrictEqual(parsed.config, config.config), 'configuration');
+  // The run must evaluate the register built from this config's settings (L12, #384).
+  requireValue(
+    parsed.ok && isDeepStrictEqual(parsed.config, config.config) && runsWith(parsed.config),
+    'configuration',
+  );
   requireValue(Number.isSafeInteger(input.evaluatedAt));
   const inventory = input.inventory as unknown as UnitInventory;
   const canonicalInventory = formDecisionUnits(inventory.packet);

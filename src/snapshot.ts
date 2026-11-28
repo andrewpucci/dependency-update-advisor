@@ -2,7 +2,12 @@ import { CHAR_CODE, FILE_MODE } from './format.js';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { loadTrustedReviewConfig, MAX_CONFIG_BYTES, type ConfigResult } from './config.js';
+import {
+  configRegister,
+  loadTrustedReviewConfig,
+  MAX_CONFIG_BYTES,
+  type ConfigResult,
+} from './config.js';
 import {
   collectSourceContext,
   sourceContextCandidates,
@@ -17,7 +22,7 @@ import {
 } from './dependabot-roots.js';
 import type { GithubRead, GithubTransport } from './runtime.js';
 import type { EvidenceReason } from './schema.js';
-import { limit } from './limits.js';
+import { limit, runLimits, withRunLimits } from './limits.js';
 
 const MAX_BLOB_BYTES = limit('snapshot.maxBlobBytes');
 const CONFIG_PATH = '.github/dependabot-review.json';
@@ -650,10 +655,16 @@ export async function withTrustedSnapshot<T>(
         }
       },
     };
-    const value = await use(Object.freeze(snapshot)).catch((error: unknown) => {
-      if (!(error instanceof Unavailable)) callbackFailure = { error };
-      throw error;
-    });
+    // The rest of the run uses the register at the file's settings: every read before this one,
+    // the config read among them, used the defaults (SPEC-review-config, Amended L12, #384).
+    const { definitions } = runLimits();
+    const run = { definitions, register: configRegister(config.config, definitions) };
+    const value = await withRunLimits(run, () => use(Object.freeze(snapshot))).catch(
+      (error: unknown) => {
+        if (!(error instanceof Unavailable)) callbackFailure = { error };
+        throw error;
+      },
+    );
     active();
     return { kind: 'ready', value };
   } catch {

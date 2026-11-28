@@ -177,6 +177,40 @@ test('pins config, inventory, and source facts to one default-branch revision', 
   ]);
 });
 
+test('the snapshot runs its callback at the config settings, after reading the config at the defaults', async () => {
+  const reader = reads(
+    [
+      entry('.github', '040000', 'e'.repeat(40), 'tree'),
+      entry('.github/dependabot-review.json', '100644', configBlob),
+    ],
+    {
+      [configBlob]: JSON.stringify({
+        version: 1,
+        limits: { analysis: { maxCalls: 5 }, githubRequests: { snapshot: 150 } },
+      }),
+    },
+  );
+  const seen: number[] = [];
+  const wrapped = {
+    ...reader,
+    readBlob: async (...args: Parameters<typeof reader.readBlob>) => {
+      seen.push(limit('evidence.allocation.transport.snapshot.maxRequests'));
+      return reader.readBlob(...args);
+    },
+  };
+  const result = await withTrustedSnapshot(
+    { repository, reads: wrapped, temporaryRoot: tempRoot() },
+    async () => {
+      await Promise.resolve();
+      return [limit('analysis.maxCalls'), limit('context.maxSourceCandidates')];
+    },
+  );
+  expect(result).toEqual({ kind: 'ready', value: [5, 150 - SNAPSHOT_FIXED_READS] });
+  // The config blob itself is read under the default share.
+  expect(seen).toEqual([200]);
+  expect(limit('analysis.maxCalls')).toBe(32);
+});
+
 test('uses confirmed missing-config defaults without reading source bytes', async () => {
   const reader = reads(
     [entry('src', '040000', 'e'.repeat(40), 'tree'), entry('src/a.ts', '100644', sourceBlob)],

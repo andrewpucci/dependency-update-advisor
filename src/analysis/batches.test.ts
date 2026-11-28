@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vite-plus/test';
 import { analysisDocument, analysisScenario } from '../../tests/parity/analysis.js';
 import { analyzeMistralBatch } from './mistral.js';
 import { analyzeDecisionUnits } from './batches.js';
-import { limit } from '../limits.js';
+import { limit, runLimits, withRunLimits } from '../limits.js';
+import { configRegister, parseReviewConfig } from '../config.js';
 
 test('retains assessments from an owned M1 batch in inventory order', async () => {
   const { input } = await analysisScenario();
@@ -177,6 +178,32 @@ test('completion order does not change dispatched batches, concurrency, or final
     inventory.units.map((unit) => unit.id),
   );
   expect(forward.records.every((record) => record.state.state === 'assessed')).toBe(true);
+});
+
+test('analysis refuses a config whose settings the run does not evaluate, and runs with one it does', async () => {
+  const { input } = await analysisScenario();
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      limits: { analysis: { maxCalls: 3, maxConcurrentCalls: 1 } },
+    }),
+  );
+  if (!config.ok) throw new Error('expected valid config');
+  const analyze = vi.fn(async () => ({ kind: 'unavailable', category: 'http-server' }) as never);
+  const options = { apiKey: 'test-key', deadlineMs: 10 ** 9 };
+  // Outside the run that config's register belongs to, nothing is dispatched.
+  await expect(
+    analyzeDecisionUnits({ ...input, config }, options, { now: () => 0, analyze }),
+  ).resolves.toMatchObject({ ok: false, category: 'configuration' });
+  expect(analyze).not.toHaveBeenCalled();
+  const run = { definitions: runLimits().definitions, register: configRegister(config.config) };
+  const result = await withRunLimits(run, () =>
+    analyzeDecisionUnits({ ...input, config }, options, { now: () => 0, analyze }),
+  );
+  expect(result.ok).toBe(true);
+  expect(analyze.mock.calls.length).toBeGreaterThan(0);
+  expect(analyze.mock.calls.length).toBeLessThanOrEqual(3);
 });
 
 test('options that are not an object are rejected before dispatch', async () => {

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { parseReviewConfig, type ConfigResult } from '../config.js';
+import { parseReviewConfig, runsWith, type ConfigResult } from '../config.js';
 import { limit } from '../limits.js';
 import type { AssessmentState } from '../policy.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type UnitInventory } from '../units.js';
@@ -67,6 +67,10 @@ export async function analyzeDecisionUnits(
   const parsedConfig = snapshot.config.ok
     ? parseReviewConfig(JSON.stringify(snapshot.config.config))
     : snapshot.config;
+  // The reparse uses the run's register definitions, and the run must evaluate the register built
+  // from this config's settings, so analysis never runs past an adopter setting (L12, #384).
+  if (parsedConfig.ok && !runsWith(parsedConfig.config))
+    return { ok: false as const, category: 'configuration' as const };
   const model =
     parsedConfig.ok &&
     snapshot.config.ok &&

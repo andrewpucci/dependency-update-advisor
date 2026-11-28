@@ -448,7 +448,6 @@ async function evaluateEvidence(
   const isCurrent = () => state() === 'current';
   let evidenceSession: EvidenceSessionResult['kind'] = 'ready';
   let npmInventory: unknown = null;
-  const evidenceDeadline = started + evidenceReadEnvelope().totalTimeoutMs;
   let snapshot: Awaited<ReturnType<typeof withTrustedSnapshot<Outcome>>>;
   try {
     snapshot = await withTrustedSnapshot(
@@ -460,6 +459,9 @@ async function evaluateEvidence(
         temporaryRoot: input.temporaryRoot,
       },
       async (trusted): Promise<Outcome> => {
+        // The snapshot runs this with the register at the config's settings, so the evidence
+        // deadline is the adopter's (SPEC-review-config, Amended L12, #384).
+        const evidenceDeadline = started + evidenceReadEnvelope().totalTimeoutMs;
         // Public registry and research reads share one cache for this run; GitHub reads never do.
         const researchCache = createResearchCache(researchCacheLimits());
         const collectors = createEvidenceCollectors({
