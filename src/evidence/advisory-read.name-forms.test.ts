@@ -9,6 +9,7 @@ import {
 } from './advisory-read.js';
 import { createResearchCache } from './research-cache.js';
 import { DISCOVERY_URL_TEXT, limit, spellingRequests } from '../limits.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const limits = {
   maxRequests: 20,
@@ -953,3 +954,20 @@ describe(
     });
   },
 );
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the effect names `unsupported`.
+test('limits.coverage.pipSpellings below its default: a name past the setting is unsupported and sends no request', async () => {
+  // Five separators spell 3^5 = 243 ways: within the default, past a setting of 81.
+  const name = 'a-b-c-d-e-f';
+  expect(3 ** 5).toBeLessThanOrEqual(limit('advisory.discovery.spellingCeiling'));
+  await atSettings({ 'limits.coverage.pipSpellings': 81 }, async () => {
+    const server = github(() => Response.json([]));
+    const reader = ready(createMalwareReader, server.fetch);
+    expect(await reader.read({ ...long, name })).toMatchObject({
+      complete: false,
+      reasons: ['unsupported'],
+    });
+    reader.close();
+    expect(server.requests).toHaveLength(0);
+  });
+});

@@ -3,6 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import { createUpstreamReader } from './upstream-read.js';
 import { collectRangeFallback, collectChangelog } from './upstream-range.js';
 import { limit } from '../limits.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const limits = {
   maxRequests: 100,
@@ -150,4 +151,23 @@ test('range release candidates are counted up to the register cap and refused on
   const past = await collectRangeFallback(before, after, over.reader);
   expect(past.reasons).toContain('budget');
   over.reader.close();
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): research reads the tag cap from the run
+// (src/research.ts), so a setting below the default stops the stage there with budget.
+test('limits.coverage.tagCandidates below its default: the candidate past the setting fails with budget', async () => {
+  const cap = 50;
+  expect(cap).toBeLessThan(limit('research.maxTagCandidates'));
+  await atSettings({ 'limits.coverage.tagCandidates': cap }, async () => {
+    const atCap = releaseListing(cap);
+    if (atCap.kind !== 'ready') throw new Error('reader');
+    expect((await collectRangeFallback(before, after, atCap.reader)).reasons).not.toContain(
+      'budget',
+    );
+    atCap.reader.close();
+    const over = releaseListing(cap + 1);
+    if (over.kind !== 'ready') throw new Error('reader');
+    expect((await collectRangeFallback(before, after, over.reader)).reasons).toContain('budget');
+    over.reader.close();
+  });
 });

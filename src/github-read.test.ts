@@ -1,6 +1,8 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createGithubReadSession, type GithubReadLimits } from './github-read.js';
 import { limit } from './limits.js';
+import { openEvidenceSession } from './collection.js';
+import { atSettings } from '../tests/support/settings.js';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -1313,4 +1315,84 @@ test('a page of exactly github.pageSize rows is accepted and a longer page is ma
   const result = await (await ready(pastLimit)).discoverFiles();
   expect(result).toMatchObject({ kind: 'unavailable', complete: false, files: [] });
   expect(result.reasons).toEqual(['malformed']);
+});
+
+// Test 1 for the session settings (SPEC-limit-register Verification, Amended L12): the run opens
+// its session with the limits the config sets, and the session stops there with budget.
+async function runSession(responses: Response[]) {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => {
+    const response = responses.shift();
+    if (!response) throw new Error('unexpected request');
+    return response;
+  });
+  const opened = await openEvidenceSession({
+    binding: structuredClone(binding) as never,
+    fetch,
+    now: () => 0,
+    deadline: 10 ** 6,
+  });
+  if (opened.kind !== 'ready') throw new Error('expected ready session');
+  return { session: opened.session, fetch };
+}
+
+test('limits.githubRequests.session below its default: the session stops at the setting with budget', async () => {
+  const share = 40;
+  expect(share).toBeLessThan(limit('evidence.allocation.session.maxRequests'));
+  await atSettings({ 'limits.githubRequests.session': share }, async () => {
+    const { session, fetch } = await runSession([
+      json(pr()),
+      ...Array.from({ length: share }, () => json([])),
+    ]);
+    for (let attempt = 1; attempt < share; attempt++)
+      expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({
+      kind: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(fetch).toHaveBeenCalledTimes(share);
+    session.close();
+  });
+});
+
+test('limits.evidenceBytes.session below its default: the session refuses the read past the setting', async () => {
+  // At least the session's response cap: below it the session refuses its own limits (reported).
+  const total = 1_500_000;
+  expect(total).toBeGreaterThanOrEqual(limit('w2.session.maxResponseBytes'));
+  expect(total).toBeLessThan(limit('evidence.allocation.session.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.session': total }, async () => {
+    const initial = Buffer.byteLength(JSON.stringify(pr()));
+    const empty = Buffer.byteLength(JSON.stringify([{ pad: '' }]));
+    const half = Math.floor((total - initial) / 2);
+    const body = (bytes: number) => JSON.stringify([{ pad: 'x'.repeat(bytes - empty) }]);
+    const { session } = await runSession([
+      json(pr()),
+      new Response(body(half)),
+      new Response(body(total - initial - half)),
+      new Response('0'),
+    ]);
+    expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({
+      kind: 'unavailable',
+      reasons: ['budget'],
+    });
+    session.close();
+  });
+});
+
+test('limits.evidenceBytes.sessionRetained below its default: a result past the setting is refused with budget', async () => {
+  const sample = fixture([json(pr()), json([dependency('é😀')])]);
+  const output = await (await ready(sample)).readComparison();
+  const exact =
+    Buffer.byteLength(JSON.stringify({ binding }), 'utf8') +
+    Buffer.byteLength(JSON.stringify(output), 'utf8');
+  expect(exact).toBeLessThan(limit('w2.session.maxRetainedBytes'));
+  for (const delta of [0, -1])
+    await atSettings({ 'limits.evidenceBytes.sessionRetained': exact + delta }, async () => {
+      const { session } = await runSession([json(pr()), json([dependency('é😀')])]);
+      const first = await session.readComparison();
+      expect(first.kind).toBe(delta === 0 ? 'available' : 'unavailable');
+      if (delta < 0) expect(first).toMatchObject({ reasons: ['budget'] });
+      session.close();
+    });
 });

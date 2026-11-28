@@ -4,6 +4,8 @@ import { createGithubQuotaGuard } from './github-quota.js';
 import { createResearchCache } from './research-cache.js';
 import { evidenceReadAllocation } from '../budget.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 /** Runs a read under fake timers, firing every timer it sets, so a retry wait costs no real time. */
 async function settled<T>(read: () => Promise<T>): Promise<T> {
@@ -820,3 +822,34 @@ test('an exhausted advisory share stays budget and leaves GitHub quota for the n
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(quota.latestRetryAt()).toBeNull();
 });
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the byte share the
+// run gives the reader is the setting, and the reader stops there with budget.
+test.each([
+  {
+    name: 'limits.evidenceBytes.advisory',
+    factory: createAdvisoryReader,
+    total: 5 * 512 * 1024,
+    share: () => researchShares(LARGE_CHANGE).advisory.maxTotalBytes,
+  },
+  {
+    name: 'limits.evidenceBytes.malwareSignal',
+    factory: createMalwareReader,
+    total: 3 * 256 * 1024,
+    share: () => researchShares(LARGE_CHANGE).signals.readers.malware.maxTotalBytes,
+  },
+])(
+  '$name below its default: the reader stops at the setting with budget',
+  async ({ name, factory, total, share }) => {
+    expect(total).toBeLessThan(share());
+    await atSettings({ [name]: total }, async () => {
+      expect(share()).toBe(total);
+      const atLimit = byteShareReader(factory, share(), byteSharePages(share(), 0).fetch);
+      expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
+      atLimit.close();
+      const pastLimit = byteShareReader(factory, share(), byteSharePages(share(), 1).fetch);
+      expect(await pastLimit.read(target)).toMatchObject({ complete: false, reasons: ['budget'] });
+      pastLimit.close();
+    });
+  },
+);

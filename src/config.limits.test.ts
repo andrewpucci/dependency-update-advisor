@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { Ajv } from 'ajv';
 import { expect, test } from 'vite-plus/test';
@@ -326,3 +327,33 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
     expect(kept.config.limits).toEqual(JSON.parse(document({ [name]: old })).limits);
   },
 );
+
+// Test 1 lives beside each component the setting reaches, titled `<field> below its default: …`.
+// One setting cannot go below its default: the signals upstream byte share's default is its hard
+// minimum, the response cap (limit:evidence.envelope.maxResponseBytes), so it has no such test.
+test('every setting has a below-default run test, except one whose default is its hard minimum', () => {
+  const sources = execFileSync(
+    'git',
+    ['ls-files', '--cached', '--others', '--exclude-standard', 'src'],
+    {
+      cwd: new URL('..', import.meta.url),
+      encoding: 'utf8',
+    },
+  )
+    .trim()
+    .split('\n')
+    .filter((file) => file.endsWith('.test.ts'))
+    .map((file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
+    .join('\n');
+  const missing = SETTINGS.filter(
+    (entry) => !sources.includes(`'${field(entry)} below its default:`),
+  ).map(field);
+  // The advisory and malware shares share one table-driven test.
+  const tabled = ['limits.evidenceBytes.advisory', 'limits.evidenceBytes.malwareSignal'];
+  for (const name of tabled) expect(sources).toContain(`name: '${name}'`);
+  expect(missing.filter((name) => !tabled.includes(name))).toEqual([
+    'limits.evidenceBytes.upstreamSignal',
+  ]);
+  const upstream = REGISTER.get('evidence.allocation.signals.readers.upstream.maxTotalBytes')!;
+  expect(upstream.value).toBe(REGISTER.get(upstream.configurable!.minimum!)!.value);
+});

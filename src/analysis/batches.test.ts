@@ -3,7 +3,8 @@ import { analysisDocument, analysisScenario } from '../../tests/parity/analysis.
 import { analyzeMistralBatch } from './mistral.js';
 import { analyzeDecisionUnits } from './batches.js';
 import { limit, runLimits, withRunLimits } from '../limits.js';
-import { configRegister, parseReviewConfig } from '../config.js';
+import { configRegister, parseReviewConfig, type ReviewConfig } from '../config.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 test('retains assessments from an owned M1 batch in inventory order', async () => {
   const { input } = await analysisScenario();
@@ -1174,4 +1175,120 @@ test('analysis runs past the guaranteed analysis time to the caller deadline les
   );
   expect(result.ok).toBe(true);
   expect(dispatched).toBe(3);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): analysis runs with the register built
+// from the config it is given, so a setting below the default holds. maxCalls stops work with
+// call_budget; maxUnits and maxConcurrentCalls stop none, and the run honours them.
+const ANALYSIS = { analysis: { provider: 'mistral', model: 'synthetic-model' } };
+const withConfig = <T extends { config: unknown }>(input: T, config: ReviewConfig) => ({
+  ...input,
+  config: parseReviewConfig(JSON.stringify(config)),
+});
+
+test('limits.analysis.maxUnits below its default: batches pack at most the setting', async () => {
+  const cap = 4;
+  expect(cap).toBeLessThan(limit('analysis.maxUnits'));
+  const input = await inventoryOf(cap + 1);
+  const batches: number[] = [];
+  const result = await atSettings(
+    { 'limits.analysis.maxUnits': cap },
+    (config) =>
+      analyzeDecisionUnits(
+        withConfig(input, config),
+        { apiKey: 'test-key', deadlineMs: 700_000 },
+        {
+          now: () => 0,
+          analyze: (batch, options) => {
+            batches.push(batch.unitIds.length);
+            return analyzeMistralBatch(batch, options, {
+              now: () => 0,
+              fetch: async () => validatedReply(batch),
+            });
+          },
+        },
+      ),
+    ANALYSIS,
+  );
+  expect(result.ok).toBe(true);
+  expect(batches).toEqual([cap, 1]);
+});
+
+test('limits.analysis.maxCalls below its default: dispatch stops at the setting with call_budget', async () => {
+  const cap = 4;
+  expect(cap).toBeLessThan(limit('analysis.maxCalls'));
+  const { input } = await analysisScenario({ inventory: { children: 20 } });
+  const { formDecisionUnits } = await import('../units.js');
+  const inventory = formDecisionUnits({ ...input.inventory.packet, relationships: [] });
+  let calls = 0;
+  const result = await atSettings(
+    { 'limits.analysis.maxCalls': cap, 'limits.analysis.maxConcurrentCalls': 1 },
+    (config) =>
+      analyzeDecisionUnits(
+        withConfig({ ...input, inventory }, config),
+        { apiKey: 'test-key', deadlineMs: 700_000 },
+        {
+          now: () => 0,
+          analyze: (batch, options) => {
+            calls++;
+            return analyzeMistralBatch(batch, options, {
+              now: () => 0,
+              fetch: async () =>
+                Response.json({
+                  choices: [
+                    {
+                      index: 0,
+                      finish_reason: batch.unitIds.length > 1 ? 'length' : 'stop',
+                      message: {
+                        role: 'assistant',
+                        content: JSON.stringify(analysisDocument(batch)),
+                      },
+                    },
+                  ],
+                }),
+            });
+          },
+        },
+      ),
+    ANALYSIS,
+  );
+  if (!result.ok) throw new Error('fixture failed');
+  expect(calls).toBe(cap);
+  expect(result.diagnostics.callsDispatched).toBe(cap);
+  const unattempted = result.records.filter((record) => record.state.state === 'unattempted');
+  expect(unattempted.length).toBeGreaterThan(0);
+  expect(unattempted.every((record) => record.category === 'call_budget')).toBe(true);
+});
+
+test('limits.analysis.maxConcurrentCalls below its default: no more calls are in flight than the setting', async () => {
+  const input = await inventoryOf(20);
+  const flight = async (settings: Record<string, number>) => {
+    let inFlight = 0;
+    let most = 0;
+    const result = await atSettings(
+      settings,
+      (config) =>
+        analyzeDecisionUnits(
+          withConfig(input, config),
+          { apiKey: 'test-key', deadlineMs: 700_000 },
+          {
+            now: () => 0,
+            analyze: async (batch, options) => {
+              most = Math.max(most, ++inFlight);
+              await new Promise((resolve) => setTimeout(resolve, 0));
+              inFlight--;
+              return analyzeMistralBatch(batch, options, {
+                now: () => 0,
+                fetch: async () => validatedReply(batch),
+              });
+            },
+          },
+        ),
+      ANALYSIS,
+    );
+    expect(result.ok).toBe(true);
+    return most;
+  };
+  expect(await flight({})).toBe(limit('analysis.maxConcurrentCalls'));
+  expect(await flight({ 'limits.analysis.maxConcurrentCalls': 1 })).toBe(1);
 });

@@ -5,6 +5,8 @@ import { createUpstreamReader } from './upstream-read.js';
 import { evidenceReadAllocation } from '../budget.js';
 import { createGithubQuotaGuard } from './github-quota.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 /** Runs a read under fake timers, firing every timer it sets, so a retry wait costs no real time. */
 async function settled<T>(read: () => Promise<T>): Promise<T> {
@@ -770,5 +772,25 @@ describe('the stop limit names which cumulative limit stopped the reader (#431)'
     expect(reader.stopped?.()).toBe('budget');
     expect(reader.stopLimit?.()).toBe(name);
     reader.close();
+  });
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the share the run
+// gives the reader is the setting, and the reader stops there with budget.
+test('limits.githubRequests.upstream below its default: the upstream reader stops at the setting with budget', async () => {
+  const share = 120;
+  expect(share).toBeLessThan(limit('evidence.allocation.upstream.maxRequests'));
+  await atSettings({ 'limits.githubRequests.upstream': share }, async () => {
+    expect(researchShares(LARGE_CHANGE).upstream.maxRequests).toBe(share);
+    await expectRequestShare(researchShares(LARGE_CHANGE).upstream.maxRequests);
+  });
+});
+test('limits.githubRequests.signalsUpstream below its default: the signals upstream reader stops at the setting with budget', async () => {
+  const share = 8;
+  expect(share).toBeLessThan(limit('evidence.allocation.signals.readers.upstream.maxRequests'));
+  await atSettings({ 'limits.githubRequests.signalsUpstream': share }, async () => {
+    const readers = researchShares(LARGE_CHANGE).signals.readers;
+    expect(readers.upstream.maxRequests).toBe(share);
+    await expectRequestShare(readers.upstream.maxRequests);
   });
 });

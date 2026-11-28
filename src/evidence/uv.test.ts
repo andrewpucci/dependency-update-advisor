@@ -21,6 +21,9 @@ vi.mock('node:crypto', async (importOriginal) => {
   };
 });
 import { collectUvMetadata } from './uv.js';
+import { limit } from '../limits.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings } from '../../tests/support/settings.js';
 import type { ReviewBinding } from '../event.js';
 import type {
   GithubComparison,
@@ -551,4 +554,58 @@ test('sparse root arrays and accessor/proxy bindings cannot evade runtime valida
     ),
   ).toEqual({ kind: 'invalid' });
   expect(f.calls).toEqual([]);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the collector hands the reader the run's
+// uv limits (src/collection.ts), so a setting below the default stops it there with budget.
+test('limits.coverage.uvRoots below its default: a discovered root past the setting is not read and adds a budget gap', async () => {
+  expect(1).toBeLessThan(limit('w2.uv.maxRoots'));
+  await atSettings({ 'limits.coverage.uvRoots': 1 }, async () => {
+    const roots = fixture();
+    roots.discovery.files = [
+      ...roots.discovery.files,
+      { path: 'sub/uv.lock', previousPath: null, status: 'modified', blobSha: null },
+    ];
+    roots.input.roots = ['.'];
+    roots.input.limits.maxRoots = w2EvidenceLimits().uv.maxRoots;
+    const r = metadata(await collectUvMetadata(roots.input, { session: roots.session }));
+    expect(r.roots).toHaveLength(1);
+    expect(r.gaps).toContainEqual({
+      root: 'sub',
+      side: null,
+      path: null,
+      entry: null,
+      reason: 'budget',
+    });
+  });
+});
+
+test('limits.evidenceBytes.uvRetained below its default: the metadata keeps the root prefix that fits, with budget gaps', async () => {
+  const f = fixture();
+  f.input.roots = ['.', 'sub'];
+  f.discovery.files = [
+    ...f.discovery.files,
+    { path: 'sub/uv.lock', previousPath: null, status: 'modified', blobSha: null },
+  ];
+  for (const side of ['base', 'head']) {
+    f.files[`${side}:sub/pyproject.toml`] = manifest;
+    f.files[`${side}:sub/uv.lock`] = lock();
+  }
+  const size = Buffer.byteLength(
+    JSON.stringify(metadata(await collectUvMetadata(f.input, { session: f.session }))),
+  );
+  expect(size - 1).toBeLessThan(limit('w2.uv.maxRetainedBytes'));
+  await atSettings({ 'limits.evidenceBytes.uvRetained': size - 1 }, async () => {
+    f.input.limits.maxRetainedBytes = w2EvidenceLimits().uv.maxRetainedBytes;
+    const r = metadata(await collectUvMetadata(f.input, { session: f.session }));
+    expect(r.roots.map((x) => x.root)).toEqual(['.']);
+    expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThanOrEqual(size - 1);
+    expect(r.gaps).toContainEqual({
+      root: 'sub',
+      side: 'head',
+      path: 'sub/uv.lock',
+      entry: null,
+      reason: 'budget',
+    });
+  });
 });

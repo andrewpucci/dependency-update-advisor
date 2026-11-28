@@ -1,6 +1,8 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createNpmPublishTimeReader, publishTimestamp } from './npm-publish-times.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 import { createResearchCache } from './research-cache.js';
 import { enrichPolicySignals } from './policy-signals.js';
 import { createMalwareReader } from './advisory-read.js';
@@ -345,8 +347,7 @@ test('the publish-time request share allows exactly its count and refuses the ne
   expect(calls).toHaveLength(cap);
 });
 
-test('the publish-time byte share allows exactly its total and refuses the read that exceeds it', async () => {
-  const total = limit('evidence.allocation.signals.readers.publishTimes.maxTotalBytes');
+async function expectPublishTimeShare(total: number) {
   const half = Math.floor(total / 2);
   // The first body spends half the share; the second spends `second` bytes more.
   const secondRead = async (second: number) => {
@@ -379,6 +380,12 @@ test('the publish-time byte share allows exactly its total and refuses the read 
     kind: 'unavailable',
     reason: 'budget',
   });
+}
+
+test('the publish-time byte share allows exactly its total and refuses the read that exceeds it', async () => {
+  await expectPublishTimeShare(
+    limit('evidence.allocation.signals.readers.publishTimes.maxTotalBytes'),
+  );
 });
 
 test('a cache hit leaves the total-byte share for later live reads', async () => {
@@ -401,4 +408,18 @@ test('a cache hit leaves the total-byte share for later live reads', async () =>
   expect(hit.kind).toBe('times');
   expect(live.kind).toBe('times');
   expect(calls).toHaveLength(2);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the byte share the
+// run gives the reader is the setting, and the reader stops there with budget.
+test('limits.evidenceBytes.publishTimeSignal below its default: the publish-time reader stops at the setting with budget', async () => {
+  const total = 3 * 256 * 1024;
+  expect(total).toBeLessThan(
+    limit('evidence.allocation.signals.readers.publishTimes.maxTotalBytes'),
+  );
+  await atSettings({ 'limits.evidenceBytes.publishTimeSignal': total }, async () => {
+    const share = researchShares(LARGE_CHANGE).signals.readers.publishTimes.maxTotalBytes;
+    expect(share).toBe(total);
+    await expectPublishTimeShare(share);
+  });
 });

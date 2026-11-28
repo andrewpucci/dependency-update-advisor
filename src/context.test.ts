@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { loadTrustedReviewConfig, parseReviewConfig } from './config.js';
 import { limit } from './limits.js';
+import { atSettings } from '../tests/support/settings.js';
 import {
   collectSourceContext,
   validateSourceContextInput,
@@ -1223,4 +1224,51 @@ test('the serialized context cap admits a context of exactly the cap and drops t
   if (!over.result.ok) throw new Error('context');
   expect(over.result.reasons).toContain('context-byte-limit');
   expect(over.largest).toBe(cap + 1);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the effects name file-byte-limit and
+// total-read-limit; a run whose config sets either below its default stops at the setting.
+test('limits.coverage.sourceFileBytes below its default: a file past the setting is not used, with file-byte-limit', async () => {
+  const cap = 32_768;
+  expect(cap).toBeLessThan(limit('context.maxSourceFileBytes'));
+  const root = await fixture();
+  await atSettings({ 'limits.coverage.sourceFileBytes': cap }, async () => {
+    await source(root, 'src/a.ts', `example-package ${'x'.repeat(cap - 16)}`);
+    expect(await collectSourceContext(enabled(root))).toMatchObject({
+      ok: true,
+      dependencies: [{ facts: [{ excerptTruncated: true }] }],
+    });
+    await source(root, 'src/a.ts', `example-package ${'x'.repeat(cap + 1 - 16)}`);
+    expect(await collectSourceContext(enabled(root))).toMatchObject({
+      ok: true,
+      dependencies: [{ facts: [], reasons: ['file-byte-limit'] }],
+    });
+  });
+});
+
+test('limits.coverage.sourceReadBytes below its default: reading stops at the setting with total-read-limit', async () => {
+  const total = 524_288;
+  expect(total).toBeLessThan(limit('context.maxTotalSourceReadBytes'));
+  const root = await fixture();
+  const paths = Array.from({ length: 18 }, (_, i) => `src/usage-${String(i).padStart(2, '0')}.ts`);
+  for (const path of paths) await source(root, path, `example-package ${'x'.repeat(65_537 - 16)}`);
+  const realOpen = fs.open;
+  let bytes = 0;
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await realOpen(...args);
+    const read = handle.read.bind(handle);
+    vi.spyOn(handle, 'read').mockImplementation(async (options) => {
+      const result = await read(options);
+      bytes += result.bytesRead;
+      return result;
+    });
+    return handle;
+  });
+  const result = await atSettings({ 'limits.coverage.sourceReadBytes': total }, () =>
+    collectSourceContext(enabled(root, paths)),
+  );
+  expect(result).toMatchObject({ ok: true, status: 'partial' });
+  expect(bytes).toBe(total);
+  if (!result.ok) throw new Error('expected context');
+  expect(result.reasons).toContain('total-read-limit');
 });

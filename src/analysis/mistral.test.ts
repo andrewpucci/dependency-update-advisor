@@ -5,6 +5,8 @@ import {
   preparedAnalysis,
 } from '../../tests/parity/analysis.js';
 import { limit } from '../limits.js';
+import { parseReviewConfig, type ReviewConfig } from '../config.js';
+import { atSettings } from '../../tests/support/settings.js';
 import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
 import { analysisLimits, prepareAnalysisBatch, type PreparedAnalysisBatch } from './contract.js';
@@ -879,4 +881,63 @@ test('chunked content still rejects tool calls, a refusal, and unexpected roles'
       category: 'envelope',
     });
   }
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the batch is prepared with the run's
+// analysis limits, so a setting below the default holds: the token cap ends a reply with length
+// (truncated), and the request timeout fails the call with deadline.
+const ANALYSIS = { analysis: { provider: 'mistral', model: 'synthetic-model' } };
+function preparedAt(
+  input: Awaited<ReturnType<typeof preparedAnalysis>>['input'],
+  config: ReviewConfig,
+) {
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    config: parseReviewConfig(JSON.stringify(config)),
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error('fixture');
+  return prepared.batch;
+}
+
+test('limits.analysis.completionTokens below its default: the request asks for the setting and a reply at it is truncated', async () => {
+  const tokens = 4_096;
+  expect(tokens).toBeLessThan(limit('analysis.completionTokens'));
+  const { input } = await preparedAnalysis();
+  await atSettings(
+    { 'limits.analysis.completionTokens': tokens },
+    async (config) => {
+      const batch = preparedAt(input, config);
+      expect(batch.request.max_tokens).toBe(tokens);
+      const fetch = vi.fn(async () => completion(batch, 'length', 'incomplete JSON'));
+      const result = await analyzeMistralBatch(batch, options, { fetch, now: () => 0 });
+      expect(result).toMatchObject({ kind: 'truncated', category: 'length' });
+      expect(result).not.toHaveProperty('assessments');
+    },
+    ANALYSIS,
+  );
+});
+
+test('limits.analysis.requestTimeoutMs below its default: the call is aborted at the setting with deadline', async () => {
+  const timeout = 40;
+  expect(timeout).toBeLessThan(limit('analysis.requestTimeoutMs'));
+  const { input } = await preparedAnalysis();
+  await atSettings(
+    { 'limits.analysis.requestTimeoutMs': timeout },
+    async (config) => {
+      const batch = preparedAt(input, config);
+      vi.useFakeTimers();
+      try {
+        let now = 0;
+        const fetch = vi.fn(() => new Promise<Response>(() => {}));
+        const task = analyzeMistralBatch(batch, options, { fetch, now: () => now });
+        now = timeout;
+        await vi.advanceTimersByTimeAsync(timeout);
+        expect(await task).toMatchObject({ kind: 'failed', category: 'deadline' });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+    ANALYSIS,
+  );
 });

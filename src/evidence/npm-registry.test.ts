@@ -4,6 +4,9 @@ import { createResearchCache } from './research-cache.js';
 import type { PacketChange, NpmSide } from '../schema.js';
 import type { NpmNode } from './npm.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 const integrity = 'sha512-' + Buffer.alloc(64, 7).toString('base64');
 const request = {
@@ -653,5 +656,25 @@ describe('run-scoped research cache', () => {
       reason: 'budget',
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the byte share the
+// run gives the reader is the setting, and the reader stops there with budget.
+test('limits.evidenceBytes.registry below its default: the collection registry reader stops at the setting with budget', async () => {
+  const total = 2 * 1024 * 1024;
+  expect(total).toBeLessThan(limit('evidence.allocation.registry.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.registry': total }, async () => {
+    expect(w2EvidenceLimits().registry.maxTotalBytes).toBe(total);
+    await expectByteShare(w2EvidenceLimits().registry.maxTotalBytes);
+  });
+});
+test('limits.evidenceBytes.registrySignal below its default: the signals registry reader stops at the setting with budget', async () => {
+  const total = 1024 * 1024;
+  expect(total).toBeLessThan(limit('evidence.allocation.signals.readers.registry.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.registrySignal': total }, async () => {
+    const share = researchShares(LARGE_CHANGE).signals.readers.registry.maxTotalBytes;
+    expect(share).toBe(total);
+    await expectByteShare(share);
   });
 });

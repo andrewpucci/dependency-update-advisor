@@ -13,6 +13,9 @@ import { parseReviewConfig } from '../config.js';
 import { collectNpmInventory } from './npm.js';
 import { createGithubReadSession } from '../github-read.js';
 import { actionsScenario } from '../../tests/parity/actions-inventory.js';
+import { limit } from '../limits.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
 const BASE = 'b'.repeat(40),
@@ -924,3 +927,20 @@ test.each(['empty', 'omission'] as const)(
     ).toBe(true);
   },
 );
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the collector hands the reader the run's
+// Actions limits (src/collection.ts), so a setting below the default trims there with budget.
+test('limits.evidenceBytes.actionsRetained below its default: the inventory is trimmed to the setting with budget', async () => {
+  const f = fixture();
+  many(f, 6);
+  const fullSize = Buffer.byteLength(
+    JSON.stringify(inventory(await collectActionsInventory(f.input, { session: f.session }))),
+  );
+  expect(fullSize - 1).toBeLessThan(limit('w2.actions.maxRetainedBytes'));
+  await atSettings({ 'limits.evidenceBytes.actionsRetained': fullSize - 1 }, async () => {
+    f.input.limits.maxRetainedBytes = w2EvidenceLimits().actions.maxRetainedBytes;
+    const limited = inventory(await collectActionsInventory(f.input, { session: f.session }));
+    expect(limited.coverage).toMatchObject({ status: 'partial', reasons: ['budget'] });
+    expect(Buffer.byteLength(JSON.stringify(limited))).toBeLessThanOrEqual(fullSize - 1);
+  });
+});

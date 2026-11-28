@@ -9,6 +9,7 @@ import {
   type GithubTransport,
 } from './runtime.js';
 import { limit } from './limits.js';
+import { atSettings } from '../tests/support/settings.js';
 
 const env = {
   INPUT_GITHUB_TOKEN: 'read-token',
@@ -529,4 +530,59 @@ test.each([
   const transport = createGithubTransport({ token: 'read-token', now: () => 0, fetch });
   await expect(read(transport)).resolves.toEqual({ kind: 'unavailable', reason: 'malformed' });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+// Test 1 for the configurable limits the GitHub transport reads (SPEC-limit-register Verification,
+// Amended L12): a run whose config sets the limit below its default stops at the setting.
+test('limits.evidence.deadlineMs below its default: a snapshot read stops at the setting, freshness reads go on', async () => {
+  const deadline = 120_000;
+  expect(deadline).toBeLessThan(limit('evidence.envelope.totalTimeoutMs'));
+  await atSettings({ 'limits.evidence.deadlineMs': deadline }, async () => {
+    let clock = 0;
+    const transport = createGithubTransport({
+      token: 'read-token',
+      now: () => clock,
+      fetch: async () => new Response('{}'),
+    });
+    expect(w2GithubLimits().totalTimeoutMs).toBe(deadline);
+    clock = deadline - 1;
+    await expect(snapshotRead(transport)).resolves.toMatchObject({ kind: 'available' });
+    clock = deadline;
+    await expect(snapshotRead(transport)).resolves.toEqual(budget);
+    await expect(freshnessRead(transport)).resolves.toMatchObject({ kind: 'available' });
+  });
+});
+
+test('limits.githubRequests.snapshot below its default: the snapshot share stops at the setting with budget', async () => {
+  const share = 20;
+  await atSettings({ 'limits.githubRequests.snapshot': share }, async () => {
+    const transport = createGithubTransport({
+      token: 'read-token',
+      now: () => 0,
+      fetch: async () => new Response('{}'),
+    });
+    for (let index = 0; index < share; index += 1)
+      await expect(snapshotRead(transport)).resolves.toMatchObject({ kind: 'available' });
+    await expect(snapshotRead(transport)).resolves.toEqual(budget);
+    await expect(freshnessRead(transport)).resolves.toMatchObject({ kind: 'available' });
+  });
+});
+
+test('limits.evidenceBytes.snapshot below its default: the snapshot bytes stop at the setting with budget', async () => {
+  const share = 4 * 1024 * 1024;
+  await atSettings({ 'limits.evidenceBytes.snapshot': share }, async () => {
+    const chunk = JSON.stringify({ pad: 'x'.repeat(w2GithubLimits().maxResponseBytes - 32) });
+    const size = Buffer.byteLength(chunk);
+    const transport = createGithubTransport({
+      token: 'read-token',
+      now: () => 0,
+      fetch: async () => new Response(chunk),
+    });
+    let reads = 0;
+    while ((await snapshotRead(transport)).kind === 'available') reads += 1;
+    // Every whole read that fits the setting is served, and none past it.
+    expect(reads).toBe(Math.floor(share / size));
+    await expect(snapshotRead(transport)).resolves.toEqual(budget);
+    await expect(freshnessRead(transport)).resolves.toMatchObject({ kind: 'available' });
+  });
 });
