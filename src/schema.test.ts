@@ -1,6 +1,17 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { EVIDENCE_REASONS, PACKET_LIMITS, validateReviewPacket } from './schema.js';
-import { FLOOR_EVIDENCE_REASONS, FLOOR_SHAPES, floorBytes, floorPacket, limit } from './limits.js';
+import {
+  FLOOR_EVIDENCE_REASONS,
+  FLOOR_SHAPES,
+  SMALLEST_SOURCE,
+  SMALLEST_VERDICT,
+  floorBytes,
+  floorPacket,
+  limit,
+} from './limits.js';
+
+/** The allowance for tests that build or validate a packet near its caps. */
+const FILLED = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -942,20 +953,36 @@ function manyVerdicts() {
   return { ...f, verdicts };
 }
 
-test('accepts exactly 1,024 verdicts and rejects one beyond without trimming', () => {
-  const f = manyVerdicts();
-  expect(PACKET_LIMITS.reachability).toBe(1_024);
-  const reachability = f.verdicts.slice(0, 1_024);
-  expect(accepted({ ...f, packet: { ...f.packet, reachability } }).reachability).toHaveLength(
-    1_024,
-  );
-  expect(
-    validateReviewPacket(
-      { ...f.packet, reachability: [...reachability, f.verdicts[1_024]] },
-      f.expected,
-    ),
-  ).toEqual({ ok: false, error: { category: 'budget', field: 'reachability' } });
-});
+test(
+  'a verdict list at packet.reachability passes its count check and one more verdict is budget',
+  FILLED,
+  () => {
+    const f = manyVerdicts();
+    const cap = PACKET_LIMITS.reachability;
+    // The byte cap over the smallest verdict binds first (L11, area 12).
+    expect(cap).toBe(
+      Math.max(
+        Math.floor(PACKET_LIMITS.bytes / limit('packet.minVerdictBytes')),
+        2 * PACKET_LIMITS.changes,
+      ),
+    );
+    // A real list of 1,024 verdicts validates and links in full.
+    const reachability = f.verdicts.slice(0, 1_024);
+    expect(accepted({ ...f, packet: { ...f.packet, reachability } }).reachability).toHaveLength(
+      1_024,
+    );
+    // At the cap the count check passes and the first verdict is read (an empty record, so it
+    // fails there); one more is refused before any verdict is read, never trimmed.
+    const repeated = (n: number) => Array.from({ length: n }, () => ({}));
+    expect(validateReviewPacket({ ...f.packet, reachability: repeated(cap) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'input', field: 'reachability' },
+    });
+    expect(
+      validateReviewPacket({ ...f.packet, reachability: repeated(cap + 1) }, f.expected),
+    ).toEqual({ ok: false, error: { category: 'budget', field: 'reachability' } });
+  },
+);
 
 function contextFixture() {
   const f = npmFixture();
@@ -1294,16 +1321,57 @@ test('accepts exactly 128 changes and rejects 129 before resolving references', 
   ).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
 });
 
-test('accepts 1024 source records and rejects the overflow record', () => {
+test(
+  'a source list at packet.sources passes its count check and one more record is budget',
+  FILLED,
+  () => {
+    const f = fixture();
+    const cap = PACKET_LIMITS.sources;
+    // The byte cap over the smallest source binds first (L11, area 12).
+    expect(cap).toBe(Math.floor(PACKET_LIMITS.bytes / limit('packet.minSourceBytes')));
+    const sources = Array.from({ length: 1024 }, (_, i) => ({
+      ...f.packet.sources[0],
+      id: i === 0 ? 'inventory' : `source:${i}`,
+    }));
+    expect(accepted({ ...f, packet: { ...f.packet, sources } }).sources).toHaveLength(1024);
+    // At the cap the count check passes and the first record is read (an empty record, so it fails
+    // there); one more is refused before any record is read.
+    const repeated = (n: number) => Array.from({ length: n }, () => ({}));
+    expect(validateReviewPacket({ ...f.packet, sources: repeated(cap) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'input', field: 'sources' },
+    });
+    expect(validateReviewPacket({ ...f.packet, sources: repeated(cap + 1) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'budget', field: 'sources' },
+    });
+  },
+);
+
+test('the smallest source and verdict T4 accepts serialize to their register sizes', () => {
   const f = fixture();
-  const sources = Array.from({ length: 1024 }, (_, i) => ({
-    ...f.packet.sources[0],
-    id: i === 0 ? 'inventory' : `source:${i}`,
-  }));
-  expect(accepted({ ...f, packet: { ...f.packet, sources } }).sources).toHaveLength(1024);
+  // Each record passes its own validation and fails only where it is linked to the rest of the
+  // packet: the file source on the coverage that does not cite it, the verdict on its changes.
+  // The same unavailable record with a longer kind validates in full.
   expect(
-    validateReviewPacket({ ...f.packet, sources: [...sources, sources[0]] }, f.expected),
-  ).toEqual({ ok: false, error: { category: 'budget', field: 'sources' } });
+    validateReviewPacket(
+      { ...f.packet, sources: [...f.packet.sources, SMALLEST_SOURCE] },
+      f.expected,
+    ),
+  ).toEqual({ ok: false, error: { category: 'coverage', field: 'coverage' } });
+  const trust = { ...SMALLEST_SOURCE, kind: 'trust' };
+  expect(
+    accepted({ ...f, packet: { ...f.packet, sources: [...f.packet.sources, trust] } }).sources,
+  ).toContainEqual(trust);
+  expect(Buffer.byteLength(JSON.stringify(SMALLEST_SOURCE)) + 1).toBe(
+    limit('packet.minSourceBytes'),
+  );
+  expect(
+    validateReviewPacket({ ...f.packet, reachability: [SMALLEST_VERDICT] }, f.expected),
+  ).toMatchObject({ ok: false, error: { field: 'reachability', category: 'reference' } });
+  expect(Buffer.byteLength(JSON.stringify(SMALLEST_VERDICT)) + 1).toBe(
+    limit('packet.minVerdictBytes'),
+  );
 });
 
 test('accepts 512 findings and rejects the overflow record', () => {
@@ -1366,7 +1434,6 @@ test('enforces the 32-instance path ceiling', () => {
 
 // Filling the packet cap takes about 2 s locally, like the large-inventory tests, so it shares
 // their allowance.
-const FILLED = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
 test('enforces the exact serialized packet budget including multibyte text', FILLED, async () => {
   const f = findingFixture();
   // Filled to the cap through every finding's text fields: the rationale and both action lists,
@@ -1604,12 +1671,14 @@ test('rejects unrecognized finding variants and extra fields on known variants',
 test('enforces the context fact count independently of excerpt and packet bounds', () => {
   const f = contextFixture();
   const fact = f.context.dependencies[0].facts[0];
-  f.context.dependencies[0].facts = Array.from({ length: 20 }, (_, i) => ({
+  // Every fact at its largest fits the context cap (L11, area 12): 23 at the defaults.
+  expect(PACKET_LIMITS.facts).toBe(23);
+  f.context.dependencies[0].facts = Array.from({ length: PACKET_LIMITS.facts }, (_, i) => ({
     ...fact,
     path: `src/example-${i}.ts`,
   }));
   f.expected.context = structuredClone(f.context);
-  expect(accepted(f).context.dependencies[0].facts).toHaveLength(20);
+  expect(accepted(f).context.dependencies[0].facts).toHaveLength(PACKET_LIMITS.facts);
   f.context.dependencies[0].facts.push({ ...fact, path: 'src/overflow.ts' });
   expect(validateReviewPacket(f.packet, f.expected)).toEqual({
     ok: false,

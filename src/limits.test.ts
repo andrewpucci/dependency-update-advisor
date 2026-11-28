@@ -59,7 +59,7 @@ test('PACKET_LIMITS is a frozen view of the register with the same values and ke
   expect(Object.isFrozen(PACKET_LIMITS)).toBe(true);
   const packetIds = [...REGISTER.keys()].filter((id) => id.startsWith('packet.')).sort();
   expect(packetIds).toEqual(keys.map((key) => `packet.${key}`).sort());
-  expect(packetIds).toHaveLength(15);
+  expect(packetIds).toHaveLength(17);
 });
 
 test('checkRegister names an entry whose basis kind is not one of the six', () => {

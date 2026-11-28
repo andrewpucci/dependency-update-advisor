@@ -1675,6 +1675,42 @@ export const SIGNAL_EXCERPT = Object.freeze({
  */
 export const SNAPSHOT_FIXED_READS = 7;
 
+/**
+ * The smallest source and reachability verdict records T4 accepts (src/schema.ts source and
+ * reachabilityVerdict): one-character ids, the shortest kind, ecosystem, status, outcome and
+ * reason that validate together. src/schema.test.ts pins that a packet carrying each validates.
+ */
+export const SMALLEST_SOURCE = Object.freeze({
+  id: 'a',
+  kind: 'file',
+  ecosystems: ['uv'],
+  memberIds: [],
+  status: 'unavailable',
+  reasons: ['budget'],
+  provenance: { kind: 'unavailable' },
+});
+export const SMALLEST_VERDICT = Object.freeze({
+  ecosystem: 'uv',
+  side: 'base',
+  sourceId: 'a',
+  anchorId: 'a',
+  memberId: 'a',
+  outcome: 'unreachable',
+  reasons: [],
+});
+/** A context fact (src/schema.ts context) with its path and excerpt empty, as T4 serializes it. */
+export const FACT_SKELETON = Object.freeze({
+  kind: 'package-usage',
+  path: '',
+  excerpt: '',
+  excerptTruncated: false,
+});
+/**
+ * The most bytes JSON can write for one UTF-16 code unit, a \uXXXX escape: an upper bound on the
+ * serialized size of any excerpt character, whatever the encoder escapes.
+ */
+export const JSON_ESCAPE_BYTES = 6;
+
 const DEFINITIONS = [
   {
     id: 'packet.bytes',
@@ -2070,17 +2106,33 @@ const DEFINITIONS = [
     basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
     test: 'src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet',
   },
-  {
-    id: 'packet.sources',
-    value: 1_024,
-    unit: 'count',
-    protects:
-      'Source record count comes from untrusted input; an unbounded list would let validation and linking work grow without limit.',
-    effect:
-      'Overflow rejects the whole packet with budget on sources; counts include duplicates and nothing is sliced to fit.',
-    basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
-    test: 'src/schema.test.ts > accepts 1024 source records and rejects the overflow record',
-  },
+  derived(
+    'packet.sources',
+    'count',
+    ['packet.bytes', 'packet.minSourceBytes'],
+    (bytes, record) => Math.floor(bytes / record),
+    'As many source records as limit:packet.bytes can hold at the smallest source T4 accepts, limit:packet.minSourceBytes, rounded down. The bytes bind first: the count never refuses a packet the byte cap admits, and it rejects an over-long list before any record is validated or linked. #276 recorded 812 sources for 105 members, which the earlier 1,024 left about 1.2 times above. It follows limit:packet.bytes, and through it the heap settings (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).',
+    {
+      protects:
+        'Source record count comes from untrusted input; an unbounded list would let validation and linking work grow without limit.',
+      effect:
+        'Overflow rejects the whole packet with budget on sources before any record is validated; counts include duplicates and nothing is sliced to fit.',
+      test: 'src/schema.test.ts > a source list at packet.sources passes its count check and one more record is budget',
+    },
+  ),
+  derived(
+    'packet.minSourceBytes',
+    'bytes',
+    [],
+    () => Buffer.byteLength(JSON.stringify(SMALLEST_SOURCE)) + 1,
+    'The serialized size of the smallest source record T4 accepts (SMALLEST_SOURCE in src/limits.ts): a one-character id, the kind file, the ecosystem uv, no members, status unavailable for the reason budget and unavailable provenance, plus the comma that separates it from the next record. Approved by the maintainer on 2026-11-27 (L11, area 12, #383).',
+    {
+      protects:
+        'Sizes limit:packet.sources from the packet byte cap, so the count bound never sits below what the bytes admit.',
+      effect: 'Not enforced: it is the divisor of limit:packet.sources.',
+      test: 'src/schema.test.ts > the smallest source and verdict T4 accepts serialize to their register sizes',
+    },
+  ),
   {
     id: 'packet.findings',
     value: 512,
@@ -2112,17 +2164,33 @@ const DEFINITIONS = [
     },
     test: 'src/schema.test.ts > accepts 256 distinct proofs and rejects the overflow proof',
   },
-  {
-    id: 'packet.reachability',
-    value: 1_024,
-    unit: 'count',
-    protects:
-      'Reachability verdicts come from collector output and an unbounded set would grow the verdict list without limit; overflow must reject rather than trim, so no record is silently lost.',
-    effect:
-      'Overflow rejects the packet with budget on reachability; the list is never trimmed. The assembler drops optional verdicts first.',
-    basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
-    test: 'src/schema.test.ts > accepts exactly 1,024 verdicts and rejects one beyond without trimming',
-  },
+  derived(
+    'packet.reachability',
+    'count',
+    ['packet.bytes', 'packet.minVerdictBytes', 'packet.changes'],
+    (bytes, record, changes) => Math.max(Math.floor(bytes / record), 2 * changes),
+    'As many verdicts as limit:packet.bytes can hold at the smallest verdict T4 accepts, limit:packet.minVerdictBytes, rounded down, and never fewer than one scope record per side of each change, 2 × limit:packet.changes (docs/specs/SPEC-reachability-evidence.md, Bounds). The bytes bind first: the count never refuses a packet the byte cap admits, and the assembler still drops optional verdicts first to fit the bytes. It follows limit:packet.bytes and limit:packet.changes (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).',
+    {
+      protects:
+        'Reachability verdicts come from collector output and an unbounded set would grow the verdict list without limit; overflow must reject rather than trim, so no record is silently lost.',
+      effect:
+        'Overflow rejects the packet with budget on reachability; the list is never trimmed. The assembler drops optional verdicts first.',
+      test: 'src/schema.test.ts > a verdict list at packet.reachability passes its count check and one more verdict is budget',
+    },
+  ),
+  derived(
+    'packet.minVerdictBytes',
+    'bytes',
+    [],
+    () => Buffer.byteLength(JSON.stringify(SMALLEST_VERDICT)) + 1,
+    'The serialized size of the smallest reachability verdict T4 accepts (SMALLEST_VERDICT in src/limits.ts): the ecosystem uv, one-character source, anchor and member ids, the outcome unreachable with no reasons, plus the comma that separates it from the next verdict. Approved by the maintainer on 2026-11-27 (L11, area 12, #383).',
+    {
+      protects:
+        'Sizes limit:packet.reachability from the packet byte cap, so the count bound never sits below what the bytes admit.',
+      effect: 'Not enforced: it is the divisor of limit:packet.reachability.',
+      test: 'src/schema.test.ts > the smallest source and verdict T4 accepts serialize to their register sizes',
+    },
+  ),
   {
     id: 'packet.pathInstances',
     value: 32,
@@ -2225,16 +2293,27 @@ const DEFINITIONS = [
     basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
     test: 'src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts',
   },
-  {
-    id: 'packet.facts',
-    value: 20,
-    unit: 'count',
-    protects:
-      'Facts per dependency come from repository scanning; an unbounded count multiplies the context bytes and the excerpt checks.',
-    effect: 'More than 20 facts for one dependency rejects the context with budget on context.',
-    basis: { kind: 'unjustified', note: 'awaiting L8 measurement' },
-    test: 'src/schema.test.ts > enforces the context fact count independently of excerpt and packet bounds',
-  },
+  derived(
+    'packet.facts',
+    'count',
+    ['packet.contextBytes', 'packet.excerptCodeUnits', 'packet.identityBytes'],
+    (context, excerpt, identity) =>
+      Math.floor(
+        context /
+          (JSON_ESCAPE_BYTES * excerpt +
+            2 * identity +
+            Buffer.byteLength(JSON.stringify(FACT_SKELETON)) +
+            1),
+      ),
+    "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊121,026 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).",
+    {
+      protects:
+        'Facts per dependency come from repository scanning; an unbounded count multiplies the context bytes and the excerpt checks.',
+      effect:
+        'More than limit:packet.facts facts for one dependency rejects the context with budget on context.',
+      test: 'src/schema.test.ts > enforces the context fact count independently of excerpt and packet bounds',
+    },
+  ),
   // Workflow timeouts, copied from the YAML `timeout-minutes` of each job and step.
   configured(
     'workflow.dependabotReview.review.steps.1.timeoutMinutes',
@@ -4142,9 +4221,9 @@ const DEFINITIONS = [
     "The fact cap per dependency mirrors the packet's fact cap.",
     {
       protects:
-        'The packet caps facts per dependency at 20, so the collector must stop adding facts at that count.',
+        'The packet caps facts per dependency at limit:packet.facts, so the collector must stop adding facts at that count.',
       effect:
-        'The 21st fact for a dependency is not added. Reason fact-limit is recorded, status is partial, and the first 20 facts are kept.',
+        'The fact past the cap for a dependency is not added. Reason fact-limit is recorded, status is partial, and the facts up to the cap are kept.',
       test: 'src/context.test.ts > line and fact caps retain identity, complete characters, and visible limits',
     },
   ),

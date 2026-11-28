@@ -215,6 +215,14 @@ records remain in consumer repositories.
     named constants locked by boundary tests. The approved resource ceilings
     below apply to every consumer.
     Neither roots nor exact-file lists may override any bound.
+
+    Amended (L11, area 12; approved by the maintainer on 2026-11-27,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    the fact count is `limit:context.maxSourceFactsPerDependency`, a copy of
+    `limit:packet.facts`. That is the number of facts at their largest
+    serialized size that `limit:packet.contextBytes` holds, so the 20 above
+    is no longer the bound.
+
 16. Report disabled, unavailable, partial, and available context distinctly.
     Dropped suspicious/excluded candidates and exhausted limits cannot prove
     complete source usage. No match means unavailable usage evidence, not

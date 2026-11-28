@@ -328,6 +328,15 @@ keep real packets far below it.
   readers keep (`limit:runner.evidenceRetainedHeapBytes`) and the responses
   in flight at their parse peak, divided by the evidence-phase heap per packet
   byte (`limit:runner.evidenceHeapBytesPerPacketByte`).
+- Amended (L11, area 12; approved by the maintainer on 2026-11-27,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  the source and verdict counts derive from the byte cap. Each is
+  `limit:packet.bytes` over its smallest valid record
+  (`limit:packet.minSourceBytes`, `limit:packet.minVerdictBytes`), and the
+  verdict count is never below twice `limit:packet.changes`. So the bytes bind
+  first for those two lists, and the count is an early reject before any
+  record is validated. The fact count per dependency, `limit:packet.facts`, is
+  the number of largest facts `limit:packet.contextBytes` holds.
 
 The cap deliberately rejects PRs containing more than `limit:packet.changes`
 detected changes.
