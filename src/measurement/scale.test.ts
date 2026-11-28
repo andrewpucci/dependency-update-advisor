@@ -101,7 +101,6 @@ test('the CPU harm caps follow the scaled evidence deadline', () => {
 test('leaves limits outside the read budget unchanged', () => {
   for (const id of [
     'packet.bytes',
-    'w2.npm.maxFileBytes',
     'job.budget',
     'runner.heapBytesPerPacketByte',
     'runner.unitExpansionHeapBytes',
@@ -130,4 +129,11 @@ test('the packet byte limit stays at its production value while the heap terms s
 test('rejects a scale that is not a positive integer', () => {
   for (const factor of [0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
     expect(() => scaledDefinitions(REGISTER, factor), String(factor)).toThrow(/positive integer/);
+});
+
+test('the blob-derived file caps follow the scaled response cap', () => {
+  // Each is what one blob response carries (L11, areas 2 and 3), so a demand run's larger response
+  // cap also admits larger files, and their size is not censored.
+  for (const id of ['w2.session.maxFileBytes', 'w2.npm.maxFileBytes', 'snapshot.maxBlobBytes'])
+    expect(valueAt(10, id), id).toBeGreaterThan(9 * (REGISTER.get(id)?.value ?? 0));
 });
