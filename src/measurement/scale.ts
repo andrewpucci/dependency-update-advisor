@@ -1,7 +1,13 @@
 import type { Limit, LimitDefinition } from '../limits.js';
 
-/** The packet cap a demand run keeps at its production value; see scaledDefinitions. */
-const HELD_PACKET_CAP = 'packet.bytes';
+/**
+ * The derived entries a demand run keeps at their production value; see scaledDefinitions. The
+ * packet cap is the runner heap left beside the retained evidence. The session file cap is the
+ * blob one response carries (#467), which a scaled response cap would lift, but it is a parse
+ * bound, not a read budget, so the files a run parses stay the ones production parses, and the uv
+ * and npm file caps that copy it stay with it.
+ */
+const HELD = new Set(['packet.bytes', 'w2.session.maxFileBytes']);
 const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];
@@ -52,7 +58,7 @@ export function scaledDefinitions(
     // The packet cap is held at its production value: it is the runner heap left beside the
     // retained evidence, which a scaled read budget would spend, and a demand run measures reads,
     // not heap, so it must still admit every packet production admits.
-    if (entry.id === HELD_PACKET_CAP && entry.basis.kind === 'derived')
+    if (HELD.has(entry.id) && entry.basis.kind === 'derived')
       return { ...entry, basis: { ...entry.basis, inputs: [], formula: () => value } };
     // A built register carries each derived entry's resolved value; a definition must not.
     if (entry.basis.kind === 'derived') return entry;

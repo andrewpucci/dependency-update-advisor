@@ -97,6 +97,9 @@ test('leaves limits outside the read budget unchanged', () => {
     'runner.heapBytesPerPacketByte',
     'runner.unitExpansionHeapBytes',
     'analysis.replyHeapBytes',
+    // Derived from the response cap, which scales, but held as a parse bound (#467).
+    'w2.session.maxFileBytes',
+    'w2.uv.maxFileBytes',
   ])
     expect(valueAt(10, id), id).toBe(REGISTER.get(id)?.value);
 });
