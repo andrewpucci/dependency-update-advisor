@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { expect, test } from 'vite-plus/test';
 import { configRegister, parseReviewConfig, runsWith, type ReviewConfig } from './config.js';
@@ -342,37 +343,33 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
   },
 );
 
-// Test 1 lives beside each component the setting reaches, titled `<field> below its default: …`.
-// One setting cannot go below its default: the signals upstream byte share's default is its hard
-// minimum, the response cap (limit:evidence.envelope.maxResponseBytes), so its run test sets it
-// at the default instead, titled `<field> at its default: …`.
-test('every setting has a below-default run test, or an at-default one when its default is its hard minimum', () => {
-  const sources = execFileSync(
-    'git',
-    ['ls-files', '--cached', '--others', '--exclude-standard', 'src'],
-    {
-      cwd: new URL('..', import.meta.url),
-      encoding: 'utf8',
-    },
-  )
-    .trim()
-    .split('\n')
-    .filter((file) => file.endsWith('.test.ts'))
-    .map((file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
-    .join('\n');
-  const missing = SETTINGS.filter(
-    (entry) => !sources.includes(`'${field(entry)} below its default:`),
-  ).map(field);
-  // The advisory and malware shares share one table-driven test.
-  const tabled = ['limits.evidenceBytes.advisory', 'limits.evidenceBytes.malwareSignal'];
-  for (const name of tabled) expect(sources).toContain(`name: '${name}'`);
-  expect(missing.filter((name) => !tabled.includes(name))).toEqual([
-    'limits.evidenceBytes.upstreamSignal',
-  ]);
-  expect(sources).toContain(`'limits.evidenceBytes.upstreamSignal at its default:`);
-  const upstream = REGISTER.get('evidence.allocation.signals.readers.upstream.maxTotalBytes')!;
-  expect(upstream.value).toBe(REGISTER.get(upstream.configurable!.minimum!)!.value);
-});
+// Runtime collection expands table-driven cases and excludes skipped tests.
+test('every setting has an enabled below-default or at-minimum run test', () => {
+  const settingTest = /(?:^| > )(limits\.\S+ (?:below|at) its default):/u;
+  const vp = fileURLToPath(new URL('../node_modules/vite-plus/bin/vp', import.meta.url));
+  const listed = execFileSync(
+    process.execPath,
+    [
+      vp,
+      'test',
+      'list',
+      'src/',
+      '--no-staticParse',
+      '--json',
+      '--maxWorkers=2',
+      '-t',
+      settingTest.source,
+    ],
+    { cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 30_000 },
+  );
+  const tests = JSON.parse(listed) as { name: string }[];
+  const enabled = new Set(tests.map(({ name }) => settingTest.exec(name)?.[1]));
+  const required = SETTINGS.map((entry) => {
+    const minimum = REGISTER.get(entry.configurable!.minimum ?? '')?.value;
+    return `${field(entry)} ${minimum === entry.value ? 'at' : 'below'} its default`;
+  });
+  expect(required.filter((name) => !enabled.has(name))).toEqual([]);
+}, 35_000);
 
 // The session cannot open with a byte share below one response, so the share's minimum is the
 // session's response cap (L12 review, #384).
