@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 export type LimitUnit = 'bytes' | 'code units' | 'milliseconds' | 'minutes' | 'count' | 'tokens';
 
 /** Marks a field the migration has not filled yet; none may remain after phase 2. */
@@ -309,30 +311,129 @@ export function dependents(register: ReadonlyMap<string, Limit>, id: string): st
   return [...found].sort();
 }
 
-function settingProblemsAt(register: ReadonlyMap<string, Limit>, where: string): string[] {
+/** Which check a register evaluated at some settings fails. */
+export type BoundKind =
+  | 'not-finite'
+  | 'non-positive'
+  | 'below-minimum'
+  | 'above-maximum'
+  | 'joint-maximum'
+  | 'packet-floor';
+
+/** One bound a register evaluated at some settings breaks. */
+export type BoundProblem = Readonly<{
+  kind: BoundKind;
+  /** The register id whose bound breaks: a minimum, a maximum, the floor or a derived value. */
+  bound: string;
+  /** The setting whose own minimum or maximum breaks; only those two kinds have one. */
+  setting?: string;
+  /**
+   * Every adopter setting the check reads, in register order: the setting, the members of a joint
+   * maximum, and each setting the bound derives from.
+   */
+  shares: readonly string[];
+}>;
+
+/** The adopter settings the ids are, or derive from, in register order. */
+function shared(register: ReadonlyMap<string, Limit>, ...ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const pending = [...ids];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (seen.has(next)) continue;
+    seen.add(next);
+    const entry = register.get(next);
+    if (entry !== undefined) pending.push(...inputsOf(entry));
+  }
+  return [...register.values()]
+    .filter((entry) => entry.configurable !== undefined && seen.has(entry.id))
+    .map((entry) => entry.id);
+}
+
+/**
+ * The bounds a register breaks (SPEC-limit-register section 5): each setting's minimum and
+ * maximum, each joint maximum over the sum of its settings, the packet floor, and every value
+ * finite. Given the default register, a derived value that is positive there but not here breaks
+ * too (L12, decision 6(a), approved 2026-11-28, #384).
+ */
+function boundProblemsAt(
+  register: ReadonlyMap<string, Limit>,
+  defaults?: ReadonlyMap<string, Limit>,
+): BoundProblem[] {
   const valueOf = (id: string | undefined) =>
     id === undefined ? 1 : (register.get(id)?.value ?? Number.NaN);
   const joint = new Map<string, Limit[]>();
-  const problems: string[] = [];
+  const problems: BoundProblem[] = [];
   for (const entry of register.values()) {
-    if (!Number.isFinite(entry.value)) problems.push(`${entry.id}: not finite ${where}`);
+    if (!Number.isFinite(entry.value))
+      problems.push({ kind: 'not-finite', bound: entry.id, shares: shared(register, entry.id) });
+    else if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0)
+      problems.push({ kind: 'non-positive', bound: entry.id, shares: shared(register, entry.id) });
     const setting = entry.configurable;
     if (setting === undefined) continue;
-    if (entry.value < valueOf(setting.minimum))
-      problems.push(`${entry.id}: below its hard minimum ${where}`);
+    if (entry.value < valueOf(setting.minimum)) {
+      const bound = setting.minimum ?? entry.id;
+      problems.push({
+        kind: 'below-minimum',
+        bound,
+        setting: entry.id,
+        shares: shared(register, entry.id, bound),
+      });
+    }
     if (setting.joint === true) {
       joint.set(setting.maximum, [...(joint.get(setting.maximum) ?? []), entry]);
     } else if (entry.value > valueOf(setting.maximum)) {
-      problems.push(`${entry.id}: above its hard maximum ${where}`);
+      problems.push({
+        kind: 'above-maximum',
+        bound: setting.maximum,
+        setting: entry.id,
+        shares: shared(register, entry.id, setting.maximum),
+      });
     }
   }
   for (const [maximum, members] of joint) {
     const total = members.reduce((sum, member) => sum + member.value, 0);
     if (total > valueOf(maximum))
-      problems.push(`${maximum}: the settings it bounds sum past it ${where}`);
+      problems.push({
+        kind: 'joint-maximum',
+        bound: maximum,
+        shares: shared(register, maximum, ...members.map((member) => member.id)),
+      });
   }
-  if (!aboveFloor(register)) problems.push(`packet.bytes: below limit:packet.floorBytes ${where}`);
+  if (!aboveFloor(register))
+    problems.push({
+      kind: 'packet-floor',
+      bound: 'packet.floorBytes',
+      shares: shared(register, 'packet.bytes', 'packet.floorBytes'),
+    });
   return problems;
+}
+
+const BOUND_MESSAGES: Readonly<Record<BoundKind, (problem: BoundProblem) => string>> = {
+  'not-finite': (problem) => `${problem.bound}: not finite`,
+  'non-positive': (problem) => `${problem.bound}: not positive`,
+  'below-minimum': (problem) => `${problem.setting ?? problem.bound}: below its hard minimum`,
+  'above-maximum': (problem) => `${problem.setting ?? problem.bound}: above its hard maximum`,
+  'joint-maximum': (problem) => `${problem.bound}: the settings it bounds sum past it`,
+  'packet-floor': () => 'packet.bytes: below limit:packet.floorBytes',
+};
+
+function settingProblemsAt(register: ReadonlyMap<string, Limit>, where: string): string[] {
+  return boundProblemsAt(register).map(
+    (problem) => `${BOUND_MESSAGES[problem.kind](problem)} ${where}`,
+  );
+}
+
+/**
+ * The register a run with these adopter settings uses, and every bound it breaks there
+ * (SPEC-config-parser, Amended L12, approved 2026-11-28, #384). The settings map register ids to
+ * values; an id it leaves out keeps its default. Nothing is clamped: a broken bound is reported.
+ */
+export function checkSettings(
+  definitions: readonly LimitDefinition[],
+  settings: ReadonlyMap<string, number>,
+): Readonly<{ register: ReadonlyMap<string, Limit>; problems: readonly BoundProblem[] }> {
+  const register = buildRegister(definitions, settings);
+  return { register, problems: boundProblemsAt(register, buildRegister(definitions)) };
 }
 
 /**
@@ -1678,7 +1779,7 @@ export const SIGNAL_EXCERPT = Object.freeze({
  */
 export const SNAPSHOT_FIXED_READS = 7;
 
-const DEFINITIONS = [
+export const DEFINITIONS = [
   {
     id: 'packet.bytes',
     unit: 'bytes',
@@ -5793,14 +5894,55 @@ const DEFINITIONS = [
 
 export type LimitId = (typeof DEFINITIONS)[number]['id'];
 
+/** The register at the defaults: what a run uses for every setting its config leaves unset. */
 export const REGISTER = buildRegister(DEFINITIONS);
 
+/** The register a run evaluates, with the definitions it was built from. */
+export type RunLimits = Readonly<{
+  definitions: readonly LimitDefinition[];
+  register: ReadonlyMap<string, Limit>;
+}>;
+
+const DEFAULT_RUN: RunLimits = Object.freeze({ definitions: DEFINITIONS, register: REGISTER });
+const RUN = new AsyncLocalStorage<RunLimits>();
+
+/**
+ * Runs `work` with the register built at the adopter's settings (SPEC-limit-register section 5,
+ * L12, approved 2026-11-28, #384): every `limit()` read inside it, including from callbacks and
+ * promises it starts, gives the run's value. Outside a run, reads give the defaults.
+ */
+export function withRunLimits<T>(run: RunLimits, work: () => T): T {
+  return RUN.run(run, work);
+}
+
+/** The register and definitions of the current run, or the defaults outside one. */
+export function runLimits(): RunLimits {
+  return RUN.getStore() ?? DEFAULT_RUN;
+}
+
+/**
+ * A value built from `limit()` reads, built once per run register: a run's limits are fixed while
+ * it lasts, so the view is cached against the register it was built at.
+ */
+export function perRun<T>(build: () => T): () => T {
+  const built = new WeakMap<ReadonlyMap<string, Limit>, T>();
+  return () => {
+    const { register } = runLimits();
+    if (built.has(register)) return built.get(register) as T;
+    const value = build();
+    built.set(register, value);
+    return value;
+  };
+}
+
+/** The entry as the current run evaluates it: at the adopter's settings inside a run. */
 export function limitEntry(id: LimitId): Limit {
-  const entry = REGISTER.get(id);
+  const entry = runLimits().register.get(id);
   if (entry === undefined) throw new Error(`unknown limit id: ${id}`);
   return entry;
 }
 
+/** The value the current run uses: the adopter's setting or what derives from it, else the default. */
 export function limit(id: LimitId): number {
   return limitEntry(id).value;
 }

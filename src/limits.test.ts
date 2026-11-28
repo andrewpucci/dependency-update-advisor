@@ -9,6 +9,10 @@ import {
   REGISTER,
   buildRegister,
   checkRegister,
+  checkSettings,
+  perRun,
+  runLimits,
+  withRunLimits,
   dependents,
   limit,
   limitEntry,
@@ -141,6 +145,68 @@ test('settingProblems checks every setting at the defaults and at its hard maxim
   expect(settingProblems(coupled)).toEqual([
     'a: above its hard maximum with b at its hard maximum',
   ]);
+});
+
+test('checkSettings reports each broken bound with the settings that share it, never clamping', () => {
+  const definitions = [
+    setting('a', 4, 'max', { joint: true }),
+    setting('b', 4, 'max', { joint: true }),
+    setting('c', 2, 'room', { minimum: 'least' }),
+    unjustified('max', 10),
+    unjustified('least', 2),
+    derived('room', ['a'], (a) => a - 1),
+    derived('left', ['b'], (b) => b - 3),
+  ];
+  expect(checkSettings(definitions, new Map()).problems).toEqual([]);
+  const { register, problems } = checkSettings(
+    definitions,
+    new Map([
+      ['a', 2],
+      ['b', 9],
+      ['c', 1],
+    ]),
+  );
+  // The register keeps every setting as given.
+  expect(['a', 'b', 'c'].map((id) => register.get(id)?.value)).toEqual([2, 9, 1]);
+  expect(problems).toEqual([
+    { kind: 'below-minimum', bound: 'least', setting: 'c', shares: ['c'] },
+    { kind: 'joint-maximum', bound: 'max', shares: ['a', 'b'] },
+  ]);
+  // A lowered setting can push an unset default past a maximum that derives from it, and a
+  // derived value positive at the defaults must stay positive.
+  expect(checkSettings(definitions, new Map([['a', 2]])).problems).toEqual([
+    { kind: 'above-maximum', bound: 'room', setting: 'c', shares: ['a', 'c'] },
+  ]);
+  expect(checkSettings(definitions, new Map([['b', 3]])).problems).toEqual([
+    { kind: 'non-positive', bound: 'left', shares: ['b'] },
+  ]);
+});
+
+test('a run reads the register it runs with, and perRun builds once per register', async () => {
+  const definitions = [setting('a', 4, 'max'), unjustified('max', 10)];
+  const run = { definitions, register: buildRegister(definitions, new Map([['a', 7]])) };
+  let builds = 0;
+  const view = perRun(() => {
+    builds++;
+    return { maxCalls: limit('analysis.maxCalls') };
+  });
+  expect(runLimits().register).toBe(REGISTER);
+  const lowered = buildRegister(
+    [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
+      entry.basis.kind === 'derived' ? entry : { ...entry, value },
+    ),
+    new Map([['analysis.maxCalls', 3]]),
+  );
+  await withRunLimits({ definitions, register: lowered }, async () => {
+    await Promise.resolve();
+    expect(limit('analysis.maxCalls')).toBe(3);
+    expect(view()).toBe(view());
+    expect(view().maxCalls).toBe(3);
+  });
+  expect(withRunLimits(run, () => runLimits().register.get('a')?.value)).toBe(7);
+  expect(view().maxCalls).toBe(REGISTER.get('analysis.maxCalls')?.value);
+  expect(limit('analysis.maxCalls')).toBe(REGISTER.get('analysis.maxCalls')?.value);
+  expect(builds).toBe(2);
 });
 
 test('a derived input that names no entry is reported with both ids and blocks the build', () => {
