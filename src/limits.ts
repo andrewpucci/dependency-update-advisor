@@ -343,7 +343,10 @@ export type BoundProblem = Readonly<{
 }>;
 
 /** The adopter settings the ids are, or derive from, in register order. */
-function shared(register: ReadonlyMap<string, Limit>, ...ids: readonly string[]): string[] {
+export function sharedSettings(
+  register: ReadonlyMap<string, Limit>,
+  ...ids: readonly string[]
+): string[] {
   const seen = new Set<string>();
   const pending = [...ids];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
@@ -373,9 +376,17 @@ function boundProblemsAt(
   const problems: BoundProblem[] = [];
   for (const entry of register.values()) {
     if (!Number.isFinite(entry.value))
-      problems.push({ kind: 'not-finite', bound: entry.id, shares: shared(register, entry.id) });
+      problems.push({
+        kind: 'not-finite',
+        bound: entry.id,
+        shares: sharedSettings(register, entry.id),
+      });
     else if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0)
-      problems.push({ kind: 'non-positive', bound: entry.id, shares: shared(register, entry.id) });
+      problems.push({
+        kind: 'non-positive',
+        bound: entry.id,
+        shares: sharedSettings(register, entry.id),
+      });
     const setting = entry.configurable;
     if (setting === undefined) continue;
     if (entry.value < valueOf(setting.minimum)) {
@@ -384,7 +395,7 @@ function boundProblemsAt(
         kind: 'below-minimum',
         bound,
         setting: entry.id,
-        shares: shared(register, entry.id, bound),
+        shares: sharedSettings(register, entry.id, bound),
       });
     }
     if (setting.joint === true) {
@@ -394,7 +405,7 @@ function boundProblemsAt(
         kind: 'above-maximum',
         bound: setting.maximum,
         setting: entry.id,
-        shares: shared(register, entry.id, setting.maximum),
+        shares: sharedSettings(register, entry.id, setting.maximum),
       });
     }
   }
@@ -404,14 +415,14 @@ function boundProblemsAt(
       problems.push({
         kind: 'joint-maximum',
         bound: maximum,
-        shares: shared(register, maximum, ...members.map((member) => member.id)),
+        shares: sharedSettings(register, maximum, ...members.map((member) => member.id)),
       });
   }
   if (!aboveFloor(register))
     problems.push({
       kind: 'packet-floor',
       bound: 'packet.floorBytes',
-      shares: shared(register, 'packet.bytes', 'packet.floorBytes'),
+      shares: sharedSettings(register, 'packet.bytes', 'packet.floorBytes'),
     });
   return problems;
 }
@@ -1815,7 +1826,7 @@ export const DEFINITIONS = [
     protects:
       'States the largest packet a valid change set at limit:packet.changes changes needs with no optional evidence, so an adopter setting that spends heap can never take limit:packet.bytes below what any review at the change cap needs.',
     effect:
-      "Not enforced at run time. check:limits rejects a register whose limit:packet.bytes falls below it at the defaults or with any setting at its hard maximum, and each heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it; L12 makes the config parser apply the same check at the adopter's settings.",
+      "Not enforced at run time. check:limits rejects a register whose limit:packet.bytes falls below it at the defaults or with any setting at its hard maximum, and each heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it; the config parser applies the same check at the adopter's settings and rejects a file that breaks it with category limits (src/config.ts, L12, #384).",
     basis: {
       kind: 'derived',
       inputs: [
@@ -1944,7 +1955,7 @@ export const DEFINITIONS = [
     protects:
       'Keeps an adopter setting of the response cap from letting the responses in flight exhaust the evidence-phase heap.',
     effect:
-      'Not enforced by the reviewer yet: L12 makes the config parser reject a larger response cap. check:limits evaluates the register at this value.',
+      'Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; revisit with #472). check:limits evaluates the register at this value.',
     basis: {
       kind: 'derived',
       inputs: [
@@ -1956,7 +1967,7 @@ export const DEFINITIONS = [
       description:
         'The hard maximum of limit:evidence.envelope.maxResponseBytes: limit:runner.evidenceHeapBytes ÷ (limit:evidence.readsInFlight × limit:runner.heapBytesPerEvidenceByte), rounded down. The evidence the readers keep is already set aside in limit:runner.evidenceHeapBytes. Approved by the maintainer on 2026-11-27 (L11, Q3(a), #383).',
     },
-    test: 'none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula',
+    test: 'none: the hard maximum of a setting that is not a config field (L12, decision 2(b), #384); src/limits.test.ts pins its formula',
   },
   {
     id: 'runner.heapBytesPerRetainedByte',
@@ -2004,7 +2015,7 @@ export const DEFINITIONS = [
     protects:
       'Keeps adopter settings of the byte shares and retained caps from letting the evidence the readers keep exhaust the evidence-phase heap.',
     effect:
-      'Not enforced by the reviewer yet: L12 makes the config parser reject settings whose sum passes it. check:limits evaluates the register at it.',
+      "The config parser rejects a file whose settings sum past it, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at it.",
     basis: {
       kind: 'derived',
       inputs: [
@@ -2037,7 +2048,7 @@ export const DEFINITIONS = [
       description:
         "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1).",
     },
-    test: 'none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula',
+    test: 'src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes',
   },
   {
     id: 'runner.memoryBytes',
@@ -2670,8 +2681,8 @@ export const DEFINITIONS = [
       protects:
         'Keeps an adopter setting of the evidence deadline from taking the time analysis needs for one model call, the recheck before it, publication, and the final freshness check.',
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger evidence deadline. check:limits evaluates the register at this value.',
-      test: 'none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula',
+        "The config parser rejects a larger evidence deadline, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
+      test: 'src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes',
     },
   ),
   derived(
@@ -3059,7 +3070,7 @@ export const DEFINITIONS = [
       protects:
         'Keeps an adopter setting of the spelling ceiling from fanning one name out past the advisory request share.',
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger ceiling. check:limits evaluates the register at this value.',
+        "The config parser rejects a larger ceiling, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
       test: 'src/evidence/advisory-read.name-forms.test.ts > the spelling ceiling maximum is the largest power of three whose shortest spellings fit the advisory share',
     },
   ),
@@ -4698,7 +4709,7 @@ export const DEFINITIONS = [
       protects:
         'Keeps an adopter setting of the completion budget from taking the packet cap below its structural floor.',
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger budget. check:limits evaluates the register at this value.',
+        "The config parser rejects a larger budget, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
       test: 'src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor',
     },
   ),
@@ -4734,8 +4745,8 @@ export const DEFINITIONS = [
       protects:
         'Keeps an adopter setting of the model call timeout from outlasting the analysis time the job window leaves.',
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject a longer request timeout. check:limits evaluates the register at this value. limit:analysis.maxAnalysisMs copies it as the least analysis time a run gets.',
-      test: 'none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula and the copy',
+        "The config parser rejects a longer request timeout, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value. limit:analysis.maxAnalysisMs copies it as the least analysis time a run gets.",
+      test: 'src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes',
     },
   ),
   derived(
@@ -4893,7 +4904,7 @@ export const DEFINITIONS = [
         'src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls',
     },
     effect:
-      'Not enforced by the reviewer yet: L12 makes the config parser reject a larger call cap. check:limits evaluates the register at this value.',
+      'The config parser rejects a larger call cap with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.',
     test: 'src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls',
   },
   configured(
@@ -4927,7 +4938,7 @@ export const DEFINITIONS = [
       protects:
         'Keeps an adopter setting of the call concurrency from taking the packet cap below its structural floor.',
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger concurrency. check:limits evaluates the register at this value.',
+        "The config parser rejects a larger concurrency, evaluated at the file's settings, so concurrency never passes the call cap, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
       test: 'src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor',
     },
   ),
@@ -5592,8 +5603,8 @@ export const DEFINITIONS = [
       protects:
         "Keeps the adopter's GitHub request settings, together, inside one hour of the GITHUB_TOKEN quota with the freshness reads reserved.",
       effect:
-        'Not enforced by the reviewer yet: L12 makes the config parser reject settings whose sum is larger. check:limits checks the defaults against it.',
-      test: 'none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula',
+        'The config parser rejects a file whose request shares sum past it with category limits (src/config.ts, L12, #384); check:limits checks the defaults against it.',
+      test: 'src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes',
     },
   ),
   {

@@ -310,10 +310,14 @@ test('copies wired: the candidate bound is one entry read by config and context,
   expect(REGISTER.has('context.maxSourceRoots' as LimitId)).toBe(false);
   expect(limit('context.maxSourceCandidates')).toBe(193);
   expect(dependents(REGISTER, 'context.maxSourceCandidates')).toEqual([]);
-  for (const file of ['src/config.ts', 'src/context.ts']) {
+  // The parser reads the bound from the register at the file's settings (L12), context at the run's.
+  for (const [file, read] of [
+    ['src/config.ts', "'context.maxSourceCandidates'"],
+    ['src/context.ts', "limit('context.maxSourceCandidates')"],
+  ]) {
     const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8');
     expect(source, file).not.toContain('context.maxSourceRoots');
-    expect(source, file).toContain("limit('context.maxSourceCandidates')");
+    expect(source, file).toContain(read);
   }
 });
 

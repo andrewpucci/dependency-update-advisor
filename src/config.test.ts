@@ -446,10 +446,8 @@ describe('adversarial document agreement', () => {
       },
       true,
     );
-    add(`${field} count overflow`, {
-      version: 1,
-      context: { [field]: Array.from({ length: count + 1 }, (_, index) => `src/file-${index}.ts`) },
-    });
+    // One more is a register-evaluated bound, outside the document contract (Amended L12); the
+    // registered configuration length bounds below test it.
   }
   add(
     'duplicate roots remain literal roots',
@@ -719,9 +717,17 @@ describe('registered configuration length bounds', () => {
     const cap = limit('context.maxSourceCandidates');
     const files = (count: number) => Array.from({ length: count }, (_, i) => `src/file-${i}.ts`);
     expect(parseReviewConfig(document({ excerptFiles: files(cap) }))).toMatchObject({ ok: true });
-    expect(parseReviewConfig(document({ excerptFiles: files(cap + 1) }))).toMatchObject({
+    expect(parseReviewConfig(document({ excerptFiles: files(cap + 1) }))).toEqual({
       ok: false,
-      error: { field: 'context.excerptFiles' },
+      error: {
+        file: '.github/dependabot-review.json',
+        category: 'limits',
+        field: 'context.excerptFiles',
+        bound: 'context.maxSourceCandidates',
+        with: ['limits.githubRequests.snapshot (default)'],
+      },
     });
+    // The schema no longer carries the count: the register evaluates it at the file's settings.
+    expect(validateSchema(JSON.parse(document({ excerptFiles: files(cap + 1) })))).toBe(true);
   });
 });

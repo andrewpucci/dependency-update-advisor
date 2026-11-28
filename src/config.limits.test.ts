@@ -1,0 +1,328 @@
+import { readFileSync } from 'node:fs';
+import { Ajv } from 'ajv';
+import { expect, test } from 'vite-plus/test';
+import { configRegister, parseReviewConfig, runsWith, type ReviewConfig } from './config.js';
+import {
+  DEFINITIONS,
+  REGISTER,
+  buildRegister,
+  checkSettings,
+  hardMaximum,
+  limit,
+  settingProblems,
+  withRunLimits,
+  type Limit,
+  type LimitDefinition,
+  type LimitId,
+} from './limits.js';
+
+// SPEC-limit-register section 5 and its Verification section, Amended L12 (#384): each adopter
+// setting under `limits` is validated against the register built at the file's settings, never
+// clamped, and an explicit setting survives a change to its default.
+
+const FILE = '.github/dependabot-review.json';
+const schema = JSON.parse(
+  readFileSync(new URL('../schemas/review-config-v1.json', import.meta.url), 'utf8'),
+);
+const validateSchema = new Ajv({ strict: true, ownProperties: true }).compile(schema);
+
+/** The settings the file may set: every config entry whose setting is a `limits.` field. */
+const SETTINGS = [...REGISTER.values()].filter((entry) =>
+  entry.configurable?.setting.startsWith('limits.'),
+);
+const field = (entry: Limit) => entry.configurable!.setting;
+
+function document(settings: Readonly<Record<string, number>>, extra: object = {}): string {
+  const limits: Record<string, Record<string, number>> = {};
+  for (const [path, value] of Object.entries(settings)) {
+    const [, group, name] = path.split('.');
+    (limits[group] ??= {})[name] = value;
+  }
+  return JSON.stringify({ version: 1, ...extra, limits });
+}
+
+function parsed(text: string, definitions?: readonly LimitDefinition[]) {
+  const result = parseReviewConfig(text, definitions);
+  if (!result.ok) throw new Error(`expected valid config: ${JSON.stringify(result.error)}`);
+  return result;
+}
+
+const limitsError = (fieldName: string, bound: string, shares: string[] = []) => ({
+  ok: false,
+  error: { file: FILE, category: 'limits', field: fieldName, bound, with: shares },
+});
+
+test('the schema lists exactly the register settings, each an integer of at least 1 with its default', () => {
+  expect(SETTINGS).toHaveLength(29);
+  const listed = Object.entries(schema.properties.limits.properties).flatMap(([group, node]) =>
+    Object.entries((node as { properties: Record<string, object> }).properties).map(
+      ([name, property]) => [`limits.${group}.${name}`, property] as const,
+    ),
+  );
+  expect(listed.map(([path]) => path).sort()).toEqual(SETTINGS.map(field).sort());
+  for (const [path, property] of listed) {
+    const entry = SETTINGS.find((setting) => field(setting) === path)!;
+    expect(property).toEqual({
+      type: 'integer',
+      minimum: 1,
+      default: entry.value,
+      description: expect.stringContaining(`Register entry ${entry.id} `),
+    });
+    expect(property).not.toHaveProperty('maximum');
+  }
+  // The response cap and the job timeout are configurable entries but never fields.
+  for (const id of [
+    'evidence.envelope.maxResponseBytes',
+    'workflow.dependabotReview.review.steps.1.timeoutMinutes',
+  ])
+    expect(SETTINGS.map((entry) => entry.id)).not.toContain(id);
+  expect(schema.properties.context.properties.excerptFiles).not.toHaveProperty('maxItems');
+});
+
+const contract: { name: string; value: unknown; valid: boolean }[] = [
+  { name: 'empty limits', value: { version: 1, limits: {} }, valid: true },
+  { name: 'empty group', value: { version: 1, limits: { analysis: {} } }, valid: true },
+  {
+    name: 'one setting',
+    value: { version: 1, limits: { analysis: { maxCalls: 4 } } },
+    valid: true,
+  },
+  { name: 'limits null', value: { version: 1, limits: null }, valid: false },
+  { name: 'limits array', value: { version: 1, limits: [] }, valid: false },
+  { name: 'unknown group', value: { version: 1, limits: { synthetic: {} } }, valid: false },
+  { name: 'group null', value: { version: 1, limits: { analysis: null } }, valid: false },
+  {
+    name: 'unknown setting',
+    value: { version: 1, limits: { analysis: { 'synthetic-private-key': 1 } } },
+    valid: false,
+  },
+  {
+    name: 'response cap is not a field',
+    value: { version: 1, limits: { evidence: { responseBytes: 1 } } },
+    valid: false,
+  },
+  ...[null, '4', 0, -1, 1.5, true, [], {}].map((value) => ({
+    name: `setting ${JSON.stringify(value)}`,
+    value: { version: 1, limits: { analysis: { maxCalls: value } } },
+    valid: false,
+  })),
+];
+
+test.each(contract)(
+  'the limits document contract agrees with the schema: $name',
+  ({ value, valid }) => {
+    const result = parseReviewConfig(JSON.stringify(value));
+    expect(result.ok).toBe(valid);
+    expect(validateSchema(value)).toBe(valid);
+    if (!valid) {
+      expect(result).toMatchObject({ ok: false, error: { category: 'validation' } });
+      expect(JSON.stringify(result)).not.toContain('synthetic');
+    }
+  },
+);
+
+test('a setting past the safe integers is invalid in the parser, which the schema cannot say', () => {
+  expect(
+    parseReviewConfig(document({ 'limits.analysis.maxCalls': Number.MAX_SAFE_INTEGER + 1 })),
+  ).toEqual({
+    ok: false,
+    error: { file: FILE, category: 'validation', field: 'limits.analysis.maxCalls' },
+  });
+});
+
+test('a success keeps only the explicit settings and builds the register from them', () => {
+  const none = parsed('{"version":1}');
+  expect(none.config).not.toHaveProperty('limits');
+  expect(configRegister(none.config).get('analysis.maxCalls')?.value).toBe(
+    limit('analysis.maxCalls'),
+  );
+  const some = parsed(document({ 'limits.analysis.maxCalls': 4 }));
+  // Defaults are never written into the result.
+  expect(some.config.limits).toEqual({ analysis: { maxCalls: 4 } });
+  const register = configRegister(some.config);
+  expect(register.get('analysis.maxCalls')?.value).toBe(4);
+  expect(register.get('analysis.maxConcurrentCalls')?.value).toBe(
+    limit('analysis.maxConcurrentCalls'),
+  );
+  // Values derived from the setting follow it.
+  expect(register.get('analysis.maxConcurrentCallsMax')?.value).toBeLessThanOrEqual(4);
+  // A reparse in analysis must reach the run's register, and only that one.
+  expect(runsWith(none.config)).toBe(true);
+  expect(runsWith(some.config)).toBe(false);
+  expect(withRunLimits({ definitions: DEFINITIONS, register }, () => runsWith(some.config))).toBe(
+    true,
+  );
+});
+
+// Test 2: a value above the hard maximum fails validation. The maximum is read from the register
+// at the test's settings, the others at their defaults; for a joint maximum it is what the joint
+// bound leaves after the other settings' defaults (hardMaximum), so this tests the sum.
+test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
+  '$name above its hard maximum at the defaults fails with category limits, and the maximum passes',
+  ({ entry, name }) => {
+    const maximum = hardMaximum(REGISTER, entry.id);
+    expect(Number.isSafeInteger(maximum)).toBe(true);
+    const at = parseReviewConfig(document({ [name]: maximum }));
+    expect(at.ok).toBe(true);
+    expect(validateSchema(JSON.parse(document({ [name]: maximum + 1 })))).toBe(true);
+    const above = parseReviewConfig(document({ [name]: maximum + 1 }));
+    expect(above).toMatchObject({ ok: false, error: { category: 'limits', field: name } });
+    if (above.ok) return;
+    // The bound is the setting's own maximum, or the joint maximum it shares; the evidence
+    // deadline reaches the retained-bytes joint maximum first (tested below).
+    expect(above.error.bound).toBe(
+      entry.id === 'evidence.envelope.totalTimeoutMs'
+        ? 'runner.maxEvidenceRetainedBytes'
+        : entry.configurable!.maximum,
+    );
+    // No error echoes a value.
+    expect(JSON.stringify(above)).not.toContain(String(maximum + 1));
+  },
+);
+
+// The evidence deadline's own maximum moves with it, and the retained bytes it scales reach their
+// joint maximum first: one more millisecond breaks the joint bound, not its own.
+test('one millisecond past the evidence deadline maximum breaks the retained-bytes joint maximum', () => {
+  const maximum = hardMaximum(REGISTER, 'evidence.envelope.totalTimeoutMs');
+  expect(parseReviewConfig(document({ 'limits.evidence.deadlineMs': maximum + 1 }))).toEqual(
+    limitsError('limits.evidence.deadlineMs', 'runner.maxEvidenceRetainedBytes'),
+  );
+});
+
+test.each([
+  {
+    group: 'GitHub request shares',
+    first: 'evidence.allocation.transport.snapshot.maxRequests',
+    second: 'evidence.allocation.session.maxRequests',
+    bound: 'github.token.requestCapMax',
+  },
+  {
+    group: 'heap byte shares',
+    first: 'evidence.allocation.transport.snapshot.maxTotalBytes',
+    second: 'evidence.allocation.session.maxTotalBytes',
+    bound: 'runner.maxEvidenceRetainedBytes',
+  },
+])(
+  'two $group, each within its own maximum, fail together on their joint maximum',
+  ({ first, second, bound }) => {
+    const [a, b] = [first, second].map((id) => REGISTER.get(id)!);
+    const room = hardMaximum(REGISTER, a.id) - a.value;
+    const raised = (entry: Limit) => entry.value + Math.ceil(room / 2) + 1;
+    for (const entry of [a, b])
+      expect(raised(entry)).toBeLessThanOrEqual(hardMaximum(REGISTER, entry.id));
+    expect(parseReviewConfig(document({ [field(a)]: raised(a), [field(b)]: raised(b) }))).toEqual(
+      limitsError(field(a), bound, [field(b)]),
+    );
+  },
+);
+
+test('concurrency and completion tokens each at their maximum break the packet floor together', () => {
+  const settings = new Map([
+    ['analysis.maxConcurrentCalls', hardMaximum(REGISTER, 'analysis.maxConcurrentCalls')],
+    ['analysis.completionTokens', hardMaximum(REGISTER, 'analysis.completionTokens')],
+  ]);
+  const { problems } = checkSettings(DEFINITIONS, settings);
+  expect(problems.map((problem) => problem.kind)).toContain('packet-floor');
+  // The token maximum that keeps the floor falls as concurrency rises, so the tokens name it.
+  expect(
+    parseReviewConfig(
+      document({
+        'limits.analysis.maxConcurrentCalls': settings.get('analysis.maxConcurrentCalls')!,
+        'limits.analysis.completionTokens': settings.get('analysis.completionTokens')!,
+      }),
+    ),
+  ).toEqual(
+    limitsError('limits.analysis.completionTokens', 'analysis.completionTokensMax', [
+      'limits.analysis.maxConcurrentCalls',
+    ]),
+  );
+});
+
+test('a lowered call cap that leaves the unset concurrency default above its maximum is rejected, naming both', () => {
+  expect(parseReviewConfig(document({ 'limits.analysis.maxCalls': 1 }))).toEqual(
+    limitsError('limits.analysis.maxCalls', 'analysis.maxConcurrentCallsMax', [
+      'limits.analysis.maxConcurrentCalls (default)',
+    ]),
+  );
+  // Setting both is valid: the parser never lets a default follow.
+  expect(
+    parseReviewConfig(
+      document({ 'limits.analysis.maxCalls': 1, 'limits.analysis.maxConcurrentCalls': 1 }),
+    ).ok,
+  ).toBe(true);
+});
+
+test('the snapshot request share keeps its fixed reads and room for one excerpt file', () => {
+  const share = 'limits.githubRequests.snapshot';
+  const fixed = limit('snapshot.fixedReads');
+  expect(parseReviewConfig(document({ [share]: fixed - 1 }))).toEqual(
+    limitsError(share, 'snapshot.fixedReads'),
+  );
+  // At the fixed reads alone no excerpt file fits: a derived value positive at the defaults is not.
+  expect(parseReviewConfig(document({ [share]: fixed }))).toEqual(
+    limitsError(share, 'context.maxSourceCandidates'),
+  );
+  expect(parseReviewConfig(document({ [share]: fixed + 1 })).ok).toBe(true);
+  // The excerpt count is checked against the share the file sets.
+  const files = (count: number) => Array.from({ length: count }, (_, i) => `src/file-${i}.ts`);
+  const context = (count: number) => ({ context: { excerptFiles: files(count) } });
+  expect(parseReviewConfig(document({ [share]: fixed + 2 }, context(2))).ok).toBe(true);
+  expect(parseReviewConfig(document({ [share]: fixed + 2 }, context(3)))).toEqual(
+    limitsError('context.excerptFiles', 'context.maxSourceCandidates', [share]),
+  );
+});
+
+test('each setting at 1 is valid or names the bound it breaks, never a value', () => {
+  const broken: Record<string, string> = {};
+  for (const entry of SETTINGS) {
+    const result = parseReviewConfig(document({ [field(entry)]: 1 }));
+    if (result.ok) continue;
+    expect(result.error).toMatchObject({ category: 'limits', field: field(entry) });
+    broken[field(entry)] = result.error.bound!;
+  }
+  expect(broken).toEqual({
+    'limits.evidence.deadlineMs': 'advisory.discovery.spellingCeilingMax',
+    'limits.githubRequests.snapshot': 'snapshot.fixedReads',
+    'limits.evidenceBytes.snapshot': 'evidence.allocation.transport.snapshot.maxTotalBytes',
+    'limits.evidenceBytes.registry': 'evidence.envelope.maxResponseBytes',
+    'limits.githubRequests.upstream': 'evidence.allocation.upstream.maxRequests',
+    'limits.evidenceBytes.upstreamSignal': 'evidence.envelope.maxResponseBytes',
+    'limits.analysis.maxCalls': 'analysis.maxConcurrentCallsMax',
+  });
+});
+
+/** A copy of the definitions with one setting's default moved, still passing check:limits. */
+function withDefault(id: string): { definitions: LimitDefinition[]; old: number; next: number } {
+  const old = REGISTER.get(id)!.value;
+  for (const next of [old - 1, old + 1]) {
+    const definitions = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
+      entry.id === id
+        ? { ...entry, value: next, configurable: { ...entry.configurable!, default: next } }
+        : entry,
+    );
+    const register = buildRegister(definitions);
+    if (checkSettings(definitions, new Map()).problems.length === 0) {
+      expect(settingProblems(register)).toEqual([]);
+      return { definitions, old, next };
+    }
+  }
+  throw new Error(`no valid default change for ${id}`);
+}
+
+// Test 3: an explicit setting equal to the old default survives a default change. The run reads
+// the register the parse builds, so the run gets the same values.
+test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
+  '$name set to the old default keeps it across a default change; unset follows the new default',
+  ({ entry, name }) => {
+    const { definitions, old, next } = withDefault(entry.id);
+    const run = (config: ReviewConfig) => {
+      const register = configRegister(config, definitions);
+      return withRunLimits({ definitions, register }, () => limit(entry.id as LimitId));
+    };
+    const unset = parsed('{"version":1}', definitions);
+    const kept = parsed(document({ [name]: old }), definitions);
+    expect(run(unset.config)).toBe(next);
+    expect(run(kept.config)).toBe(old);
+    expect(kept.config.limits).toEqual(JSON.parse(document({ [name]: old })).limits);
+  },
+);

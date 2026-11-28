@@ -1,10 +1,25 @@
 import { CHAR_CODE } from './format.js';
 import fs from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { limit } from './limits.js';
+import {
+  buildRegister,
+  checkSettings,
+  limit,
+  runLimits,
+  sharedSettings,
+  type BoundProblem,
+  type Limit,
+  type LimitDefinition,
+} from './limits.js';
 
 const CONFIG_FILE = '.github/dependabot-review.json';
+/**
+ * Read once at import, at the default register: a file cannot set its own read cap, so the read and
+ * size check never follow its settings (SPEC-config-parser, Amended L12, #384).
+ */
 export const MAX_CONFIG_BYTES = limit('config.maxBytes');
+/** Settings are fields of this object: `limits.<group>.<name>` (SPEC-review-config, Amended L12). */
+const LIMITS_FIELD = 'limits';
 export const VERDICTS = ['merge', 'merge_with_followups', 'do_not_merge'] as const;
 
 export type Verdict = (typeof VERDICTS)[number];
@@ -25,8 +40,12 @@ export const DEFAULT_VERDICTS = Object.freeze({
 export type PolicyRule = keyof typeof DEFAULT_VERDICTS;
 export type PolicyOverrides = Partial<Record<PolicyRule, Verdict>>;
 
+/** The adopter settings a file sets explicitly, by group and name; never a default. */
+export type LimitSettings = Readonly<Record<string, Readonly<Record<string, number>>>>;
+
 export type ReviewConfig = {
   version: 1;
+  limits?: LimitSettings;
   analysis?: { provider: 'mistral'; model: string };
   context: {
     sourceRoots: string[];
@@ -36,7 +55,26 @@ export type ReviewConfig = {
   policy: { verdicts: Record<PolicyRule, Verdict>; minimumReleaseAgeDays: number };
 };
 
-type ErrorCategory = 'read' | 'path' | 'size' | 'encoding' | 'json' | 'version' | 'validation';
+type ErrorCategory =
+  | 'read'
+  | 'path'
+  | 'size'
+  | 'encoding'
+  | 'json'
+  | 'version'
+  | 'validation'
+  | 'limits';
+/**
+ * A config error. A `limits` error also names the broken register id and the other settings that
+ * share it, a setting left unset marked `(default)`; no error carries a value.
+ */
+export type ConfigError = {
+  file: string;
+  category: ErrorCategory;
+  field: string;
+  bound?: string;
+  with?: string[];
+};
 export type ConfigResult =
   | {
       ok: true;
@@ -45,7 +83,7 @@ export type ConfigResult =
       overrides: PolicyOverrides;
       minimumReleaseAgeDaysExplicit: boolean;
     }
-  | { ok: false; error: { file: string; category: ErrorCategory; field: string } };
+  | { ok: false; error: ConfigError };
 
 function failure(category: ErrorCategory, field = '$'): Extract<ConfigResult, { ok: false }> {
   return { ok: false, error: { file: CONFIG_FILE, category, field } };
@@ -78,7 +116,11 @@ function validPath(value: unknown, exactFile: boolean): value is string {
   return value.split('/').every((segment) => segment.length > 0 && !segment.startsWith('.'));
 }
 
-/** Paths valid for their field; a list longer than `limit` is invalid (roots have none, L11). */
+/**
+ * Paths valid for their field; a list longer than `limit` is invalid. Neither list has a count in
+ * the document contract: roots have none (L11), and the excerpt count is checked against the
+ * register at the file's settings (L12).
+ */
 function validPaths(value: unknown, limit: number, exactFile: boolean): value is string[] {
   return (
     Array.isArray(value) &&
@@ -116,7 +158,7 @@ function invalidContext(context: unknown): string | undefined {
     return 'context.sendSourceExcerptsToModel';
   if (
     Object.hasOwn(context, 'excerptFiles') &&
-    !validPaths(context.excerptFiles, limit('context.maxSourceCandidates'), true)
+    !validPaths(context.excerptFiles, Number.POSITIVE_INFINITY, true)
   )
     return 'context.excerptFiles';
   return undefined;
@@ -143,11 +185,50 @@ function invalidPolicy(policy: unknown): string | undefined {
   return undefined;
 }
 
-function invalidField(document: Record<string, unknown>): string | undefined {
+/** The config field of each adopter setting the file may set, keyed by register id. */
+function settingFields(definitions: readonly LimitDefinition[]): Map<string, string> {
+  return new Map(
+    definitions.flatMap((entry): [string, string][] =>
+      entry.configurable?.setting.startsWith(`${LIMITS_FIELD}.`) === true
+        ? [[entry.id, entry.configurable.setting]]
+        : [],
+    ),
+  );
+}
+
+/** The groups and names under `limits`, from the register's setting fields. */
+function settingGroups(fields: ReadonlyMap<string, string>): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const field of fields.values()) {
+    const [, group, name] = field.split('.');
+    groups.set(group, [...(groups.get(group) ?? []), name]);
+  }
+  return groups;
+}
+
+/** The document contract for `limits`: known groups and names, each a safe integer of at least 1. */
+function invalidLimits(limits: unknown, fields: ReadonlyMap<string, string>): string | undefined {
+  const groups = settingGroups(fields);
+  if (!objectWithKeys(limits, [...groups.keys()])) return LIMITS_FIELD;
+  for (const [group, values] of Object.entries(limits)) {
+    const where = `${LIMITS_FIELD}.${group}`;
+    if (!objectWithKeys(values, groups.get(group) ?? [])) return where;
+    for (const [name, value] of Object.entries(values))
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+        return `${where}.${name}`;
+  }
+  return undefined;
+}
+
+function invalidField(
+  document: Record<string, unknown>,
+  fields: ReadonlyMap<string, string>,
+): string | undefined {
   for (const [section, validate] of [
     ['analysis', invalidAnalysis],
     ['context', invalidContext],
     ['policy', invalidPolicy],
+    [LIMITS_FIELD, (limits: unknown) => invalidLimits(limits, fields)],
   ] as const) {
     if (!Object.hasOwn(document, section)) continue;
     const field = validate(document[section]);
@@ -164,8 +245,144 @@ function defaultConfig(): ReviewConfig {
   };
 }
 
-/** Validates present JSON; failure never substitutes missing-file defaults. */
-export function parseReviewConfig(text: string): ConfigResult {
+/** The explicit settings, as register ids to values. */
+function explicitSettings(
+  limits: LimitSettings | undefined,
+  fields: ReadonlyMap<string, string>,
+): Map<string, number> {
+  const settings = new Map<string, number>();
+  for (const [id, field] of fields) {
+    const [, group, name] = field.split('.');
+    const value = limits?.[group]?.[name];
+    if (value !== undefined) settings.set(id, value);
+  }
+  return settings;
+}
+
+/**
+ * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
+ * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
+ * explicit settings that share it, and an unset default the explicit ones pushed out of bounds.
+ */
+function limitsFailure(
+  problem: BoundProblem,
+  register: ReadonlyMap<string, Limit>,
+  explicit: ReadonlyMap<string, number>,
+  fields: ReadonlyMap<string, string>,
+): Extract<ConfigResult, { ok: false }> {
+  const named = (ids: readonly string[]) => ids.filter((id) => fields.has(id));
+  const set = named(problem.shares).filter((id) => explicit.has(id));
+  const own = problem.setting !== undefined && explicit.has(problem.setting);
+  const first = own ? problem.setting! : set[0];
+  const members =
+    problem.kind === 'joint-maximum' && set.length === 0
+      ? named(problem.shares).filter(
+          (id) => register.get(id)?.configurable?.maximum === problem.bound,
+        )
+      : [];
+  const defaults = named([
+    ...(problem.setting !== undefined && !own ? [problem.setting] : []),
+    ...members,
+  ]);
+  return {
+    ok: false,
+    error: {
+      file: CONFIG_FILE,
+      category: 'limits',
+      field: first === undefined ? LIMITS_FIELD : fields.get(first)!,
+      bound: problem.bound,
+      with: [
+        ...set.filter((id) => id !== first).map((id) => fields.get(id)!),
+        ...defaults.map((id) => `${fields.get(id)!} (default)`),
+      ],
+    },
+  };
+}
+
+/**
+ * Which broken bound the error names first: a setting's own bound, then a joint maximum or the
+ * packet floor, then an unset default an explicit setting moved, then a derived value that follows
+ * from those.
+ */
+const PROBLEM_ORDER = ['own', 'shared', 'moved default', 'derived'] as const;
+
+function problemRank(problem: BoundProblem, explicit: ReadonlyMap<string, number>): number {
+  const rank =
+    problem.setting !== undefined
+      ? explicit.has(problem.setting)
+        ? 'own'
+        : 'moved default'
+      : problem.kind === 'joint-maximum' || problem.kind === 'packet-floor'
+        ? 'shared'
+        : 'derived';
+  return PROBLEM_ORDER.indexOf(rank);
+}
+
+/**
+ * The second pass (SPEC-config-parser, Amended L12): the register built at the explicit settings
+ * must hold every bound, and the excerpt files must fit the snapshot request share there.
+ */
+function invalidSettings(
+  explicit: ReadonlyMap<string, number>,
+  excerptFiles: number,
+  definitions: readonly LimitDefinition[],
+  fields: ReadonlyMap<string, string>,
+): Extract<ConfigResult, { ok: false }> | undefined {
+  const { register, problems } = checkSettings(definitions, explicit);
+  const [first] = [...problems].sort((a, b) => problemRank(a, explicit) - problemRank(b, explicit));
+  if (first) return limitsFailure(first, register, explicit, fields);
+  const bound = 'context.maxSourceCandidates';
+  if (excerptFiles <= (register.get(bound)?.value ?? 0)) return undefined;
+  const shares = sharedSettings(register, bound).filter((id) => fields.has(id));
+  return {
+    ok: false,
+    error: {
+      file: CONFIG_FILE,
+      category: 'limits',
+      field: 'context.excerptFiles',
+      bound,
+      with: shares.map((id) => fields.get(id)! + (explicit.has(id) ? '' : ' (default)')),
+    },
+  };
+}
+
+function copyLimits(limits: LimitSettings): LimitSettings {
+  return Object.fromEntries(
+    Object.entries(limits).map(([group, values]) => [group, { ...values }]),
+  );
+}
+
+/**
+ * The register a run with this config uses: the register definitions at the file's explicit
+ * settings, every other setting at its default (SPEC-limit-register section 5).
+ */
+export function configRegister(
+  config: ReviewConfig,
+  definitions: readonly LimitDefinition[] = runLimits().definitions,
+): ReadonlyMap<string, Limit> {
+  return buildRegister(definitions, explicitSettings(config.limits, settingFields(definitions)));
+}
+
+/**
+ * Whether the current run evaluates the register built from this config. A reparse in analysis
+ * must reach the run's register, so a config whose settings the run does not use is refused.
+ */
+export function runsWith(config: ReviewConfig): boolean {
+  const { definitions, register } = runLimits();
+  const built = configRegister(config, definitions);
+  return [...register.values()].every((entry) =>
+    Object.is(built.get(entry.id)?.value, entry.value),
+  );
+}
+
+/**
+ * Validates present JSON; failure never substitutes missing-file defaults. Settings are checked
+ * against the given register definitions, the current run's by default.
+ */
+export function parseReviewConfig(
+  text: string,
+  definitions: readonly LimitDefinition[] = runLimits().definitions,
+): ConfigResult {
   if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES) return failure('size');
   let document: unknown;
   try {
@@ -173,10 +390,11 @@ export function parseReviewConfig(text: string): ConfigResult {
   } catch {
     return failure('json');
   }
-  if (!objectWithKeys(document, ['version', 'analysis', 'context', 'policy']))
+  if (!objectWithKeys(document, ['version', 'analysis', 'context', 'policy', LIMITS_FIELD]))
     return failure('validation');
   if (document.version !== 1) return failure('version', 'version');
-  const field = invalidField(document);
+  const fields = settingFields(definitions);
+  const field = invalidField(document, fields);
   if (field) return failure('validation', field);
 
   // These sections have all passed the runtime boundary above.
@@ -185,8 +403,17 @@ export function parseReviewConfig(text: string): ConfigResult {
   const policy = document.policy as
     | { verdicts?: PolicyOverrides; minimumReleaseAgeDays?: number }
     | undefined;
+  const limits = document[LIMITS_FIELD] as LimitSettings | undefined;
+  const invalid = invalidSettings(
+    explicitSettings(limits, fields),
+    context?.excerptFiles?.length ?? 0,
+    definitions,
+    fields,
+  );
+  if (invalid) return invalid;
   const overrides = { ...policy?.verdicts };
   const config = defaultConfig();
+  if (limits) config.limits = copyLimits(limits);
   if (analysis) config.analysis = { ...analysis };
   if (context?.sourceRoots) config.context.sourceRoots = [...context.sourceRoots];
   if (context?.sendSourceExcerptsToModel !== undefined)
