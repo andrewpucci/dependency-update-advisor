@@ -721,6 +721,62 @@ test.each([3, 4])(
   },
 );
 
+/** A Get a blob response in GitHub's shape: base64 wrapped at 60 characters, an envelope of exactly
+ * github.blobEnvelopeBytes. */
+function githubBlobResponse(bytes: Uint8Array): Response {
+  const content = (
+    Buffer.from(bytes)
+      .toString('base64')
+      .match(/.{1,60}/gu) ?? []
+  )
+    .map((line) => `${line}\n`)
+    .join('');
+  const body = (nodeId: string) =>
+    JSON.stringify({
+      sha: BLOB,
+      node_id: nodeId,
+      size: bytes.byteLength,
+      url: `https://api.github.com/repos/example/consumer/git/blobs/${BLOB}`,
+      content,
+      encoding: 'base64',
+    });
+  const envelope = Buffer.byteLength(body('')) - Buffer.byteLength(JSON.stringify(content)) + 2;
+  return new Response(body('B'.repeat(limit('github.blobEnvelopeBytes') - envelope)));
+}
+
+test('a blob at w2.session.maxFileBytes fits one session response and one byte more is refused before decoding', async () => {
+  const cap = limit('w2.session.maxFileBytes');
+  // About (1 MiB − 512) × 45 ÷ 62: what one base64 blob response carries inside the response cap.
+  expect(cap).toBe(760_689);
+  // The npm and uv readers inherit the session's cap; the Actions reader keeps GitHub's lower
+  // workflow limit.
+  expect(limit('w2.npm.maxFileBytes')).toBe(cap);
+  expect(limit('w2.uv.maxFileBytes')).toBe(cap);
+  expect(limit('w2.actions.maxFileBytes')).toBe(500_000);
+  const session = {
+    maxResponseBytes: limit('w2.session.maxResponseBytes'),
+    maxFileBytes: cap,
+    maxTotalBytes: limit('w2.session.maxTotalBytes'),
+  };
+  const read = async (size: number, overrides: Partial<GithubReadLimits> = {}) => {
+    const bytes = new Uint8Array(size).fill(120);
+    const f = fixture(
+      [json(pr()), json(commit()), json(tree([entry()])), githubBlobResponse(bytes)],
+      { ...session, ...overrides },
+    );
+    return (await ready(f)).readFile({ side: 'base', path: 'uv.lock' });
+  };
+  const atCap = await read(cap);
+  expect(atCap.kind === 'available' && atCap.bytes.byteLength).toBe(cap);
+  // One byte more: its response crosses the response cap first.
+  expect(await read(cap + 1)).toMatchObject({ kind: 'unavailable', reason: 'budget' });
+  // With the response cap lifted, the file cap itself refuses it.
+  expect(await read(cap + 1, { maxResponseBytes: 2 * session.maxResponseBytes })).toMatchObject({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+});
+
 test('accepts GitHub newline-wrapped base64 without trimming arbitrary characters', async () => {
   const value = blob(new TextEncoder().encode('four'));
   value.content = `Zm91\ncg==\n`;

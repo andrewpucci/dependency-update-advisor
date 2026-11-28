@@ -1170,9 +1170,10 @@ function githubApi(
 
 test('a blob at snapshot.maxReadableBlobBytes fits one GitHub blob response and one byte more does not', async () => {
   const cap = limit('snapshot.maxReadableBlobBytes');
-  // The response cap binds before the blob size check: about (1 MiB − 512) × 45 ÷ 62.
+  // What one blob response carries: about (1 MiB − 512) × 45 ÷ 62. The blob cap derives from the
+  // same response (L11, area 2), so neither check binds before the other.
   expect(cap).toBe(760_689);
-  expect(cap).toBeLessThan(limit('snapshot.maxBlobBytes'));
+  expect(cap).toBe(limit('snapshot.maxBlobBytes'));
   const sha = 'a1'.repeat(20);
   const bytesOf = (size: number) => new Uint8Array(size).fill(120);
   expect(Buffer.byteLength(blobResponse(sha, bytesOf(cap)))).toBeLessThanOrEqual(

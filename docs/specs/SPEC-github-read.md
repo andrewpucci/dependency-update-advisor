@@ -317,6 +317,16 @@ and bytes accumulate across operations and never reset inside a session.
 | `requestTimeoutMs` | Maximum active duration of one request and its body.                 |
 | `totalTimeoutMs`   | Session lifetime, including idle time between operations.            |
 
+Amended (L11, area 3; approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxFileBytes` is `limit:w2.session.maxFileBytes`, the decoded
+bytes one Get a blob response carries base64 within `maxResponseBytes`
+(`limit:w2.session.maxResponseBytes`) beside an envelope of
+`limit:github.blobEnvelopeBytes`. A larger file could not arrive in one
+response. The npm and uv collectors copy it as their per-file caps; the
+Actions reader keeps GitHub's lower workflow file limit,
+`limit:w2.actions.maxFileBytes`.
+
 Per-response and per-file byte limits cannot exceed the total byte limit;
 the request timeout cannot exceed the session lifetime. The transport's
 exposed decompressed chunks are counted before JSON parsing. Comparison

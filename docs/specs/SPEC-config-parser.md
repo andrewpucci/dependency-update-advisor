@@ -183,6 +183,13 @@ approved lines that cite the deleted bound keep their wording;
 check:limits lists them as superseded citations
 (`scripts/limits/superseded-citations.json`).
 
+Amended (L11, area 2; approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:snapshot.maxBlobBytes` is now itself the decoded bytes one GitHub blob
+response carries base64, so it equals `limit:snapshot.maxReadableBlobBytes`
+and no longer sits above it. The config and Dependabot file caps keep their
+value.
+
 Each named verdict accepts only `merge`, `merge_with_followups`, or
 `do_not_merge`. Preserve which rules were explicitly overridden so C3 can
 distinguish local choices from defaults, including an override equal to the

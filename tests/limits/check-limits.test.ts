@@ -233,7 +233,7 @@ test('only the unlisted line in a file with an allowlisted one is a problem', ()
 });
 
 test.each([
-  ['Read blobs of at most 1 MiB.', 'snapshot.maxBlobBytes'],
+  ['Read responses of at most 1 MiB.', 'github.maxResponseBytes'],
   ['An evidence response holds at most 1 MiB.', 'evidence.envelope.maxResponseBytes'],
   [
     'Each signals reader gets 1.5 MiB.',

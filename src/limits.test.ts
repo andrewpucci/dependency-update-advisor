@@ -876,7 +876,8 @@ test('the uv and npm collection bounds keep their sources and formulas', () => {
   expect(limit('w2.uv.maxDeclarations')).toBe(
     Math.floor((2 * lockBytes) / limit('uv.minRecordBytes')),
   );
-  expect(limit('w2.uv.maxPackages')).toBe(10_000_000);
+  // 10,000,000 when the session file cap was 500,000 bytes (L11, area 3).
+  expect(limit('w2.uv.maxPackages')).toBe(15_213_780);
   expect(limit('w2.npm.maxFileBytes')).toBe(limit('w2.session.maxFileBytes'));
   for (const id of ['w2.npm.maxRoots', 'w2.uv.maxRoots'] as const) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum: 'dependabot.maxRoots' });
@@ -1158,8 +1159,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,496,261 bytes; at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_496_261);
+  // At 8 calls the packet cap is 22,551,449 bytes (22,496,261 while the snapshot blob cap was
+  // 1 MiB, L11 area 2); at 9 it is negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_551_449);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1179,8 +1181,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // response's decoded bytes (760,689, the item 9 review follow-up) gave 287,887 back, and the
   // event's decoded text counted off heap (the item 11 review follow-up) takes 916,120.
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
-  // follow-up) takes 8,926,825.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(114_597_136);
+  // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
+  // decoded bytes (L11, areas 2 and 3) give 38,172 back.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(114_635_308);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

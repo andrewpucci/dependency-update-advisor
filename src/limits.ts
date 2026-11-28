@@ -3244,14 +3244,20 @@ const DEFINITIONS = [
       test: 'src/github-read.test.ts > counts UTF-8 streamed bytes at exact %s boundary',
     },
   ),
-  unjustified('w2.session.maxFileBytes', 500_000, 'bytes', {
-    protects:
-      "Caps the decoded bytes of one immutable file the session returns, so a PR's lockfile or workflow blob cannot make the reader decode and retain unbounded content.",
-    effect:
-      'A blob whose decoded size exceeds the cap throws budget before the content is decoded, and the session is marked stopped.',
-    test: 'src/github-read.test.ts > accepts exact decoded file budget and rejects overflow at %s bytes',
-    note: 'awaiting L8 measurement',
-  }),
+  derived(
+    'w2.session.maxFileBytes',
+    'bytes',
+    ['w2.session.maxResponseBytes', 'github.blobEnvelopeBytes'],
+    blobDecodedCapacity,
+    "The most decoded bytes one Get a blob response can carry inside the session reader's response cap, limit:w2.session.maxResponseBytes, with an envelope of limit:github.blobEnvelopeBytes: the session reads every file through git/blobs (blobBytes in src/github-read.ts), which GitHub returns base64, wrapped at 60 characters, each line break written as an escaped \\n, so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts), about (1,048,576 − 512) × 45 ÷ 62. A larger file could never arrive: its response would cross the response cap first and stop the session with budget instead of getting its own file size failure. It follows the evidence response cap. Approved by the maintainer on 2026-11-27 (L11, area 3, #383); the envelope it waited on became a register entry in the L11 item 9 and 12 review follow-up (2026-11-28). The recorded blob response that pins the base64 rule is still owed (L11 stops proposal, live runs).",
+    {
+      protects:
+        "Caps the decoded bytes of one immutable file the session returns, so a PR's lockfile or workflow blob cannot make the reader decode and retain unbounded content.",
+      effect:
+        'A blob whose decoded size exceeds the cap throws budget before the content is decoded, and the session is marked stopped.',
+      test: 'src/github-read.test.ts > a blob at w2.session.maxFileBytes fits one session response and one byte more is refused before decoding',
+    },
+  ),
   derived(
     'w2.session.maxTotalBytes',
     'bytes',
@@ -3915,14 +3921,20 @@ const DEFINITIONS = [
       test: 'src/snapshot.test.ts > a blob at snapshot.maxReadableBlobBytes fits one GitHub blob response and one byte more does not',
     },
   ),
-  unjustified('snapshot.maxBlobBytes', MiB, 'bytes', {
-    protects:
-      'A repository blob larger than the cap is refused before it is fetched, so one file cannot make the snapshot read unbounded bytes (memory and network).',
-    effect:
-      'The blob is refused before fetching with reason budget; the snapshot read is reported unusable with that reason.',
-    note: 'awaiting L8 measurement',
-    test: 'src/snapshot.test.ts > a link target at snapshot.maxBlobBytes is read and one byte more is refused unfetched',
-  }),
+  derived(
+    'snapshot.maxBlobBytes',
+    'bytes',
+    ['github.maxResponseBytes', 'github.blobEnvelopeBytes'],
+    blobDecodedCapacity,
+    'The most decoded bytes one Get a blob response can carry inside the GitHub response cap, limit:github.maxResponseBytes, with an envelope of limit:github.blobEnvelopeBytes: GitHub returns blob content base64, wrapped at 60 characters, each line break written as an escaped \\n (https://docs.github.com/en/rest/git/blobs), so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts), about (1,048,576 − 512) × 45 ÷ 62. The reader cannot fetch a larger blob in one response, so a larger cap would only let a file pass the size check and then fail its response cap. It follows the evidence response cap. Approved by the maintainer on 2026-11-27 (L11, area 2, #383). The recorded blob response that pins the base64 rule is still owed (L11 stops proposal, live runs).',
+    {
+      protects:
+        'A repository blob larger than the cap is refused before it is fetched, so one file cannot make the snapshot read unbounded bytes (memory and network).',
+      effect:
+        'The blob is refused before fetching with reason budget; the snapshot read is reported unusable with that reason.',
+      test: 'src/snapshot.test.ts > a link target at snapshot.maxBlobBytes is read and one byte more is refused unfetched',
+    },
+  ),
   derived(
     'snapshot.maxTreeEntries',
     'count',
