@@ -254,16 +254,28 @@ function checkRegister(definitions) {
 		...cycleProblems(derivedGraph(definitions))
 	];
 }
+/**
+* Derived entries a run register holds at their default-register value, whatever the adopter
+* sets: the relaunch sizes the old generation before the config is read (src/relaunch.ts), so
+* the heap the process has is the default run's (SPEC-limit-register, Amended L12, #384).
+*/
+const HELD_AT_DEFAULTS = /* @__PURE__ */ new Set(["runner.relaunchHeapBytes"]);
 function resolveValues(definitions, settings = /* @__PURE__ */ new Map()) {
 	const byId = new Map(definitions.map((definition) => [definition.id, definition]));
 	const values = /* @__PURE__ */ new Map();
+	let defaults;
+	const heldValue = (id) => {
+		if (settings.size === 0 || !HELD_AT_DEFAULTS.has(id)) return void 0;
+		defaults ??= resolveValues(definitions);
+		return defaults.get(id);
+	};
 	const valueOfId = (id) => {
 		const known = values.get(id);
 		if (known !== void 0) return known;
 		const definition = byId.get(id);
 		if (definition === void 0) throw new Error(`unknown limit id: ${id}`);
 		const { basis } = definition;
-		const value = basis.kind === "derived" ? basis.formula(...basis.inputs.map(valueOfId)) : settings.get(id) ?? definition.value;
+		const value = basis.kind === "derived" ? heldValue(id) ?? basis.formula(...basis.inputs.map(valueOfId)) : settings.get(id) ?? definition.value;
 		if (value === void 0) throw new Error(`limit ${id} has no value`);
 		values.set(id, value);
 		return value;
@@ -507,7 +519,7 @@ const replyHeapBytesFor = (calls, bytes, perByte) => Math.ceil(calls * bytes * p
 */
 function packetBytesWithReplies(h, calls, reply) {
 	const offHeap = h.offHeap - h.calls * 2 * h.reply + calls * 2 * reply;
-	const heap = heapBytesFor(h.memory, h.youngGeneration, offHeap, h.baseline, h.reserved);
+	const heap = Math.min(heapBytesFor(h.memory, h.youngGeneration, offHeap, h.baseline, h.reserved), h.relaunchHeap);
 	return packetBytesFor(heap, replyHeapBytesFor(calls, reply, h.perReplyByte), h.expansion, h.perPacketByte, h.retained, h.readsInFlight, h.response, h.perResponseByte, h.evidencePerPacketByte);
 }
 /** The register ids PacketHeapInputs reads, in its field order. */
@@ -526,10 +538,11 @@ const PACKET_HEAP_INPUTS = [
 	"evidence.readsInFlight",
 	"evidence.envelope.maxResponseBytes",
 	"runner.heapBytesPerEvidenceByte",
-	"runner.evidenceHeapBytesPerPacketByte"
+	"runner.evidenceHeapBytesPerPacketByte",
+	"runner.relaunchHeapBytes"
 ];
 const packetHeapInputs = (values) => {
-	const [memory = 0, youngGeneration = 0, offHeap = 0, baseline = 0, reserved = 0, calls = 0, reply = 0, perReplyByte = 0, expansion = 0, perPacketByte = 0, retained = 0, readsInFlight = 0, response = 0, perResponseByte = 0, evidencePerPacketByte = 0] = values;
+	const [memory = 0, youngGeneration = 0, offHeap = 0, baseline = 0, reserved = 0, calls = 0, reply = 0, perReplyByte = 0, expansion = 0, perPacketByte = 0, retained = 0, readsInFlight = 0, response = 0, perResponseByte = 0, evidencePerPacketByte = 0, relaunchHeap = 0] = values;
 	return {
 		memory,
 		youngGeneration,
@@ -545,7 +558,8 @@ const packetHeapInputs = (values) => {
 		readsInFlight,
 		response,
 		perResponseByte,
-		evidencePerPacketByte
+		evidencePerPacketByte,
+		relaunchHeap
 	};
 };
 /**
@@ -1636,10 +1650,10 @@ const DEFINITIONS = [
 		test: "src/limits.test.ts > the runner heap derives from runner memory less what is not old generation"
 	},
 	{
-		id: "runner.heapBytes",
+		id: "runner.relaunchHeapBytes",
 		unit: "bytes",
-		protects: "Bounds the old-generation heap the reviewer may plan for on the smallest runner; past it the process aborts out of memory and the job fails with no comment update.",
-		effect: "The action relaunches itself with --max-old-space-size from the same formula and the memory of the runner it is on (src/relaunch.ts), so on the smallest runner the heap is this value. Every cap sized from runner heap is derived from it, by phase.",
+		protects: "Records the old generation the relaunch sets, which is sized before the review config is read and so never sees its settings.",
+		effect: "The action relaunches itself with --max-old-space-size from the same formula and the memory of the runner it is on (src/relaunch.ts), so on the smallest runner the heap is this value, and the relaunched process verifies its heap limit against it. limit:runner.heapBytes never exceeds it.",
 		basis: {
 			kind: "derived",
 			inputs: [
@@ -1650,9 +1664,29 @@ const DEFINITIONS = [
 				"runner.systemReservedBytes"
 			],
 			formula: heapBytesFor,
-			description: "The smallest runner's memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes). Approved by the maintainer on 2026-11-28 (\"Raise heap to runner memory\", L11, #383)."
+			description: "The smallest runner's memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes), all at the defaults. Approved by the maintainer on 2026-11-28 (\"Raise heap to runner memory\", L11, #383). The relaunch runs before the config is read, so a run register holds this entry at its default-register value whatever the adopter sets (HELD_AT_DEFAULTS; SPEC-limit-register, Amended L12, heap held at the relaunch, #384)."
 		},
 		test: "src/relaunch.test.ts > sizes the heap with the register formula and the runner memory"
+	},
+	{
+		id: "runner.heapBytes",
+		unit: "bytes",
+		protects: "Bounds the old-generation heap the reviewer may plan for on the smallest runner; past it the process aborts out of memory and the job fails with no comment update.",
+		effect: "Every cap sized from runner heap is derived from it, by phase. It is the relaunch heap (limit:runner.relaunchHeapBytes) or less, so a setting that frees off-heap memory never plans for heap the process does not have.",
+		basis: {
+			kind: "derived",
+			inputs: [
+				"runner.memoryBytes",
+				"runner.youngGenerationBytes",
+				"runner.offHeapBytes",
+				"runner.baselineBytes",
+				"runner.systemReservedBytes",
+				"runner.relaunchHeapBytes"
+			],
+			formula: (memory, youngGeneration, offHeap, baseline, reserved, relaunch) => Math.min(heapBytesFor(memory, youngGeneration, offHeap, baseline, reserved), relaunch),
+			description: "The smallest runner's memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes), at the run's settings. Approved by the maintainer on 2026-11-28 (\"Raise heap to runner memory\", L11, #383). Never more than limit:runner.relaunchHeapBytes, the old generation the relaunch set before the config was read: a setting that lowers the off-heap buffers leaves that memory unused rather than raising the heap (SPEC-limit-register, Amended L12, heap held at the relaunch, #384), and one that raises them lowers this value. At the defaults the two are equal."
+		},
+		test: "src/limits.test.ts > no setting below its default raises the run heap above the relaunch heap"
 	},
 	{
 		id: "packet.changes",
@@ -2030,7 +2064,7 @@ const DEFINITIONS = [
 		protects: "Caps response bytes of the GitHub evidence session reader against runner memory.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops; other shares are unaffected.",
 		test: "src/github-read.test.ts > the session refuses the read that passes evidence.allocation.session.maxTotalBytes"
-	}),
+	}, "w2.session.maxResponseBytes"),
 	{
 		id: "evidence.allocation.registry.maxRequests",
 		value: 640,
@@ -3961,7 +3995,7 @@ function runnerMemory(total = totalmem(), constrained = process.constrainedMemor
 }
 /**
 * The old-generation size, in whole MiB, for a runner with this much memory: the register's
-* heap formula (limit:runner.heapBytes) with the runner's own memory in place of the smallest
+* heap formula (limit:runner.relaunchHeapBytes) with the runner's own memory in place of the smallest
 * runner's. Null when nothing is left for the heap; the relaunch then fails closed.
 */
 function oldSpaceMiB(memory) {
@@ -3981,16 +4015,16 @@ const failed$1 = (why) => ({
 * arguments, environment and standard streams, and resolves with the child's exit. Resolves
 * `run` when this process should run the action itself: it is the relaunched child, or an
 * old-generation size was already given, and either way its V8 heap limit is at least the heap
-* the caps are sized for (limit:runner.heapBytes). It fails closed, never running at V8's
+* the caps are sized for (limit:runner.relaunchHeapBytes). It fails closed, never running at V8's
 * default, when the runner leaves no heap to size, the child cannot be started, or the heap
 * limit is below that heap.
 */
 async function relaunch(current) {
-	const required = (current.requiredHeapBytes ?? limit("runner.heapBytes")) + limit("runner.youngGenerationBytes");
+	const required = (current.requiredHeapBytes ?? limit("runner.relaunchHeapBytes")) + limit("runner.youngGenerationBytes");
 	const heapLimit = current.heapLimit ?? (() => getHeapStatistics().heap_size_limit);
 	const verified = () => {
 		const actual = heapLimit();
-		return actual >= required ? { kind: "run" } : failed$1(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.heapBytes plus limit:runner.youngGenerationBytes)`);
+		return actual >= required ? { kind: "run" } : failed$1(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`);
 	};
 	if (current.env["DEPENDENCY_REVIEW_RELAUNCHED"] !== void 0) return verified();
 	if (current.execArgv.some((arg) => OLD_SPACE_FLAG_PATTERN.test(arg))) return verified();
@@ -25447,14 +25481,15 @@ function explicitSettings(limits, fields) {
 /**
 * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
 * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
-* explicit settings that share it, and an unset default the explicit ones pushed out of bounds.
+* explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
+* for a joint maximum each unset member, marked `(default)`.
 */
 function limitsFailure(problem, register, explicit, fields) {
 	const named = (ids) => ids.filter((id) => fields.has(id));
 	const set = named(problem.shares).filter((id) => explicit.has(id));
 	const own = problem.setting !== void 0 && explicit.has(problem.setting);
 	const first = own ? problem.setting : set[0];
-	const members = problem.kind === "joint-maximum" && set.length === 0 ? named(problem.shares).filter((id) => register.get(id)?.configurable?.maximum === problem.bound) : [];
+	const members = problem.kind === "joint-maximum" ? named(problem.shares).filter((id) => !explicit.has(id) && register.get(id)?.configurable?.maximum === problem.bound) : [];
 	const defaults = named([...problem.setting !== void 0 && !own ? [problem.setting] : [], ...members]);
 	return {
 		ok: false,
