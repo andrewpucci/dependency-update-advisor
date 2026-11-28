@@ -20,6 +20,7 @@
     "test:complexity": "node --test scripts/complexity/report.test.mjs",
     "check": "tsc --project tsconfig.json --noEmit",
     "check:limits": "node scripts/limits/check.ts",
+    "limits:guide": "node scripts/limits/budget-guide.ts",
     "test": "vp test",
     "lint": "npm run lint:code && npm run lint:md",
     "lint:code": "vp lint",

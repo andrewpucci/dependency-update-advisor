@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type * as Format from '../../src/format.js';
 import type * as Limits from '../../src/limits.js';
+import type * as Guide from './budget-guide.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // Loaded by path, not by a static import: tsc rejects a literal `.ts` specifier, and Node runs
@@ -14,6 +15,9 @@ const { PENDING_AUDIT, REGISTER, settingProblems } = (await import(
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
+const { guideProblems, readGuide, registerGuide } = (await import(
+  pathToFileURL(join(ROOT, 'scripts/limits/budget-guide.ts')).href
+)) as typeof Guide;
 type Limit = Limits.Limit;
 
 export type SourceFile = { file: string; text: string };
@@ -482,7 +486,7 @@ function readRepoFile(path: string): string | null {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const floor = SPEC_VALUE_FLOOR;
   const specs = readdirSync(join(ROOT, 'docs/specs'))
     .filter((name) => name.endsWith('.md'))
@@ -511,6 +515,7 @@ function main(): void {
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
+    ...guideProblems(await registerGuide(), readGuide()),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
@@ -524,5 +529,5 @@ function main(): void {
 }
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  main();
+  await main();
 }

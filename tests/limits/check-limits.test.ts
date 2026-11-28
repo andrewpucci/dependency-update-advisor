@@ -431,3 +431,41 @@ test('the real tree passes check:limits', () => {
   });
   expect(output).toMatch(/^check:limits passed/);
 });
+
+test('the budget guide on disk is what the register generates, and drift is a problem', async () => {
+  const { GUIDE_COMMAND, GUIDE_FILE, guideProblems, readGuide, registerGuide } =
+    await import('../../scripts/limits/budget-guide.js');
+  const guide = await registerGuide();
+  expect(readGuide()).toBe(guide);
+  expect(guideProblems(guide, guide)).toEqual([]);
+  expect(guideProblems(guide, guide.replace('240,000', '240,001'))).toEqual([
+    `${GUIDE_FILE}: differs from the register; run ${GUIDE_COMMAND}`,
+  ]);
+  expect(guideProblems(guide, null)).toEqual([`${GUIDE_FILE}: missing; run ${GUIDE_COMMAND}`]);
+});
+
+test('the budget guide lists every setting with its register entry, default, bounds and effect', async () => {
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  const settings = [...REGISTER.values()].filter((entry) =>
+    entry.configurable?.setting.startsWith('limits.'),
+  );
+  expect(settings).toHaveLength(29);
+  const flat = guide.replace(/\n\s*/g, ' ');
+  for (const entry of settings) {
+    const start = guide.indexOf(`### \`${entry.configurable!.setting}\``);
+    expect(start).toBeGreaterThan(-1);
+    const section = guide.slice(start, guide.indexOf('\n### ', start + 1)).replace(/\n\s*/g, ' ');
+    expect(section).toContain(`Register entry: \`limit:${entry.id}\``);
+    expect(section).toContain(`Default: ${entry.value.toLocaleString('en-US')}`);
+    expect(section).toContain(`Maximum: \`limit:${entry.configurable!.maximum}\``);
+    if (entry.configurable!.minimum !== undefined)
+      expect(section).toContain(`Minimum: \`limit:${entry.configurable!.minimum}\``);
+    expect(section).toContain(hardMaximum(REGISTER, entry.id).toLocaleString('en-US') + ' ');
+    expect(section).toContain(entry.effect.replace(/\s+/g, ' '));
+  }
+  // Each joint maximum names every setting it bounds.
+  for (const entry of settings.filter((e) => e.configurable!.joint === true))
+    expect(flat).toContain(`\`limit:${entry.configurable!.maximum}\``);
+});
