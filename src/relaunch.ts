@@ -29,7 +29,7 @@ export function runnerMemory(
 
 /**
  * The old-generation size, in whole MiB, for a runner with this much memory: the register's
- * heap formula (limit:runner.heapBytes) with the runner's own memory in place of the smallest
+ * heap formula (limit:runner.relaunchHeapBytes) with the runner's own memory in place of the smallest
  * runner's. Null when nothing is left for the heap; the relaunch then fails closed.
  */
 export function oldSpaceMiB(memory: number): number | null {
@@ -52,7 +52,7 @@ export type RelaunchProcess = Readonly<{
   env: NodeJS.ProcessEnv;
   memory: number;
   spawn?: Spawn;
-  /** The old generation the caps are sized for; defaults to limit:runner.heapBytes. */
+  /** The old generation the caps are sized for; defaults to limit:runner.relaunchHeapBytes. */
   requiredHeapBytes?: number;
   /** This process's V8 heap limit; defaults to v8.getHeapStatistics().heap_size_limit. */
   heapLimit?: () => number;
@@ -87,7 +87,7 @@ const failed = (why: string): Relaunch => ({
  * arguments, environment and standard streams, and resolves with the child's exit. Resolves
  * `run` when this process should run the action itself: it is the relaunched child, or an
  * old-generation size was already given, and either way its V8 heap limit is at least the heap
- * the caps are sized for (limit:runner.heapBytes). It fails closed, never running at V8's
+ * the caps are sized for (limit:runner.relaunchHeapBytes). It fails closed, never running at V8's
  * default, when the runner leaves no heap to size, the child cannot be started, or the heap
  * limit is below that heap.
  */
@@ -95,14 +95,15 @@ export async function relaunch(current: RelaunchProcess): Promise<Relaunch> {
   // V8's heap limit is the old generation plus the young generation, so the old generation the
   // caps are sized for is compared with the limit less the young generation.
   const required =
-    (current.requiredHeapBytes ?? limit('runner.heapBytes')) + limit('runner.youngGenerationBytes');
+    (current.requiredHeapBytes ?? limit('runner.relaunchHeapBytes')) +
+    limit('runner.youngGenerationBytes');
   const heapLimit = current.heapLimit ?? (() => getHeapStatistics().heap_size_limit);
   const verified = (): Relaunch => {
     const actual = heapLimit();
     return actual >= required
       ? { kind: 'run' }
       : failed(
-          `the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.heapBytes plus limit:runner.youngGenerationBytes)`,
+          `the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`,
         );
   };
   if (current.env[RELAUNCHED_ENV] !== undefined) return verified();

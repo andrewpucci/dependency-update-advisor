@@ -26,7 +26,7 @@ test('sizes the heap with the register formula and the runner memory', () => {
   expect(oldSpaceMiB(memoryFor(300) + BINARY_BYTES.MiB - 1)).toBe(300);
   // On the smallest runner it is the register's heap.
   expect(oldSpaceMiB(limit('runner.memoryBytes'))).toBe(
-    Math.floor(limit('runner.heapBytes') / BINARY_BYTES.MiB),
+    Math.floor(limit('runner.relaunchHeapBytes') / BINARY_BYTES.MiB),
   );
   expect(
     heapBytesFor(
@@ -36,7 +36,7 @@ test('sizes the heap with the register formula and the runner memory', () => {
       limit('runner.baselineBytes'),
       limit('runner.systemReservedBytes'),
     ),
-  ).toBe(limit('runner.heapBytes'));
+  ).toBe(limit('runner.relaunchHeapBytes'));
   // A runner with no memory left for a heap has nothing to size; the relaunch then fails closed.
   expect(oldSpaceMiB(memoryFor(0))).toBeNull();
 });
@@ -141,10 +141,10 @@ test('fails closed when the child cannot be spawned', async () => {
   }
 });
 
-test('fails closed when the heap limit is below runner.heapBytes', async () => {
+test('fails closed when the heap limit is below runner.relaunchHeapBytes', async () => {
   const base = { execPath: '/node', argv: ['/node', '/a.js'], memory: memoryFor(300) };
   // V8's heap limit counts the young generation as well as the old generation the caps assume.
-  const required = limit('runner.heapBytes') + limit('runner.youngGenerationBytes');
+  const required = limit('runner.relaunchHeapBytes') + limit('runner.youngGenerationBytes');
   // The relaunched child, or a process given its own old-generation size, checks its limit.
   for (const run of [
     { execArgv: [], env: { [RELAUNCHED_ENV]: '300' } },
@@ -152,7 +152,7 @@ test('fails closed when the heap limit is below runner.heapBytes', async () => {
   ]) {
     expect(await relaunch({ ...base, ...run, heapLimit: () => required - 1 })).toEqual({
       kind: 'failed',
-      message: `dependabot-review: the Node heap limit is ${required - 1} bytes, below the ${required} bytes the review's limits assume (limit:runner.heapBytes plus limit:runner.youngGenerationBytes); no review ran.`,
+      message: `dependabot-review: the Node heap limit is ${required - 1} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes); no review ran.`,
     });
     expect(await relaunch({ ...base, ...run, heapLimit: () => required })).toEqual({
       kind: 'run',

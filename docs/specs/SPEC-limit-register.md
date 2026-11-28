@@ -602,6 +602,24 @@ responses in flight are priced at the parse peak
   at its production value. Its scaled read budget would otherwise spend the
   packet's heap.
 
+Amended (L12 review, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384),
+2026-11-28): the heap is held at the relaunch. The relaunch sets the old
+generation before the review config is read, so it is always sized at the
+defaults. That size is `limit:runner.relaunchHeapBytes`, and a run register
+holds it at its default-register value whatever the adopter sets. The run's
+`limit:runner.heapBytes` is the same formula at the run's settings, capped
+at `limit:runner.relaunchHeapBytes`:
+
+- A setting that lowers the off-heap buffers, such as fewer concurrent calls
+  or fewer completion tokens, leaves that memory unused. It does not raise
+  the heap, so `limit:packet.bytes`, `limit:runner.maxEvidenceRetainedBytes`
+  and `limit:runner.maxEvidenceResponseBytes` keep their default-run values.
+- A setting that raises the off-heap buffers lowers the run heap, as before.
+- A lower evidence deadline also shrinks what research keeps
+  (`limit:research.maxRetainedBytes`). The evidence phase then holds less,
+  so the caps sized from the evidence-phase heap rise by what research no
+  longer keeps, within the held heap.
+
 ### 6. Changing a limit
 
 A change edits one register entry: its value and its basis together. The

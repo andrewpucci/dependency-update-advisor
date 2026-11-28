@@ -243,12 +243,25 @@ export function checkRegister(definitions: readonly unknown[]): string[] {
   ];
 }
 
+/**
+ * Derived entries a run register holds at their default-register value, whatever the adopter
+ * sets: the relaunch sizes the old generation before the config is read (src/relaunch.ts), so
+ * the heap the process has is the default run's (SPEC-limit-register, Amended L12, #384).
+ */
+const HELD_AT_DEFAULTS: ReadonlySet<string> = new Set(['runner.relaunchHeapBytes']);
+
 function resolveValues(
   definitions: readonly LimitDefinition[],
   settings: ReadonlyMap<string, number> = new Map(),
 ): Map<string, number> {
   const byId = new Map(definitions.map((definition) => [definition.id, definition]));
   const values = new Map<string, number>();
+  let defaults: Map<string, number> | undefined;
+  const heldValue = (id: string): number | undefined => {
+    if (settings.size === 0 || !HELD_AT_DEFAULTS.has(id)) return undefined;
+    defaults ??= resolveValues(definitions);
+    return defaults.get(id);
+  };
   const valueOfId = (id: string): number => {
     const known = values.get(id);
     if (known !== undefined) return known;
@@ -257,7 +270,7 @@ function resolveValues(
     const { basis } = definition;
     const value =
       basis.kind === 'derived'
-        ? basis.formula(...basis.inputs.map(valueOfId))
+        ? (heldValue(id) ?? basis.formula(...basis.inputs.map(valueOfId)))
         : (settings.get(id) ?? definition.value);
     if (value === undefined) throw new Error(`limit ${id} has no value`);
     values.set(id, value);
@@ -750,6 +763,8 @@ type PacketHeapInputs = Readonly<{
   response: number;
   perResponseByte: number;
   evidencePerPacketByte: number;
+  /** limit:runner.relaunchHeapBytes, which limit:runner.heapBytes never exceeds. */
+  relaunchHeap: number;
 }>;
 
 /**
@@ -760,7 +775,10 @@ type PacketHeapInputs = Readonly<{
  */
 function packetBytesWithReplies(h: PacketHeapInputs, calls: number, reply: number): number {
   const offHeap = h.offHeap - h.calls * 2 * h.reply + calls * 2 * reply;
-  const heap = heapBytesFor(h.memory, h.youngGeneration, offHeap, h.baseline, h.reserved);
+  const heap = Math.min(
+    heapBytesFor(h.memory, h.youngGeneration, offHeap, h.baseline, h.reserved),
+    h.relaunchHeap,
+  );
   return packetBytesFor(
     heap,
     replyHeapBytesFor(calls, reply, h.perReplyByte),
@@ -791,6 +809,7 @@ const PACKET_HEAP_INPUTS = [
   'evidence.envelope.maxResponseBytes',
   'runner.heapBytesPerEvidenceByte',
   'runner.evidenceHeapBytesPerPacketByte',
+  'runner.relaunchHeapBytes',
 ] as const;
 
 const packetHeapInputs = (values: readonly number[]): PacketHeapInputs => {
@@ -810,6 +829,7 @@ const packetHeapInputs = (values: readonly number[]): PacketHeapInputs => {
     response = 0,
     perResponseByte = 0,
     evidencePerPacketByte = 0,
+    relaunchHeap = 0,
   ] = values;
   return {
     memory,
@@ -827,6 +847,7 @@ const packetHeapInputs = (values: readonly number[]): PacketHeapInputs => {
     response,
     perResponseByte,
     evidencePerPacketByte,
+    relaunchHeap,
   };
 };
 
@@ -2156,12 +2177,12 @@ export const DEFINITIONS = [
     test: 'src/limits.test.ts > the runner heap derives from runner memory less what is not old generation',
   },
   {
-    id: 'runner.heapBytes',
+    id: 'runner.relaunchHeapBytes',
     unit: 'bytes',
     protects:
-      'Bounds the old-generation heap the reviewer may plan for on the smallest runner; past it the process aborts out of memory and the job fails with no comment update.',
+      'Records the old generation the relaunch sets, which is sized before the review config is read and so never sees its settings.',
     effect:
-      'The action relaunches itself with --max-old-space-size from the same formula and the memory of the runner it is on (src/relaunch.ts), so on the smallest runner the heap is this value. Every cap sized from runner heap is derived from it, by phase.',
+      'The action relaunches itself with --max-old-space-size from the same formula and the memory of the runner it is on (src/relaunch.ts), so on the smallest runner the heap is this value, and the relaunched process verifies its heap limit against it. limit:runner.heapBytes never exceeds it.',
     basis: {
       kind: 'derived',
       inputs: [
@@ -2173,9 +2194,33 @@ export const DEFINITIONS = [
       ],
       formula: heapBytesFor,
       description:
-        'The smallest runner\'s memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes). Approved by the maintainer on 2026-11-28 ("Raise heap to runner memory", L11, #383).',
+        'The smallest runner\'s memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes), all at the defaults. Approved by the maintainer on 2026-11-28 ("Raise heap to runner memory", L11, #383). The relaunch runs before the config is read, so a run register holds this entry at its default-register value whatever the adopter sets (HELD_AT_DEFAULTS; SPEC-limit-register, Amended L12, heap held at the relaunch, #384).',
     },
     test: 'src/relaunch.test.ts > sizes the heap with the register formula and the runner memory',
+  },
+  {
+    id: 'runner.heapBytes',
+    unit: 'bytes',
+    protects:
+      'Bounds the old-generation heap the reviewer may plan for on the smallest runner; past it the process aborts out of memory and the job fails with no comment update.',
+    effect:
+      'Every cap sized from runner heap is derived from it, by phase. It is the relaunch heap (limit:runner.relaunchHeapBytes) or less, so a setting that frees off-heap memory never plans for heap the process does not have.',
+    basis: {
+      kind: 'derived',
+      inputs: [
+        'runner.memoryBytes',
+        'runner.youngGenerationBytes',
+        'runner.offHeapBytes',
+        'runner.baselineBytes',
+        'runner.systemReservedBytes',
+        'runner.relaunchHeapBytes',
+      ],
+      formula: (memory, youngGeneration, offHeap, baseline, reserved, relaunch) =>
+        Math.min(heapBytesFor(memory, youngGeneration, offHeap, baseline, reserved), relaunch),
+      description:
+        'The smallest runner\'s memory (limit:runner.memoryBytes) less what is not old generation: the young generation (limit:runner.youngGenerationBytes), the off-heap buffers (limit:runner.offHeapBytes), the runtime baseline (limit:runner.baselineBytes) and what the runner OS and agent keep (limit:runner.systemReservedBytes), at the run\'s settings. Approved by the maintainer on 2026-11-28 ("Raise heap to runner memory", L11, #383). Never more than limit:runner.relaunchHeapBytes, the old generation the relaunch set before the config was read: a setting that lowers the off-heap buffers leaves that memory unused rather than raising the heap (SPEC-limit-register, Amended L12, heap held at the relaunch, #384), and one that raises them lowers this value. At the defaults the two are equal.',
+    },
+    test: 'src/limits.test.ts > no setting below its default raises the run heap above the relaunch heap',
   },
   {
     id: 'packet.changes',

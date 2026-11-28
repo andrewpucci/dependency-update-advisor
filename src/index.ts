@@ -2,7 +2,7 @@ import { exitAs, relaunch, runnerMemory, type Relaunch } from './relaunch.js';
 import { runStartup } from './startup.js';
 
 // The action re-runs itself once with an old-generation heap sized to the runner's memory
-// (limit:runner.heapBytes); the relaunched process runs the action once its heap limit is
+// (limit:runner.relaunchHeapBytes); the relaunched process runs the action once its heap limit is
 // checked. Any failure stops the action with a clear error, never running at V8's default.
 const launched = await relaunch({
   execPath: process.execPath,

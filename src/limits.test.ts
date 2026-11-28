@@ -28,6 +28,8 @@ import {
   type LimitId,
 } from './limits.js';
 import { COUNTERS, harmFit } from '../scripts/probe-parse-cost/core.js';
+import { configRegister, parseReviewConfig } from './config.js';
+import { settingsDocument } from '../tests/support/settings.js';
 
 /** V8's maximum string length on 64-bit platforms, (1 << 29) - 24 code units. */
 const V8_MAX_STRING_LENGTH = 536_870_888;
@@ -493,16 +495,23 @@ test('the runner heap derives from runner memory less what is not old generation
     'runner.baselineBytes',
     'runner.systemReservedBytes',
   ];
-  const { basis } = limitEntry('runner.heapBytes');
+  const { basis } = limitEntry('runner.relaunchHeapBytes');
   expect(basis).toMatchObject({ kind: 'derived', inputs });
   if (basis.kind !== 'derived') throw new Error('derived');
   // In whole MiB, since --max-old-space-size takes whole MiB.
   const MiB = 1024 * 1024;
   expect(basis.formula(100 * MiB, 10 * MiB, 20 * MiB, 5 * MiB, 15 * MiB)).toBe(50 * MiB);
   expect(basis.formula(100 * MiB + 7, 10, 20, 5, 15)).toBe(99 * MiB);
-  expect(limit('runner.heapBytes')).toBe(
+  expect(limit('runner.relaunchHeapBytes')).toBe(
     heapBytesFor(...(inputs.map((id) => limit(id)) as [number, number, number, number, number])),
   );
+  // The run heap is the same formula at the run's settings, never above the relaunch heap.
+  const run = limitEntry('runner.heapBytes').basis;
+  expect(run).toMatchObject({ kind: 'derived', inputs: [...inputs, 'runner.relaunchHeapBytes'] });
+  if (run.kind !== 'derived') throw new Error('derived');
+  expect(run.formula(100 * MiB, 10 * MiB, 20 * MiB, 5 * MiB, 15 * MiB, 60 * MiB)).toBe(50 * MiB);
+  expect(run.formula(100 * MiB, 10 * MiB, 20 * MiB, 5 * MiB, 15 * MiB, 40 * MiB)).toBe(40 * MiB);
+  expect(limit('runner.heapBytes')).toBe(limit('runner.relaunchHeapBytes'));
   expect(limitEntry('runner.memoryBytes').basis).toMatchObject({ kind: 'external' });
   expect(limitEntry('runner.youngGenerationBytes').basis).toMatchObject({
     kind: 'external',
@@ -1269,4 +1278,69 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     'packet.bytes: below limit:packet.floorBytes at the defaults',
   );
   expect(settingProblems(REGISTER)).toEqual([]);
+});
+
+/** The run register a config with these settings gets, as the parser and the snapshot build it. */
+function registerAt(settings: Readonly<Record<string, number>>) {
+  const parsed = parseReviewConfig(JSON.stringify(settingsDocument(settings)));
+  if (!parsed.ok) throw new Error(`invalid settings: ${JSON.stringify(parsed.error)}`);
+  return configRegister(parsed.config);
+}
+
+const HEAP_SIZED = [
+  'runner.heapBytes',
+  'packet.bytes',
+  'runner.maxEvidenceRetainedBytes',
+  'runner.maxEvidenceResponseBytes',
+] as const;
+
+// The relaunch sizes the old generation before the config is read, at the defaults, so a run
+// register holds limit:runner.relaunchHeapBytes there, and limit:runner.heapBytes never exceeds
+// it (SPEC-limit-register, Amended L12, heap held at the relaunch, #384). Lowering the model
+// settings frees only off-heap memory, which the run cannot spend as heap.
+test.each([
+  ['limits.analysis.maxConcurrentCalls', 1],
+  ['limits.analysis.completionTokens', 1],
+])(
+  'a lowered setting never raises the run heap or the caps sized from it above the default run: %s=%i',
+  (field, value) => {
+    const run = registerAt({ [field]: value });
+    // It does free off-heap memory, which the unheld formula would have counted as heap.
+    expect(run.get('runner.offHeapBytes')!.value).toBeLessThan(limit('runner.offHeapBytes'));
+    expect(run.get('runner.relaunchHeapBytes')!.value).toBe(limit('runner.relaunchHeapBytes'));
+    for (const id of HEAP_SIZED) expect(run.get(id)!.value).toBe(limit(id));
+  },
+);
+
+// A lower deadline also shrinks limit:research.maxRetainedBytes, which the evidence phase holds,
+// so the retained maximum rises by exactly that much at the held heap, and no more.
+test('a lowered deadline holds the run heap at the relaunch heap: limits.evidence.deadlineMs=3000', () => {
+  const run = registerAt({ 'limits.evidence.deadlineMs': 3000 });
+  expect(run.get('runner.offHeapBytes')!.value).toBeLessThan(limit('runner.offHeapBytes'));
+  expect(run.get('runner.relaunchHeapBytes')!.value).toBe(limit('runner.relaunchHeapBytes'));
+  expect(run.get('runner.heapBytes')!.value).toBe(limit('runner.relaunchHeapBytes'));
+  const freed = limit('research.maxRetainedBytes') - run.get('research.maxRetainedBytes')!.value;
+  expect(freed).toBeGreaterThan(0);
+  expect(run.get('runner.maxEvidenceRetainedBytes')!.value).toBe(
+    limit('runner.maxEvidenceRetainedBytes') + freed,
+  );
+  expect(run.get('runner.evidenceRetainedHeapBytes')!.value).toBeLessThan(
+    limit('runner.evidenceRetainedHeapBytes'),
+  );
+});
+
+test('no setting below its default raises the run heap above the relaunch heap', () => {
+  const definitions = runLimits().definitions;
+  for (const entry of REGISTER.values()) {
+    if (entry.configurable === undefined) continue;
+    for (const value of [1, Math.floor(entry.value / 2)]) {
+      const { register } = checkSettings(definitions, new Map([[entry.id, Math.max(1, value)]]));
+      expect(register.get('runner.relaunchHeapBytes')!.value).toBe(
+        limit('runner.relaunchHeapBytes'),
+      );
+      expect(register.get('runner.heapBytes')!.value).toBeLessThanOrEqual(
+        limit('runner.relaunchHeapBytes'),
+      );
+    }
+  }
 });
