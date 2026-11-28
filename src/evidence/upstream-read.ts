@@ -12,6 +12,7 @@ import {
 import type { ResearchCache } from './research-cache.js';
 import { limit } from '../limits.js';
 import { HTTP_STATUS } from '../format.js';
+import { tagQueryBatches } from './batches.js';
 
 export const RELEASE_PAGE_SIZES: readonly number[] = Object.freeze(
   divisorChain(limit('upstream.releasePageSize')),
@@ -72,9 +73,35 @@ export type UpstreamLookup = Readonly<{
   reasons: readonly EvidenceReason[];
   nextPage?: boolean;
 }>;
+/** One exact tag candidate for the batched existence query (S2 Batched Tag Existence Amendment). */
+export type TagCandidate = Readonly<{ repository: string; tag: string }>;
+/**
+ * GraphQL's answer for one candidate. Only `absent` settles a candidate (as `missing`); `present`
+ * and `unknown` both leave it to the REST probe, which alone proves a tag.
+ */
+export type TagExistence = 'absent' | 'present' | 'unknown';
+/**
+ * One candidate's answer, carried with the candidate it answers, so a caller pairs answers by
+ * candidate and never by position.
+ */
+export type TagAnswer = Readonly<{ candidate: TagCandidate; answer: TagExistence }>;
+/**
+ * One research run's existence answers, keyed by repository and exact tag (amendment item 7). The
+ * run creates it, its upstream readers share it, and it is discarded when the run ends.
+ */
+export type TagExistenceMap = Map<string, TagExistence>;
 export type UpstreamReader = Readonly<{
   limits: UpstreamLimits;
   read: (target: unknown) => Promise<UpstreamLookup>;
+  /**
+   * Asks GitHub's GraphQL API whether each candidate's exact tag exists, in queries of at most the
+   * approved size. Each answer names the candidate it answers; their order is not meaningful, and a
+   * candidate with no answer is `unknown`. Sequential with `read`: a call while a read is in flight
+   * answers every candidate `unknown`.
+   */
+  tagExistence?: (candidates: readonly TagCandidate[]) => Promise<readonly TagAnswer[]>;
+  /** The run's existence map, when research gave this reader one. */
+  existence?: TagExistenceMap;
   close: () => void;
   spend: (amount: number) => void;
   /** The reason this reader refuses all further reads, or null while it can still read. */
@@ -92,6 +119,13 @@ export type UpstreamDependencies = {
   cache?: ResearchCache;
   /** The run's research GitHub quota guard; absent outside research. */
   quota?: GithubQuotaGuard;
+  /**
+   * Whether `fetch` adds the research token to GitHub API requests. GraphQL requires one, so
+   * without it every tag existence answer is `unknown` and nothing is sent.
+   */
+  githubToken?: boolean;
+  /** The run's existence map, exposed on the reader for the pre-pass and the ref probe. */
+  existence?: TagExistenceMap;
 };
 export class UpstreamFailure extends Error {
   constructor(readonly reason: EvidenceReason) {
@@ -281,6 +315,107 @@ export function upstreamGithubUrl(t: GithubUpstreamTarget) {
       return base + '/releases?per_page=' + t.perPage + '&page=' + t.page;
   }
 }
+/** The one GraphQL route: tag existence queries only (amendment item 8). */
+export const GITHUB_GRAPHQL_URL = GITHUB_API_ORIGIN + '/graphql';
+/**
+ * The fixed existence query for `count` candidates. Its text depends on the count alone: every
+ * owner, name, and tag is a variable (amendment item 1), so no candidate value enters the text.
+ */
+export function tagExistenceQuery(count: number): string {
+  const params: string[] = [];
+  const fields: string[] = [];
+  for (let i = 0; i < count; i++) {
+    params.push(`$o${i}: String!, $n${i}: String!, $q${i}: String!`);
+    fields.push(
+      `c${i}: repository(owner: $o${i}, name: $n${i}) ` +
+        `{ nameWithOwner ref(qualifiedName: $q${i}) { target { oid } } }`,
+    );
+  }
+  return `query(${params.join(', ')}) { ${fields.join(' ')} rateLimit { cost } }`;
+}
+/** The variables for one query's candidates, in alias order. */
+export function tagExistenceVariables(batch: readonly TagCandidate[]): Record<string, string> {
+  const variables: Record<string, string> = {};
+  batch.forEach((c, i) => {
+    const [owner, name] = c.repository.split('/');
+    variables[`o${i}`] = owner;
+    variables[`n${i}`] = name;
+    variables[`q${i}`] = 'refs/tags/' + c.tag;
+  });
+  return variables;
+}
+/** A candidate the REST ref probe could also ask about; anything else is never sent. */
+function tagCandidate(value: unknown): value is TagCandidate {
+  if (!isPlainObject(value)) return false;
+  try {
+    githubTarget({
+      kind: 'github',
+      repository: value.repository,
+      resource: 'ref',
+      ref: 'tags/' + String(value.tag),
+    });
+    return isEvidencePath(value.tag);
+  } catch {
+    return false;
+  }
+}
+/** One alias's answer: absent only for a resolved, same-named repository with a null ref (item 2). */
+function aliasExistence(value: unknown, repository: string): TagExistence {
+  if (!isPlainObject(value) || typeof value.nameWithOwner !== 'string') return 'unknown';
+  // A name that differs beyond case is a rename, which REST would redirect (item 4).
+  if (value.nameWithOwner.toLowerCase() !== repository.toLowerCase()) return 'unknown';
+  if (value.ref === null) return 'absent';
+  return isPlainObject(value.ref) ? 'present' : 'unknown';
+}
+/**
+ * Each candidate's answer in one GraphQL response, in alias order. An error naming an alias makes
+ * that alias `unknown`; an error without a path, or no `data` object, makes every alias `unknown`
+ * (item 4).
+ */
+export function tagExistenceAnswers(
+  response: unknown,
+  batch: readonly TagCandidate[],
+): TagExistence[] {
+  const unknown = batch.map((): TagExistence => 'unknown');
+  if (!isPlainObject(response) || !isPlainObject(response.data)) return unknown;
+  // Only an absent `errors` means no errors; `null` or any non-array is not an answer.
+  const errors = response.errors === undefined ? [] : response.errors;
+  if (!Array.isArray(errors)) return unknown;
+  const named = new Set<string>();
+  for (const error of errors) {
+    const path: unknown[] = isPlainObject(error) && Array.isArray(error.path) ? error.path : [];
+    if (typeof path[0] !== 'string') return unknown;
+    named.add(path[0]);
+  }
+  const data = response.data;
+  return batch.map((c, i) => {
+    const alias = 'c' + i;
+    return named.has(alias) || !Object.hasOwn(data, alias)
+      ? 'unknown'
+      : aliasExistence(data[alias], c.repository);
+  });
+}
+/** Whether a 200 GraphQL response reports its own primary limit spent. */
+function graphqlPrimaryError(response: unknown): boolean {
+  return (
+    isPlainObject(response) &&
+    Array.isArray(response.errors) &&
+    response.errors.some((e) => isPlainObject(e) && e.type === 'RATE_LIMITED')
+  );
+}
+/**
+ * Whether a rate-limited GraphQL refusal is GraphQL's own primary limit: its spent `graphql`
+ * counter, with no retry time or secondary-limit message. Anything else is a secondary limit,
+ * shared with REST (item 5).
+ */
+function graphqlPrimaryRefusal(response: Response, bytes: Buffer): boolean {
+  return (
+    response.headers.get('x-ratelimit-resource') === 'graphql' &&
+    response.headers.get('x-ratelimit-remaining') === '0' &&
+    !response.headers.has('retry-after') &&
+    !/secondary rate limit/iu.test(bytes.toString('utf8'))
+  );
+}
 function targetUrl(t: UpstreamTarget) {
   if (t.kind === 'github') return upstreamGithubUrl(t);
   const identity = encodeURIComponent(t.name) + '/' + encodeURIComponent(t.version);
@@ -312,6 +447,8 @@ class Reader {
   private effort = 0;
   private readonly nextPages = new Map<string, boolean>();
   private pages = 0;
+  /** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
+  private graphqlSpent = false;
   private readonly npm: ReturnType<typeof createNpmRegistryReader>;
   /** Responses served from the run cache; a hit is a read for attempt outcomes, not a charge. */
   private hits = 0;
@@ -625,6 +762,127 @@ class Reader {
       reasons: [reason],
     });
   }
+  /**
+   * One existence query, sent with neither the research cache nor the quota guard: GraphQL
+   * answers never go through the shared cache (item 7), and GraphQL draws on its own budget, not
+   * the REST quota the guard keeps. It counts one request and its bytes against this reader's
+   * share. A secondary limit gets REST's single wait and resend. Any failure answers every
+   * candidate `unknown`.
+   *
+   * The response body streams through the same `body` check as a REST read, so the share's
+   * `maxResponseBytes` (the smaller of `evidence.envelope.maxResponseBytes` and the share's total
+   * bytes) refuses an oversized answer as `budget`, and every candidate is then `unknown`.
+   *
+   * The query asks for `rateLimit { cost }`, but nothing reads it. GraphQL cost is charged in
+   * points against GitHub's separate `graphql` primary limit, so cost accounting would land
+   * there, beside `graphqlSpent`. It would not charge the quota guard, which ignores a reading
+   * that names any resource but `core` (and is never given this query), or this reader's share,
+   * which counts each query as one request whatever its cost. Today the reader learns that the
+   * `graphql` limit is spent only from a `RATE_LIMITED` error or a spent `graphql` refusal.
+   */
+  private async tagQuery(batch: readonly TagCandidate[]): Promise<TagExistence[]> {
+    const unknown = batch.map((): TagExistence => 'unknown');
+    if (this.graphqlSpent) return unknown;
+    try {
+      for (;;) {
+        try {
+          const parsed = await this.graphqlSend(batch);
+          if (graphqlPrimaryError(parsed)) this.graphqlSpent = true;
+          return tagExistenceAnswers(parsed, batch);
+        } catch (error) {
+          if (!(await this.waitedForRetry(GITHUB_GRAPHQL_URL, error))) throw error;
+        }
+      }
+    } catch {
+      return unknown;
+    }
+  }
+  private async graphqlSend(batch: readonly TagCandidate[]): Promise<unknown> {
+    this.rateLimited = null;
+    this.dispatch(GITHUB_GRAPHQL_URL);
+    const { fetch, now, signal } = this.deps;
+    return await boundedGet(
+      { fetch, now, ...(signal ? { signal } : {}) },
+      {
+        url: GITHUB_GRAPHQL_URL,
+        accept: 'application/json',
+        json: {
+          query: tagExistenceQuery(batch.length),
+          variables: tagExistenceVariables(batch),
+        },
+        timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
+        charge: () => this.charge(),
+      },
+      (cancel) => {
+        this.active = cancel;
+      },
+      (response, aborted) => this.graphqlResponse(response, aborted),
+    );
+  }
+  private async graphqlResponse(response: Response, aborted: Promise<never>): Promise<unknown> {
+    requireUpstream(
+      !response.redirected && (!response.url || response.url === GITHUB_GRAPHQL_URL),
+      'unsupported',
+    );
+    if (response.status !== HTTP_STATUS.ok) {
+      let bytes = Buffer.alloc(0);
+      try {
+        if (response.body) bytes = await this.body(response, aborted, false);
+      } catch {
+        /* The status and headers still classify a refusal. */
+      }
+      throw new UpstreamFailure(this.graphqlRefused(response, bytes));
+    }
+    requireUpstream(
+      /^application\/(?:[\w.+-]*\+)?json(?:\s*;|$)/iu.test(
+        response.headers.get('content-type') ?? '',
+      ),
+      'unsupported',
+    );
+    const bytes = response.body ? await this.body(response, aborted, false) : Buffer.alloc(0);
+    this.remaining();
+    return this.copy(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+  }
+  /**
+   * A rate-limited refusal: GraphQL's primary limit stops only later existence queries; a
+   * secondary limit blocks the origin as a REST rate limit does and is `rate_limit`, which the
+   * caller's wait may lift. Every other refusal is `unknown`.
+   */
+  private graphqlRefused(response: Response, bytes: Buffer): EvidenceReason {
+    if (httpReason(response, bytes) !== 'rate_limit') return 'unknown';
+    if (graphqlPrimaryRefusal(response, bytes)) {
+      this.graphqlSpent = true;
+      return 'unknown';
+    }
+    this.limitedBy(GITHUB_GRAPHQL_URL, response);
+    return 'rate_limit';
+  }
+  async tagExistence(value: unknown): Promise<readonly TagAnswer[]> {
+    const candidates: unknown[] = Array.isArray(value) ? value : [];
+    // Each distinct candidate is asked once and answered once; duplicates share its answer.
+    const unique = new Map<string, { candidate: TagCandidate; answer: TagExistence }>();
+    for (const c of candidates) {
+      if (!tagCandidate(c)) continue;
+      const key = JSON.stringify([c.repository, c.tag]);
+      if (!unique.has(key))
+        unique.set(key, { candidate: { repository: c.repository, tag: c.tag }, answer: 'unknown' });
+    }
+    const answers = (): readonly TagAnswer[] =>
+      freeze([...unique.values()].map((entry) => ({ ...entry })));
+    if (!this.deps.githubToken || this.busy) return answers();
+    this.busy = true;
+    try {
+      for (const batch of tagQueryBatches([...unique.values()])) {
+        const result = await this.tagQuery(batch.map((entry) => entry.candidate));
+        batch.forEach((entry, j) => {
+          entry.answer = result[j] ?? 'unknown';
+        });
+      }
+    } finally {
+      this.busy = false;
+    }
+    return answers();
+  }
   async read(value: unknown): Promise<UpstreamLookup> {
     const before = this.reads;
     let url: string | null = null;
@@ -674,10 +932,12 @@ export function createUpstreamReader(
       reader: Object.freeze({
         limits,
         read: (t: unknown) => reader.read(t),
+        tagExistence: (candidates: readonly TagCandidate[]) => reader.tagExistence(candidates),
         close: () => reader.close(),
         spend: (amount: number) => reader.spend(amount),
         stopped: () => reader.stopReason(),
         stopLimit: () => reader.stopLimit(),
+        ...(deps.existence ? { existence: deps.existence } : {}),
       }),
     };
   } catch {

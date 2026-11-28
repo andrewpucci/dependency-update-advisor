@@ -460,31 +460,46 @@ function leadingCommentBlock(lines: readonly string[]): string[] {
   const comments: string[] = [];
   let close: string | undefined;
   for (const [index, line] of lines.entries()) {
-    let rest = line;
-    for (;;) {
-      if (close !== undefined) {
-        const end = rest.indexOf(close);
-        if (end === -1) {
-          comments.push(rest);
-          break;
-        }
-        comments.push(rest.slice(0, end));
-        rest = rest.slice(end + close.length);
-        close = undefined;
-      }
-      const trimmed = rest.trimStart();
-      if (trimmed === '') break;
-      if (trimmed.startsWith('//') || (index === 0 && rest === line && trimmed.startsWith('#!'))) {
-        comments.push(trimmed);
-        break;
-      }
-      const opener = BLOCK_COMMENTS.find(([open]) => trimmed.startsWith(open));
-      if (opener === undefined) return comments;
-      rest = trimmed.slice(opener[0].length);
-      close = opener[1];
-    }
+    const open = lineComments(line, index === 0, close, comments);
+    if (open === null) return comments;
+    close = open;
   }
   return comments;
+}
+
+/**
+ * Adds one line's comment text to `comments`, given the block comment still `open` from the line
+ * before. Returns the block comment still open at the line's end, or null when code ends the block.
+ */
+function lineComments(
+  line: string,
+  first: boolean,
+  open: string | undefined,
+  comments: string[],
+): string | undefined | null {
+  let rest = line;
+  let close = open;
+  for (;;) {
+    if (close !== undefined) {
+      const end = rest.indexOf(close);
+      if (end === -1) {
+        comments.push(rest);
+        return close;
+      }
+      comments.push(rest.slice(0, end));
+      rest = rest.slice(end + close.length);
+    }
+    const trimmed = rest.trimStart();
+    if (trimmed === '') return undefined;
+    if (trimmed.startsWith('//') || (first && rest === line && trimmed.startsWith('#!'))) {
+      comments.push(trimmed);
+      return undefined;
+    }
+    const opener = BLOCK_COMMENTS.find(([start]) => trimmed.startsWith(start));
+    if (opener === undefined) return null;
+    rest = trimmed.slice(opener[0].length);
+    close = opener[1];
+  }
 }
 
 function blockedFile(lines: string[]): ContextReason | undefined {
