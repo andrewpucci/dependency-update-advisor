@@ -379,58 +379,83 @@ export function sharedSettings(
  * finite. Given the default register, a derived value that is positive there but not here breaks
  * too (L12, decision 6(a), approved 2026-11-28, #384).
  */
+type LimitValueOf = (id: string | undefined) => number;
+
+/** A register value that is not finite, or not positive where its default is. */
+function valueProblem(
+  register: ReadonlyMap<string, Limit>,
+  entry: Limit,
+  defaults?: ReadonlyMap<string, Limit>,
+): BoundProblem | undefined {
+  const shares = () => sharedSettings(register, entry.id);
+  if (!Number.isFinite(entry.value))
+    return { kind: 'not-finite', bound: entry.id, shares: shares() };
+  if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0)
+    return { kind: 'non-positive', bound: entry.id, shares: shares() };
+  return undefined;
+}
+
+/** A setting below its own minimum or above its own (not joint) maximum. */
+function ownBoundProblems(
+  register: ReadonlyMap<string, Limit>,
+  entry: Limit,
+  setting: NonNullable<Limit['configurable']>,
+  valueOf: LimitValueOf,
+): BoundProblem[] {
+  const problems: BoundProblem[] = [];
+  if (entry.value < valueOf(setting.minimum)) {
+    const bound = setting.minimum ?? entry.id;
+    problems.push({
+      kind: 'below-minimum',
+      bound,
+      setting: entry.id,
+      shares: sharedSettings(register, entry.id, bound),
+    });
+  }
+  if (setting.joint !== true && entry.value > valueOf(setting.maximum))
+    problems.push({
+      kind: 'above-maximum',
+      bound: setting.maximum,
+      setting: entry.id,
+      shares: sharedSettings(register, entry.id, setting.maximum),
+    });
+  return problems;
+}
+
+/** Each joint maximum whose members sum past it. */
+function jointProblems(
+  register: ReadonlyMap<string, Limit>,
+  valueOf: LimitValueOf,
+): BoundProblem[] {
+  const joint = new Map<string, Limit[]>();
+  for (const entry of register.values()) {
+    const setting = entry.configurable;
+    if (setting?.joint === true)
+      joint.set(setting.maximum, [...(joint.get(setting.maximum) ?? []), entry]);
+  }
+  return [...joint]
+    .filter(([maximum, members]) => members.reduce((sum, m) => sum + m.value, 0) > valueOf(maximum))
+    .map(([maximum, members]) => ({
+      kind: 'joint-maximum' as const,
+      bound: maximum,
+      shares: sharedSettings(register, maximum, ...members.map((member) => member.id)),
+    }));
+}
+
 function boundProblemsAt(
   register: ReadonlyMap<string, Limit>,
   defaults?: ReadonlyMap<string, Limit>,
 ): BoundProblem[] {
-  const valueOf = (id: string | undefined) =>
+  const valueOf: LimitValueOf = (id) =>
     id === undefined ? 1 : (register.get(id)?.value ?? Number.NaN);
-  const joint = new Map<string, Limit[]>();
   const problems: BoundProblem[] = [];
   for (const entry of register.values()) {
-    if (!Number.isFinite(entry.value))
-      problems.push({
-        kind: 'not-finite',
-        bound: entry.id,
-        shares: sharedSettings(register, entry.id),
-      });
-    else if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0)
-      problems.push({
-        kind: 'non-positive',
-        bound: entry.id,
-        shares: sharedSettings(register, entry.id),
-      });
-    const setting = entry.configurable;
-    if (setting === undefined) continue;
-    if (entry.value < valueOf(setting.minimum)) {
-      const bound = setting.minimum ?? entry.id;
-      problems.push({
-        kind: 'below-minimum',
-        bound,
-        setting: entry.id,
-        shares: sharedSettings(register, entry.id, bound),
-      });
-    }
-    if (setting.joint === true) {
-      joint.set(setting.maximum, [...(joint.get(setting.maximum) ?? []), entry]);
-    } else if (entry.value > valueOf(setting.maximum)) {
-      problems.push({
-        kind: 'above-maximum',
-        bound: setting.maximum,
-        setting: entry.id,
-        shares: sharedSettings(register, entry.id, setting.maximum),
-      });
-    }
+    const value = valueProblem(register, entry, defaults);
+    if (value !== undefined) problems.push(value);
+    if (entry.configurable !== undefined)
+      problems.push(...ownBoundProblems(register, entry, entry.configurable, valueOf));
   }
-  for (const [maximum, members] of joint) {
-    const total = members.reduce((sum, member) => sum + member.value, 0);
-    if (total > valueOf(maximum))
-      problems.push({
-        kind: 'joint-maximum',
-        bound: maximum,
-        shares: sharedSettings(register, maximum, ...members.map((member) => member.id)),
-      });
-  }
+  problems.push(...jointProblems(register, valueOf));
   if (!aboveFloor(register))
     problems.push({
       kind: 'packet-floor',
