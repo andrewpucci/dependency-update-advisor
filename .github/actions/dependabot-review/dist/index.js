@@ -320,51 +320,62 @@ function sharedSettings(register, ...ids) {
 	}
 	return [...register.values()].filter((entry) => entry.configurable !== void 0 && seen.has(entry.id)).map((entry) => entry.id);
 }
-/**
-* The bounds a register breaks (SPEC-limit-register section 5): each setting's minimum and
-* maximum, each joint maximum over the sum of its settings, the packet floor, and every value
-* finite. Given the default register, a derived value that is positive there but not here breaks
-* too (L12, decision 6(a), approved 2026-11-28, #384).
-*/
-function boundProblemsAt(register, defaults) {
-	const valueOf = (id) => id === void 0 ? 1 : register.get(id)?.value ?? NaN;
-	const joint = /* @__PURE__ */ new Map();
+/** A register value that is not finite, or not positive where its default is. */
+function valueProblem(register, entry, defaults) {
+	const shares = () => sharedSettings(register, entry.id);
+	if (!Number.isFinite(entry.value)) return {
+		kind: "not-finite",
+		bound: entry.id,
+		shares: shares()
+	};
+	if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0) return {
+		kind: "non-positive",
+		bound: entry.id,
+		shares: shares()
+	};
+}
+/** A setting below its own minimum or above its own (not joint) maximum. */
+function ownBoundProblems(register, entry, setting, valueOf) {
 	const problems = [];
-	for (const entry of register.values()) {
-		if (!Number.isFinite(entry.value)) problems.push({
-			kind: "not-finite",
-			bound: entry.id,
-			shares: sharedSettings(register, entry.id)
-		});
-		else if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0) problems.push({
-			kind: "non-positive",
-			bound: entry.id,
-			shares: sharedSettings(register, entry.id)
-		});
-		const setting = entry.configurable;
-		if (setting === void 0) continue;
-		if (entry.value < valueOf(setting.minimum)) {
-			const bound = setting.minimum ?? entry.id;
-			problems.push({
-				kind: "below-minimum",
-				bound,
-				setting: entry.id,
-				shares: sharedSettings(register, entry.id, bound)
-			});
-		}
-		if (setting.joint === true) joint.set(setting.maximum, [...joint.get(setting.maximum) ?? [], entry]);
-		else if (entry.value > valueOf(setting.maximum)) problems.push({
-			kind: "above-maximum",
-			bound: setting.maximum,
+	if (entry.value < valueOf(setting.minimum)) {
+		const bound = setting.minimum ?? entry.id;
+		problems.push({
+			kind: "below-minimum",
+			bound,
 			setting: entry.id,
-			shares: sharedSettings(register, entry.id, setting.maximum)
+			shares: sharedSettings(register, entry.id, bound)
 		});
 	}
-	for (const [maximum, members] of joint) if (members.reduce((sum, member) => sum + member.value, 0) > valueOf(maximum)) problems.push({
+	if (setting.joint !== true && entry.value > valueOf(setting.maximum)) problems.push({
+		kind: "above-maximum",
+		bound: setting.maximum,
+		setting: entry.id,
+		shares: sharedSettings(register, entry.id, setting.maximum)
+	});
+	return problems;
+}
+/** Each joint maximum whose members sum past it. */
+function jointProblems(register, valueOf) {
+	const joint = /* @__PURE__ */ new Map();
+	for (const entry of register.values()) {
+		const setting = entry.configurable;
+		if (setting?.joint === true) joint.set(setting.maximum, [...joint.get(setting.maximum) ?? [], entry]);
+	}
+	return [...joint].filter(([maximum, members]) => members.reduce((sum, m) => sum + m.value, 0) > valueOf(maximum)).map(([maximum, members]) => ({
 		kind: "joint-maximum",
 		bound: maximum,
 		shares: sharedSettings(register, maximum, ...members.map((member) => member.id))
-	});
+	}));
+}
+function boundProblemsAt(register, defaults) {
+	const valueOf = (id) => id === void 0 ? 1 : register.get(id)?.value ?? NaN;
+	const problems = [];
+	for (const entry of register.values()) {
+		const value = valueProblem(register, entry, defaults);
+		if (value !== void 0) problems.push(value);
+		if (entry.configurable !== void 0) problems.push(...ownBoundProblems(register, entry, entry.configurable, valueOf));
+	}
+	problems.push(...jointProblems(register, valueOf));
 	if (!aboveFloor(register)) problems.push({
 		kind: "packet-floor",
 		bound: "packet.floorBytes",
