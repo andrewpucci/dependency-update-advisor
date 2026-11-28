@@ -794,3 +794,26 @@ test('limits.githubRequests.signalsUpstream below its default: the signals upstr
     await expectRequestShare(readers.upstream.maxRequests);
   });
 });
+// Its default is its hard minimum, the response cap, so no setting below it parses: the test sets
+// it explicitly at the default and feeds the reader more than that (L12 review, #384).
+test('limits.evidenceBytes.upstreamSignal at its default: the signals upstream reader stops at the setting with budget', async () => {
+  const total = limit('evidence.allocation.signals.readers.upstream.maxTotalBytes');
+  expect(total).toBe(limit('evidence.envelope.maxResponseBytes'));
+  await atSettings({ 'limits.evidenceBytes.upstreamSignal': total }, async (config) => {
+    expect(config.limits?.evidenceBytes?.upstreamSignal).toBe(total);
+    const share = researchShares(LARGE_CHANGE).signals.readers.upstream.maxTotalBytes;
+    expect(share).toBe(total);
+    const exact = byteShareReader(share, 0);
+    await exact.reader.read(versionTarget('1.0.0'));
+    expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });
+    exact.reader.close();
+    const over = byteShareReader(share, 1);
+    await over.reader.read(versionTarget('1.0.0'));
+    expect(await over.reader.read(versionTarget('1.0.1'))).toMatchObject({
+      status: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(over.reader.stopLimit?.()).toBe('maxTotalBytes');
+    over.reader.close();
+  });
+});

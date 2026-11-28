@@ -344,8 +344,9 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
 
 // Test 1 lives beside each component the setting reaches, titled `<field> below its default: …`.
 // One setting cannot go below its default: the signals upstream byte share's default is its hard
-// minimum, the response cap (limit:evidence.envelope.maxResponseBytes), so it has no such test.
-test('every setting has a below-default run test, except one whose default is its hard minimum', () => {
+// minimum, the response cap (limit:evidence.envelope.maxResponseBytes), so its run test sets it
+// at the default instead, titled `<field> at its default: …`.
+test('every setting has a below-default run test, or an at-default one when its default is its hard minimum', () => {
   const sources = execFileSync(
     'git',
     ['ls-files', '--cached', '--others', '--exclude-standard', 'src'],
@@ -368,6 +369,7 @@ test('every setting has a below-default run test, except one whose default is it
   expect(missing.filter((name) => !tabled.includes(name))).toEqual([
     'limits.evidenceBytes.upstreamSignal',
   ]);
+  expect(sources).toContain(`'limits.evidenceBytes.upstreamSignal at its default:`);
   const upstream = REGISTER.get('evidence.allocation.signals.readers.upstream.maxTotalBytes')!;
   expect(upstream.value).toBe(REGISTER.get(upstream.configurable!.minimum!)!.value);
 });
