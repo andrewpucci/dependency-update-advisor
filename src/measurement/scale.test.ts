@@ -78,7 +78,15 @@ test('the advisory ceiling follows the scaled evidence deadline', () => {
 });
 
 test('leaves limits outside the read budget unchanged', () => {
-  for (const id of ['packet.bytes', 'w2.npm.maxFileBytes', 'research.maxWork', 'job.budget'])
+  for (const id of [
+    'packet.bytes',
+    'w2.npm.maxFileBytes',
+    'research.maxWork',
+    'job.budget',
+    // Derived from the response cap, which scales, but held as a parse bound (#467).
+    'w2.session.maxFileBytes',
+    'w2.uv.maxFileBytes',
+  ])
     expect(valueAt(10, id), id).toBe(REGISTER.get(id)?.value);
 });
 

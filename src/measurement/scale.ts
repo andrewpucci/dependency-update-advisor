@@ -1,5 +1,12 @@
 import type { Limit, LimitDefinition } from '../limits.js';
 
+/**
+ * The derived entries a demand run keeps at their production value; see scaledDefinitions. The
+ * session file cap is the blob one response carries (#467), which a scaled response cap would
+ * lift, but it is a parse bound, not a read budget, so the files a run parses stay the ones
+ * production parses, and the uv and npm file caps that copy it stay with it.
+ */
+const HELD = new Set(['w2.session.maxFileBytes']);
 const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];
@@ -47,6 +54,8 @@ export function scaledDefinitions(
   if (!Number.isSafeInteger(factor) || factor < 1)
     throw new Error(`measurement scale must be a positive integer, got ${factor}`);
   return [...register.values()].map(({ value, ...entry }) => {
+    if (HELD.has(entry.id) && entry.basis.kind === 'derived')
+      return { ...entry, basis: { ...entry.basis, inputs: [], formula: () => value } };
     // A built register carries each derived entry's resolved value; a definition must not.
     if (entry.basis.kind === 'derived') return entry;
     return { ...entry, value: isReadBudget({ ...entry, value }) ? times(value, factor) : value };
