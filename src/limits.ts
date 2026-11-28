@@ -2857,6 +2857,9 @@ export const DEFINITIONS = [
         "A response past the share's remaining bytes returns budget and the reader stops; other shares are unaffected.",
       test: 'src/github-read.test.ts > the session refuses the read that passes evidence.allocation.session.maxTotalBytes',
     },
+    // The session cannot open with a share below one response (createGithubReadSession), so the
+    // share's minimum is the session's response cap (L12 review, #384; pending maintainer approval).
+    'w2.session.maxResponseBytes',
   ),
   {
     id: 'evidence.allocation.registry.maxRequests',

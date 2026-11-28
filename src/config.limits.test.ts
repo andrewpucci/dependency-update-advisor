@@ -285,6 +285,7 @@ test('each setting at 1 is valid or names the bound it breaks, never a value', (
     'limits.evidence.deadlineMs': 'advisory.discovery.spellingCeilingMax',
     'limits.githubRequests.snapshot': 'snapshot.fixedReads',
     'limits.evidenceBytes.snapshot': 'evidence.allocation.transport.snapshot.maxTotalBytes',
+    'limits.evidenceBytes.session': 'w2.session.maxResponseBytes',
     'limits.evidenceBytes.registry': 'evidence.envelope.maxResponseBytes',
     'limits.githubRequests.upstream': 'evidence.allocation.upstream.maxRequests',
     'limits.evidenceBytes.upstreamSignal': 'evidence.envelope.maxResponseBytes',
@@ -356,4 +357,23 @@ test('every setting has a below-default run test, except one whose default is it
   ]);
   const upstream = REGISTER.get('evidence.allocation.signals.readers.upstream.maxTotalBytes')!;
   expect(upstream.value).toBe(REGISTER.get(upstream.configurable!.minimum!)!.value);
+});
+
+// The session cannot open with a byte share below one response, so the share's minimum is the
+// session's response cap (L12 review, #384).
+test('limits.evidenceBytes.session below the session response cap fails with category limits', () => {
+  const cap = REGISTER.get('w2.session.maxResponseBytes')!.value;
+  const below = parseReviewConfig(document({ 'limits.evidenceBytes.session': cap - 1 }));
+  expect(below).toEqual({
+    ok: false,
+    error: {
+      file: expect.any(String),
+      category: 'limits',
+      field: 'limits.evidenceBytes.session',
+      bound: 'w2.session.maxResponseBytes',
+      with: [],
+    },
+  });
+  expect(JSON.stringify(below)).not.toContain(String(cap - 1));
+  expect(parseReviewConfig(document({ 'limits.evidenceBytes.session': cap })).ok).toBe(true);
 });
