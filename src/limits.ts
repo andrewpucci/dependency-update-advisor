@@ -54,11 +54,14 @@ export type LimitBasis =
 
 /**
  * The adopter setting a `config` entry stands for. The bounds are register ids, so a bound derived
- * from other entries moves with them; `limit()` gives the default, and the run-time value is the
- * adopter's setting once L12's parser reads it.
+ * from other entries moves with them; `limit()` gives the run's value: the adopter's setting when
+ * the config file sets it, otherwise the default (L12, #384).
  */
 export type LimitSetting = {
-  /** The config key L12 adds; provisional until the parser lands. */
+  /**
+   * The config field, `limits.<group>.<name>` in `.github/dependabot-review.json` (L12, #384). A
+   * setting that is not a field says where it is set instead, and the parser never reads it.
+   */
   setting: string;
   default: number;
   /** The entry whose value is the hard maximum; the parser rejects a larger setting. */
@@ -1201,8 +1204,8 @@ function parseFit<
 
 /**
  * An adopter setting (SPEC-limit-register section 5): `value` is its default, today's value, and
- * the bounds name register entries. L12 (#384) adds the setting to the config contract, the
- * schema and the parser; until then every run uses the default.
+ * the bounds name register entries. The config parser reads the setting from its `limits` field
+ * and checks it against the register built at the adopter's settings (L12, #384).
  */
 function configured<const Id extends string>(
   id: Id,
@@ -2478,7 +2481,10 @@ const DEFINITIONS = [
     'evidence.envelope.maxResponseBytes',
     MiB,
     'bytes',
-    { setting: 'limits.evidenceResponseBytes', maximum: 'runner.maxEvidenceResponseBytes' },
+    {
+      setting: 'internal: not a config field (L12, #384, decision 2(b)); revisit with #472',
+      maximum: 'runner.maxEvidenceResponseBytes',
+    },
     'The adopter: a larger cap reads larger legitimate responses (such as the compare page of #472) and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383).',
     {
       protects:
@@ -2532,7 +2538,7 @@ const DEFINITIONS = [
     'evidence.envelope.totalTimeoutMs',
     240_000,
     'milliseconds',
-    { setting: 'limits.evidenceDeadlineMs', maximum: 'job.maxEvidenceDeadlineMs' },
+    { setting: 'limits.evidence.deadlineMs', maximum: 'job.maxEvidenceDeadlineMs' },
     'The adopter: a longer deadline buys research coverage with run time, and a shorter one fails research sooner. Section 5 admitted the evidence deadline as configuration on 2026-11-17, with the job budget.',
     {
       protects:
@@ -2605,6 +2611,7 @@ const DEFINITIONS = [
     {
       setting: 'limits.githubRequests.snapshot',
       maximum: 'github.token.requestCapMax',
+      minimum: 'snapshot.fixedReads',
       joint: true,
     },
     "The adopter: snapshot reads spend the adopter's GITHUB_TOKEN quota, and tree reads grow with path depth (src/snapshot.ts), so no structural bound exists. It extends section 5's GitHub request cap (L11, Q6(a)).",
@@ -2617,7 +2624,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.transport.snapshot.maxTotalBytes',
-    'limits.snapshotBytes',
+    'limits.evidenceBytes.snapshot',
     9 * MiB,
     'bytes',
     {
@@ -2681,7 +2688,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.session.maxTotalBytes',
-    'limits.sessionBytes',
+    'limits.evidenceBytes.session',
     12 * MiB,
     'bytes',
     {
@@ -2736,7 +2743,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.registry.maxTotalBytes',
-    'limits.registryBytes',
+    'limits.evidenceBytes.registry',
     4 * MiB,
     'bytes',
     {
@@ -2797,7 +2804,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.advisory.maxTotalBytes',
-    'limits.advisoryBytes',
+    'limits.evidenceBytes.advisory',
     5 * MiB,
     'bytes',
     {
@@ -2861,7 +2868,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.signals.readers.malware.maxTotalBytes',
-    'limits.malwareSignalBytes',
+    'limits.evidenceBytes.malwareSignal',
     1.5 * MiB,
     'bytes',
     {
@@ -3048,7 +3055,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.signals.readers.publishTimes.maxTotalBytes',
-    'limits.publishTimeSignalBytes',
+    'limits.evidenceBytes.publishTimeSignal',
     1.5 * MiB,
     'bytes',
     {
@@ -3072,7 +3079,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.signals.readers.registry.maxTotalBytes',
-    'limits.registrySignalBytes',
+    'limits.evidenceBytes.registrySignal',
     2 * MiB,
     'bytes',
     {
@@ -3132,7 +3139,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'evidence.allocation.signals.readers.upstream.maxTotalBytes',
-    'limits.upstreamSignalBytes',
+    'limits.evidenceBytes.upstreamSignal',
     // One response at the cap must fit the share (the #467 floor rule, src/budget.ts:265), so the
     // default is the response cap, not the 0.5 MiB it was (L11, Q11(a), #383).
     MiB,
@@ -3268,7 +3275,7 @@ const DEFINITIONS = [
   ),
   retainedSetting(
     'w2.session.maxRetainedBytes',
-    'limits.sessionRetainedBytes',
+    'limits.evidenceBytes.sessionRetained',
     2_000_000,
     'bytes',
     {
@@ -3378,13 +3385,19 @@ const DEFINITIONS = [
       test: 'src/evidence/npm.test.ts > the changed npm root cap reads exactly the registered number of roots and records a budget gap for the rest',
     },
   ),
-  retainedSetting('w2.npm.maxRetainedBytes', 'limits.npmRetainedBytes', 2_000_000, 'bytes', {
-    protects:
-      'Caps the serialized npm inventory bytes kept in memory and handed to the graph stage.',
-    effect:
-      'The inventory is trimmed to the longest prefix that fits with a budget gap; if no prefix fits the result is unavailable with reason budget.',
-    test: 'src/evidence/npm.test.ts > the retained inventory cap keeps a whole inventory at its exact serialized size and trims one byte under it',
-  }),
+  retainedSetting(
+    'w2.npm.maxRetainedBytes',
+    'limits.evidenceBytes.npmRetained',
+    2_000_000,
+    'bytes',
+    {
+      protects:
+        'Caps the serialized npm inventory bytes kept in memory and handed to the graph stage.',
+      effect:
+        'The inventory is trimmed to the longest prefix that fits with a budget gap; if no prefix fits the result is unavailable with reason budget.',
+      test: 'src/evidence/npm.test.ts > the retained inventory cap keeps a whole inventory at its exact serialized size and trims one byte under it',
+    },
+  ),
   {
     id: 'w2.actions.maxFileBytes',
     value: 500_000,
@@ -3486,7 +3499,7 @@ const DEFINITIONS = [
   }),
   retainedSetting(
     'w2.actions.maxRetainedBytes',
-    'limits.actionsRetainedBytes',
+    'limits.evidenceBytes.actionsRetained',
     2_000_000,
     'bytes',
     {
@@ -3675,7 +3688,7 @@ const DEFINITIONS = [
       test: 'src/evidence/uv.test.ts > enforces file, edge, marker and selected-root caps at boundaries',
     },
   ),
-  retainedSetting('w2.uv.maxRetainedBytes', 'limits.uvRetainedBytes', 1_000_000, 'bytes', {
+  retainedSetting('w2.uv.maxRetainedBytes', 'limits.evidenceBytes.uvRetained', 1_000_000, 'bytes', {
     protects: 'Caps serialized uv metadata bytes kept in memory and handed to the graph stage.',
     effect:
       'The metadata is trimmed to the longest fitting root prefix with explicit budget gaps; if no prefix fits the result is unavailable with reason budget.',
@@ -3689,13 +3702,19 @@ const DEFINITIONS = [
     test: 'src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit',
     note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm, and the largest legitimate use is not established. The probe's locks are synthetic: with one member changed, a lock in uv's format needs 398,072 units at 290 packages and 1,477,888 at 582 when each package depends on the next, and 656,604 at 234 packages and 2,527,674 at 469 when the project depends on every package (npm run probe:parse-cost -- harm graph-uv, on 2026-11-28 under Node 24.22.3), so the uv work grows faster than the package count, but a real lock is a shallow graph, not a chain or a star, and these figures do not say what one needs. Of the 4 recorded public uv.lock files (up to 1,009 packages, npm run probe:parse-cost -- use, on 2026-11-28), only 1, of 97 packages, is within limit:w2.uv.maxFileBytes, and it gives no work figure: no manifest was recorded with it, and against one rebuilt from the lock the stage reports a declaration conflict and unsupported entries and reads no change. It needs a live run over real uv PRs, each lock with its pyproject.toml, base and head. The npm stage needs 71,471 and 81,389 units for the two shapes at limit:w2.npm.maxFileBytes (2,096 and 2,255 packages). Harm, for the record: the npm stage is the costlier per unit; on chain lockfiles doubling around limit:w2.npm.maxFileBytes from 18,125 to 283,087 units, the slowest of 5 runs takes 14.9 to 369.1 ms, each doubling multiplying it by 2.40, 2.00, 1.85 and 2.80 (npm run probe:parse-cost -- harm graph-npm, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.13 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 3.4 million units, a quarter of limit:evidence.envelope.totalTimeoutMs. Value unchanged",
   }),
-  retainedSetting('w2.graph.maxRetainedBytes', 'limits.graphRetainedBytes', 2_000_000, 'bytes', {
-    protects:
-      "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
-    effect:
-      'Input over the cap throws budget; an output that cannot fit is unavailable with reason budget; optional proofs are dropped first and scope records kept.',
-    test: 'src/evidence/npm-graph.test.ts > second proofs are dropped after pair verdicts, and core overflow still fails the result',
-  }),
+  retainedSetting(
+    'w2.graph.maxRetainedBytes',
+    'limits.evidenceBytes.graphRetained',
+    2_000_000,
+    'bytes',
+    {
+      protects:
+        "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
+      effect:
+        'Input over the cap throws budget; an output that cannot fit is unavailable with reason budget; optional proofs are dropped first and scope records kept.',
+      test: 'src/evidence/npm-graph.test.ts > second proofs are dropped after pair verdicts, and core overflow still fails the result',
+    },
+  ),
   derived(
     'w2.registry.maxRequests',
     'count',
@@ -4136,6 +4155,20 @@ const DEFINITIONS = [
       test: 'src/context.test.ts > line and fact caps retain identity, complete characters, and visible limits',
     },
   ),
+  derived(
+    'snapshot.fixedReads',
+    'count',
+    [],
+    () => SNAPSHOT_FIXED_READS,
+    `The snapshot reads ${SNAPSHOT_FIXED_READS} times before any excerpt file in the shallowest layout: the repository, the commit, the root listing, the .github listing, the config blob, the Dependabot blob and one source-root listing (src/snapshot.ts), fixed call sites. It is the hard minimum of the snapshot request share, so a share cannot fall below the reads every snapshot makes (L12, decision 6(b), approved by the maintainer on 2026-11-28, #384).`,
+    {
+      protects:
+        'Counts the reads every snapshot makes, so an adopter setting of the snapshot request share cannot fall below them.',
+      effect:
+        'The config parser rejects a snapshot request share below it with category limits; a share that leaves no excerpt file read is rejected through limit:context.maxSourceCandidates.',
+      test: 'src/snapshot.test.ts > a single-directory layout reads exactly the snapshot share for the excerpt file cap',
+    },
+  ),
   {
     id: 'context.maxSourceCandidates',
     unit: 'count',
@@ -4422,7 +4455,7 @@ const DEFINITIONS = [
     'analysis.maxUnits',
     8,
     'count',
-    { setting: 'limits.analysisMaxUnits', maximum: 'packet.changes' },
+    { setting: 'limits.analysis.maxUnits', maximum: 'packet.changes' },
     "The adopter: fewer units per call means more calls, which cost more and take longer under limit:analysis.maxCalls and the analysis deadline; more units per call risk length truncation, which the batch splitting absorbs at the cost of extra calls. Each unit is a packet change at most, so a batch never holds more than limit:packet.changes units. Section 5 admitted it as configuration on 2026-11-27 (L11, Q16(a), #383); the reply's row count is bounded by the units in the request, not by this setting.",
     {
       protects:
@@ -4525,7 +4558,7 @@ const DEFINITIONS = [
     'analysis.completionTokens',
     16_384,
     'tokens',
-    { setting: 'limits.analysisCompletionTokens', maximum: 'analysis.completionTokensMax' },
+    { setting: 'limits.analysis.completionTokens', maximum: 'analysis.completionTokensMax' },
     'The adopter: the model is consumer configuration, so a larger budget lets a model that reasons at length finish a reply, at the cost of output per call they pay for, a smaller request (limit:analysis.requestBytes), and the heap a reply of limit:analysis.responseBytes takes in flight, which lowers limit:packet.bytes. Section 5 admitted completion tokens as configuration on 2026-11-17; its hard maximum is the floor rule (L11, Q14(a) and A1, approved 2026-11-28, #383).',
     {
       protects:
@@ -4569,7 +4602,7 @@ const DEFINITIONS = [
     'analysis.requestTimeoutMs',
     240_000,
     'milliseconds',
-    { setting: 'limits.analysisRequestTimeoutMs', maximum: 'job.maxAnalysisTimeMs' },
+    { setting: 'limits.analysis.requestTimeoutMs', maximum: 'job.maxAnalysisTimeMs' },
     'The adopter: the model is consumer configuration, so its speed is not a fixed platform property; a longer timeout lets a slower model finish a call and spends more of the analysis time on one hung request. A call cannot outlast the analysis time the job leaves, limit:job.maxAnalysisTimeMs. Section 5 admitted it as configuration on 2026-11-27 (L11, Q18(a), #383).',
     {
       protects:
@@ -4731,7 +4764,7 @@ const DEFINITIONS = [
     'analysis.maxCalls',
     32,
     'count',
-    { setting: 'limits.analysisMaxCalls', maximum: 'analysis.maxCallsMax' },
+    { setting: 'limits.analysis.maxCalls', maximum: 'analysis.maxCallsMax' },
     'The adopter: each call is a paid request to their model provider, so the call count is their cost and run time. Section 5 admitted it as configuration on 2026-11-17; its hard maximum is structural, since Mistral documents no call limit (L11, Q17(a), approved 2026-11-27, #383).',
     {
       protects:
@@ -4763,7 +4796,7 @@ const DEFINITIONS = [
     'analysis.maxConcurrentCalls',
     2,
     'count',
-    { setting: 'limits.analysisMaxConcurrentCalls', maximum: 'analysis.maxConcurrentCallsMax' },
+    { setting: 'limits.analysis.maxConcurrentCalls', maximum: 'analysis.maxConcurrentCallsMax' },
     'The adopter: the model is consumer configuration, so more calls in flight finish a run sooner on a provider that allows them, at the cost of the heap each reply in flight takes, which lowers limit:packet.bytes. Section 5 admitted concurrency as configuration on 2026-11-17; its hard maximum is the floor rule (L11, A1, approved 2026-11-28, #383).',
     {
       protects:
