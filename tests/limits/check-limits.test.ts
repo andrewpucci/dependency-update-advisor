@@ -277,6 +277,36 @@ test('a structural test reference is checked like the entry test', () => {
   ]);
 });
 
+test('a test call wrapped across lines names its test', () => {
+  const only = (title: string) =>
+    new Map([['packet.bytes', { ...entryOf('packet.bytes'), test: `src/a.test.ts > ${title}` }]]);
+  const files = {
+    'src/a.test.ts': [
+      'test(',
+      "  'the packet floor is the largest required-only packet T4 accepts at the change cap',",
+      '  FILLED,',
+      '  () => {},',
+      ');',
+      'test.each(cases)(',
+      '',
+      "  'rejects window $value in the parser',",
+      '  () => {},',
+      ');',
+      '// test(',
+      "//   'a commented-out title',",
+      '',
+    ].join('\n'),
+  };
+  for (const title of [
+    'the packet floor is the largest required-only packet T4 accepts at the change cap',
+    'rejects window $value in the parser',
+  ])
+    expect(testProblems(only(title), reading(files)), title).toEqual([]);
+  // A title wrapped inside a comment is not a test, and a prefix is not the title.
+  expect(testProblems(only('a commented-out title'), reading(files))).toHaveLength(1);
+  expect(testProblems(only('the packet floor'), reading(files))).toHaveLength(1);
+});
+
 test('a test.each template or a double-quoted title names a test', () => {
   const only = (title: string) =>
     new Map([['packet.bytes', { ...entryOf('packet.bytes'), test: `src/a.test.ts > ${title}` }]]);
