@@ -262,7 +262,8 @@ function explicitSettings(
 /**
  * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
  * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
- * explicit settings that share it, and an unset default the explicit ones pushed out of bounds.
+ * explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
+ * for a joint maximum each unset member, marked `(default)`.
  */
 function limitsFailure(
   problem: BoundProblem,
@@ -274,10 +275,12 @@ function limitsFailure(
   const set = named(problem.shares).filter((id) => explicit.has(id));
   const own = problem.setting !== undefined && explicit.has(problem.setting);
   const first = own ? problem.setting! : set[0];
+  // A joint maximum is shared by every member, so the unset members are named as defaults too
+  // (proposal section 2, L12 review, #384).
   const members =
-    problem.kind === 'joint-maximum' && set.length === 0
+    problem.kind === 'joint-maximum'
       ? named(problem.shares).filter(
-          (id) => register.get(id)?.configurable?.maximum === problem.bound,
+          (id) => !explicit.has(id) && register.get(id)?.configurable?.maximum === problem.bound,
         )
       : [];
   const defaults = named([

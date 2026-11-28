@@ -53,6 +53,15 @@ const limitsError = (fieldName: string, bound: string, shares: string[] = []) =>
   error: { file: FILE, category: 'limits', field: fieldName, bound, with: shares },
 });
 
+/** The members of a joint maximum a file leaves unset, as `with` names them. */
+const unsetMembers = (bound: string, ...set: string[]) =>
+  SETTINGS.filter(
+    (entry) =>
+      entry.configurable!.joint === true &&
+      entry.configurable!.maximum === bound &&
+      !set.includes(field(entry)),
+  ).map((entry) => `${field(entry)} (default)`);
+
 test('the schema lists exactly the register settings, each an integer of at least 1 with its default', () => {
   expect(SETTINGS).toHaveLength(29);
   const listed = Object.entries(schema.properties.limits.properties).flatMap(([group, node]) =>
@@ -185,8 +194,12 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
 // joint maximum first: one more millisecond breaks the joint bound, not its own.
 test('one millisecond past the evidence deadline maximum breaks the retained-bytes joint maximum', () => {
   const maximum = hardMaximum(REGISTER, 'evidence.envelope.totalTimeoutMs');
+  // Every retained share and cap is unset, and each shares the joint maximum.
+  const members = unsetMembers('runner.maxEvidenceRetainedBytes');
+  expect(members).toHaveLength(13);
+  expect(members[0]).toBe('limits.evidenceBytes.snapshot (default)');
   expect(parseReviewConfig(document({ 'limits.evidence.deadlineMs': maximum + 1 }))).toEqual(
-    limitsError('limits.evidence.deadlineMs', 'runner.maxEvidenceRetainedBytes'),
+    limitsError('limits.evidence.deadlineMs', 'runner.maxEvidenceRetainedBytes', members),
   );
 });
 
@@ -212,7 +225,7 @@ test.each([
     for (const entry of [a, b])
       expect(raised(entry)).toBeLessThanOrEqual(hardMaximum(REGISTER, entry.id));
     expect(parseReviewConfig(document({ [field(a)]: raised(a), [field(b)]: raised(b) }))).toEqual(
-      limitsError(field(a), bound, [field(b)]),
+      limitsError(field(a), bound, [field(b), ...unsetMembers(bound, field(a), field(b))]),
     );
   },
 );
