@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { tmpdir, totalmem } from "node:os";
 import { getHeapStatistics } from "node:v8";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Duplex, Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isDeepStrictEqual, types } from "node:util";
@@ -284,6 +285,101 @@ function buildRegister(definitions, settings = /* @__PURE__ */ new Map()) {
 		...definition,
 		value: values.get(definition.id) ?? NaN
 	})]));
+}
+/** The definitions a built register came from, with each setting at the value it holds there. */
+function definitionsOf(register) {
+	return [...register.values()].map(({ value, ...entry }) => entry.basis.kind === "derived" ? entry : {
+		...entry,
+		value
+	});
+}
+function inputsOf(definition) {
+	return definition.basis.kind === "derived" ? definition.basis.inputs : [];
+}
+/** The adopter settings the ids are, or derive from, in register order. */
+function sharedSettings(register, ...ids) {
+	const seen = /* @__PURE__ */ new Set();
+	const pending = [...ids];
+	for (let next = pending.pop(); next !== void 0; next = pending.pop()) {
+		if (seen.has(next)) continue;
+		seen.add(next);
+		const entry = register.get(next);
+		if (entry !== void 0) pending.push(...inputsOf(entry));
+	}
+	return [...register.values()].filter((entry) => entry.configurable !== void 0 && seen.has(entry.id)).map((entry) => entry.id);
+}
+/**
+* The bounds a register breaks (SPEC-limit-register section 5): each setting's minimum and
+* maximum, each joint maximum over the sum of its settings, the packet floor, and every value
+* finite. Given the default register, a derived value that is positive there but not here breaks
+* too (L12, decision 6(a), approved 2026-11-28, #384).
+*/
+function boundProblemsAt(register, defaults) {
+	const valueOf = (id) => id === void 0 ? 1 : register.get(id)?.value ?? NaN;
+	const joint = /* @__PURE__ */ new Map();
+	const problems = [];
+	for (const entry of register.values()) {
+		if (!Number.isFinite(entry.value)) problems.push({
+			kind: "not-finite",
+			bound: entry.id,
+			shares: sharedSettings(register, entry.id)
+		});
+		else if (entry.value <= 0 && (defaults?.get(entry.id)?.value ?? 0) > 0) problems.push({
+			kind: "non-positive",
+			bound: entry.id,
+			shares: sharedSettings(register, entry.id)
+		});
+		const setting = entry.configurable;
+		if (setting === void 0) continue;
+		if (entry.value < valueOf(setting.minimum)) {
+			const bound = setting.minimum ?? entry.id;
+			problems.push({
+				kind: "below-minimum",
+				bound,
+				setting: entry.id,
+				shares: sharedSettings(register, entry.id, bound)
+			});
+		}
+		if (setting.joint === true) joint.set(setting.maximum, [...joint.get(setting.maximum) ?? [], entry]);
+		else if (entry.value > valueOf(setting.maximum)) problems.push({
+			kind: "above-maximum",
+			bound: setting.maximum,
+			setting: entry.id,
+			shares: sharedSettings(register, entry.id, setting.maximum)
+		});
+	}
+	for (const [maximum, members] of joint) if (members.reduce((sum, member) => sum + member.value, 0) > valueOf(maximum)) problems.push({
+		kind: "joint-maximum",
+		bound: maximum,
+		shares: sharedSettings(register, maximum, ...members.map((member) => member.id))
+	});
+	if (!aboveFloor(register)) problems.push({
+		kind: "packet-floor",
+		bound: "packet.floorBytes",
+		shares: sharedSettings(register, "packet.bytes", "packet.floorBytes")
+	});
+	return problems;
+}
+/**
+* The register a run with these adopter settings uses, and every bound it breaks there
+* (SPEC-config-parser, Amended L12, approved 2026-11-28, #384). The settings map register ids to
+* values; an id it leaves out keeps its default. Nothing is clamped: a broken bound is reported.
+*/
+function checkSettings(definitions, settings) {
+	const register = buildRegister(definitions, settings);
+	return {
+		register,
+		problems: boundProblemsAt(register, buildRegister(definitions))
+	};
+}
+/**
+* Whether the packet cap holds its structural floor (SPEC-limit-register section 5, the floor
+* rule, approved 2026-11-28, L11 A1, #383): a register without the two entries has no floor.
+*/
+function aboveFloor(register) {
+	const packet = register.get("packet.bytes")?.value;
+	const floor = register.get("packet.floorBytes")?.value;
+	return packet === void 0 || floor === void 0 || packet >= floor;
 }
 const MiB = 1048576;
 /**
@@ -892,8 +988,8 @@ function parseFit(ids, cap, fit) {
 }
 /**
 * An adopter setting (SPEC-limit-register section 5): `value` is its default, today's value, and
-* the bounds name register entries. L12 (#384) adds the setting to the config contract, the
-* schema and the parser; until then every run uses the default.
+* the bounds name register entries. The config parser reads the setting from its `limits` field
+* and checks it against the register built at the adopter's settings (L12, #384).
 */
 function configured(id, value, unit, setting, bears, audit, approved = L11_APPROVAL) {
 	return {
@@ -1281,7 +1377,7 @@ const DEFINITIONS = [
 		id: "packet.floorBytes",
 		unit: "bytes",
 		protects: "States the largest packet a valid change set at limit:packet.changes changes needs with no optional evidence, so an adopter setting that spends heap can never take limit:packet.bytes below what any review at the change cap needs.",
-		effect: "Not enforced at run time. check:limits rejects a register whose limit:packet.bytes falls below it at the defaults or with any setting at its hard maximum, and each heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it; L12 makes the config parser apply the same check at the adopter's settings.",
+		effect: "Not enforced at run time. check:limits rejects a register whose limit:packet.bytes falls below it at the defaults or with any setting at its hard maximum, and each heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it; the config parser applies the same check at the adopter's settings and rejects a file that breaks it with category limits (src/config.ts, L12, #384).",
 		basis: {
 			kind: "derived",
 			inputs: [
@@ -1386,7 +1482,7 @@ const DEFINITIONS = [
 		id: "runner.maxEvidenceResponseBytes",
 		unit: "bytes",
 		protects: "Keeps an adopter setting of the response cap from letting the responses in flight exhaust the evidence-phase heap.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger response cap. check:limits evaluates the register at this value.",
+		effect: "Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; revisit with #472). check:limits evaluates the register at this value.",
 		basis: {
 			kind: "derived",
 			inputs: [
@@ -1397,7 +1493,7 @@ const DEFINITIONS = [
 			formula: (heap, inFlight, perByte) => Math.floor(heap / (inFlight * perByte)),
 			description: "The hard maximum of limit:evidence.envelope.maxResponseBytes: limit:runner.evidenceHeapBytes ÷ (limit:evidence.readsInFlight × limit:runner.heapBytesPerEvidenceByte), rounded down. The evidence the readers keep is already set aside in limit:runner.evidenceHeapBytes. Approved by the maintainer on 2026-11-27 (L11, Q3(a), #383)."
 		},
-		test: "none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula"
+		test: "none: the hard maximum of a setting that is not a config field (L12, decision 2(b), #384); src/limits.test.ts pins its formula"
 	},
 	{
 		id: "runner.heapBytesPerRetainedByte",
@@ -1435,7 +1531,7 @@ const DEFINITIONS = [
 		id: "runner.maxEvidenceRetainedBytes",
 		unit: "bytes",
 		protects: "Keeps adopter settings of the byte shares and retained caps from letting the evidence the readers keep exhaust the evidence-phase heap.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject settings whose sum passes it. check:limits evaluates the register at it.",
+		effect: "The config parser rejects a file whose settings sum past it, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at it.",
 		basis: {
 			kind: "derived",
 			inputs: [
@@ -1452,7 +1548,7 @@ const DEFINITIONS = [
 			formula: (heap, floor, perPacketByte, inFlight, response, perResponseByte, perRetained, research, config) => Math.floor((heap - floor * perPacketByte - inFlight * response * perResponseByte) / perRetained) - research - config,
 			description: "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1)."
 		},
-		test: "none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula"
+		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
 	},
 	{
 		id: "runner.memoryBytes",
@@ -1833,7 +1929,7 @@ const DEFINITIONS = [
 		test: "none: sum of the six reader shares (src/budget.ts:24, built from src/budget.ts:39-90); each reader stops at its own share (for example src/github-read.ts:396), and only budget.test.ts:53-54 and research.test.ts:414 read the total"
 	}),
 	configured("evidence.envelope.maxResponseBytes", MiB, "bytes", {
-		setting: "limits.evidenceResponseBytes",
+		setting: "internal: not a config field (L12, #384, decision 2(b)); revisit with #472",
 		maximum: "runner.maxEvidenceResponseBytes"
 	}, "The adopter: a larger cap reads larger legitimate responses (such as the compare page of #472) and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383).", {
 		protects: "A response body is buffered before its size is checked, so one oversized response could exhaust runner memory; the cap bounds each response.",
@@ -1862,7 +1958,7 @@ const DEFINITIONS = [
 		test: "src/runtime.test.ts > times a freshness read made %s out at the smaller of the request timeout and the time left"
 	}),
 	configured("evidence.envelope.totalTimeoutMs", 24e4, "milliseconds", {
-		setting: "limits.evidenceDeadlineMs",
+		setting: "limits.evidence.deadlineMs",
 		maximum: "job.maxEvidenceDeadlineMs"
 	}, "The adopter: a longer deadline buys research coverage with run time, and a shorter one fails research sooner. Section 5 admitted the evidence deadline as configuration on 2026-11-17, with the job budget.", {
 		protects: "The shared evidence deadline keeps every pre-analysis read inside the job window, so analysis and the final freshness check keep their time before the runner's timeout.",
@@ -1878,13 +1974,13 @@ const DEFINITIONS = [
 		"job.freshnessAllowance"
 	], (window, recheckReads, requestMs, modelCallMs, publicationMs, freshnessMs) => window - recheckReads * requestMs - modelCallMs - publicationMs - freshnessMs, "The latest the evidence deadline may fall so one full model call still fits: limit:job.window less what must follow evidence, which is the before-model recheck (limit:freshness.readsPerCheck sequential reads of limit:github.requestTimeoutMs, exempt from the evidence deadline), one model call (limit:analysis.requestTimeoutMs), the publication reserve (limit:analysis.publicationReserveMs) and the final freshness allowance (limit:job.freshnessAllowance). Approved by the maintainer on 2026-11-27 (L11, Q4(a), #383).", {
 		protects: "Keeps an adopter setting of the evidence deadline from taking the time analysis needs for one model call, the recheck before it, publication, and the final freshness check.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger evidence deadline. check:limits evaluates the register at this value.",
-		test: "none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula"
+		effect: "The config parser rejects a larger evidence deadline, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
+		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
 	}),
 	derived("evidence.allocation.transport.maxRequests", "count", ["evidence.allocation.transport.snapshot.maxRequests", "evidence.allocation.transport.freshness.maxRequests"], sum, "The transport share is the snapshot requests plus the reserved freshness requests.", {
 		protects: "Caps GitHub snapshot and freshness requests together against the shared GitHub rate limit.",
 		effect: "Each part is capped separately; the transport total is reached only when both are spent, and then each read returns budget.",
-		test: "none: sum of the snapshot and freshness shares; runtime.ts compares each share separately (src/runtime.ts:186 ++spent.requests > limits.maxRequests, with limits = W2_GITHUB_LIMITS.snapshot or .freshness, runtime.ts:16-21), and budget.test.ts:62-64 only asserts the sum"
+		test: "none: sum of the snapshot and freshness shares; runtime.ts compares each share separately (src/runtime.ts:186 ++spent.requests > limits.maxRequests, with limits = w2GithubLimits().snapshot or .freshness, runtime.ts:16-21), and budget.test.ts:62-64 only asserts the sum"
 	}),
 	derived("evidence.allocation.transport.maxTotalBytes", "bytes", ["evidence.allocation.transport.snapshot.maxTotalBytes", "evidence.allocation.transport.freshness.maxTotalBytes"], sum, "The transport byte share is the snapshot bytes plus the reserved freshness bytes.", {
 		protects: "Caps GitHub snapshot and freshness response bytes together against runner memory and transfer.",
@@ -1894,13 +1990,14 @@ const DEFINITIONS = [
 	configured("evidence.allocation.transport.snapshot.maxRequests", 200, "count", {
 		setting: "limits.githubRequests.snapshot",
 		maximum: "github.token.requestCapMax",
+		minimum: "snapshot.fixedReads",
 		joint: true
 	}, "The adopter: snapshot reads spend the adopter's GITHUB_TOKEN quota, and tree reads grow with path depth (src/snapshot.ts), so no structural bound exists. It extends section 5's GitHub request cap (L11, Q6(a)).", {
 		protects: "Caps snapshot reads (repository, commit, trees, blobs) so a heavy snapshot cannot use the freshness share or the GitHub rate limit.",
 		effect: "The read past the share is refused with budget before any request is sent.",
 		test: "src/runtime.test.ts > an exhausted snapshot share cannot starve freshness reads, and the reverse"
 	}),
-	retainedSetting("evidence.allocation.transport.snapshot.maxTotalBytes", "limits.snapshotBytes", 9 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.transport.snapshot.maxTotalBytes", "limits.evidenceBytes.snapshot", 9 * MiB, "bytes", {
 		protects: "Caps snapshot response bytes so a heavy snapshot cannot use the freshness bytes or runner memory.",
 		effect: "A read that would pass the share's remaining bytes returns budget and is not returned as available; the freshness share is unaffected.",
 		test: "src/runtime.test.ts > stops a %s read at that share's byte limit and leaves the other share alone"
@@ -1929,7 +2026,7 @@ const DEFINITIONS = [
 		effect: "The request past the cap returns budget and no request is sent; other readers are not borrowed from.",
 		test: "src/github-read.test.ts > the session stops at exactly evidence.allocation.session.maxRequests requests"
 	}),
-	retainedSetting("evidence.allocation.session.maxTotalBytes", "limits.sessionBytes", 12 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.session.maxTotalBytes", "limits.evidenceBytes.session", 12 * MiB, "bytes", {
 		protects: "Caps response bytes of the GitHub evidence session reader against runner memory.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops; other shares are unaffected.",
 		test: "src/github-read.test.ts > the session refuses the read that passes evidence.allocation.session.maxTotalBytes"
@@ -1958,7 +2055,7 @@ const DEFINITIONS = [
 		effect: "Adds rate times the npm member count to the share, rounded up and capped at the ceiling.",
 		test: "src/budget.test.ts > the collection registry share scales with npm members and stops at its ceiling"
 	}),
-	retainedSetting("evidence.allocation.registry.maxTotalBytes", "limits.registryBytes", 4 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.registry.maxTotalBytes", "limits.evidenceBytes.registry", 4 * MiB, "bytes", {
 		protects: "Caps response bytes of npm registry detail reads so they cannot exhaust runner memory or the envelope.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops; other shares are unaffected.",
 		test: "src/evidence/npm-registry.test.ts > the registry byte share allows exactly its total and refuses the read that exceeds it"
@@ -1982,7 +2079,7 @@ const DEFINITIONS = [
 		effect: "The ceiling of the scaled advisory request share; requests past the share return budget, and the stage keeps the advisory evidence already read.",
 		test: "src/evidence/advisory-read.test.ts > advisory reader spends exactly its request share and refuses the lookup past it"
 	}),
-	retainedSetting("evidence.allocation.advisory.maxTotalBytes", "limits.advisoryBytes", 5 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.advisory.maxTotalBytes", "limits.evidenceBytes.advisory", 5 * MiB, "bytes", {
 		protects: "Caps response bytes of advisory reads so they cannot exhaust runner memory.",
 		effect: "A response past the share's remaining bytes is refused with budget and the advisory reader stops.",
 		test: "src/evidence/advisory-read.test.ts > advisory reader accepts a byte share exactly and refuses the byte past it"
@@ -2014,7 +2111,7 @@ const DEFINITIONS = [
 		effect: "The ceiling of the scaled malware request share; the lookup past the share returns budget and the malware reader stops, keeping results already read.",
 		test: "src/evidence/advisory-read.test.ts > malware reader spends exactly its request share and refuses the lookup past it"
 	}),
-	retainedSetting("evidence.allocation.signals.readers.malware.maxTotalBytes", "limits.malwareSignalBytes", 1.5 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.signals.readers.malware.maxTotalBytes", "limits.evidenceBytes.malwareSignal", 1.5 * MiB, "bytes", {
 		protects: "Caps malware-signal response bytes so they cannot exhaust runner memory.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/advisory-read.test.ts > malware reader accepts a byte share exactly and refuses the byte past it"
@@ -2068,7 +2165,7 @@ const DEFINITIONS = [
 		return PIP_SEPARATOR_COUNT ** separators;
 	}, "The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less limit:advisory.discovery.cursorHeadroomBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,355 bytes at the defaults, and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 162 requests and n = 10 needs 530, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).", {
 		protects: "Keeps an adopter setting of the spelling ceiling from fanning one name out past the advisory request share.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger ceiling. check:limits evaluates the register at this value.",
+		effect: "The config parser rejects a larger ceiling, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
 		test: "src/evidence/advisory-read.name-forms.test.ts > the spelling ceiling maximum is the largest power of three whose shortest spellings fit the advisory share"
 	}),
 	{
@@ -2122,7 +2219,7 @@ const DEFINITIONS = [
 		effect: "The ceiling of the scaled publish-time request share; the lookup past the share is refused with budget and no request is sent.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time request share allows exactly its count and refuses the next lookup unsent"
 	}),
-	retainedSetting("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", "limits.publishTimeSignalBytes", 1.5 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", "limits.evidenceBytes.publishTimeSignal", 1.5 * MiB, "bytes", {
 		protects: "Caps npm publish-time response bytes so they cannot exhaust runner memory.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it"
@@ -2132,7 +2229,7 @@ const DEFINITIONS = [
 		effect: "The request past the cap returns budget and no request is sent.",
 		test: "src/evidence/npm-registry.test.ts > the signals registry request share allows exactly its count and refuses the next read unsent"
 	}),
-	retainedSetting("evidence.allocation.signals.readers.registry.maxTotalBytes", "limits.registrySignalBytes", 2 * MiB, "bytes", {
+	retainedSetting("evidence.allocation.signals.readers.registry.maxTotalBytes", "limits.evidenceBytes.registrySignal", 2 * MiB, "bytes", {
 		protects: "Caps npm registry policy response bytes so they cannot exhaust runner memory.",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-registry.test.ts > the signals registry byte share allows exactly its total and refuses the read that exceeds it"
@@ -2160,7 +2257,7 @@ const DEFINITIONS = [
 		effect: "The request past the cap returns budget and the upstream reader stops.",
 		test: "src/evidence/upstream-read.test.ts > signals upstream reader spends exactly its request share and refuses the request past it"
 	}),
-	retainedSetting("evidence.allocation.signals.readers.upstream.maxTotalBytes", "limits.upstreamSignalBytes", MiB, "bytes", {
+	retainedSetting("evidence.allocation.signals.readers.upstream.maxTotalBytes", "limits.evidenceBytes.upstreamSignal", MiB, "bytes", {
 		protects: "Caps GitHub Actions upstream response bytes so they cannot exhaust runner memory.",
 		effect: "A response past the share's remaining bytes is refused with budget and the upstream reader stops.",
 		test: "src/evidence/upstream-read.test.ts > signals upstream reader accepts a byte share exactly and refuses the byte past it"
@@ -2217,7 +2314,7 @@ const DEFINITIONS = [
 		effect: "The read that crosses the cap throws budget in readBody or blobBytes, the session is marked stopped, and later reads fail with budget.",
 		test: "src/github-read.test.ts > counts UTF-8 streamed bytes at exact %s boundary"
 	}),
-	retainedSetting("w2.session.maxRetainedBytes", "limits.sessionRetainedBytes", 2e6, "bytes", {
+	retainedSetting("w2.session.maxRetainedBytes", "limits.evidenceBytes.sessionRetained", 2e6, "bytes", {
 		protects: "Caps cumulative UTF-8 bytes of results the session keeps in memory, so repeated or large results cannot grow retained memory without bound.",
 		effect: "A single retained result that does not fit throws budget and marks the session stopped; a collection that overflows keeps the prefix that fits and reports budget.",
 		test: "src/github-read.test.ts > retained results share a cumulative byte budget with exact UTF-8 accounting"
@@ -2279,7 +2376,7 @@ const DEFINITIONS = [
 		effect: "Roots past the cap are not read; a budget gap is recorded for the whole inventory and the first sorted roots are kept.",
 		test: "src/evidence/npm.test.ts > the changed npm root cap reads exactly the registered number of roots and records a budget gap for the rest"
 	}),
-	retainedSetting("w2.npm.maxRetainedBytes", "limits.npmRetainedBytes", 2e6, "bytes", {
+	retainedSetting("w2.npm.maxRetainedBytes", "limits.evidenceBytes.npmRetained", 2e6, "bytes", {
 		protects: "Caps the serialized npm inventory bytes kept in memory and handed to the graph stage.",
 		effect: "The inventory is trimmed to the longest prefix that fits with a budget gap; if no prefix fits the result is unavailable with reason budget.",
 		test: "src/evidence/npm.test.ts > the retained inventory cap keeps a whole inventory at its exact serialized size and trims one byte under it"
@@ -2356,7 +2453,7 @@ const DEFINITIONS = [
 		test: "src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files",
 		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head. The largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so 7 such workflows in one PR count 1,162, and limit:w2.actions.maxWorkflows (20) count 3,320. Harm: as the reader reads a workflow of uses: entries doubling around limit:w2.actions.maxFileBytes from 8,927 to 142,855 occurrences, the slowest run of 3 invocations of 5 takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms, the invocations differing by up to 1.37 times, so the cost is linear in the count (a fit of 0.98, taken as 1), 0.02699 ms an occurrence at the largest (npm run probe:parse-cost -- harm workflow-occurrences, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 222,000 occurrences (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. The reader keeps every parsed occurrence in its state until the inventory is assembled, and only then checks the result against limit:w2.actions.maxRetainedBytes (2,000,000), so this count, not a byte cap, bounds what is held in flight. Aliases decouple it from the bytes read: an 11,194-byte workflow that anchors 100 steps and aliases them in 300 jobs holds 30,000 occurrences, 3,608,326 bytes of JSON and 5,575,136 bytes of heap after a full collection, from 62,608 nodes (measured on 2026-11-28 under Node 24.22.3). At the current limit:w2.actions.maxYamlNodes the reachable count is about 48,000, about 5.8 MB of JSON held in flight, nearly 3 times the retained cap; at the harm point with the node cap raised it would be about 26.7 MB. limit:packet.bytes would not move (nothing derives from this cap), but the in-flight state needs a byte bound before the cap can rise. Value unchanged"
 	}),
-	retainedSetting("w2.actions.maxRetainedBytes", "limits.actionsRetainedBytes", 2e6, "bytes", {
+	retainedSetting("w2.actions.maxRetainedBytes", "limits.evidenceBytes.actionsRetained", 2e6, "bytes", {
 		protects: "Caps the serialized actions inventory bytes kept in memory.",
 		effect: "The inventory is trimmed to the longest prefix that fits with a budget gap; if no prefix fits the result is unavailable with reason budget.",
 		test: "src/evidence/actions.test.ts > retention bounds preserve explicit incompleteness, valid packet references and a detached immutable result"
@@ -2481,7 +2578,7 @@ const DEFINITIONS = [
 		effect: "Configured roots above the cap make the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are not read and each adds a budget gap.",
 		test: "src/evidence/uv.test.ts > enforces file, edge, marker and selected-root caps at boundaries"
 	}),
-	retainedSetting("w2.uv.maxRetainedBytes", "limits.uvRetainedBytes", 1e6, "bytes", {
+	retainedSetting("w2.uv.maxRetainedBytes", "limits.evidenceBytes.uvRetained", 1e6, "bytes", {
 		protects: "Caps serialized uv metadata bytes kept in memory and handed to the graph stage.",
 		effect: "The metadata is trimmed to the longest fitting root prefix with explicit budget gaps; if no prefix fits the result is unavailable with reason budget.",
 		test: "src/evidence/uv.test.ts > retention keeps a deterministic root prefix and every omitted file scope visible"
@@ -2492,7 +2589,7 @@ const DEFINITIONS = [
 		test: "src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit",
 		note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm, and the largest legitimate use is not established. The probe's locks are synthetic: with one member changed, a lock in uv's format needs 398,072 units at 290 packages and 1,477,888 at 582 when each package depends on the next, and 656,604 at 234 packages and 2,527,674 at 469 when the project depends on every package (npm run probe:parse-cost -- harm graph-uv, on 2026-11-28 under Node 24.22.3), so the uv work grows faster than the package count, but a real lock is a shallow graph, not a chain or a star, and these figures do not say what one needs. Of the 4 recorded public uv.lock files (up to 1,009 packages, npm run probe:parse-cost -- use, on 2026-11-28), only 1, of 97 packages, is within limit:w2.uv.maxFileBytes, and it gives no work figure: no manifest was recorded with it, and against one rebuilt from the lock the stage reports a declaration conflict and unsupported entries and reads no change. It needs a live run over real uv PRs, each lock with its pyproject.toml, base and head. The npm stage needs 71,471 and 81,389 units for the two shapes at limit:w2.npm.maxFileBytes (2,096 and 2,255 packages). Harm, for the record: the npm stage is the costlier per unit; on chain lockfiles doubling around limit:w2.npm.maxFileBytes from 18,125 to 283,087 units, the slowest of 5 runs takes 14.9 to 369.1 ms, each doubling multiplying it by 2.40, 2.00, 1.85 and 2.80 (npm run probe:parse-cost -- harm graph-npm, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.13 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 3.4 million units, a quarter of limit:evidence.envelope.totalTimeoutMs. Value unchanged"
 	}),
-	retainedSetting("w2.graph.maxRetainedBytes", "limits.graphRetainedBytes", 2e6, "bytes", {
+	retainedSetting("w2.graph.maxRetainedBytes", "limits.evidenceBytes.graphRetained", 2e6, "bytes", {
 		protects: "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
 		effect: "Input over the cap throws budget; an output that cannot fit is unavailable with reason budget; optional proofs are dropped first and scope records kept.",
 		test: "src/evidence/npm-graph.test.ts > second proofs are dropped after pair verdicts, and core overflow still fails the result"
@@ -2711,6 +2808,11 @@ const DEFINITIONS = [
 		effect: "The 21st fact for a dependency is not added. Reason fact-limit is recorded, status is partial, and the first 20 facts are kept.",
 		test: "src/context.test.ts > line and fact caps retain identity, complete characters, and visible limits"
 	}),
+	derived("snapshot.fixedReads", "count", [], () => 7, `The snapshot reads ${7} times before any excerpt file in the shallowest layout: the repository, the commit, the root listing, the .github listing, the config blob, the Dependabot blob and one source-root listing (src/snapshot.ts), fixed call sites. It is the hard minimum of the snapshot request share, so a share cannot fall below the reads every snapshot makes (L12, decision 6(b), approved by the maintainer on 2026-11-28, #384).`, {
+		protects: "Counts the reads every snapshot makes, so an adopter setting of the snapshot request share cannot fall below them.",
+		effect: "The config parser rejects a snapshot request share below it with category limits; a share that leaves no excerpt file read is rejected through limit:context.maxSourceCandidates.",
+		test: "src/snapshot.test.ts > a single-directory layout reads exactly the snapshot share for the excerpt file cap"
+	}),
 	{
 		id: "context.maxSourceCandidates",
 		unit: "count",
@@ -2886,7 +2988,7 @@ const DEFINITIONS = [
 		test: "src/comments.test.ts > enforces the exact body ceiling and optional digest agreement"
 	}),
 	configured("analysis.maxUnits", 8, "count", {
-		setting: "limits.analysisMaxUnits",
+		setting: "limits.analysis.maxUnits",
 		maximum: "packet.changes"
 	}, "The adopter: fewer units per call means more calls, which cost more and take longer under limit:analysis.maxCalls and the analysis deadline; more units per call risk length truncation, which the batch splitting absorbs at the cost of extra calls. Each unit is a packet change at most, so a batch never holds more than limit:packet.changes units. Section 5 admitted it as configuration on 2026-11-27 (L11, Q16(a), #383); the reply's row count is bounded by the units in the request, not by this setting.", {
 		protects: "A batch's units share one request and one reply. The reviewed batch size (2 to 8 units) was measured against the completion budget, so a larger batch risks length truncation.",
@@ -2948,7 +3050,7 @@ const DEFINITIONS = [
 		test: "src/analysis/projection.test.ts > enforces the final escaped UTF-8 request boundary, and truncates only source text"
 	}),
 	configured("analysis.completionTokens", 16384, "tokens", {
-		setting: "limits.analysisCompletionTokens",
+		setting: "limits.analysis.completionTokens",
 		maximum: "analysis.completionTokensMax"
 	}, "The adopter: the model is consumer configuration, so a larger budget lets a model that reasons at length finish a reply, at the cost of output per call they pay for, a smaller request (limit:analysis.requestBytes), and the heap a reply of limit:analysis.responseBytes takes in flight, which lowers limit:packet.bytes. Section 5 admitted completion tokens as configuration on 2026-11-17; its hard maximum is the floor rule (L11, Q14(a) and A1, approved 2026-11-28, #383).", {
 		protects: "max_tokens caps the output one call may produce, which bounds output cost per call and sizes the reply-byte formula. The spec records that reasoning tokens count against this budget.",
@@ -2969,11 +3071,11 @@ const DEFINITIONS = [
 		return largestAtFloor(context - fixed - template, floor, (tokens) => packetBytesWithReplies(heap, heap.calls, replyBytesFor(tokens, tokenBytes, envelope)));
 	}, "The hard maximum of limit:analysis.completionTokens: the largest token budget at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5). A larger budget raises limit:analysis.responseBytes (replyBytesFor), so each reply in flight holds more heap (limit:analysis.replyHeapBytes) and more off-heap memory (limit:runner.offHeapBytes, which lowers limit:runner.heapBytes). It never passes the Q14(a) bound, limit:analysis.model.contextTokens less the smallest request (limit:analysis.fixedRequestBytes) and limit:analysis.model.templateTokens. Approved by the maintainer on 2026-11-28 (L11, Q14(a) and A1, #383).", {
 		protects: "Keeps an adopter setting of the completion budget from taking the packet cap below its structural floor.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger budget. check:limits evaluates the register at this value.",
+		effect: "The config parser rejects a larger budget, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
 		test: "src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor"
 	}),
 	configured("analysis.requestTimeoutMs", 24e4, "milliseconds", {
-		setting: "limits.analysisRequestTimeoutMs",
+		setting: "limits.analysis.requestTimeoutMs",
 		maximum: "job.maxAnalysisTimeMs"
 	}, "The adopter: the model is consumer configuration, so its speed is not a fixed platform property; a longer timeout lets a slower model finish a call and spends more of the analysis time on one hung request. A call cannot outlast the analysis time the job leaves, limit:job.maxAnalysisTimeMs. Section 5 admitted it as configuration on 2026-11-27 (L11, Q18(a), #383).", {
 		protects: "Each Mistral call is stopped at the timeout, so one hung request cannot consume the analysis window. Live replies took 58 to 101 s.",
@@ -2989,8 +3091,8 @@ const DEFINITIONS = [
 		"job.freshnessAllowance"
 	], (window, recheckReads, requestMs, evidenceMs, publicationMs, freshnessMs) => window - evidenceMs - recheckReads * requestMs - publicationMs - freshnessMs, "The analysis time the job leaves after the evidence deadline: limit:job.window less the evidence deadline at its setting (limit:evidence.envelope.totalTimeoutMs), the before-model recheck (limit:freshness.readsPerCheck sequential reads of limit:github.requestTimeoutMs), the publication reserve (limit:analysis.publicationReserveMs) and the final freshness allowance (limit:job.freshnessAllowance). It mirrors limit:job.maxEvidenceDeadlineMs, which leaves one full model call. Approved by the maintainer on 2026-11-27 (L11, Q17(a) and Q18(a), #383).", {
 		protects: "Keeps an adopter setting of the model call timeout from outlasting the analysis time the job window leaves.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a longer request timeout. check:limits evaluates the register at this value. limit:analysis.maxAnalysisMs copies it as the least analysis time a run gets.",
-		test: "none: the hard maximum of an adopter setting the parser does not read yet (L12, #384); src/limits.test.ts pins its formula and the copy"
+		effect: "The config parser rejects a longer request timeout, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value. limit:analysis.maxAnalysisMs copies it as the least analysis time a run gets.",
+		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
 	}),
 	derived("analysis.responseBytes", "bytes", [
 		"analysis.completionTokens",
@@ -3080,7 +3182,7 @@ const DEFINITIONS = [
 		test: "src/analysis/bounds.test.ts > blocker text, evidence claims and remediation/validation lists preserve their exact limits"
 	}),
 	configured("analysis.maxCalls", 32, "count", {
-		setting: "limits.analysisMaxCalls",
+		setting: "limits.analysis.maxCalls",
 		maximum: "analysis.maxCallsMax"
 	}, "The adopter: each call is a paid request to their model provider, so the call count is their cost and run time. Section 5 admitted it as configuration on 2026-11-17; its hard maximum is structural, since Mistral documents no call limit (L11, Q17(a), approved 2026-11-27, #383).", {
 		protects: "Each analysis call is a paid external request with a cost the spec records, so the number of calls per run is capped.",
@@ -3098,11 +3200,11 @@ const DEFINITIONS = [
 			description: "The most calls one run can need: at most limit:packet.changes units (one per change at most), packed into ⌈changes ÷ limit:analysis.maxUnits⌉ batches, each split by truncation down to single units, which makes 2s − 1 calls for a batch of s units (src/analysis/batches.ts). So 2 × changes − ⌈changes ÷ units⌉. Approved by the maintainer on 2026-11-27 (L11, Q17(a), #383).",
 			structuralTest: "src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls"
 		},
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger call cap. check:limits evaluates the register at this value.",
+		effect: "The config parser rejects a larger call cap with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
 		test: "src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls"
 	},
 	configured("analysis.maxConcurrentCalls", 2, "count", {
-		setting: "limits.analysisMaxConcurrentCalls",
+		setting: "limits.analysis.maxConcurrentCalls",
 		maximum: "analysis.maxConcurrentCallsMax"
 	}, "The adopter: the model is consumer configuration, so more calls in flight finish a run sooner on a provider that allows them, at the cost of the heap each reply in flight takes, which lowers limit:packet.bytes. Section 5 admitted concurrency as configuration on 2026-11-17; its hard maximum is the floor rule (L11, A1, approved 2026-11-28, #383).", {
 		protects: "Provider calls in flight are capped, so the replies held at once stay inside the heap the packet cap leaves.",
@@ -3119,7 +3221,7 @@ const DEFINITIONS = [
 		return largestAtFloor(maxCalls, floor, (calls) => packetBytesWithReplies(heap, calls, heap.reply));
 	}, "The hard maximum of limit:analysis.maxConcurrentCalls: the largest number of calls in flight at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never more than the calls a run may make, limit:analysis.maxCalls. Each call in flight holds a reply of limit:analysis.responseBytes at its parse peak (limit:analysis.replyHeapBytes) and two off-heap copies of it (limit:runner.offHeapBytes, which lowers limit:runner.heapBytes). Approved by the maintainer on 2026-11-28 (L11, A1, #383).", {
 		protects: "Keeps an adopter setting of the call concurrency from taking the packet cap below its structural floor.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger concurrency. check:limits evaluates the register at this value.",
+		effect: "The config parser rejects a larger concurrency, evaluated at the file's settings, so concurrency never passes the call cap, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
 		test: "src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor"
 	}),
 	derived("analysis.maxAnalysisMs", "milliseconds", ["job.maxAnalysisTimeMs"], copy, "The analysis time every run is guaranteed, a copy of limit:job.maxAnalysisTimeMs: the job window less the evidence deadline at its setting, the before-model recheck, the publication reserve and the final freshness allowance. 471,971 ms at the defaults (840,000 − 240,000 − 34,917 − 58,195 − 34,917), 267,341 ms with limit:evidence.envelope.totalTimeoutMs at its hard maximum (444,630, where limit:packet.bytes meets its floor), and 240,000 ms, one model call, with it at limit:job.maxEvidenceDeadlineMs. It is a floor, not a ceiling: analysis runs to the job time that actually remains, the caller deadline (job start + limit:job.window − limit:job.freshnessAllowance) less limit:analysis.publicationReserveMs, so evidence that ends early leaves its unspent time to analysis, and evidence that runs to its deadline still leaves this much. The earlier 600,000, timed from the start of analysis, had no basis and passed the job bound at the defaults; a cap of this value timed the same way would cut analysis short whenever evidence ended early. It was approved as configuration (SPEC-limit-register section 5, 2026-11-17), but the time a run leaves is not the adopter's to set, so it is derived. Approved by the maintainer on 2026-11-28 (L11, follow-up to Q17(a), #383).", {
@@ -3570,8 +3672,8 @@ const DEFINITIONS = [
 	},
 	derived("github.token.requestCapMax", "count", ["github.token.restRequestsPerHour", "evidence.allocation.transport.freshness.maxRequests"], (perHour, freshness) => perHour - freshness, "The joint hard maximum of the GitHub request cap's settings: the documented GITHUB_TOKEN quota, limit:github.token.restRequestsPerHour, less the freshness reads every run makes, limit:evidence.allocation.transport.freshness.maxRequests, so the settings together never spend the reads a review needs to stay valid. It bounds only GitHub reads: limit:research.githubQuota.researchCeiling also counts other hosts, so it cannot serve. Approved by the maintainer on 2026-11-27 (L11, Q6(a), #383).", {
 		protects: "Keeps the adopter's GitHub request settings, together, inside one hour of the GITHUB_TOKEN quota with the freshness reads reserved.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject settings whose sum is larger. check:limits checks the defaults against it.",
-		test: "none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula"
+		effect: "The config parser rejects a file whose request shares sum past it with category limits (src/config.ts, L12, #384); check:limits checks the defaults against it.",
+		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
 	}),
 	{
 		id: "github.hostedJobMaxMinutes",
@@ -3790,12 +3892,46 @@ const DEFINITIONS = [
 	},
 	...allScaledShareEntries()
 ];
+/** The register at the defaults: what a run uses for every setting its config leaves unset. */
 const REGISTER = buildRegister(DEFINITIONS);
+const DEFAULT_RUN = Object.freeze({
+	definitions: definitionsOf(REGISTER),
+	register: REGISTER
+});
+const RUN = new AsyncLocalStorage();
+/**
+* Runs `work` with the register built at the adopter's settings (SPEC-limit-register section 5,
+* L12, approved 2026-11-28, #384): every `limit()` read inside it, including from callbacks and
+* promises it starts, gives the run's value. Outside a run, reads give the defaults.
+*/
+function withRunLimits(run, work) {
+	return RUN.run(run, work);
+}
+/** The register and definitions of the current run, or the defaults outside one. */
+function runLimits() {
+	return RUN.getStore() ?? DEFAULT_RUN;
+}
+/**
+* A value built from `limit()` reads, built once per run register: a run's limits are fixed while
+* it lasts, so the view is cached against the register it was built at.
+*/
+function perRun(build) {
+	const built = /* @__PURE__ */ new WeakMap();
+	return () => {
+		const { register } = runLimits();
+		if (built.has(register)) return built.get(register);
+		const value = build();
+		built.set(register, value);
+		return value;
+	};
+}
+/** The entry as the current run evaluates it: at the adopter's settings inside a run. */
 function limitEntry(id) {
-	const entry = REGISTER.get(id);
+	const entry = runLimits().register.get(id);
 	if (entry === void 0) throw new Error(`unknown limit id: ${id}`);
 	return entry;
 }
+/** The value the current run uses: the adopter's setting or what derives from it, else the default. */
 function limit(id) {
 	return limitEntry(id).value;
 }
@@ -13325,7 +13461,7 @@ async function reverifyReviewBinding(value, reads) {
 }
 
 // src/schema.ts
-const PACKET_LIMITS = Object.freeze({
+const packetLimits = perRun(() => Object.freeze({
 	bytes: limit("packet.bytes"),
 	floorBytes: limit("packet.floorBytes"),
 	changes: limit("packet.changes"),
@@ -13341,7 +13477,7 @@ const PACKET_LIMITS = Object.freeze({
 	contextBytes: limit("packet.contextBytes"),
 	excerptCodeUnits: limit("packet.excerptCodeUnits"),
 	facts: limit("packet.facts")
-});
+}));
 const ECOSYSTEMS = [
 	"npm",
 	"actions",
@@ -13436,7 +13572,7 @@ function array$1(value, limit, field) {
 	}
 	return result;
 }
-function text$3(value, field, bytes = PACKET_LIMITS.identityBytes, units = bytes, multiline = false, tabs = false) {
+function text$3(value, field, bytes = packetLimits().identityBytes, units = bytes, multiline = false, tabs = false) {
 	requireValue$2(typeof value === "string" && value.length > 0, field);
 	requireValue$2(value.length <= units && Buffer.byteLength(value) <= bytes, field, "budget");
 	for (const character of value) {
@@ -13447,7 +13583,7 @@ function text$3(value, field, bytes = PACKET_LIMITS.identityBytes, units = bytes
 	return value;
 }
 function id$1(value, field) {
-	return text$3(value, field, PACKET_LIMITS.identityBytes, PACKET_LIMITS.idCodeUnits);
+	return text$3(value, field, packetLimits().identityBytes, packetLimits().idCodeUnits);
 }
 function choice(value, choices, field) {
 	requireValue$2(typeof value === "string" && choices.includes(value), field);
@@ -13458,10 +13594,10 @@ function distinct(values, field) {
 	return values;
 }
 function ids$1(value, field) {
-	return distinct(array$1(value, PACKET_LIMITS.listEntries, field).map((v) => id$1(v, field)), field);
+	return distinct(array$1(value, packetLimits().listEntries, field).map((v) => id$1(v, field)), field);
 }
 function reasons$1(value, field) {
-	return distinct(array$1(value, PACKET_LIMITS.listEntries, field).map((v) => choice(v, REASONS$1, field)), field);
+	return distinct(array$1(value, packetLimits().listEntries, field).map((v) => choice(v, REASONS$1, field)), field);
 }
 function positive(value, field) {
 	requireValue$2(positiveId(value), field, "identity");
@@ -13568,8 +13704,8 @@ function context(value) {
 		"unavailable",
 		"disabled"
 	], "context");
-	const limits = (v) => distinct(array$1(v, PACKET_LIMITS.listEntries, "context").map((x) => choice(x, CONTEXT_REASONS, "context")), "context");
-	const dependencies = array$1(r.dependencies, PACKET_LIMITS.changes, "context").map((v) => {
+	const limits = (v) => distinct(array$1(v, packetLimits().listEntries, "context").map((x) => choice(x, CONTEXT_REASONS, "context")), "context");
+	const dependencies = array$1(r.dependencies, packetLimits().changes, "context").map((v) => {
 		const d = object$3(v, [
 			"id",
 			"name",
@@ -13577,7 +13713,7 @@ function context(value) {
 			"reasons",
 			"facts"
 		], [], "context");
-		const facts = array$1(d.facts, PACKET_LIMITS.facts, "context").map((v) => {
+		const facts = array$1(d.facts, packetLimits().facts, "context").map((v) => {
 			const f = object$3(v, [
 				"kind",
 				"path",
@@ -13590,7 +13726,7 @@ function context(value) {
 			return {
 				kind: "package-usage",
 				path: file,
-				excerpt: text$3(f.excerpt, "context", PACKET_LIMITS.textBytes, PACKET_LIMITS.excerptCodeUnits, false, true),
+				excerpt: text$3(f.excerpt, "context", packetLimits().textBytes, packetLimits().excerptCodeUnits, false, true),
 				excerptTruncated: bool(f.excerptTruncated, "context")
 			};
 		});
@@ -13617,7 +13753,7 @@ function context(value) {
 		dependencies
 	};
 	requireValue$2(status !== "disabled" || dependencies.length === 0 && result.reasons.length === 0, "context");
-	requireValue$2(Buffer.byteLength(JSON.stringify(result)) <= PACKET_LIMITS.contextBytes, "context", "budget");
+	requireValue$2(Buffer.byteLength(JSON.stringify(result)) <= packetLimits().contextBytes, "context", "budget");
 	return result;
 }
 function linkContext(ctx, changes) {
@@ -13743,7 +13879,7 @@ function upstreamProvenance(value) {
 		"subjects",
 		"range"
 	], ["advisoryId", "affectedRange"], "sources");
-	const subjects = array$1(r.subjects, PACKET_LIMITS.listEntries, "sources").map((v) => {
+	const subjects = array$1(r.subjects, packetLimits().listEntries, "sources").map((v) => {
 		const t = object$3(v, [
 			"memberId",
 			"side",
@@ -13769,8 +13905,8 @@ function upstreamProvenance(value) {
 	return {
 		kind: "upstream",
 		url: url$1(r.url, "sources"),
-		title: text$3(r.title, "sources", PACKET_LIMITS.textBytes),
-		excerpt: text$3(r.excerpt, "sources", PACKET_LIMITS.textBytes, PACKET_LIMITS.textBytes, true, true),
+		title: text$3(r.title, "sources", packetLimits().textBytes),
+		excerpt: text$3(r.excerpt, "sources", packetLimits().textBytes, packetLimits().textBytes, true, true),
 		excerptTruncated: bool(r.excerptTruncated, "sources"),
 		subjects,
 		range,
@@ -14232,12 +14368,12 @@ function finding$2(value) {
 	const r = object$3(value, [...FINDING_FIELDS, "kind"], fields[kind], "findings");
 	const refs = ids$1(r.references, "findings");
 	requireValue$2(refs.length > 0, "findings", "reference");
-	const actions = (v) => array$1(v, PACKET_LIMITS.listEntries, "findings").map((t) => text$3(t, "findings", PACKET_LIMITS.textBytes));
+	const actions = (v) => array$1(v, packetLimits().listEntries, "findings").map((t) => text$3(t, "findings", packetLimits().textBytes));
 	const base = {
 		id: id$1(r.id, "findings"),
 		memberId: id$1(r.memberId, "findings"),
 		references: refs,
-		rationale: text$3(r.rationale, "findings", PACKET_LIMITS.textBytes),
+		rationale: text$3(r.rationale, "findings", packetLimits().textBytes),
 		remediation: actions(r.remediation),
 		validation: actions(r.validation)
 	};
@@ -14309,7 +14445,7 @@ function finding$2(value) {
 		case "informational": return {
 			...base,
 			kind,
-			detail: text$3(r.detail, "findings", PACKET_LIMITS.textBytes)
+			detail: text$3(r.detail, "findings", packetLimits().textBytes)
 		};
 	}
 }
@@ -14325,7 +14461,7 @@ function releaseMetadata(r) {
 		const d = object$3(r.deprecated, ["marker"], ["reason"], "findings");
 		deprecated = {
 			marker: choice(d.marker, ["deprecated", "yanked"], "findings"),
-			...d.reason !== void 0 ? { reason: text$3(d.reason, "findings", PACKET_LIMITS.textBytes) } : {}
+			...d.reason !== void 0 ? { reason: text$3(d.reason, "findings", packetLimits().textBytes) } : {}
 		};
 	}
 	return {
@@ -14457,7 +14593,7 @@ function relationship(value) {
 		sourceId: id$1(r.sourceId, "relationships")
 	};
 	requireValue$2(base.fromId !== base.toId, "relationships", "reference");
-	const steps = array$1(r.path, PACKET_LIMITS.pathInstances, "relationships");
+	const steps = array$1(r.path, packetLimits().pathInstances, "relationships");
 	requireValue$2(steps.length >= 2, "relationships");
 	return ecosystem === "npm" ? {
 		...base,
@@ -14658,11 +14794,11 @@ function validateReviewPacket(candidate, trusted) {
 		requireValue$2(isDeepStrictEqual(ctxRevision, e.contextRevision), "contextRevision", "identity");
 		const ctx = context(r.context);
 		requireValue$2(isDeepStrictEqual(ctx, e.context), "context", "identity");
-		const changes = array$1(r.changes, PACKET_LIMITS.changes, "changes").map(change$1);
-		const findings = array$1(r.findings, PACKET_LIMITS.findings, "findings").map(finding$2);
-		const relationships = array$1(r.relationships, PACKET_LIMITS.relationships, "relationships").map(relationship);
-		const reachability = array$1(r.reachability, PACKET_LIMITS.reachability, "reachability").map(reachabilityVerdict);
-		const sources = array$1(r.sources, PACKET_LIMITS.sources, "sources").map((v) => source$2(v, e));
+		const changes = array$1(r.changes, packetLimits().changes, "changes").map(change$1);
+		const findings = array$1(r.findings, packetLimits().findings, "findings").map(finding$2);
+		const relationships = array$1(r.relationships, packetLimits().relationships, "relationships").map(relationship);
+		const reachability = array$1(r.reachability, packetLimits().reachability, "reachability").map(reachabilityVerdict);
+		const sources = array$1(r.sources, packetLimits().sources, "sources").map((v) => source$2(v, e));
 		distinct(sources.map((s) => s.id), "sources");
 		const sourceById = new Map(sources.map((s) => [s.id, s]));
 		const changeById = linkChanges(changes, sourceById);
@@ -14684,7 +14820,7 @@ function validateReviewPacket(candidate, trusted) {
 			retryAfter: retryTime(r.retryAfter),
 			context: ctx
 		};
-		requireValue$2(Buffer.byteLength(JSON.stringify(packet)) <= PACKET_LIMITS.bytes, "packet", "budget");
+		requireValue$2(Buffer.byteLength(JSON.stringify(packet)) <= packetLimits().bytes, "packet", "budget");
 		return {
 			ok: true,
 			packet: freeze$4(packet)
@@ -15110,7 +15246,7 @@ function advisoryCheck(value, reason = "malformed") {
 	if (!value) throw new AdvisoryFailure(reason);
 }
 function advisoryText(value) {
-	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= PACKET_LIMITS.identityBytes && !/[\p{Cc}\p{Cs}]/u.test(value);
+	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= packetLimits().identityBytes && !/[\p{Cc}\p{Cs}]/u.test(value);
 }
 function advisoryLimits(value) {
 	advisoryCheck(isPlainObject(value));
@@ -15201,7 +15337,6 @@ const OSV_QUERY_URL = "https://api.osv.dev/v1/query";
 const DISCOVERY_PAGE_SIZE = String(limit("advisory.discovery.pageSize"));
 const DISCOVERY_URL_CAP = limit("advisory.discovery.urlBytes");
 const DISCOVERY_CURSOR_HEADROOM = limit("advisory.discovery.cursorHeadroomBytes");
-const SPELLING_CEILING = limit("advisory.discovery.spellingCeiling");
 /**
 * The page sizes a discovery read retries at when a page does not fit the per-response cap: a
 * divisor chain from the register page size down to 1, as the compare and release ladders use.
@@ -15240,7 +15375,7 @@ function canonicalName(ecosystem, name) {
 */
 function pipSpellings(name) {
 	const parts = name.split("-");
-	advisoryCheck(PIP_SEPARATORS.length ** (parts.length - 1) <= SPELLING_CEILING, "unsupported");
+	advisoryCheck(PIP_SEPARATORS.length ** (parts.length - 1) <= limit("advisory.discovery.spellingCeiling"), "unsupported");
 	let spellings = [parts[0]];
 	for (const part of parts.slice(1)) spellings = spellings.flatMap((s) => PIP_SEPARATORS.map((sep) => s + sep + part));
 	return spellings;
@@ -15273,7 +15408,7 @@ function discoveryUrls(ecosystem, spellings, kind) {
 /** An advisory may list one package several times; GitHub does not say which range matched. */
 function joinRanges(ranges) {
 	const range = ranges.join(" || ");
-	advisoryCheck(Buffer.byteLength(range) <= PACKET_LIMITS.identityBytes, "budget");
+	advisoryCheck(Buffer.byteLength(range) <= packetLimits().identityBytes, "budget");
 	return range;
 }
 function severityOf(value) {
@@ -15760,7 +15895,7 @@ var Reader$1 = class {
 	/** The versioned query for these stored forms, or for the target's own name when none. */
 	async versioned(t, forms, records, cite) {
 		const url = versionedUrl(t, this.kind, forms.length ? forms : [t.name]);
-		advisoryCheck(url.length <= PACKET_LIMITS.identityBytes, "unsupported");
+		advisoryCheck(url.length <= packetLimits().identityBytes, "unsupported");
 		cite(url);
 		await this.github(url, (value) => this.retain(records, normalize(value, t, this.kind)));
 	}
@@ -15826,7 +15961,7 @@ var Reader$1 = class {
 					continue;
 				}
 				const key = targetKey(t);
-				const long = versionedUrl(t, this.kind).length > PACKET_LIMITS.identityBytes;
+				const long = versionedUrl(t, this.kind).length > packetLimits().identityBytes;
 				if (!this.settled.has(key) && !long) pending.set(key, t);
 			}
 			const targets = [...pending.values()];
@@ -16050,7 +16185,7 @@ function extractor(t, limits, spend) {
 			if (text.length <= keyLimit) text = (text + value).slice(0, keyLimit + 1);
 		} else if (capture) {
 			text += value;
-			advisoryCheck(Buffer.byteLength(text) <= PACKET_LIMITS.identityBytes, "budget");
+			advisoryCheck(Buffer.byteLength(text) <= packetLimits().identityBytes, "budget");
 		}
 	}
 	function finishString() {
@@ -16180,7 +16315,7 @@ var TimeReader = class {
 						}), aborted]);
 						if (part.done) break;
 						debitBytes(part.value.byteLength);
-						for (let i = 0; i < part.value.length; i += PACKET_LIMITS.textBytes) yield decoder.decode(part.value.subarray(i, i + PACKET_LIMITS.textBytes), { stream: true });
+						for (let i = 0; i < part.value.length; i += packetLimits().textBytes) yield decoder.decode(part.value.subarray(i, i + packetLimits().textBytes), { stream: true });
 					}
 					yield decoder.decode();
 				} finally {
@@ -17561,7 +17696,7 @@ function digest(value) {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 function commandText(value) {
-	requireMetadata(Buffer.byteLength(value) <= PACKET_LIMITS.textBytes, "budget");
+	requireMetadata(Buffer.byteLength(value) <= packetLimits().textBytes, "budget");
 	for (const char of value) {
 		const code = char.codePointAt(0);
 		requireMetadata(code === CHAR_CODE.tab || code === CHAR_CODE.lineFeed || code === CHAR_CODE.carriageReturn || code >= CHAR_CODE.firstPrintable && (code < CHAR_CODE.delete || code > CHAR_CODE.lastC1Control) && (code < CHAR_CODE.surrogateFirst || code > CHAR_CODE.surrogateLast));
@@ -18309,7 +18444,7 @@ function optionalAttempt(source, side, category, known, reason) {
 function recordSignal(input, output, change, side, category, known, reason = "unsupported") {
 	advisoryCheck(signalSubject(change, side));
 	const excerpt = known ? JSON.stringify(known.value) : "";
-	if (known && excerpt.length > PACKET_LIMITS.excerptCodeUnits) {
+	if (known && excerpt.length > packetLimits().excerptCodeUnits) {
 		known = null;
 		reason = "truncated";
 	}
@@ -18354,7 +18489,7 @@ const OPTIONAL_CATEGORIES = [
 /**
 * Attempts need no runtime cap: each member's come from fixed call sites over its sides and the
 * categories (at most 15 by reading the collectors; tests pin it), with no loop over untrusted
-* data, and members are bounded by `PACKET_LIMITS.changes`.
+* data, and members are bounded by `packetLimits().changes`.
 */
 const SIGNAL_ATTEMPTS_PER_MEMBER = limit("signals.attemptsPerMember");
 const PACKET_FIELDS = /* @__PURE__ */ new Set([
@@ -18383,11 +18518,11 @@ function enrichmentBytes(output) {
 	};
 }
 function fitsBytes(input, bytes) {
-	return bytes.packet <= PACKET_LIMITS.bytes && bytes.retained <= input.limits.maxRetainedBytes;
+	return bytes.packet <= packetLimits().bytes && bytes.retained <= input.limits.maxRetainedBytes;
 }
 function signalBounds(input, output) {
-	advisoryCheck(output.changes.every((c) => Object.values(c.evidence).every((e) => e.sourceIds.length <= PACKET_LIMITS.listEntries)), "budget");
-	advisoryCheck(output.sources.length <= PACKET_LIMITS.sources && output.findings.length <= Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) && fitsBytes(input, enrichmentBytes(output)), "budget");
+	advisoryCheck(output.changes.every((c) => Object.values(c.evidence).every((e) => e.sourceIds.length <= packetLimits().listEntries)), "budget");
+	advisoryCheck(output.sources.length <= packetLimits().sources && output.findings.length <= Math.min(packetLimits().findings, input.findings.length + input.limits.maxFindings) && fitsBytes(input, enrichmentBytes(output)), "budget");
 }
 const SIGNAL_CATEGORIES = ["malware", ...OPTIONAL_CATEGORIES];
 /**
@@ -22385,7 +22520,7 @@ async function intermediate(item, before, after, repo, reader, result) {
 	if (compareUpstreamVersions(after.ecosystem, version, after.version) === 0) return;
 	const url = "https://github.com/" + repo.repository + "/releases/tag/" + encodeURIComponent(tag);
 	try {
-		requireUpstream(result.sources.length < PACKET_LIMITS.listEntries, "budget");
+		requireUpstream(result.sources.length < packetLimits().listEntries, "budget");
 		const resolved = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
 		requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
 		await packageCorrespondence({
@@ -22543,8 +22678,8 @@ function validateEvidence(input, change) {
 			"partial",
 			"unavailable"
 		].includes(entry.status));
-		requireUpstream(Array.isArray(entry.reasons) && entry.reasons.length <= PACKET_LIMITS.listEntries);
-		requireUpstream(Array.isArray(entry.sourceIds) && entry.sourceIds.length <= PACKET_LIMITS.listEntries);
+		requireUpstream(Array.isArray(entry.reasons) && entry.reasons.length <= packetLimits().listEntries);
+		requireUpstream(Array.isArray(entry.sourceIds) && entry.sourceIds.length <= packetLimits().listEntries);
 		requireUpstream(entry.status !== "available" || entry.sourceIds.length > 0);
 		requireUpstream(entry.sourceIds.every((id) => input.sources.some((s) => s.id === id && s.memberIds.includes(change.id))));
 	}
@@ -22561,7 +22696,7 @@ function validateChange(input, change) {
 		"unknown"
 	].includes(change.role));
 	requireUpstream(isPlainObject(change.evidence));
-	requireUpstream(change.id.length <= PACKET_LIMITS.idCodeUnits);
+	requireUpstream(change.id.length <= packetLimits().idCodeUnits);
 	requireUpstream([
 		"update",
 		"addition",
@@ -22576,9 +22711,9 @@ function prepare(value, limits) {
 	requireUpstream(isPlainObject(cloned));
 	const input = cloned;
 	requireUpstream(isDeepStrictEqual(parseReviewBinding(input.binding), input.binding));
-	requireUpstream(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
-	requireUpstream(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
-	requireUpstream(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
+	requireUpstream(Array.isArray(input.changes) && input.changes.length <= packetLimits().changes);
+	requireUpstream(Array.isArray(input.sources) && input.sources.length <= packetLimits().sources);
+	requireUpstream(Array.isArray(input.findings) && input.findings.length <= packetLimits().findings);
 	requireUpstream(new Set(input.sources.map((s) => s.id)).size === input.sources.length);
 	requireUpstream(new Set(input.changes.map((c) => c.id)).size === input.changes.length);
 	for (const change of input.changes) validateChange(input, change);
@@ -22649,7 +22784,7 @@ function upstreamExcerpt(text) {
 	let excerpt = "", bytes = 0;
 	for (const point of clean) {
 		const next = Buffer.byteLength(point);
-		if (bytes + next > PACKET_LIMITS.textBytes) break;
+		if (bytes + next > packetLimits().textBytes) break;
 		excerpt += point;
 		bytes += next;
 	}
@@ -22735,8 +22870,8 @@ function outputBytes(output, current) {
 	})) - 2 * (lists.length + 1) + arrayBytes(changes, current) + lists.reduce((total, list) => total + arrayBytes(list), 0);
 }
 function bounds(output, limits, current) {
-	requireUpstream(output.sources.length <= PACKET_LIMITS.sources && output.attempts.length <= limits.maxAttempts, "budget");
-	requireUpstream(outputBytes(output, current) <= Math.min(limits.maxRetainedBytes, PACKET_LIMITS.bytes), "budget");
+	requireUpstream(output.sources.length <= packetLimits().sources && output.attempts.length <= limits.maxAttempts, "budget");
+	requireUpstream(outputBytes(output, current) <= Math.min(limits.maxRetainedBytes, packetLimits().bytes), "budget");
 }
 function metadataAttempt(output, change, side, lookup, sourceIds) {
 	const instance = side === "base" ? change.from : change.to;
@@ -22772,7 +22907,7 @@ function metadataCoverage(change, side, lookup, sourceIds) {
 		const previous = change.evidence.upstream;
 		if (previous.status !== "available") {
 			const merged = [.../* @__PURE__ */ new Set([...previous.sourceIds, ...sourceIds])];
-			requireUpstream(merged.length <= PACKET_LIMITS.listEntries, "budget");
+			requireUpstream(merged.length <= packetLimits().listEntries, "budget");
 			change.evidence.upstream = {
 				status: sourceIds.length || previous.status === "partial" ? "partial" : "unavailable",
 				sourceIds: merged,
@@ -22906,7 +23041,7 @@ function researchCoverage(change, research, added) {
 	}
 	if (previous.status === "available") return;
 	const sourceIds = [.../* @__PURE__ */ new Set([...previous.sourceIds, ...added.map((s) => s.id)])];
-	requireUpstream(sourceIds.length <= PACKET_LIMITS.listEntries, "budget");
+	requireUpstream(sourceIds.length <= packetLimits().listEntries, "budget");
 	change.evidence.upstream = {
 		status: sourceIds.length ? "partial" : "unavailable",
 		sourceIds,
@@ -23397,7 +23532,7 @@ function instanceKey(instance) {
 	]);
 }
 function validateChangeShape(c) {
-	advisoryCheck(advisoryText(c.id) && c.id.length <= PACKET_LIMITS.idCodeUnits && [
+	advisoryCheck(advisoryText(c.id) && c.id.length <= packetLimits().idCodeUnits && [
 		"npm",
 		"uv",
 		"actions"
@@ -23435,19 +23570,19 @@ function validateChanges(input) {
 }
 function validateSources(input) {
 	for (const s of input.sources) {
-		advisoryCheck(advisoryText(s.id) && s.id.length <= PACKET_LIMITS.idCodeUnits);
-		advisoryCheck(Array.isArray(s.ecosystems) && Array.isArray(s.memberIds) && s.memberIds.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(advisoryText(s.id) && s.id.length <= packetLimits().idCodeUnits);
+		advisoryCheck(Array.isArray(s.ecosystems) && Array.isArray(s.memberIds) && s.memberIds.length <= packetLimits().listEntries);
 		advisoryCheck(s.memberIds.every((id) => input.changes.some((c) => c.id === id)));
 		const p = s.provenance;
 		advisoryCheck(isPlainObject(p));
 		if (p.kind !== "upstream") continue;
 		const url = new URL(p.url);
 		advisoryCheck(url.protocol === "https:" && url.hostname && !url.username && !url.password && !/[\p{Cc}\p{Cs}]/u.test(p.url));
-		advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= packetLimits().listEntries);
 	}
 	for (const f of input.findings) {
 		advisoryCheck(input.changes.some((c) => c.id === f.memberId));
-		advisoryCheck(Array.isArray(f.references) && f.references.length > 0 && f.references.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(Array.isArray(f.references) && f.references.length > 0 && f.references.length <= packetLimits().listEntries);
 		advisoryCheck(f.references.every((id) => input.sources.some((s) => s.id === id && s.memberIds.includes(f.memberId))));
 	}
 }
@@ -23459,13 +23594,13 @@ function validateProofs(input) {
 		advisoryCheck(change && (p.side === "base" || p.side === "head"));
 		advisoryCheck(p.side === "base" ? change.from : change.to);
 		advisoryCheck(advisoryText(p.name) && advisoryText(p.version));
-		advisoryCheck(Array.isArray(p.sourceIds) && p.sourceIds.length > 0 && p.sourceIds.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(Array.isArray(p.sourceIds) && p.sourceIds.length > 0 && p.sourceIds.length <= packetLimits().listEntries);
 		advisoryCheck(new Set(p.sourceIds).size === p.sourceIds.length && p.sourceIds.every((id) => input.sources.some((s) => s.id === id)));
 	}
 }
 function validateGaps(input) {
 	if (input.identityGaps === void 0) return;
-	advisoryCheck(Array.isArray(input.identityGaps) && input.identityGaps.length <= 2 * PACKET_LIMITS.changes);
+	advisoryCheck(Array.isArray(input.identityGaps) && input.identityGaps.length <= 2 * packetLimits().changes);
 	const sides = /* @__PURE__ */ new Set();
 	for (const g of input.identityGaps) {
 		const change = input.changes.find((c) => c.id === g.memberId);
@@ -23475,14 +23610,14 @@ function validateGaps(input) {
 }
 function validate(input) {
 	advisoryCheck(parseReviewBinding(input.binding));
-	advisoryCheck(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
-	advisoryCheck(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
-	advisoryCheck(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
+	advisoryCheck(Array.isArray(input.changes) && input.changes.length <= packetLimits().changes);
+	advisoryCheck(Array.isArray(input.sources) && input.sources.length <= packetLimits().sources);
+	advisoryCheck(Array.isArray(input.findings) && input.findings.length <= packetLimits().findings);
 	advisoryCheck(Array.isArray(input.publicIdentities) && input.publicIdentities.length <= limit("advisories.maxLookups"));
 	advisoryCheck(new Set(input.changes.map((c) => c.id)).size === input.changes.length);
 	advisoryCheck(new Set(input.sources.map((s) => s.id)).size === input.sources.length);
 	advisoryCheck(input.actionVersions === void 0 || Array.isArray(input.actionVersions) && input.actionVersions.length <= limit("advisories.maxLookups"));
-	advisoryCheck(input.comparisons === void 0 || Array.isArray(input.comparisons) && input.comparisons.length <= PACKET_LIMITS.listEntries);
+	advisoryCheck(input.comparisons === void 0 || Array.isArray(input.comparisons) && input.comparisons.length <= packetLimits().listEntries);
 	for (const c of input.comparisons ?? []) {
 		const b = input.binding;
 		advisoryCheck(isDeepStrictEqual(c.repository, b.repository) && isDeepStrictEqual(c.headRepository, b.headRepository) && c.baseSha === b.baseSha && c.headSha === b.headSha && c.mergeBaseSha === b.mergeBaseSha);
@@ -23642,7 +23777,7 @@ async function enrichAdvisories(value, dependencies) {
 	}
 }
 function fits(output, input) {
-	return output.sources.length <= PACKET_LIMITS.sources && output.findings.length <= Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) && Buffer.byteLength(JSON.stringify(output)) <= Math.min(input.limits.maxRetainedBytes, PACKET_LIMITS.bytes);
+	return output.sources.length <= packetLimits().sources && output.findings.length <= Math.min(packetLimits().findings, input.findings.length + input.limits.maxFindings) && Buffer.byteLength(JSON.stringify(output)) <= Math.min(input.limits.maxRetainedBytes, packetLimits().bytes);
 }
 
 // src/evidence/policy-signals-malware.ts
@@ -24078,7 +24213,7 @@ async function readUvArtifacts(input, change, side, session, limits) {
 		advisoryCheck(pkg.wheels === void 0 || Array.isArray(pkg.wheels));
 		const entries = [...pkg.sdist === void 0 ? [] : [pkg.sdist], ...Array.isArray(pkg.wheels) ? pkg.wheels : []];
 		advisoryCheck(entries.length > 0, "missing");
-		advisoryCheck(entries.length <= Math.min(limits.maxArtifacts, Math.floor((PACKET_LIMITS.listEntries - 1) / 2)), "budget");
+		advisoryCheck(entries.length <= Math.min(limits.maxArtifacts, Math.floor((packetLimits().listEntries - 1) / 2)), "budget");
 		const artifacts = entries.map((raw) => {
 			advisoryCheck(isPlainObject(raw) && advisoryText(raw.url) && typeof raw.hash === "string" && /^sha256:[a-f\d]{64}$/iu.test(raw.hash), "unsupported");
 			const url = new URL(raw.url);
@@ -24253,7 +24388,7 @@ function pypiProvenanceFacts(value, artifact, reader) {
 				const decoded = copyAdvisoryData(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(envelope.statement, "base64"))), {
 					...reader.limits,
 					maxPages: reader.limits.maxRequests,
-					maxFindings: PACKET_LIMITS.findings
+					maxFindings: packetLimits().findings
 				}, work);
 				reader.spend(work.entries);
 				advisoryCheck(isPlainObject(decoded) && decoded._type === "https://in-toto.io/Statement/v1" && ["https://docs.pypi.org/attestations/publish/v1", "https://slsa.dev/provenance/v1"].includes(String(decoded.predicateType)), "unsupported");
@@ -24738,7 +24873,7 @@ function canonicalLicense(value, limits) {
 }
 function licenseSide(input, output, change, side, raw) {
 	const fact = raw?.license.kind === "known" ? canonicalLicense(raw.license.value, {
-		maxBytes: PACKET_LIMITS.textBytes,
+		maxBytes: packetLimits().textBytes,
 		maxTokens: input.limits.maxJsonEntries,
 		maxDepth: input.limits.maxJsonDepth
 	}) : raw?.license ?? {
@@ -25175,7 +25310,13 @@ function createRehearsalSink(appToken) {
 
 // src/config.ts
 const CONFIG_FILE = ".github/dependabot-review.json";
+/**
+* Read once at import, at the default register: a file cannot set its own read cap, so the read and
+* size check never follow its settings (SPEC-config-parser, Amended L12, #384).
+*/
 const MAX_CONFIG_BYTES = limit("config.maxBytes");
+/** Settings are fields of this object: `limits.<group>.<name>` (SPEC-review-config, Amended L12). */
+const LIMITS_FIELD = "limits";
 const VERDICTS = [
 	"merge",
 	"merge_with_followups",
@@ -25213,7 +25354,11 @@ function validPath$1(value, exactFile) {
 	}) || exactFile && /[*?[\]{}]/u.test(value)) return false;
 	return value.split("/").every((segment) => segment.length > 0 && !segment.startsWith("."));
 }
-/** Paths valid for their field; a list longer than `limit` is invalid (roots have none, L11). */
+/**
+* Paths valid for their field; a list longer than `limit` is invalid. Neither list has a count in
+* the document contract: roots have none (L11), and the excerpt count is checked against the
+* register at the file's settings (L12).
+*/
 function validPaths(value, limit, exactFile) {
 	return Array.isArray(value) && value.length <= limit && value.every((path) => validPath$1(path, exactFile)) && (!exactFile || new Set(value).size === value.length);
 }
@@ -25230,7 +25375,7 @@ function invalidContext(context) {
 	])) return "context";
 	if (Object.hasOwn(context, "sourceRoots") && !validPaths(context.sourceRoots, Number.POSITIVE_INFINITY, false)) return "context.sourceRoots";
 	if (Object.hasOwn(context, "sendSourceExcerptsToModel") && typeof context.sendSourceExcerptsToModel !== "boolean") return "context.sendSourceExcerptsToModel";
-	if (Object.hasOwn(context, "excerptFiles") && !validPaths(context.excerptFiles, limit("context.maxSourceCandidates"), true)) return "context.excerptFiles";
+	if (Object.hasOwn(context, "excerptFiles") && !validPaths(context.excerptFiles, Number.POSITIVE_INFINITY, true)) return "context.excerptFiles";
 }
 function invalidPolicy(policy) {
 	if (!objectWithKeys(policy, ["verdicts", "minimumReleaseAgeDays"])) return "policy";
@@ -25240,11 +25385,35 @@ function invalidPolicy(policy) {
 		for (const [rule, value] of Object.entries(policy.verdicts)) if (!VERDICTS.some((verdict) => verdict === value)) return `policy.verdicts.${rule}`;
 	}
 }
-function invalidField(document) {
+/** The config field of each adopter setting the file may set, keyed by register id. */
+function settingFields(definitions) {
+	return new Map(definitions.flatMap((entry) => entry.configurable?.setting.startsWith(`${LIMITS_FIELD}.`) === true ? [[entry.id, entry.configurable.setting]] : []));
+}
+/** The groups and names under `limits`, from the register's setting fields. */
+function settingGroups(fields) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const field of fields.values()) {
+		const [, group, name] = field.split(".");
+		groups.set(group, [...groups.get(group) ?? [], name]);
+	}
+	return groups;
+}
+/** The document contract for `limits`: known groups and names, each a safe integer of at least 1. */
+function invalidLimits(limits, fields) {
+	const groups = settingGroups(fields);
+	if (!objectWithKeys(limits, [...groups.keys()])) return LIMITS_FIELD;
+	for (const [group, values] of Object.entries(limits)) {
+		const where = `${LIMITS_FIELD}.${group}`;
+		if (!objectWithKeys(values, groups.get(group) ?? [])) return where;
+		for (const [name, value] of Object.entries(values)) if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return `${where}.${name}`;
+	}
+}
+function invalidField(document, fields) {
 	for (const [section, validate] of [
 		["analysis", invalidAnalysis],
 		["context", invalidContext],
-		["policy", invalidPolicy]
+		["policy", invalidPolicy],
+		[LIMITS_FIELD, (limits) => invalidLimits(limits, fields)]
 	]) {
 		if (!Object.hasOwn(document, section)) continue;
 		const field = validate(document[section]);
@@ -25265,8 +25434,100 @@ function defaultConfig() {
 		}
 	};
 }
-/** Validates present JSON; failure never substitutes missing-file defaults. */
-function parseReviewConfig(text) {
+/** The explicit settings, as register ids to values. */
+function explicitSettings(limits, fields) {
+	const settings = /* @__PURE__ */ new Map();
+	for (const [id, field] of fields) {
+		const [, group, name] = field.split(".");
+		const value = limits?.[group]?.[name];
+		if (value !== void 0) settings.set(id, value);
+	}
+	return settings;
+}
+/**
+* The `limits` error for a broken bound. The field is the setting whose own bound broke when the
+* file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
+* explicit settings that share it, and an unset default the explicit ones pushed out of bounds.
+*/
+function limitsFailure(problem, register, explicit, fields) {
+	const named = (ids) => ids.filter((id) => fields.has(id));
+	const set = named(problem.shares).filter((id) => explicit.has(id));
+	const own = problem.setting !== void 0 && explicit.has(problem.setting);
+	const first = own ? problem.setting : set[0];
+	const members = problem.kind === "joint-maximum" && set.length === 0 ? named(problem.shares).filter((id) => register.get(id)?.configurable?.maximum === problem.bound) : [];
+	const defaults = named([...problem.setting !== void 0 && !own ? [problem.setting] : [], ...members]);
+	return {
+		ok: false,
+		error: {
+			file: CONFIG_FILE,
+			category: "limits",
+			field: first === void 0 ? LIMITS_FIELD : fields.get(first),
+			bound: problem.bound,
+			with: [...set.filter((id) => id !== first).map((id) => fields.get(id)), ...defaults.map((id) => `${fields.get(id)} (default)`)]
+		}
+	};
+}
+/**
+* Which broken bound the error names first: a setting's own bound, then a joint maximum or the
+* packet floor, then an unset default an explicit setting moved, then a derived value that follows
+* from those.
+*/
+const PROBLEM_ORDER = [
+	"own",
+	"shared",
+	"moved default",
+	"derived"
+];
+function problemRank(problem, explicit) {
+	const rank = problem.setting !== void 0 ? explicit.has(problem.setting) ? "own" : "moved default" : problem.kind === "joint-maximum" || problem.kind === "packet-floor" ? "shared" : "derived";
+	return PROBLEM_ORDER.indexOf(rank);
+}
+/**
+* The second pass (SPEC-config-parser, Amended L12): the register built at the explicit settings
+* must hold every bound, and the excerpt files must fit the snapshot request share there.
+*/
+function invalidSettings(explicit, excerptFiles, definitions, fields) {
+	const { register, problems } = checkSettings(definitions, explicit);
+	const [first] = [...problems].sort((a, b) => problemRank(a, explicit) - problemRank(b, explicit));
+	if (first) return limitsFailure(first, register, explicit, fields);
+	const bound = "context.maxSourceCandidates";
+	if (excerptFiles <= (register.get(bound)?.value ?? 0)) return void 0;
+	const shares = sharedSettings(register, bound).filter((id) => fields.has(id));
+	return {
+		ok: false,
+		error: {
+			file: CONFIG_FILE,
+			category: "limits",
+			field: "context.excerptFiles",
+			bound,
+			with: shares.map((id) => fields.get(id) + (explicit.has(id) ? "" : " (default)"))
+		}
+	};
+}
+function copyLimits(limits) {
+	return Object.fromEntries(Object.entries(limits).map(([group, values]) => [group, { ...values }]));
+}
+/**
+* The register a run with this config uses: the register definitions at the file's explicit
+* settings, every other setting at its default (SPEC-limit-register section 5).
+*/
+function configRegister(config, definitions = runLimits().definitions) {
+	return buildRegister(definitions, explicitSettings(config.limits, settingFields(definitions)));
+}
+/**
+* Whether the current run evaluates the register built from this config. A reparse in analysis
+* must reach the run's register, so a config whose settings the run does not use is refused.
+*/
+function runsWith(config) {
+	const { definitions, register } = runLimits();
+	const built = configRegister(config, definitions);
+	return [...register.values()].every((entry) => Object.is(built.get(entry.id)?.value, entry.value));
+}
+/**
+* Validates present JSON; failure never substitutes missing-file defaults. Settings are checked
+* against the given register definitions, the current run's by default.
+*/
+function parseReviewConfig(text, definitions = runLimits().definitions) {
 	if (Buffer.byteLength(text, "utf8") > MAX_CONFIG_BYTES) return failure$5("size");
 	let document;
 	try {
@@ -25278,16 +25539,22 @@ function parseReviewConfig(text) {
 		"version",
 		"analysis",
 		"context",
-		"policy"
+		"policy",
+		LIMITS_FIELD
 	])) return failure$5("validation");
 	if (document.version !== 1) return failure$5("version", "version");
-	const field = invalidField(document);
+	const fields = settingFields(definitions);
+	const field = invalidField(document, fields);
 	if (field) return failure$5("validation", field);
 	const analysis = document.analysis;
 	const context = document.context;
 	const policy = document.policy;
+	const limits = document[LIMITS_FIELD];
+	const invalid = invalidSettings(explicitSettings(limits, fields), context?.excerptFiles?.length ?? 0, definitions, fields);
+	if (invalid) return invalid;
 	const overrides = { ...policy?.verdicts };
 	const config = defaultConfig();
+	if (limits) config.limits = copyLimits(limits);
 	if (analysis) config.analysis = { ...analysis };
 	if (context?.sourceRoots) config.context.sourceRoots = [...context.sourceRoots];
 	if (context?.sendSourceExcerptsToModel !== void 0) config.context.sendSourceExcerptsToModel = context.sendSourceExcerptsToModel;
@@ -26024,7 +26291,7 @@ function runInput(value, keys, ceilings) {
 	const config = input.config;
 	requireValue$1(config.ok && config.config.analysis, "configuration");
 	const parsed = parseReviewConfig(JSON.stringify(config.config));
-	requireValue$1(parsed.ok && isDeepStrictEqual(parsed.config, config.config), "configuration");
+	requireValue$1(parsed.ok && isDeepStrictEqual(parsed.config, config.config) && runsWith(parsed.config), "configuration");
 	requireValue$1(Number.isSafeInteger(input.evaluatedAt));
 	const inventory = input.inventory;
 	const canonicalInventory = formDecisionUnits(inventory.packet);
@@ -26611,7 +26878,7 @@ function parseAssessments(value, snapshot) {
 }
 
 // src/analysis/contract.ts
-const ANALYSIS_LIMITS = Object.freeze({
+const analysisLimits = perRun(() => Object.freeze({
 	maxUnits: limit("analysis.maxUnits"),
 	sourceBytes: limit("analysis.sourceBytes"),
 	unitBytes: limit("analysis.unitBytes"),
@@ -26624,12 +26891,12 @@ const ANALYSIS_LIMITS = Object.freeze({
 	followupBytes: limit("analysis.followupBytes"),
 	steps: limit("analysis.steps"),
 	references: limit("analysis.references")
-});
+}));
 const snapshots = /* @__PURE__ */ new WeakMap();
 const runs = /* @__PURE__ */ new WeakMap();
 /** Validate an inventory once for many batches; the handle is owned like a prepared batch. */
 function prepareAnalysisRun(value) {
-	const result = prepareRun(value, ANALYSIS_LIMITS);
+	const result = prepareRun(value, analysisLimits());
 	if ("kind" in result) return result;
 	const run = Object.freeze({});
 	runs.set(run, result);
@@ -26954,9 +27221,6 @@ async function analyzeMistralBatch(batch, options, deps = {
 }
 
 // src/analysis/batches.ts
-const MAX_CALLS = limit("analysis.maxCalls");
-const MAX_CONCURRENT_CALLS = limit("analysis.maxConcurrentCalls");
-const PUBLICATION_RESERVE_MS = limit("analysis.publicationReserveMs");
 /** Analyze an immutable inventory; deadlineMs is in the monotonic clock domain. */
 async function analyzeDecisionUnits(input, options, dependencies = {}) {
 	const now = dependencies.now ?? (() => performance.now());
@@ -26985,9 +27249,13 @@ async function analyzeDecisionUnits(input, options, dependencies = {}) {
 		};
 	}
 	const parsedConfig = snapshot.config.ok ? parseReviewConfig(JSON.stringify(snapshot.config.config)) : snapshot.config;
+	if (parsedConfig.ok && !runsWith(parsedConfig.config)) return {
+		ok: false,
+		category: "configuration"
+	};
 	const model = parsedConfig.ok && snapshot.config.ok && isDeepStrictEqual(parsedConfig.config, snapshot.config.config) ? parsedConfig.config.analysis?.model ?? null : null;
 	const unitIds = snapshot.inventory.units.map((unit) => unit.id);
-	const deadlineMs = selectedOptions.deadlineMs - PUBLICATION_RESERVE_MS;
+	const deadlineMs = selectedOptions.deadlineMs - limit("analysis.publicationReserveMs");
 	const { records, dispatched, splits, maxSplitDepth, durations } = await scheduleBatches(snapshot, {
 		...selectedOptions,
 		deadlineMs
@@ -27037,8 +27305,8 @@ async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 		maxSplitDepth: 0,
 		durations: []
 	};
-	for (let index = 0; index < unitIds.length; index += ANALYSIS_LIMITS.maxUnits) state.queue.push({
-		ids: unitIds.slice(index, index + ANALYSIS_LIMITS.maxUnits),
+	for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits) state.queue.push({
+		ids: unitIds.slice(index, index + analysisLimits().maxUnits),
 		depth: 0
 	});
 	while (state.queue.length) {
@@ -27053,7 +27321,7 @@ async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 }
 function prepareWave(state, snapshot, options, analyze, now) {
 	const wave = [];
-	while (wave.length < MAX_CONCURRENT_CALLS && state.queue.length && state.calls < MAX_CALLS && now() < options.deadlineMs && !options.signal?.aborted) {
+	while (wave.length < limit("analysis.maxConcurrentCalls") && state.queue.length && state.calls < limit("analysis.maxCalls") && now() < options.deadlineMs && !options.signal?.aborted) {
 		const entry = state.queue.shift();
 		const { ids, depth } = entry;
 		const prepared = prepareBatch(state, snapshot, ids);
@@ -27091,7 +27359,7 @@ function prepareBatch(state, snapshot, ids) {
 		inventory,
 		config,
 		evaluatedAt,
-		limits: ANALYSIS_LIMITS
+		limits: analysisLimits()
 	});
 	return state.run.kind === "ready" ? prepareRunBatch(state.run.run, ids) : {
 		...state.run,
@@ -28203,18 +28471,18 @@ const JOB_WINDOW_MS = limit("job.window");
 */
 const FRESHNESS_ALLOWANCE_MS = limit("job.freshnessAllowance");
 /** Bounds for all pre-analysis evidence reads. Time is shared; every reader gets what remains. */
-const EVIDENCE_READ_ENVELOPE = Object.freeze({
+const evidenceReadEnvelope = perRun(() => Object.freeze({
 	maxRequests: limit("evidence.envelope.maxRequests"),
 	maxResponseBytes: limit("evidence.envelope.maxResponseBytes"),
 	maxTotalBytes: limit("evidence.envelope.maxTotalBytes"),
 	requestTimeoutMs: limit("evidence.envelope.requestTimeoutMs"),
 	totalTimeoutMs: limit("evidence.envelope.totalTimeoutMs")
-});
+}));
 /**
 * How the envelope is divided between readers. A larger pull request exhausts a share and ends
 * incomplete with a `budget` reason; no reader borrows from another.
 */
-const EVIDENCE_READ_ALLOCATION = Object.freeze({
+const evidenceReadAllocation = perRun(() => Object.freeze({
 	transport: Object.freeze({
 		maxRequests: limit("evidence.allocation.transport.maxRequests"),
 		maxTotalBytes: limit("evidence.allocation.transport.maxTotalBytes"),
@@ -28269,15 +28537,15 @@ const EVIDENCE_READ_ALLOCATION = Object.freeze({
 			})
 		})
 	})
-});
+}));
 /**
 * Bounds for the run-scoped research cache. An entry is at most one response, and the cache never
 * holds more than the registry and research shares that fill it can fetch.
 */
-const RESEARCH_CACHE_LIMITS = Object.freeze({
+const researchCacheLimits = perRun(() => Object.freeze({
 	maxEntryBytes: limit("research.cache.maxEntryBytes"),
 	maxTotalBytes: limit("research.cache.maxTotalBytes")
-});
+}));
 const SIGNAL_READERS = [
 	"malware",
 	"publishTimes",
@@ -28297,7 +28565,7 @@ function dimensionParameters(share, dimension, ceiling) {
 		base: limit(`research.share.${share}.${dimension}.base`),
 		ceiling,
 		rates: Object.fromEntries(units.flatMap((unit) => {
-			const rate = REGISTER.get(`research.share.${share}.${dimension}.rate.${unit}`);
+			const rate = runLimits().register.get(`research.share.${share}.${dimension}.rate.${unit}`);
 			return rate === void 0 ? [] : [[unit, rate.value]];
 		}))
 	};
@@ -28309,11 +28577,11 @@ function shareParameters(share, ceiling) {
 	};
 }
 /** The register's scaled-share parameters; the allocation entries are the ceilings. */
-const RESEARCH_SHARE_PARAMETERS = Object.freeze({
-	upstream: shareParameters("upstream", EVIDENCE_READ_ALLOCATION.upstream),
-	advisory: shareParameters("advisory", EVIDENCE_READ_ALLOCATION.advisory),
-	signals: Object.freeze(Object.fromEntries(SIGNAL_READERS.map((reader) => [reader, shareParameters(`signals.${reader}`, EVIDENCE_READ_ALLOCATION.signals.readers[reader])])))
-});
+const researchShareParameters = perRun(() => Object.freeze({
+	upstream: shareParameters("upstream", evidenceReadAllocation().upstream),
+	advisory: shareParameters("advisory", evidenceReadAllocation().advisory),
+	signals: Object.freeze(Object.fromEntries(SIGNAL_READERS.map((reader) => [reader, shareParameters(`signals.${reader}`, evidenceReadAllocation().signals.readers[reader])])))
+}));
 /**
 * Counts the members research scales with. Declaration (`basis`) records are not members; an
 * `unknown` role counts as transitive; additions and removals come from `kind`.
@@ -28374,7 +28642,7 @@ function scaled(parameters, units, eligible, floor) {
 	return Math.min(parameters.ceiling, Math.max(floor, total));
 }
 function share(parameters, units, eligible = 0) {
-	const responseFloor = Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, parameters.bytes.ceiling);
+	const responseFloor = Math.min(evidenceReadEnvelope().maxResponseBytes, parameters.bytes.ceiling);
 	return {
 		maxRequests: scaled(parameters.requests, units, eligible, 1),
 		maxTotalBytes: scaled(parameters.bytes, units, eligible, responseFloor)
@@ -28385,7 +28653,7 @@ function share(parameters, units, eligible = 0) {
 * up, with a request floor of one and a byte floor of one full response. The signals stage share is
 * the sum of its readers' shares.
 */
-function researchShares(units, parameters = RESEARCH_SHARE_PARAMETERS) {
+function researchShares(units, parameters = researchShareParameters()) {
 	const readers = Object.fromEntries(SIGNAL_READERS.map((reader) => [reader, share(parameters.signals[reader], units, units.eligible[reader])]));
 	const total = (field) => Object.values(readers).reduce((sum, reader) => sum + reader[field], 0);
 	return {
@@ -28399,17 +28667,17 @@ function researchShares(units, parameters = RESEARCH_SHARE_PARAMETERS) {
 	};
 }
 /** The register's collection registry request share, capped by the registry allocation. */
-const COLLECTION_REGISTRY_SHARE_PARAMETERS = Object.freeze({
+const collectionRegistryShareParameters = perRun(() => Object.freeze({
 	base: limit("collection.share.registry.requests.base"),
-	ceiling: EVIDENCE_READ_ALLOCATION.registry.maxRequests,
+	ceiling: evidenceReadAllocation().registry.maxRequests,
 	rates: Object.freeze({ npm: limit("collection.share.registry.requests.rate.npm") })
-});
+}));
 /**
 * The collection registry reader's request share for a trusted npm inventory of `npmMembers`
 * members: `min(ceiling, base + rate × npmMembers)`, rounded up, and at least 1. Its byte share
 * stays fixed. These reads go to the npm registry, never to the GitHub quota.
 */
-function collectionRegistryRequests(npmMembers, parameters = COLLECTION_REGISTRY_SHARE_PARAMETERS) {
+function collectionRegistryRequests(npmMembers, parameters = collectionRegistryShareParameters()) {
 	if (!Number.isSafeInteger(npmMembers) || npmMembers < 0) throw new Error("collectionRegistryRequests: invalid npm member count");
 	const total = exactShare(parameters.base, [{
 		name: "npm",
@@ -28512,14 +28780,14 @@ function createResearchCache(options) {
 
 // src/dependabot-roots.ts
 /** Bounds on the Dependabot configuration file and the roots read from it. */
-const DEPENDABOT_ROOT_LIMITS = Object.freeze({
+const dependabotRootLimits = perRun(() => Object.freeze({
 	maxFileBytes: limit("dependabot.maxFileBytes"),
 	maxYamlNodes: limit("dependabot.maxYamlNodes"),
 	maxYamlDepth: limit("dependabot.maxYamlDepth"),
 	maxAliasExpansions: limit("dependabot.maxAliasExpansions"),
 	maxUpdates: limit("dependabot.maxUpdates"),
 	maxRoots: limit("dependabot.maxRoots")
-});
+}));
 const MAX_PATH_BYTES = limit("dependabot.maxPathBytes");
 function fail(reason) {
 	throw new YamlFailure(reason);
@@ -28552,7 +28820,7 @@ function directoriesOf(entry) {
 	return value;
 }
 function settle(collected) {
-	const reason = collected.malformed ? "malformed" : collected.unsupported ? "unsupported" : collected.roots.size > DEPENDABOT_ROOT_LIMITS.maxRoots ? "budget" : null;
+	const reason = collected.malformed ? "malformed" : collected.unsupported ? "unsupported" : collected.roots.size > dependabotRootLimits().maxRoots ? "budget" : null;
 	if (reason) return Object.freeze({
 		kind: "unavailable",
 		reason
@@ -28579,7 +28847,7 @@ function extract$2(document) {
 	if (!(document instanceof Map) || document.get("version") !== 2) fail("malformed");
 	const updates = document.get("updates");
 	if (!Array.isArray(updates)) fail("malformed");
-	if (updates.length > DEPENDABOT_ROOT_LIMITS.maxUpdates) fail("budget");
+	if (updates.length > dependabotRootLimits().maxUpdates) fail("budget");
 	const collected = {
 		npm: {
 			roots: /* @__PURE__ */ new Set(),
@@ -28602,7 +28870,7 @@ function extract$2(document) {
 /** Parses bounded Dependabot configuration bytes into exact npm and uv roots; never echoes input. */
 function parseDependabotRoots(bytes) {
 	try {
-		if (bytes.byteLength > DEPENDABOT_ROOT_LIMITS.maxFileBytes) fail("budget");
+		if (bytes.byteLength > dependabotRootLimits().maxFileBytes) fail("budget");
 		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 		const budget = {
 			nodes: 0,
@@ -28610,7 +28878,7 @@ function parseDependabotRoots(bytes) {
 			occurrences: 0
 		};
 		const limits = {
-			...DEPENDABOT_ROOT_LIMITS,
+			...dependabotRootLimits(),
 			maxOccurrences: 0
 		};
 		const tokens = [];
@@ -29114,9 +29382,9 @@ function splitSource(source, changes) {
 		memberIds: []
 	}];
 	const result = [];
-	for (let i = 0; i < members.length; i += PACKET_LIMITS.listEntries) {
-		const memberIds = members.slice(i, i + PACKET_LIMITS.listEntries), group = new Set(memberIds);
-		const id = i === 0 ? source.id : `${source.id}:${i / PACKET_LIMITS.listEntries}`;
+	for (let i = 0; i < members.length; i += packetLimits().listEntries) {
+		const memberIds = members.slice(i, i + packetLimits().listEntries), group = new Set(memberIds);
+		const id = i === 0 ? source.id : `${source.id}:${i / packetLimits().listEntries}`;
 		const provenance = source.provenance.kind === "upstream" ? {
 			...source.provenance,
 			subjects: source.provenance.subjects.filter((t) => group.has(t.memberId))
@@ -30374,7 +30642,7 @@ function proofFor$1(inventory, member, spend) {
 	if (!snapshot || snapshot.state !== "present") return "snapshot_missing";
 	const path = pathTo$1(snapshot, start, end, spend);
 	if (!path) return "missing_relationship";
-	if (path.length > PACKET_LIMITS.pathInstances) return "path_limit";
+	if (path.length > packetLimits().pathInstances) return "path_limit";
 	return {
 		fromId: anchor.id,
 		toId: member.id,
@@ -30453,7 +30721,7 @@ function reachingProofs(member, claim, end, reaching) {
 		const start = claim === "head" ? candidate.change.to : candidate.change.from;
 		const path = closurePath(candidate.closures[claim], end.lockPath);
 		if (!start || start.sourceId !== end.sourceId) blocked = "source_split";
-		else if (path.length > PACKET_LIMITS.pathInstances) blocked = "path_limit";
+		else if (path.length > packetLimits().pathInstances) blocked = "path_limit";
 		else proofs.push({
 			fromId: candidate.change.id,
 			toId: member.id,
@@ -30617,7 +30885,7 @@ function packetBounds(graph) {
 		relationships: graph.relationships,
 		findings: graph.findings
 	};
-	return graph.changes.length <= PACKET_LIMITS.changes && graph.sources.length <= PACKET_LIMITS.sources && graph.relationships.length <= PACKET_LIMITS.relationships && graph.findings.length <= PACKET_LIMITS.findings && Buffer.byteLength(JSON.stringify(contribution)) <= PACKET_LIMITS.bytes;
+	return graph.changes.length <= packetLimits().changes && graph.sources.length <= packetLimits().sources && graph.relationships.length <= packetLimits().relationships && graph.findings.length <= packetLimits().findings && Buffer.byteLength(JSON.stringify(contribution)) <= packetLimits().bytes;
 }
 /** Enriches authentic N1 evidence through one bounded attempt, retaining exact inventory/source identities.
 * Dependencies are trusted transport/clock injection. Invalid or overflowing results expose no partial packet.
@@ -30669,7 +30937,7 @@ function normalizeName(value) {
 	const name = text$2(value);
 	need$4(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/u.test(name));
 	const normalized = name.toLowerCase().replace(/[-_.]+/gu, "-");
-	need$4(Buffer.byteLength(normalized) <= PACKET_LIMITS.identityBytes, "unsupported");
+	need$4(Buffer.byteLength(normalized) <= packetLimits().identityBytes, "unsupported");
 	return normalized;
 }
 var Cursor = class {
@@ -30998,7 +31266,7 @@ function readManifest(bytes, limits, budget = newBudget()) {
 // src/evidence/uv-lock.ts
 function url(value) {
 	const raw = text$2(value);
-	need$4(Buffer.byteLength(raw) <= PACKET_LIMITS.identityBytes, "unsupported");
+	need$4(Buffer.byteLength(raw) <= packetLimits().identityBytes, "unsupported");
 	const parsed = new URL(raw);
 	need$4(!/[\\\s]/u.test(raw) && parsed.protocol === "https:" && !!parsed.hostname && !parsed.username && !parsed.password && !parsed.search && !parsed.hash);
 	return raw;
@@ -31018,7 +31286,7 @@ function source(value) {
 }
 function version(value) {
 	const raw = text$2(value);
-	need$4(Buffer.byteLength(raw) <= PACKET_LIMITS.identityBytes, "unsupported");
+	need$4(Buffer.byteLength(raw) <= packetLimits().identityBytes, "unsupported");
 	need$4(/^[A-Za-z0-9][A-Za-z0-9.!+_-]*$/u.test(raw));
 	return raw;
 }
@@ -32206,7 +32474,7 @@ function parseGraphInput(value) {
 	};
 }
 function boundedIdentity(s) {
-	return Buffer.byteLength(s) <= PACKET_LIMITS.identityBytes;
+	return Buffer.byteLength(s) <= packetLimits().identityBytes;
 }
 
 // src/evidence/uv-roles.ts
@@ -32519,7 +32787,7 @@ function uvInstance(node, root, side) {
 		p.version,
 		p.source.url,
 		...node.extras
-	].every(boundedIdentity) || marker !== null && !boundedIdentity(marker) || node.extras.length > PACKET_LIMITS.listEntries) return null;
+	].every(boundedIdentity) || marker !== null && !boundedIdentity(marker) || node.extras.length > packetLimits().listEntries) return null;
 	return {
 		root: root.root,
 		name: p.name,
@@ -32825,10 +33093,10 @@ function uvRootInventory(metadata, root, work) {
 // src/evidence/uv-output.ts
 function sourceChunks$1(s, work) {
 	const chunks = [];
-	for (let at = 0; at < Math.max(1, s.memberIds.length); at += PACKET_LIMITS.listEntries) {
+	for (let at = 0; at < Math.max(1, s.memberIds.length); at += packetLimits().listEntries) {
 		work.spend();
-		const memberIds = s.memberIds.slice(at, at + PACKET_LIMITS.listEntries);
-		const id = s.memberIds.length <= PACKET_LIMITS.listEntries ? s.id : work.id("file-part", [s.id, memberIds]);
+		const memberIds = s.memberIds.slice(at, at + packetLimits().listEntries);
+		const id = s.memberIds.length <= packetLimits().listEntries ? s.id : work.id("file-part", [s.id, memberIds]);
 		chunks.push({
 			...s,
 			id,
@@ -32852,7 +33120,7 @@ function splitSources(result, work) {
 		if (!chunk) throw new UvGraphFailure("conflict");
 		side.sourceId = chunk.id;
 	}
-	if (sources.length > PACKET_LIMITS.sources) throw new UvGraphFailure("budget");
+	if (sources.length > packetLimits().sources) throw new UvGraphFailure("budget");
 	result.sources = sources.sort((a, b) => byCodeUnit$1(a.id, b.id));
 }
 function inventoryCoverage(result, metadata) {
@@ -33074,7 +33342,7 @@ function groupingProof(context, side, anchor, member, start, end, work) {
 	if (start.sourceId !== end.sourceId) return "source_split";
 	const path = pathTo(context, side, start, end, work);
 	if (!path) return "missing_relationship";
-	if (path.length > PACKET_LIMITS.pathInstances) return "path_limit";
+	if (path.length > packetLimits().pathInstances) return "path_limit";
 	return {
 		ecosystem: "uv",
 		fromId: anchor.id,
@@ -33122,7 +33390,7 @@ function ambiguityProofs(context, member, claim, end, reaching) {
 	const proofs = [];
 	for (const candidate of reaching.slice(0, 2)) {
 		const start = claim === "head" ? candidate.change.to : candidate.change.from, path = uvClosurePath(context, claim, candidate.closures[claim], uvSideKey(end));
-		if (start && start.sourceId === end.sourceId && path && path.length <= PACKET_LIMITS.pathInstances) proofs.push({
+		if (start && start.sourceId === end.sourceId && path && path.length <= packetLimits().pathInstances) proofs.push({
 			ecosystem: "uv",
 			fromId: candidate.change.id,
 			toId: member.id,
@@ -33249,7 +33517,7 @@ function relationshipAddition(result, contexts, member, work, roots) {
 	};
 }
 function proveUvRelationships(result, contexts, work, maxBytes, summary) {
-	if (result.changes.length > PACKET_LIMITS.changes) {
+	if (result.changes.length > packetLimits().changes) {
 		summary.reason = "budget";
 		return;
 	}
@@ -33428,7 +33696,7 @@ function sourceChunks(members) {
 			side: "head",
 			value: m.to.version
 		});
-		if (chunk.subjects.length + subjects.length > PACKET_LIMITS.listEntries) {
+		if (chunk.subjects.length + subjects.length > packetLimits().listEntries) {
 			chunks.push(chunk);
 			chunk = {
 				ids: [],
@@ -33442,7 +33710,7 @@ function sourceChunks(members) {
 	return chunks;
 }
 function candidate(result, source, all, members, conflict, work) {
-	const lines = all.map((c) => c.text), fullExcerpt = lines.join("\n"), excerpt = fullExcerpt.slice(0, PACKET_LIMITS.textBytes);
+	const lines = all.map((c) => c.text), fullExcerpt = lines.join("\n"), excerpt = fullExcerpt.slice(0, packetLimits().textBytes);
 	const assertionId = work.id("assertions", lines);
 	const records = sourceChunks(members).map((chunk) => ({
 		id: work.id("dependabot", [
@@ -33480,8 +33748,8 @@ function candidate(result, source, all, members, conflict, work) {
 		sourceIds: records.map((r) => r.id),
 		memberIds: members.map((m) => m.id),
 		value: {
-			assertions: lines.slice(0, PACKET_LIMITS.listEntries),
-			assertionsTruncated: lines.length > PACKET_LIMITS.listEntries,
+			assertions: lines.slice(0, packetLimits().listEntries),
+			assertionsTruncated: lines.length > packetLimits().listEntries,
 			observedChangeCount: result.changes.length
 		},
 		nextAction: conflict ? "Reconcile the current PR description with the immutable uv inventory." : "Retain these hints separately from immutable package proof and required research."
@@ -33550,7 +33818,7 @@ function corroborateUv(result, metadata, value, source, work, maxBytes) {
 		}
 		work.spend(limit("uv.corroborationWorkPerEntry") * (all.length + result.changes.length + result.sources.length + 1) + all.length * result.changes.length);
 		const capacity = candidate(result, source, all, result.changes, true, work);
-		if (capacity.sources.length > PACKET_LIMITS.sources || Buffer.byteLength(JSON.stringify(capacity)) > maxBytes) {
+		if (capacity.sources.length > packetLimits().sources || Buffer.byteLength(JSON.stringify(capacity)) > maxBytes) {
 			reject(result, source, "budget", maxBytes);
 			return;
 		}
@@ -33787,7 +34055,7 @@ function startTimer(duration, expire) {
 	return () => clearTimeout(timer);
 }
 function canonicalPath$1(value) {
-	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value, "utf8") <= PACKET_LIMITS.identityBytes && !value.includes("\\") && !Array.from(value).some((c) => c.charCodeAt(0) < CHAR_CODE.firstPrintable || c.charCodeAt(0) === CHAR_CODE.delete) && !/^[a-z][a-z\d+.-]*:/iu.test(value) && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value, "utf8") <= packetLimits().identityBytes && !value.includes("\\") && !Array.from(value).some((c) => c.charCodeAt(0) < CHAR_CODE.firstPrintable || c.charCodeAt(0) === CHAR_CODE.delete) && !/^[a-z][a-z\d+.-]*:/iu.test(value) && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 function fullSha(value) {
 	return typeof value === "string" && /^[a-f\d]{40}$/iu.test(value) ? value.toLowerCase() : null;
@@ -34336,7 +34604,7 @@ async function createGithubReadSession(input, dependencies) {
 			binding.repository.name,
 			binding.headRepository.owner,
 			binding.headRepository.name
-		]) if (Buffer.byteLength(value, "utf8") > PACKET_LIMITS.identityBytes) return { kind: "invalid" };
+		]) if (Buffer.byteLength(value, "utf8") > packetLimits().identityBytes) return { kind: "invalid" };
 	} catch {
 		return { kind: "invalid" };
 	}
@@ -34360,11 +34628,11 @@ async function createGithubReadSession(input, dependencies) {
 
 // src/collection.ts
 /**
-* Reader limits inside the envelope split (see `EVIDENCE_READ_ALLOCATION`); every reader's time is
+* Reader limits inside the envelope split (see `evidenceReadAllocation()`); every reader's time is
 * what remains of the 240,000 ms total. Parse and retention limits reuse the values the reader
 * integration tests use.
 */
-const W2_EVIDENCE_LIMITS = Object.freeze({
+const w2EvidenceLimits = perRun(() => Object.freeze({
 	session: Object.freeze({
 		maxRequests: limit("w2.session.maxRequests"),
 		maxPages: limit("w2.session.maxPages"),
@@ -34418,10 +34686,10 @@ const W2_EVIDENCE_LIMITS = Object.freeze({
 		requestTimeoutMs: limit("w2.registry.requestTimeoutMs")
 	}),
 	totalTimeoutMs: limit("w2.totalTimeoutMs")
-});
+}));
 /** A request may not be allowed longer than the whole read, so near the deadline both shrink. */
 function timeouts(requestTimeoutMs, left) {
-	const totalTimeoutMs = Math.min(W2_EVIDENCE_LIMITS.totalTimeoutMs, left);
+	const totalTimeoutMs = Math.min(w2EvidenceLimits().totalTimeoutMs, left);
 	return {
 		totalTimeoutMs,
 		requestTimeoutMs: Math.min(requestTimeoutMs, totalTimeoutMs)
@@ -34444,8 +34712,8 @@ async function openEvidenceSession(input) {
 	const opened = await createGithubReadSession({
 		binding: input.binding,
 		limits: {
-			...W2_EVIDENCE_LIMITS.session,
-			...timeouts(W2_EVIDENCE_LIMITS.session.requestTimeoutMs, remaining$1(input))
+			...w2EvidenceLimits().session,
+			...timeouts(w2EvidenceLimits().session.requestTimeoutMs, remaining$1(input))
 		}
 	}, {
 		fetch: input.fetch,
@@ -34502,7 +34770,7 @@ function createEvidenceCollectors(input) {
 			binding,
 			roots: [...roots.roots],
 			configRevision: roots.configRevision,
-			limits: { ...W2_EVIDENCE_LIMITS.npm }
+			limits: { ...w2EvidenceLimits().npm }
 		}, { session });
 		if (inventory.kind !== "inventory") return noInventory(inventory);
 		input.onNpmInventory?.(inventory);
@@ -34512,10 +34780,10 @@ function createEvidenceCollectors(input) {
 			inventory,
 			binding,
 			limits: {
-				...W2_EVIDENCE_LIMITS.graph,
-				...W2_EVIDENCE_LIMITS.registry,
+				...w2EvidenceLimits().graph,
+				...w2EvidenceLimits().registry,
 				maxRequests: collectionRegistryRequests(npmMembers),
-				...timeouts(W2_EVIDENCE_LIMITS.registry.requestTimeoutMs, total)
+				...timeouts(w2EvidenceLimits().registry.requestTimeoutMs, total)
 			}
 		}, {
 			fetch: input.registryFetch,
@@ -34539,7 +34807,7 @@ function createEvidenceCollectors(input) {
 	const actions = async (session) => {
 		const inventory = await collectActionsInventory({
 			binding,
-			limits: { ...W2_EVIDENCE_LIMITS.actions }
+			limits: { ...w2EvidenceLimits().actions }
 		}, { session });
 		if (inventory.kind !== "inventory") return noInventory(inventory);
 		return {
@@ -34559,13 +34827,13 @@ function createEvidenceCollectors(input) {
 			binding,
 			roots: [...roots.roots],
 			configRevision: roots.configRevision,
-			limits: { ...W2_EVIDENCE_LIMITS.uv }
+			limits: { ...w2EvidenceLimits().uv }
 		}, { session });
 		if (metadata.kind !== "metadata") return noInventory(metadata);
 		const graph = reconcileUvGraph({
 			binding,
 			metadata,
-			limits: { ...W2_EVIDENCE_LIMITS.graph }
+			limits: { ...w2EvidenceLimits().graph }
 		});
 		if (graph.kind !== "inventory") return noInventory(graph);
 		return {
@@ -34688,9 +34956,9 @@ function fitOptionalEvidence(input) {
 			key: proof.key
 		});
 	};
-	while (verdictCount > PACKET_LIMITS.reachability && pending.length) dropGroup();
-	while (proofCount > PACKET_LIMITS.relationships && droppable.length) dropProof();
-	while (total() > PACKET_LIMITS.bytes && (pending.length || droppable.length)) if (pending.length) dropGroup();
+	while (verdictCount > packetLimits().reachability && pending.length) dropGroup();
+	while (proofCount > packetLimits().relationships && droppable.length) dropProof();
+	while (total() > packetLimits().bytes && (pending.length || droppable.length)) if (pending.length) dropGroup();
 	else dropProof();
 	return { current: () => ({
 		reachability: [
@@ -34872,7 +35140,7 @@ function boundedDescription(value) {
 	let description = "", bytes = 0;
 	for (const point of clean) {
 		const next = Buffer.byteLength(point);
-		if (bytes + next > PACKET_LIMITS.textBytes) break;
+		if (bytes + next > packetLimits().textBytes) break;
 		description += point;
 		bytes += next;
 	}
@@ -35008,7 +35276,7 @@ var MetadataReader = class {
 			const data = copyAdvisoryData(parsed, {
 				...this.limits,
 				maxPages: this.limits.maxRequests,
-				maxFindings: PACKET_LIMITS.findings
+				maxFindings: packetLimits().findings
 			}, this.work);
 			this.spend(this.work.entries - previousEntries);
 			advisoryCheck(isPlainObject(data));
@@ -35225,9 +35493,8 @@ function reconcilePacket(input) {
 // src/research.ts
 const MAX_JSON_ENTRIES = limit("research.maxJsonEntries");
 const MAX_JSON_DEPTH = limit("research.maxJsonDepth");
-const MAX_RETAINED_BYTES = limit("research.maxRetainedBytes");
 function remaining(input) {
-	return Math.max(1, Math.min(EVIDENCE_READ_ENVELOPE.totalTimeoutMs, Math.floor(input.deadline - input.now())));
+	return Math.max(1, Math.min(evidenceReadEnvelope().totalTimeoutMs, Math.floor(input.deadline - input.now())));
 }
 function limits(share, input) {
 	const { maxRequests, maxTotalBytes } = share;
@@ -35236,15 +35503,15 @@ function limits(share, input) {
 		maxPages: maxRequests,
 		maxTagCandidates: limit("research.maxTagCandidates"),
 		maxTagDepth: limit("research.maxTagDepth"),
-		maxResponseBytes: Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, maxTotalBytes),
+		maxResponseBytes: Math.min(evidenceReadEnvelope().maxResponseBytes, maxTotalBytes),
 		maxTotalBytes,
 		maxJsonEntries: MAX_JSON_ENTRIES,
 		maxJsonDepth: MAX_JSON_DEPTH,
 		maxWork: limit("research.maxWork"),
-		maxRetainedBytes: MAX_RETAINED_BYTES,
+		maxRetainedBytes: limit("research.maxRetainedBytes"),
 		maxAttempts: limit("research.maxAttempts"),
 		maxFindings: limit("research.maxFindings"),
-		requestTimeoutMs: Math.min(EVIDENCE_READ_ENVELOPE.requestTimeoutMs, remaining(input)),
+		requestTimeoutMs: Math.min(evidenceReadEnvelope().requestTimeoutMs, remaining(input)),
 		totalTimeoutMs: remaining(input)
 	};
 }
@@ -35387,7 +35654,7 @@ async function runResearch(input) {
 		now: input.now,
 		fetch: input.fetch,
 		signal: input.signal,
-		cache: input.cache ?? createResearchCache(RESEARCH_CACHE_LIMITS),
+		cache: input.cache ?? createResearchCache(researchCacheLimits()),
 		quota: input.quota ?? createGithubQuotaGuard({
 			reserve: limit("research.githubQuota.reserve"),
 			wallNow: input.wallNow ?? Date.now,
@@ -35510,11 +35777,6 @@ async function runResearch(input) {
 const MAX_CONTEXT_DEPENDENCIES = limit("context.maxDependencies");
 const MAX_CONTEXT_ID_CODE_UNITS = limit("context.maxIdCodeUnits");
 const MAX_CONTEXT_PATH_BYTES = limit("context.maxPathBytes");
-const MAX_SOURCE_CONTEXT_BYTES = limit("context.maxSourceContextBytes");
-const MAX_TRACKED_PATH_ENTRIES = limit("context.maxTrackedPathEntries");
-const MAX_SOURCE_CANDIDATES = limit("context.maxSourceCandidates");
-const MAX_SOURCE_FILE_BYTES = limit("context.maxSourceFileBytes");
-const MAX_TOTAL_SOURCE_READ_BYTES = limit("context.maxTotalSourceReadBytes");
 const MAX_SOURCE_EXCERPT_CODE_UNITS = limit("context.maxSourceExcerptCodeUnits");
 const MAX_SOURCE_FACTS_PER_DEPENDENCY = limit("context.maxSourceFactsPerDependency");
 const REASONS = [
@@ -35622,7 +35884,7 @@ function fitsContextBudget(result) {
 			reasons: REASONS
 		}))
 	};
-	return Buffer.byteLength(JSON.stringify(reserved), "utf8") <= MAX_SOURCE_CONTEXT_BYTES;
+	return Buffer.byteLength(JSON.stringify(reserved), "utf8") <= limit("context.maxSourceContextBytes");
 }
 function validDependencies(dependencies) {
 	if (!Array.isArray(dependencies) || dependencies.length > MAX_CONTEXT_DEPENDENCIES || Array.from(dependencies).some((dependency) => !dependency || typeof dependency !== "object" || [dependency.id, dependency.name].some((value) => typeof value !== "string" || !value.length || value.length > MAX_CONTEXT_ID_CODE_UNITS || Array.from(value).some(control))) || new Set(dependencies.map(({ id }) => id)).size !== dependencies.length) return false;
@@ -35630,7 +35892,7 @@ function validDependencies(dependencies) {
 }
 function validateContextConfig(context, visibility) {
 	if (!Array.isArray(context.sourceRoots)) return failure("config", "context.sourceRoots");
-	if (!Array.isArray(context.excerptFiles) || context.excerptFiles.length > MAX_SOURCE_CANDIDATES || new Set(context.excerptFiles).size !== context.excerptFiles.length) return failure("config", "context.excerptFiles");
+	if (!Array.isArray(context.excerptFiles) || context.excerptFiles.length > limit("context.maxSourceCandidates") || new Set(context.excerptFiles).size !== context.excerptFiles.length) return failure("config", "context.excerptFiles");
 	if (typeof context.sendSourceExcerptsToModel !== "boolean") return failure("config", "context.sendSourceExcerptsToModel");
 	const roots = [...context.sourceRoots];
 	const files = [...context.excerptFiles];
@@ -35864,7 +36126,7 @@ async function readSource(root, path, remaining) {
 		try {
 			const stat = await handle.stat();
 			if (!stat.isFile()) return failure("path", "context.excerptFiles");
-			const bytes = Buffer.alloc(Math.min(MAX_SOURCE_FILE_BYTES + 1, remaining));
+			const bytes = Buffer.alloc(Math.min(limit("context.maxSourceFileBytes") + 1, remaining));
 			let count = 0;
 			while (count < bytes.length && count < stat.size) {
 				const { bytesRead } = await handle.read({
@@ -35876,7 +36138,7 @@ async function readSource(root, path, remaining) {
 				if (!bytesRead) return failure("read", "context.excerptFiles");
 				count += bytesRead;
 			}
-			if (count > MAX_SOURCE_FILE_BYTES) return {
+			if (count > limit("context.maxSourceFileBytes")) return {
 				ok: true,
 				bytes: count,
 				reason: "file-byte-limit"
@@ -35935,13 +36197,13 @@ async function trackedCandidates(trackedFiles, selected, result) {
 	let entries = 0;
 	try {
 		for await (const path of trackedFiles) {
-			if (++entries > MAX_TRACKED_PATH_ENTRIES) {
+			if (++entries > limit("context.maxTrackedPathEntries")) {
 				addReason(result, "inventory-limit");
 				break;
 			}
 			if (!canonicalPath(path, true, true)) return failure("path");
 			if (!selected.has(path) || candidates.has(path)) continue;
-			if (candidates.size >= MAX_SOURCE_CANDIDATES) {
+			if (candidates.size >= limit("context.maxSourceCandidates")) {
 				addReason(result, "candidate-limit");
 				break;
 			}
@@ -36040,7 +36302,7 @@ async function collectSourceContext(input) {
 	if (!candidates.ok) return candidates;
 	let bytesRead = 0;
 	for (const path of candidates.paths) {
-		const source = await readSource(validated.checkoutRoot, path, MAX_TOTAL_SOURCE_READ_BYTES - bytesRead);
+		const source = await readSource(validated.checkoutRoot, path, limit("context.maxTotalSourceReadBytes") - bytesRead);
 		if (!source.ok) return source;
 		bytesRead += source.bytes;
 		if ("reason" in source) {
@@ -36061,7 +36323,6 @@ async function collectSourceContext(input) {
 
 // src/snapshot.ts
 const MAX_BLOB_BYTES = limit("snapshot.maxBlobBytes");
-const MAX_TREE_ENTRIES = limit("snapshot.maxTreeEntries");
 const CONFIG_PATH = ".github/dependabot-review.json";
 var Unavailable = class extends Error {
 	reason;
@@ -36223,7 +36484,7 @@ var Tree = class {
 		this.active();
 		if (result.kind !== "available") throw new Unavailable(result.reason);
 		this.count += result.value.length;
-		if (this.count > MAX_TREE_ENTRIES) throw new Unavailable();
+		if (this.count > limit("snapshot.maxTreeEntries")) throw new Unavailable();
 		const names = /* @__PURE__ */ new Set();
 		for (const value of result.value) {
 			if (!validName(value.path) || names.has(value.path)) throw new Unavailable();
@@ -36338,7 +36599,7 @@ var Materializer = class {
 			await fs.symlink(target, destination);
 			return true;
 		}
-		const bytes = content === "payload" ? await this.payload(entry, options.limit ?? MAX_SOURCE_FILE_BYTES) : content === "limit-placeholder" ? new Uint8Array((options.limit ?? 0) + 1) : /* @__PURE__ */ new Uint8Array();
+		const bytes = content === "payload" ? await this.payload(entry, options.limit ?? limit("context.maxSourceFileBytes")) : content === "limit-placeholder" ? new Uint8Array((options.limit ?? 0) + 1) : /* @__PURE__ */ new Uint8Array();
 		await fs.writeFile(destination, bytes, { mode: entry.mode === "100755" ? FILE_MODE.privateExecutable : FILE_MODE.privateFile });
 		return true;
 	}
@@ -36358,17 +36619,17 @@ var Materializer = class {
 	* downloading a source blob that C2 would never inspect.
 	*/
 	async materializeSourceFiles(paths, unread) {
-		let remaining = MAX_TOTAL_SOURCE_READ_BYTES;
+		let remaining = limit("context.maxTotalSourceReadBytes");
 		for (const [index, path] of paths.entries()) {
 			if (remaining === 0) return;
 			const entry = await this.tree.get(path);
 			if (!entry || entry.kind !== "file") continue;
-			const sourceReadBytes = Math.min(entry.size, MAX_SOURCE_FILE_BYTES + 1);
+			const sourceReadBytes = Math.min(entry.size, limit("context.maxSourceFileBytes") + 1);
 			if (sourceReadBytes > remaining) {
 				await this.materialize(path, "limit-placeholder", { limit: remaining });
 				return;
 			}
-			if (await shareStop(() => this.materialize(path, "payload", { limit: MAX_SOURCE_FILE_BYTES }))) {
+			if (await shareStop(() => this.materialize(path, "payload", { limit: limit("context.maxSourceFileBytes") }))) {
 				for (const rest of paths.slice(index)) unread.add(rest);
 				return;
 			}
@@ -36433,7 +36694,7 @@ async function readDependabotRoots(tree, materializer, revision, active) {
 		});
 		const [file] = found;
 		if (found.length > 1 || file.kind !== "file") return unusable("unsupported");
-		if ((file.size ?? Infinity) > DEPENDABOT_ROOT_LIMITS.maxFileBytes) return unusable("budget");
+		if ((file.size ?? Infinity) > dependabotRootLimits().maxFileBytes) return unusable("budget");
 		const parsed = parseDependabotRoots(await materializer.bytes(file));
 		return Object.freeze(parsed.kind === "roots" ? {
 			...parsed,
@@ -36530,7 +36791,12 @@ async function withTrustedSnapshot(request, use) {
 				}
 			}
 		};
-		const value = await use(Object.freeze(snapshot)).catch((error) => {
+		const { definitions } = runLimits();
+		const run = {
+			definitions,
+			register: configRegister(config.config, definitions)
+		};
+		const value = await withRunLimits(run, () => use(Object.freeze(snapshot))).catch((error) => {
 			if (!(error instanceof Unavailable)) callbackFailure = { error };
 			throw error;
 		});
@@ -36803,7 +37069,6 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 	const isCurrent = () => state() === "current";
 	let evidenceSession = "ready";
 	let npmInventory = null;
-	const evidenceDeadline = started + EVIDENCE_READ_ENVELOPE.totalTimeoutMs;
 	let snapshot;
 	try {
 		snapshot = await withTrustedSnapshot({
@@ -36813,7 +37078,8 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 			isCurrent,
 			temporaryRoot: input.temporaryRoot
 		}, async (trusted) => {
-			const researchCache = createResearchCache(RESEARCH_CACHE_LIMITS);
+			const evidenceDeadline = started + evidenceReadEnvelope().totalTimeoutMs;
+			const researchCache = createResearchCache(researchCacheLimits());
 			const collectors = createEvidenceCollectors({
 				binding,
 				dependabot: await trusted.dependabotRoots(),
@@ -36952,7 +37218,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 * keep a finished review valid. Snapshot reads share one evidence deadline; freshness reads are
 * exempt from it and end only with the job window, so the checks that follow a slow model can run.
 */
-const W2_GITHUB_LIMITS = Object.freeze({
+const w2GithubLimits = perRun(() => Object.freeze({
 	snapshot: Object.freeze({
 		maxRequests: limit("github.snapshot.maxRequests"),
 		maxTotalBytes: limit("github.snapshot.maxTotalBytes")
@@ -36964,7 +37230,7 @@ const W2_GITHUB_LIMITS = Object.freeze({
 	maxResponseBytes: limit("github.maxResponseBytes"),
 	requestTimeoutMs: limit("github.requestTimeoutMs"),
 	totalTimeoutMs: limit("github.totalTimeoutMs")
-});
+}));
 function plainText(value) {
 	return typeof value === "string" && value.length > 0 && !Array.from(value).some((character) => {
 		const code = character.charCodeAt(0);
@@ -37067,9 +37333,9 @@ function createGithubTransport(dependencies) {
 	};
 	const started = dependencies.startedAt ?? dependencies.now();
 	const read = async (share, url, signal) => {
-		const limits = W2_GITHUB_LIMITS[share];
+		const limits = w2GithubLimits()[share];
 		const spent = used[share];
-		const window = share === "freshness" ? JOB_WINDOW_MS : W2_GITHUB_LIMITS.totalTimeoutMs;
+		const window = share === "freshness" ? JOB_WINDOW_MS : w2GithubLimits().totalTimeoutMs;
 		if (signal?.aborted || ++spent.requests > limits.maxRequests || dependencies.now() - started >= window) return {
 			kind: "unavailable",
 			reason: "budget"
@@ -37078,7 +37344,7 @@ function createGithubTransport(dependencies) {
 		const cancel = () => controller.abort();
 		signal?.addEventListener("abort", cancel, { once: true });
 		const remaining = window - (dependencies.now() - started);
-		const timer = setTimeout(() => controller.abort(), Math.min(W2_GITHUB_LIMITS.requestTimeoutMs, remaining));
+		const timer = setTimeout(() => controller.abort(), Math.min(w2GithubLimits().requestTimeoutMs, remaining));
 		try {
 			const response = await dependencies.fetch(url, {
 				method: "GET",
@@ -37090,7 +37356,7 @@ function createGithubTransport(dependencies) {
 				},
 				signal: controller.signal
 			});
-			const { body, size } = await boundedBody(response, Math.min(W2_GITHUB_LIMITS.maxResponseBytes, limits.maxTotalBytes - spent.bytes), controller.signal);
+			const { body, size } = await boundedBody(response, Math.min(w2GithubLimits().maxResponseBytes, limits.maxTotalBytes - spent.bytes), controller.signal);
 			spent.bytes += size;
 			if (!body) return {
 				kind: "unavailable",
