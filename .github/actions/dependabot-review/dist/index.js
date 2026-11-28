@@ -8834,6 +8834,28 @@ const UPSTREAM_TAG_CANDIDATES = 2;
 const SLOWEST_OSV_RESPONSE_MS = 541;
 const sum = (...values) => values.reduce((total, value) => total + value, 0);
 const copy = (value) => value;
+/** GitHub wraps blob content at 60 base64 characters (the Get a blob response, docs.github.com). */
+const BLOB_BASE64_LINE = 60;
+/**
+* The JSON bytes GitHub's Get a blob response spends on `n` decoded bytes beyond its envelope: the
+* base64 text, 4 characters per 3 bytes, and an escaped line break (`\n`, 2 bytes) per line of
+* BLOB_BASE64_LINE characters, the last line counted whole.
+*/
+const blobContentBytes = (decoded) => {
+	const text = 4 * Math.ceil(decoded / 3);
+	return text + 2 * Math.ceil(text / BLOB_BASE64_LINE);
+};
+/**
+* The most decoded bytes one Get a blob response of at most `responseBytes`, with an envelope of
+* `envelopeBytes`, can carry: the largest n with envelope + blobContentBytes(n) <= response. About
+* (response - envelope) × 45 / 62, since 45 bytes take one 60-character line and its `\n`.
+*/
+const blobDecodedCapacity = (responseBytes, envelopeBytes) => {
+	const room = responseBytes - envelopeBytes;
+	let decoded = Math.max(0, Math.floor(room * 45 / 62) - 64);
+	while (blobContentBytes(decoded + 1) <= room) decoded += 1;
+	return decoded;
+};
 /** A hand-picked value with no recorded basis yet; `note` says what would supply one. */
 function unjustified(id, value, unit, audit = {}) {
 	return {
@@ -9707,11 +9729,22 @@ const DEFINITIONS = [
 		effect: "The body stream is aborted and the read throws budget on the first chunk that crosses the cap, with the session marked stopped.",
 		test: "src/github-read.test.ts > counts UTF-8 streamed bytes at exact %s boundary"
 	}),
-	unjustified("w2.session.maxFileBytes", 5e5, "bytes", {
+	{
+		id: "github.blobEnvelopeBytes",
+		value: 512,
+		unit: "bytes",
+		protects: "Bounds the JSON a Get a blob response spends outside its content, so the decoded bytes one response of limit:w2.session.maxResponseBytes carries can be derived.",
+		basis: {
+			kind: "safety",
+			reason: "Largest legitimate use: the response holds sha, node_id, size, url, content and encoding (https://docs.github.com/en/rest/git/blobs#get-a-blob, read 2026-11-28), written compactly. Outside the content and the node id that is 75 bytes of keys and punctuation, a 40-character sha, at most 7 size digits for a blob the response cap admits, the 8 characters of base64, and a url of https://api.github.com/repos/{owner}/{repo}/git/blobs/{sha}, at most 220 bytes with GitHub's 39-character account and 100-character repository names: 350 bytes, which leaves 162 for the node id, more than either node id format GitHub writes. Harm: none at run time; a larger envelope would make a blob at limit:w2.session.maxFileBytes fail its response cap with budget, which stops the session, instead of the file's own size failure. No recorded blob response pins it yet (#467 review, 2026-11-28)."
+		},
+		effect: "Not enforced: limit:w2.session.maxFileBytes is derived from it.",
+		test: "src/github-read.test.ts > the registered file cap fits one GitHub blob response and one byte more is refused"
+	},
+	derived("w2.session.maxFileBytes", "bytes", ["w2.session.maxResponseBytes", "github.blobEnvelopeBytes"], blobDecodedCapacity, "The largest file one Get a blob response of limit:w2.session.maxResponseBytes carries with an envelope of limit:github.blobEnvelopeBytes. GitHub returns blob content base64, wrapped at 60 characters, and each line break is written as an escaped \\n, so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts): about (1,048,576 − 512) × 45 ÷ 62. A larger file could never arrive in one blob response, so a higher cap would only move its failure from the size check to the response cap. It was 500,000 with no recorded basis; the derivation is the #467 reviewer's calculation of the decoded bytes the response budget fits (2026-11-28). limit:w2.uv.maxFileBytes copies it; limit:w2.npm.maxFileBytes and limit:w2.actions.maxFileBytes keep their own, lower caps.", {
 		protects: "Caps the decoded bytes of one immutable file the session returns, so a PR's lockfile or workflow blob cannot make the reader decode and retain unbounded content.",
 		effect: "A blob whose decoded size exceeds the cap throws budget before the content is decoded, and the session is marked stopped.",
-		test: "src/github-read.test.ts > accepts exact decoded file budget and rejects overflow at %s bytes",
-		note: "awaiting L8 measurement"
+		test: "src/github-read.test.ts > the registered file cap fits one GitHub blob response and one byte more is refused"
 	}),
 	derived("w2.session.maxTotalBytes", "bytes", ["evidence.allocation.session.maxTotalBytes"], copy, "The session reader's byte cap is its allocation share's byte cap.", {
 		protects: "Caps streamed response bytes plus decoded file bytes for the session, so PR-driven reads cannot exceed the session's share of the evidence envelope.",
