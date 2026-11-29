@@ -8,7 +8,7 @@ import type { Limit, LimitDefinition } from '../limits.js';
  * follow-up), and the uv and npm file caps that copy the session cap stay with it.
  */
 const HELD = new Set(['packet.bytes', 'config.maxBytes', 'w2.session.maxFileBytes']);
-const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxJsonEntries']);
+const SCALED_RESEARCH = new Set(['research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];
 
