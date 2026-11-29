@@ -1,6 +1,12 @@
 import { expect, test } from 'vite-plus/test';
 import { buildRegister, checkSettings, definitionsOf, REGISTER } from '../limits.js';
-import { measuredSettingsCheck, scaledDefinitions } from './scale.js';
+import {
+  measuredLimits,
+  measuredSettingsCheck,
+  parseMeasureSettings,
+  scaledDefinitions,
+  settingsByField,
+} from './scale.js';
 
 const valueAt = (factor: number, id: string) =>
   buildRegister(scaledDefinitions(REGISTER, factor)).get(id)?.value;
@@ -162,4 +168,81 @@ test('a scaled run holds the adopter settings to the production bounds', () => {
   const above = new Map([[id, (REGISTER.get('github.token.requestCapMax')?.value ?? 0) + 1]]);
   expect(check(scaled, above).problems).toEqual(checkSettings(production, above).problems);
   expect(check(scaled, above).problems).not.toEqual([]);
+});
+
+test('MEASURE_SETTINGS names adopter settings by config field, as the config parser reads them', () => {
+  expect(parseMeasureSettings(undefined, REGISTER)).toEqual(new Map());
+  expect(parseMeasureSettings(' ', REGISTER)).toEqual(new Map());
+  const parsed = parseMeasureSettings('{"limits.coverage.packetChanges": 160}', REGISTER);
+  expect(parsed).toEqual(new Map([['packet.changes', 160]]));
+  expect(settingsByField(parsed, REGISTER)).toEqual({ 'limits.coverage.packetChanges': 160 });
+  for (const text of ['[160]', '160', 'null'])
+    expect(() => parseMeasureSettings(text, REGISTER), text).toThrow(/JSON object/u);
+  expect(() => parseMeasureSettings('{"packet.changes": 160}', REGISTER)).toThrow(
+    /not an adopter setting/u,
+  );
+  for (const value of ['0', '1.5', '"160"'])
+    expect(() =>
+      parseMeasureSettings(`{"limits.coverage.packetChanges": ${value}}`, REGISTER),
+    ).toThrow(/safe integer/u);
+});
+
+test('a run at measured settings uses the production register at them, scaled, and refuses a broken bound', () => {
+  const production = definitionsOf(REGISTER);
+  const applied = new Map([['packet.changes', 160]]);
+  const atSettings = checkSettings(production, applied).register;
+  for (const factor of [1, 10]) {
+    const { definitions, register } = measuredLimits(
+      production,
+      factor,
+      applied,
+      checkSettings,
+      buildRegister,
+    );
+    expect(register.get('packet.changes')?.value).toBe(160);
+    // The held packet cap is production's at the settings, below its default value.
+    expect(register.get('packet.bytes')?.value).toBe(atSettings.get('packet.bytes')?.value);
+    expect(register.get('packet.bytes')?.value).toBeLessThan(
+      REGISTER.get('packet.bytes')?.value ?? 0,
+    );
+    expect(register.get('evidence.allocation.session.maxRequests')?.value).toBe(
+      factor * (atSettings.get('evidence.allocation.session.maxRequests')?.value ?? 0),
+    );
+    // A config read later keeps the measured settings where it sets none of its own.
+    expect(buildRegister(definitions, new Map()).get('packet.changes')?.value).toBe(160);
+  }
+  // At no settings the run is the scaled defaults.
+  const values = (register: ReadonlyMap<string, { value: number }>) =>
+    [...register].map(([id, entry]) => [id, entry.value]);
+  expect(
+    values(measuredLimits(production, 10, new Map(), checkSettings, buildRegister).register),
+  ).toEqual(values(buildRegister(scaledDefinitions(REGISTER, 10))));
+  const max = REGISTER.get('packet.changesMax')?.value ?? 0;
+  expect(() =>
+    measuredLimits(
+      production,
+      1,
+      new Map([['packet.changes', max + 1]]),
+      checkSettings,
+      buildRegister,
+    ),
+  ).toThrow(/packet\.changesMax/u);
+});
+
+test('a config read at measured settings is checked together with them', () => {
+  const production = definitionsOf(REGISTER);
+  const calls = new Map([['analysis.maxConcurrentCalls', 8]]);
+  // Eight concurrent calls fit at the default change limit, but not at 160 changes.
+  expect(checkSettings(production, calls).problems).toEqual([]);
+  const check = measuredSettingsCheck(
+    checkSettings,
+    production,
+    buildRegister,
+    new Map([['packet.changes', 160]]),
+  );
+  const { problems } = check(scaledDefinitions(REGISTER, 1), calls);
+  expect(problems).toEqual(
+    checkSettings(production, new Map([['packet.changes', 160], ...calls])).problems,
+  );
+  expect(problems).not.toEqual([]);
 });

@@ -220,6 +220,28 @@ does, and names each one only by its position: `PR 1..n`. It writes, under
 PR number, package, or URL, so it can be shared; map an index back to its PR
 only from the local corpus file.
 
+#### Measured settings
+
+`MEASURE_SETTINGS` measures a single-PR or corpus run as if the adopter's
+config set some limits: a JSON object of settings by their config field, such
+as:
+
+```sh
+MEASURE_SETTINGS='{"limits.coverage.packetChanges": 160}' MEASURE_SCALE=10 MEASURE_CORPUS=.context/demand-corpus.json GITHUB_TOKEN=<read token> npm run measure:demand
+```
+
+The settings are held to the production bounds before anything runs: a field
+the register does not hold, a value that is not a whole number of at least 1,
+or a value that breaks a bound the config parser checks (such as a change limit
+above `packet.changesMax`) stops the run with the bound it breaks. The register
+is built at the settings first and `MEASURE_SCALE` lifts the read budget after,
+so the packet cap stays at its production value for those settings. A config
+the measured repository sets is checked together with them, its own settings
+taking their place. Each report's `settings` field, and `summary.json` and
+`summary.md` in a corpus run, name the settings the run used, or `defaults`.
+This is for measurement only; a review reads its settings from the config
+file.
+
 ### Batching equivalence probe
 
 Before a batch path is enabled, the

@@ -86,13 +86,89 @@ type CheckSettings = (
 export function measuredSettingsCheck(
   check: CheckSettings,
   production: readonly LimitDefinition[],
-  build: (
-    definitions: readonly LimitDefinition[],
-    settings: ReadonlyMap<string, number>,
-  ) => ReadonlyMap<string, Limit>,
+  build: BuildRegister,
+  applied: ReadonlyMap<string, number> = new Map(),
 ): CheckSettings {
+  // The measured settings stand in the adopter's config (see measuredLimits), so a config the run
+  // reads is checked with them, and its own settings take their place where both set one.
   return (definitions, settings) => ({
     register: build(definitions, settings),
-    problems: check(production, settings).problems,
+    problems: check(production, new Map([...applied, ...settings])).problems,
   });
+}
+
+type BuildRegister = (
+  definitions: readonly LimitDefinition[],
+  settings: ReadonlyMap<string, number>,
+) => ReadonlyMap<string, Limit>;
+
+/**
+ * MEASURE_SETTINGS: a JSON object from adopter setting fields, as `.github/dependabot-review.json`
+ * names them (`limits.<group>.<name>`), to values, as register ids to values. Unset or empty sets
+ * none. A field the register does not hold, or a value that is not a safe integer of at least 1, is
+ * refused, as the config parser refuses it; the bounds are checked by `measuredLimits`.
+ */
+export function parseMeasureSettings(
+  text: string | undefined,
+  register: ReadonlyMap<string, Limit>,
+): Map<string, number> {
+  const settings = new Map<string, number>();
+  if (text === undefined || text.trim() === '') return settings;
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    throw new Error('MEASURE_SETTINGS must hold a JSON object of adopter settings');
+  const ids = new Map(
+    [...register.values()].flatMap((entry): [string, string][] =>
+      entry.configurable?.setting.startsWith('limits.') === true
+        ? [[entry.configurable.setting, entry.id]]
+        : [],
+    ),
+  );
+  for (const [field, value] of Object.entries(parsed)) {
+    const id = ids.get(field);
+    if (id === undefined) throw new Error(`MEASURE_SETTINGS: ${field} is not an adopter setting`);
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+      throw new Error(`MEASURE_SETTINGS: ${field} must be a safe integer of at least 1`);
+    settings.set(id, value);
+  }
+  return settings;
+}
+
+/** The settings by config field, sorted, as a report records them. */
+export function settingsByField(
+  settings: ReadonlyMap<string, number>,
+  register: ReadonlyMap<string, Limit>,
+): Record<string, number> {
+  return Object.fromEntries(
+    [...settings]
+      .map(([id, value]): [string, number] => [
+        register.get(id)?.configurable?.setting ?? id,
+        value,
+      ])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
+/**
+ * The definitions and register a demand run uses at the measured settings: the production
+ * register is built at the settings as if the adopter's config set them, refused when it breaks a
+ * production bound, and then scaled by `factor` (`scaledDefinitions`). So a held entry keeps the
+ * production value at those settings (the packet cap falls as limit:packet.changes rises), a
+ * setting that is a read budget scales as its default does, and a run at no settings is the
+ * scaled defaults.
+ */
+export function measuredLimits(
+  production: readonly LimitDefinition[],
+  factor: number,
+  applied: ReadonlyMap<string, number>,
+  check: CheckSettings,
+  build: BuildRegister,
+): Readonly<{ definitions: LimitDefinition[]; register: ReadonlyMap<string, Limit> }> {
+  const { register: atSettings, problems } = check(production, applied);
+  if (problems.length > 0)
+    throw new Error(
+      `MEASURE_SETTINGS breaks a production bound: ${JSON.stringify(problems, null, 1)}`,
+    );
+  const definitions = scaledDefinitions(atSettings, factor);
+  return { definitions, register: build(definitions, new Map()) };
 }

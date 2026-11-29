@@ -128,6 +128,7 @@ test('rows whose research did not complete stay in the table but not in the stat
   expect(table[6]).toBe('| max |  | 300 | 299 | 298 | 2 | 4 |');
   expect(table.slice(10)).toEqual([
     'Baseline: 200 total GitHub requests per PR; max 300 (1.5×), median 200 (1×), 1 of 2 completed PRs above.',
+    'Settings: defaults.',
     '2 of 4 PRs did not complete research and are excluded from the statistics and baseline: PR 2, PR 4.',
   ]);
 });
@@ -145,6 +146,7 @@ test('the table names PRs by position only, with the statistics and baseline aft
   expect(table[6]).toBe('| sum |  | 700 | 698 | 696 | 4 | 5 (+1 unknown) |');
   expect(table.slice(8)).toEqual([
     'Baseline: 556 total GitHub requests per PR; max 600 (1.08×), median 350 (0.63×), 1 of 2 completed PRs above.',
+    'Settings: defaults.',
     'No report: PR 3.',
     'GraphQL requests with unknown cost: 1.',
   ]);
@@ -154,4 +156,17 @@ test('the corpus file is a JSON array of distinct positive PR numbers', () => {
   expect(parseCorpus('[276, 123, 172]')).toEqual([276, 123, 172]);
   for (const bad of ['[]', '{"a":1}', '[1, 1]', '[0]', '[1.5]', '["7"]'])
     expect(() => parseCorpus(bad)).toThrow('MEASURE_CORPUS');
+});
+
+test('the summary and table name the adopter settings the run measured at', () => {
+  const settings = {
+    'limits.analysis.maxConcurrentCalls': 1,
+    'limits.coverage.packetChanges': 160,
+  };
+  const summary = summarizeCorpus([row(1, 100, 2)], 1, 556, settings);
+  expect(summary.settings).toEqual(settings);
+  expect(corpusTable(summary).split('\n')).toContain(
+    'Settings: limits.analysis.maxConcurrentCalls = 1, limits.coverage.packetChanges = 160.',
+  );
+  expect(summarizeCorpus([row(1, 100, 2)], 1, 556).settings).toEqual({});
 });

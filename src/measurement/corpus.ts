@@ -29,6 +29,8 @@ export type PartialAggregate = { max: number | null; median: number | null; sum:
 export type CorpusSummary = {
   /** `PR 1..n`, the corpus positions the rows cover. */
   prs: string;
+  /** The adopter settings the run measured at, by config field (MEASURE_SETTINGS); empty at the defaults. */
+  settings: Record<string, number>;
   rows: CorpusRow[];
   /** Corpus positions that produced no report, such as a failed binding read. */
   missing: number[];
@@ -109,13 +111,14 @@ function ratio(value: number, baseline: number): number | null {
 }
 
 /**
- * Summarizes a corpus run: `rows` in corpus order, `size` the corpus length, and `baseline` the
- * total GitHub requests per PR the run is compared with.
+ * Summarizes a corpus run: `rows` in corpus order, `size` the corpus length, `baseline` the total
+ * GitHub requests per PR the run is compared with, and `settings` the adopter settings it used.
  */
 export function summarizeCorpus(
   rows: readonly CorpusRow[],
   size: number,
   baseline: number,
+  settings: Readonly<Record<string, number>> = {},
 ): CorpusSummary {
   const ordered = [...rows].sort((a, b) => a.pr - b.pr);
   const present = new Set(ordered.map((row) => row.pr));
@@ -124,6 +127,7 @@ export function summarizeCorpus(
   const totals = aggregate(column('githubRequests'));
   return {
     prs: `PR 1..${size}`,
+    settings: { ...settings },
     rows: ordered.map((row) => ({ ...row })),
     missing: Array.from({ length: size }, (_, index) => index + 1).filter((pr) => !present.has(pr)),
     incomplete: ordered.filter((row) => !row.completed).map((row) => row.pr),
@@ -165,6 +169,14 @@ function cell(value: number | null): string {
 /** Known GraphQL points, with the count of requests of unknown cost when there are any. */
 function points(known: number | null, unknown: number): string {
   return unknown > 0 && known !== null ? `${known} (+${unknown} unknown)` : cell(known);
+}
+
+/** The settings a run used, or `defaults` when it set none. */
+function settingsText(settings: Readonly<Record<string, number>>): string {
+  const set = Object.entries(settings);
+  return set.length === 0
+    ? 'defaults'
+    : set.map(([field, value]) => `${field} = ${value}`).join(', ');
 }
 
 const prList = (prs: readonly number[]) => prs.map((pr) => `PR ${pr}`).join(', ');
@@ -211,6 +223,7 @@ export function corpusTable(summary: CorpusSummary): string {
       `(${cell(summary.baseline.maxRatio)}×), median ${summary.baseline.median} ` +
       `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ` +
       `${summary.baseline.compared} completed PRs above.`,
+    `Settings: ${settingsText(summary.settings)}.`,
     ...(summary.incomplete.length > 0
       ? [
           `${summary.incomplete.length} of ${summary.rows.length + summary.missing.length} PRs ` +

@@ -32,6 +32,13 @@
  * `pr-<index>.json`, and `summary.json` and `summary.md` there hold per-PR rows (scale, total,
  * research, REST, and GraphQL GitHub requests, and GraphQL points), their max, median, and sum,
  * and the comparison with the baseline below. MEASURE_TARGETS_OUT is refused in corpus mode.
+ *
+ * Optional: MEASURE_SETTINGS (a JSON object of adopter settings by config field, for example
+ * `{"limits.coverage.packetChanges": 160}`) measures as if the adopter's config set them: the run
+ * refuses settings that break a production bound, as the config parser would, and builds the
+ * register at them before MEASURE_SCALE lifts the read budget (see `measuredLimits`). A config the
+ * run reads is checked together with them. Each report's `settings` field, and `summary.json` and
+ * `summary.md` in corpus mode, name the settings the run used.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -54,7 +61,7 @@ import {
 } from '../../src/measurement/corpus.js';
 import { createGithubQuotaGuard } from '../../src/evidence/github-quota.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
-import { limit } from '../../src/limits.js';
+import { limit, REGISTER } from '../../src/limits.js';
 import {
   coverageCounts,
   createDemandRecorder,
@@ -64,6 +71,7 @@ import {
   type DemandPhase,
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
+import { parseMeasureSettings, settingsByField } from '../../src/measurement/scale.js';
 import { settledTargets, tagCandidates } from '../../src/measurement/targets.js';
 import { assembleReviewPacket } from '../../src/packet.js';
 import { dependencyIdentities } from '../../src/pipeline.js';
@@ -81,25 +89,49 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('../../src/limits.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/limits.js')>();
-  const { measuredSettingsCheck, scaledDefinitions } =
+  const { measuredLimits, measuredSettingsCheck, parseMeasureSettings } =
     await import('../../src/measurement/scale.js');
   const factor = Number(process.env.MEASURE_SCALE ?? '1');
-  const definitions = scaledDefinitions(actual.REGISTER, factor);
-  const register = actual.buildRegister(definitions);
+  const production = actual.definitionsOf(actual.REGISTER);
+  // MEASURE_SETTINGS stands in the adopter's config, held to the production bounds.
+  const applied = parseMeasureSettings(process.env.MEASURE_SETTINGS, actual.REGISTER);
+  const measured = measuredLimits(
+    production,
+    factor,
+    applied,
+    actual.checkSettings,
+    actual.buildRegister,
+  );
+  // Inside a run (`withRunLimits`, as the snapshot starts one at the config's settings) reads give
+  // that run's register, as production's do; outside one, the measured register.
+  const runLimits = () => {
+    const current = actual.runLimits();
+    return current.register === actual.REGISTER ? measured : current;
+  };
   const limitEntry = (id: string) => {
-    const entry = register.get(id);
+    const entry = runLimits().register.get(id);
     if (entry === undefined) throw new Error(`unknown limit id: ${id}`);
     return entry;
   };
+  const perRun = <T>(build: () => T): (() => T) => {
+    const built = new WeakMap<ReadonlyMap<string, unknown>, T>();
+    return () => {
+      const { register } = runLimits();
+      if (!built.has(register)) built.set(register, build());
+      return built.get(register) as T;
+    };
+  };
   return {
     ...actual,
-    REGISTER: register,
-    runLimits: () => ({ definitions, register }),
+    REGISTER: measured.register,
+    runLimits,
+    perRun,
     // Config settings are held to the production bounds; the run uses the scaled register.
     checkSettings: measuredSettingsCheck(
       actual.checkSettings,
-      actual.definitionsOf(actual.REGISTER),
+      production,
       actual.buildRegister,
+      applied,
     ),
     limitEntry,
     limit: (id: string) => limitEntry(id).value,
@@ -201,6 +233,8 @@ vi.mock('../../src/evidence/policy-signals-read.js', async (importOriginal) => {
 });
 
 const env = process.env;
+// The adopter settings the run used, by config field; the limits mock already checked them.
+const settings = settingsByField(parseMeasureSettings(env.MEASURE_SETTINGS, REGISTER), REGISTER);
 const [owner, name] = (env.MEASURE_REPO ?? 'andrewpucci/dependency-update-advisor').split('/');
 const workflowPath = env.MEASURE_CI_WORKFLOW ?? '.github/workflows/ci.yml';
 const contextDir = fileURLToPath(new URL('../../.context/', import.meta.url));
@@ -421,6 +455,7 @@ async function measurePr(
     totalMs: Math.round(now() - started),
     result: snapshot,
     scale: Number(env.MEASURE_SCALE ?? '1'),
+    settings,
     reopenedPullReads: reopened.rewrites(),
     effectiveLimits: {
       envelope: evidenceReadEnvelope(),
@@ -445,7 +480,7 @@ if (env.MEASURE_CORPUS) {
   const outDir = contextPath('MEASURE_OUT_DIR', env.MEASURE_OUT_DIR ?? '.context/demand-corpus');
   const rows: CorpusRow[] = [];
   afterAll(() => {
-    const summary = summarizeCorpus(rows, corpus.length, BASELINE_GITHUB_REQUESTS_PER_PR);
+    const summary = summarizeCorpus(rows, corpus.length, BASELINE_GITHUB_REQUESTS_PER_PR, settings);
     const table = corpusTable(summary);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
