@@ -313,7 +313,8 @@ and an envelope of `limit:github.blobEnvelopeBytes`, as the #467 reviewer
 calculated. The uv cap still copies it, so it follows the derivation. The npm
 lockfile cap, `limit:w2.npm.maxFileBytes`, keeps its own value on this revision,
 which is now below the session cap, so the sentence above that the npm cap is
-equal no longer holds until the npm cap is derived from the session cap too.
+equal no longer holds until the npm cap is derived from the session cap too. Status:
+approved by the maintainer on 2026-11-28.
 
 Retention uses a deterministic sorted prefix of whole roots. Every omitted file
 keeps a scoped budget gap; omitted sources are removed. If the remaining envelope
