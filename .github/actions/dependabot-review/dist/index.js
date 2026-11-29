@@ -1764,7 +1764,7 @@ const DEFINITIONS = [
 		test: "src/limits.test.ts > no setting below its default raises the run heap above the relaunch heap"
 	},
 	configured("packet.changes", 128, "count", {
-		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.packetChanges (L11 D1(a), #383) awaits a maintainer decision",
+		setting: "limits.coverage.packetChanges",
 		maximum: "packet.changesMax"
 	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now.`, {
 		protects: "A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.",
@@ -1900,7 +1900,7 @@ const DEFINITIONS = [
 		test: "src/schema.test.ts > enforces exactly the serialized context byte cap across 128 dependencies"
 	},
 	configured("packet.excerptCodeUnits", 500, "code units", {
-		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.excerptCodeUnits (L11 D2(a), #383) awaits a maintainer decision",
+		setting: "limits.coverage.excerptCodeUnits",
 		maximum: "packet.excerptCodeUnitsMax"
 	}, `The adopter: a longer excerpt shows the model more of each usage and discloses more source, at more model input; the excerpt files remain the adopter's choice. Section 5 admitted it as configuration (L11, Q27(a)); limit:packet.facts, limit:signals.reasonCodeUnits and limit:signals.npmMaxMaintainers follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D2(a).`, {
 		protects: "Repository excerpts are untrusted text that is passed to the analysis model; an unbounded excerpt would grow the model input and the packet.",
@@ -2503,7 +2503,7 @@ const DEFINITIONS = [
 		test: "src/evidence/actions-yaml.test.ts > enforces byte, node, nesting and occurrence limits with fatal UTF-8 decoding"
 	},
 	configured("w2.actions.maxWorkflows", 20, "count", {
-		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.workflows (L11 D6, #383) awaits a maintainer decision",
+		setting: "limits.coverage.workflows",
 		maximum: "w2.actions.maxWorkflowsMax"
 	}, `The adopter: a smaller setting reads fewer workflow files and records the rest as skipped with a budget gap, so the adopter bears how much of a PR's Actions changes is inventoried. Q9(a) admitted it as configuration with a hard maximum of the session request share over the reads per workflow. ${L11_EXIT_APPROVAL}: D6(a), with the session keeping commits and trees by sha so a later workflow costs its blob reads only.`, {
 		protects: "Caps workflow files read per run, so a PR touching many workflows cannot multiply session reads beyond the request and time budgets.",
@@ -3527,7 +3527,7 @@ const DEFINITIONS = [
 			reason: "The heaviest of these tests take about 2 s locally and timed out at vitest's 5 s default on CI runners about three times slower (PR #424 for reporting; main at 99131b3 and PR #425 for the parity test that builds the inventory twice); 30 s leaves several times that headroom and still stops a hung test well inside the CI job's timeout."
 		},
 		effect: "A reporting or parity test past the allowance fails under vitest's timeout behavior, as any timed-out test does.",
-		test: "none: a test-runner allowance for src/reporting.test.ts, tests/parity/large-inventory.test.ts and the exact packet budget test in src/schema.test.ts, which no application code reads"
+		test: "none: a test-runner allowance for src/reporting.test.ts, tests/parity/large-inventory.test.ts, the exact packet budget test in src/schema.test.ts, the oversized-group handoff in src/pipeline.test.ts and the configurable-limit test listing in src/config.limits.test.ts, which no application code reads"
 	},
 	{
 		id: "tests.largeInventoryPacketHeadroomBytes",
@@ -18861,14 +18861,13 @@ function observe(read) {
 		};
 	}
 }
-const REASON_CODE_UNITS = limit("signals.reasonCodeUnits");
 /** Bounds a registry reason by UTF-16 units without splitting a surrogate pair. */
 function boundedReason(value) {
 	const clean = value.replace(/[\p{Cc}\p{Cs}]/gu, " ");
-	if (clean.length <= REASON_CODE_UNITS) return clean;
+	if (clean.length <= limit("signals.reasonCodeUnits")) return clean;
 	let kept = "";
 	for (const point of clean) {
-		if (kept.length + point.length > REASON_CODE_UNITS) break;
+		if (kept.length + point.length > limit("signals.reasonCodeUnits")) break;
 		kept += point;
 	}
 	return kept + SIGNAL_EXCERPT.reasonMarker;
@@ -36490,10 +36489,8 @@ async function runResearch(input) {
 }
 
 // src/context.ts
-const MAX_CONTEXT_DEPENDENCIES = limit("context.maxDependencies");
 const MAX_CONTEXT_ID_CODE_UNITS = limit("context.maxIdCodeUnits");
 const MAX_CONTEXT_PATH_BYTES = limit("context.maxPathBytes");
-const MAX_SOURCE_EXCERPT_CODE_UNITS = limit("context.maxSourceExcerptCodeUnits");
 const REASONS = [
 	"no-match",
 	"missing-source",
@@ -36602,7 +36599,7 @@ function fitsContextBudget(result) {
 	return Buffer.byteLength(JSON.stringify(reserved), "utf8") <= limit("context.maxSourceContextBytes");
 }
 function validDependencies(dependencies) {
-	if (!Array.isArray(dependencies) || dependencies.length > MAX_CONTEXT_DEPENDENCIES || Array.from(dependencies).some((dependency) => !dependency || typeof dependency !== "object" || [dependency.id, dependency.name].some((value) => typeof value !== "string" || !value.length || value.length > MAX_CONTEXT_ID_CODE_UNITS || Array.from(value).some(control))) || new Set(dependencies.map(({ id }) => id)).size !== dependencies.length) return false;
+	if (!Array.isArray(dependencies) || dependencies.length > limit("context.maxDependencies") || Array.from(dependencies).some((dependency) => !dependency || typeof dependency !== "object" || [dependency.id, dependency.name].some((value) => typeof value !== "string" || !value.length || value.length > MAX_CONTEXT_ID_CODE_UNITS || Array.from(value).some(control))) || new Set(dependencies.map(({ id }) => id)).size !== dependencies.length) return false;
 	return true;
 }
 function validateContextConfig(context, visibility) {
@@ -36963,7 +36960,7 @@ async function sourceContextCandidates(input) {
 	};
 }
 function sourceExcerpt(trimmed) {
-	let excerpt = trimmed.slice(0, MAX_SOURCE_EXCERPT_CODE_UNITS);
+	let excerpt = trimmed.slice(0, limit("context.maxSourceExcerptCodeUnits"));
 	const last = excerpt.charCodeAt(excerpt.length - 1);
 	if (last >= CHAR_CODE.surrogateFirst && last <= CHAR_CODE.highSurrogateLast) excerpt = excerpt.slice(0, -1);
 	return excerpt;
