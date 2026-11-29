@@ -207,10 +207,13 @@ does, and names each one only by its position: `PR 1..n`. It writes, under
   their max, median, and sum; and the max and median against the unbatched
   baseline of 556 total GitHub requests per PR, which the
   [advisory lookup spec](docs/specs/SPEC-advisory-lookup.md) cites, in the
-  same unit. A PR with any unknown GraphQL cost shows its points, and
-  the points aggregates, as `unknown`. A PR whose research did not complete
-  is marked `(floor)` and fails its test; a PR with no report is listed as
-  missing.
+  same unit. A PR with any unknown GraphQL cost shows its known points and
+  the count of unknown ones, such as `12 (+1 unknown)`; the points sum does
+  the same, and the points max and median show as `unknown`. A PR whose
+  research did not complete is marked `(floor)` and fails its test; its row
+  stays in the table, but it is left out of the max, median, sum, and
+  baseline comparison, and the summary states how many PRs were excluded. A
+  PR with no report is listed as missing.
 
 `MEASURE_CORPUS` replaces `MEASURE_PR`, `MEASURE_OUT`, and
 `MEASURE_TARGETS_OUT`, and the run refuses them together. The summary names no

@@ -411,13 +411,27 @@ export function createDemandRecorder(
         throw error;
       }
       const ms = now() - startedAt;
-      if (githubOrder > 0)
-        readQuota(url, response, { started: githubOrder, phase: sampleBase.phase });
-      const body = await response.clone().arrayBuffer();
+      // The recorder only observes: a failure here records what it can and never reaches the
+      // production path, which still gets the response.
+      try {
+        if (githubOrder > 0)
+          readQuota(url, response, { started: githubOrder, phase: sampleBase.phase });
+      } catch {
+        ignoredReadings += 1;
+      }
+      const status = String(response.status);
+      let body: ArrayBuffer;
+      try {
+        body = await response.clone().arrayBuffer();
+      } catch {
+        // An unreadable copy of the body leaves a GraphQL request's cost unknown (null).
+        samples.push({ ...sampleBase, status, bytes: 0, ms });
+        return response;
+      }
       samples.push({
         ...sampleBase,
         ...(sampleBase.graphqlCost === undefined ? {} : { graphqlCost: graphqlCost(body) }),
-        status: String(response.status),
+        status,
         bytes: body.byteLength,
         ms,
       });

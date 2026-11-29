@@ -696,6 +696,38 @@ test('a GraphQL request with a missing or invalid cost counts as unknown, not 0'
   });
 });
 
+test('a GraphQL response whose body cannot be read is recorded with unknown cost, not thrown', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const broken = () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          controller.error(new Error('connection reset'));
+        },
+      }),
+    );
+  const sent: Response[] = [];
+  const fetch = recorder.wrap(async () => {
+    const response = broken();
+    sent.push(response);
+    return response;
+  });
+  // The production path gets the response it was given, and the read failure stays its own.
+  const response = await fetch(GRAPHQL, post());
+  expect(response).toBe(sent[0]);
+  await expect(response.text()).rejects.toThrow('connection reset');
+  await fetch('https://api.github.com/repos/o/r', {});
+
+  const report = recorder.report({});
+  expect(report.totalRequests).toBe(2);
+  expect(report.github).toMatchObject({
+    totalRequests: 2,
+    restRequests: 1,
+    graphqlRequests: 1,
+    graphqlPoints: { known: 0, unknown: 1 },
+  });
+});
+
 test('reads a GraphQL cost only from a whole non-negative data.rateLimit.cost', () => {
   const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
   expect(graphqlCost(bytes(graphqlBody(0)))).toBe(0);

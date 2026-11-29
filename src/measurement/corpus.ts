@@ -13,15 +13,18 @@ export type CorpusRow = {
   researchGithubRequests: number;
   restRequests: number;
   graphqlRequests: number;
-  /** Summed GraphQL point cost, or null when any GraphQL request's cost is unknown. */
-  graphqlPoints: number | null;
-  /** GraphQL requests whose cost was missing or invalid. */
+  /** Summed GraphQL point cost of the requests whose cost is known. */
+  graphqlPoints: number;
+  /** GraphQL requests whose cost was missing or invalid, left out of `graphqlPoints`. */
   graphqlUnknownCost: number;
 };
 
 export type Aggregate = { max: number; median: number; sum: number };
-/** As `Aggregate`, but null throughout when any row's value is unknown. */
-export type PartialAggregate = { max: number | null; median: number | null; sum: number | null };
+/**
+ * As `Aggregate` over the rows' known GraphQL points: `sum` is the known sum, and max and median are
+ * null when any row has a request of unknown cost, since that row's points are then only a floor.
+ */
+export type PartialAggregate = { max: number | null; median: number | null; sum: number };
 
 export type CorpusSummary = {
   /** `PR 1..n`, the corpus positions the rows cover. */
@@ -29,6 +32,12 @@ export type CorpusSummary = {
   rows: CorpusRow[];
   /** Corpus positions that produced no report, such as a failed binding read. */
   missing: number[];
+  /**
+   * Corpus positions whose research did not complete. Their rows stay in `rows`, marked as a
+   * floor, but they are left out of `aggregates` and `baseline`.
+   */
+  incomplete: number[];
+  /** Aggregates over the completed rows only. */
   aggregates: {
     githubRequests: Aggregate;
     researchGithubRequests: Aggregate;
@@ -38,12 +47,14 @@ export type CorpusSummary = {
     graphqlUnknownCost: number;
   };
   /**
-   * The rows' total GitHub requests per PR against the baseline, in the same unit. A ratio is
-   * rounded to two decimals; `above` counts rows over the baseline.
+   * The completed rows' total GitHub requests per PR against the baseline, in the same unit. A
+   * ratio is rounded to two decimals; `above` counts completed rows over the baseline, of
+   * `compared`.
    */
   baseline: {
     unit: 'total GitHub requests per PR';
     value: number;
+    compared: number;
     max: number;
     median: number;
     maxRatio: number | null;
@@ -66,7 +77,7 @@ export function corpusRow(
     researchGithubRequests: github.researchRequests,
     restRequests: github.restRequests,
     graphqlRequests: github.graphqlRequests,
-    graphqlPoints: github.graphqlPoints.unknown === 0 ? github.graphqlPoints.known : null,
+    graphqlPoints: github.graphqlPoints.known,
     graphqlUnknownCost: github.graphqlPoints.unknown,
   };
 }
@@ -86,9 +97,11 @@ export function aggregate(values: readonly number[]): Aggregate {
   };
 }
 
-function partialAggregate(values: readonly (number | null)[]): PartialAggregate {
-  const known = values.filter((value): value is number => value !== null);
-  return known.length === values.length ? aggregate(known) : { max: null, median: null, sum: null };
+function pointsAggregate(rows: readonly CorpusRow[]): PartialAggregate {
+  const points = aggregate(rows.map((row) => row.graphqlPoints));
+  return rows.some((row) => row.graphqlUnknownCost > 0)
+    ? { max: null, median: null, sum: points.sum }
+    : points;
 }
 
 function ratio(value: number, baseline: number): number | null {
@@ -106,28 +119,31 @@ export function summarizeCorpus(
 ): CorpusSummary {
   const ordered = [...rows].sort((a, b) => a.pr - b.pr);
   const present = new Set(ordered.map((row) => row.pr));
-  const column = (key: keyof CorpusRow) => ordered.map((row) => Number(row[key]));
+  const completed = ordered.filter((row) => row.completed);
+  const column = (key: keyof CorpusRow) => completed.map((row) => Number(row[key]));
   const totals = aggregate(column('githubRequests'));
   return {
     prs: `PR 1..${size}`,
     rows: ordered.map((row) => ({ ...row })),
     missing: Array.from({ length: size }, (_, index) => index + 1).filter((pr) => !present.has(pr)),
+    incomplete: ordered.filter((row) => !row.completed).map((row) => row.pr),
     aggregates: {
       githubRequests: totals,
       researchGithubRequests: aggregate(column('researchGithubRequests')),
       restRequests: aggregate(column('restRequests')),
       graphqlRequests: aggregate(column('graphqlRequests')),
-      graphqlPoints: partialAggregate(ordered.map((row) => row.graphqlPoints)),
+      graphqlPoints: pointsAggregate(completed),
       graphqlUnknownCost: aggregate(column('graphqlUnknownCost')).sum,
     },
     baseline: {
       unit: 'total GitHub requests per PR',
       value: baseline,
+      compared: completed.length,
       max: totals.max,
       median: totals.median,
       maxRatio: ratio(totals.max, baseline),
       medianRatio: ratio(totals.median, baseline),
-      above: ordered.filter((row) => row.githubRequests > baseline).length,
+      above: completed.filter((row) => row.githubRequests > baseline).length,
     },
   };
 }
@@ -146,7 +162,17 @@ function cell(value: number | null): string {
   return value === null ? 'unknown' : String(value);
 }
 
-/** The summary as a Markdown table, rows then max, median, and sum, for pasting into an issue. */
+/** Known GraphQL points, with the count of requests of unknown cost when there are any. */
+function points(known: number | null, unknown: number): string {
+  return unknown > 0 && known !== null ? `${known} (+${unknown} unknown)` : cell(known);
+}
+
+const prList = (prs: readonly number[]) => prs.map((pr) => `PR ${pr}`).join(', ');
+
+/**
+ * The summary as a Markdown table, rows then max, median, and sum over the completed rows, for
+ * pasting into an issue.
+ */
 export function corpusTable(summary: CorpusSummary): string {
   const line = (cells: readonly string[]) => `| ${cells.join(' | ')} |`;
   const { aggregates: totals } = summary;
@@ -158,7 +184,9 @@ export function corpusTable(summary: CorpusSummary): string {
       cell(totals.researchGithubRequests[name]),
       cell(totals.restRequests[name]),
       cell(totals.graphqlRequests[name]),
-      cell(totals.graphqlPoints[name]),
+      name === 'sum'
+        ? points(totals.graphqlPoints.sum, totals.graphqlUnknownCost)
+        : cell(totals.graphqlPoints[name]),
     ]);
   const flagged = (row: CorpusRow) => (row.completed ? `PR ${row.pr}` : `PR ${row.pr} (floor)`);
   return [
@@ -172,7 +200,7 @@ export function corpusTable(summary: CorpusSummary): string {
         cell(row.researchGithubRequests),
         cell(row.restRequests),
         cell(row.graphqlRequests),
-        cell(row.graphqlPoints),
+        points(row.graphqlPoints, row.graphqlUnknownCost),
       ]),
     ),
     statistic('max'),
@@ -181,10 +209,16 @@ export function corpusTable(summary: CorpusSummary): string {
     '',
     `Baseline: ${summary.baseline.value} ${summary.baseline.unit}; max ${summary.baseline.max} ` +
       `(${cell(summary.baseline.maxRatio)}×), median ${summary.baseline.median} ` +
-      `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ${summary.prs} above.`,
-    ...(summary.missing.length > 0
-      ? [`No report: ${summary.missing.map((pr) => `PR ${pr}`).join(', ')}.`]
+      `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ` +
+      `${summary.baseline.compared} completed PRs above.`,
+    ...(summary.incomplete.length > 0
+      ? [
+          `${summary.incomplete.length} of ${summary.rows.length + summary.missing.length} PRs ` +
+            `did not complete research and are excluded from the statistics and baseline: ` +
+            `${prList(summary.incomplete)}.`,
+        ]
       : []),
+    ...(summary.missing.length > 0 ? [`No report: ${prList(summary.missing)}.`] : []),
     ...(totals.graphqlUnknownCost > 0
       ? [`GraphQL requests with unknown cost: ${totals.graphqlUnknownCost}.`]
       : []),
