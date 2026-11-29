@@ -6,6 +6,7 @@ import {
   type AllowedSpecLine,
   PENDING_AMENDMENT,
   citationProblems,
+  MIGRATION_OPEN,
   migrationProblems,
   schemaProblems,
   specProblems,
@@ -212,18 +213,19 @@ test('with migration closed, a new unjustified entry fails and a justified regis
     readFileSync(new URL('../../scripts/limits/spec-allowlist.json', import.meta.url), 'utf8'),
   ) as AllowedSpecLine[];
   expect(allowlist.filter((entry) => entry.reason.startsWith(PENDING_AMENDMENT))).toEqual([]);
-  const justified = new Map(
-    [...REGISTER].filter(([, entry]) => entry.basis.kind !== 'unjustified'),
-  );
-  expect(migrationProblems(justified, false, allowlist)).toEqual([]);
+  // Migration is closed and the real register has no unjustified entry left.
+  expect(MIGRATION_OPEN).toBe(false);
+  expect([...REGISTER.values()].filter((entry) => entry.basis.kind === 'unjustified')).toEqual([]);
+  const justified = new Map(REGISTER);
+  expect(migrationProblems(justified, MIGRATION_OPEN, allowlist)).toEqual([]);
   const added: Limit = {
     ...entryOf('handoff.maxTraces'),
     id: 'example.newCap',
     basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
   };
-  expect(migrationProblems(new Map([...justified, [added.id, added]]), false, allowlist)).toEqual([
-    'example.newCap: unjustified entry while migration is closed',
-  ]);
+  expect(
+    migrationProblems(new Map([...justified, [added.id, added]]), MIGRATION_OPEN, allowlist),
+  ).toEqual(['example.newCap: unjustified entry while migration is closed']);
 });
 
 test('a step-level timeout is checked like a job timeout', () => {
