@@ -429,3 +429,52 @@ test('a lowered session share fails only when the workflow setting is above the 
     ).ok,
   ).toBe(true);
 });
+
+// L11 exit D1(b), approved by the maintainer on 2026-11-29: the change setting's hard maximum is
+// the largest count at which the packet cap holds its floor, within the measured expansion.
+test('limits.coverage.packetChanges at its maximum parses, and one more fails with category limits', () => {
+  const name = 'limits.coverage.packetChanges';
+  const maximum = limit('packet.changesMax');
+  expect(maximum).toBeGreaterThanOrEqual(158);
+  expect(hardMaximum(REGISTER, 'packet.changes')).toBe(maximum);
+  const at = parsed(document({ [name]: maximum }));
+  expect(at.config.limits).toEqual({ coverage: { packetChanges: maximum } });
+  const register = configRegister(at.config);
+  expect(register.get('packet.changes')?.value).toBe(maximum);
+  expect(register.get('packet.bytes')!.value).toBeGreaterThanOrEqual(
+    register.get('packet.floorBytes')!.value,
+  );
+  expect(parseReviewConfig(document({ [name]: maximum + 1 }))).toEqual(
+    limitsError(name, 'packet.changesMax'),
+  );
+  // More changes lower what the other heap settings may take, as checkSettings evaluates them:
+  // the retained-bytes joint maximum, the concurrency and token maxima, and the packet cap.
+  const heapBounds = [
+    'runner.maxEvidenceRetainedBytes',
+    'analysis.maxConcurrentCallsMax',
+    'analysis.completionTokensMax',
+    'packet.bytes',
+  ] as const;
+  const atChanges = (changes: number) => {
+    const { register: built, problems } = checkSettings(
+      DEFINITIONS,
+      new Map([['packet.changes', changes]]),
+    );
+    expect(problems, String(changes)).toEqual([]);
+    return heapBounds.map((id) => built.get(id)!.value);
+  };
+  const [base, raised, top] = [limit('packet.changes'), 160, maximum].map(atChanges);
+  for (const [i, id] of heapBounds.entries()) {
+    expect(raised[i], id).toBeLessThanOrEqual(base[i]);
+    expect(top[i], id).toBeLessThanOrEqual(raised[i]);
+  }
+  expect(raised[0]).toBeLessThan(base[0]);
+  expect(top[0]).toBeLessThan(raised[0]);
+  // At the change maximum the other heap settings are held at their defaults: one more call in
+  // flight breaks its own maximum, and the change setting at 160 with the concurrency maximum of
+  // the defaults is refused on the change maximum it lowers, naming both.
+  expect(top[1]).toBe(limit('analysis.maxConcurrentCalls'));
+  expect(
+    parseReviewConfig(document({ [name]: 160, 'limits.analysis.maxConcurrentCalls': base[1] })),
+  ).toEqual(limitsError(name, 'packet.changesMax', ['limits.analysis.maxConcurrentCalls']));
+});
