@@ -47,6 +47,17 @@ field unset. The job timeout is a workflow input, not a field. Parse-safety
 bounds, platform limits, schema and identity bounds, and freshness allowances
 are never fields.
 
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+the L11 exit decisions D1(a), D2(a) and D6(a), approved by the maintainer on
+2026-11-28, `limits/l11-exit-proposal.md`): three more register entries are
+adopter configuration, which extends the approved 29 fields to 32. They are
+`limits.coverage.packetChanges` (`limit:packet.changes`, at most
+`limit:packet.changesMax`), `limits.coverage.excerptCodeUnits`
+(`limit:packet.excerptCodeUnits`, at most `limit:packet.excerptCodeUnitsMax`)
+and `limits.coverage.workflows` (`limit:w2.actions.maxWorkflows`, at most
+`limit:w2.actions.maxWorkflowsMax`, which follows the session request share).
+They follow every rule of the note above.
+
 The [C3 policy contract](SPEC-advisory-policy.md) defines applicability.
 
 ## Objective

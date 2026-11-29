@@ -10,6 +10,8 @@ import {
 import { formDecisionUnits } from './units.js';
 import { evaluateUnitPolicy, summarizeDecisionCoverage } from './units.js';
 import { parseReviewConfig } from './config.js';
+import { atSettings } from '../tests/support/settings.js';
+import { limit } from './limits.js';
 import type { AssessmentState } from './policy.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
@@ -1044,6 +1046,21 @@ test('keeps the entire accepted 128-change inventory; T4 overflow has no usable 
   const rejected = validateReviewPacket(overflow.packet, overflow.expected);
   expect(rejected).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
   expect(rejected).not.toHaveProperty('packet');
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): T4 refuses the change past the setting.
+test('limits.coverage.packetChanges below its default: T4 rejects the change past the setting with budget', () => {
+  const setting = 64;
+  expect(setting).toBeLessThan(limit('packet.changes'));
+  atSettings({ 'limits.coverage.packetChanges': setting }, () => {
+    expect(packetLimits().changes).toBe(setting);
+    const f = fixture(Array.from({ length: setting }, (_, i) => npm(`package-${i}`)));
+    expect(formDecisionUnits(accepted(f)).units).toHaveLength(setting);
+    const overflow = fixture([...f.packet.changes, npm('overflow')]);
+    const rejected = validateReviewPacket(overflow.packet, overflow.expected);
+    expect(rejected).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
+    expect(rejected).not.toHaveProperty('packet');
+  });
 });
 
 test.each(['proof_count', 'path_length'])(

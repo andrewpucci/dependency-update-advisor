@@ -4,10 +4,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import type { ConfigResult, ReviewConfig } from './config.js';
 import { limit } from './limits.js';
 
-const MAX_CONTEXT_DEPENDENCIES = limit('context.maxDependencies');
 const MAX_CONTEXT_ID_CODE_UNITS = limit('context.maxIdCodeUnits');
 const MAX_CONTEXT_PATH_BYTES = limit('context.maxPathBytes');
-const MAX_SOURCE_EXCERPT_CODE_UNITS = limit('context.maxSourceExcerptCodeUnits');
 const REASONS = [
   'no-match',
   'missing-source',
@@ -215,7 +213,7 @@ function fitsContextBudget(result: SourceContextSuccess): boolean {
 function validDependencies(dependencies: readonly DependencyIdentity[]): boolean {
   if (
     !Array.isArray(dependencies) ||
-    dependencies.length > MAX_CONTEXT_DEPENDENCIES ||
+    dependencies.length > limit('context.maxDependencies') ||
     Array.from(dependencies).some(
       (dependency) =>
         !dependency ||
@@ -672,7 +670,7 @@ export async function sourceContextCandidates(
 }
 
 function sourceExcerpt(trimmed: string): string {
-  let excerpt = trimmed.slice(0, MAX_SOURCE_EXCERPT_CODE_UNITS);
+  let excerpt = trimmed.slice(0, limit('context.maxSourceExcerptCodeUnits'));
   const last = excerpt.charCodeAt(excerpt.length - 1);
   if (last >= CHAR_CODE.surrogateFirst && last <= CHAR_CODE.highSurrogateLast)
     excerpt = excerpt.slice(0, -1);

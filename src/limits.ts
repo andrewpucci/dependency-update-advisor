@@ -2314,8 +2314,7 @@ export const DEFINITIONS = [
     128,
     'count',
     {
-      setting:
-        'internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.packetChanges (L11 D1(a), #383) awaits a maintainer decision',
+      setting: 'limits.coverage.packetChanges',
       maximum: 'packet.changesMax',
     },
     `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now.`,
@@ -2523,8 +2522,7 @@ export const DEFINITIONS = [
     500,
     'code units',
     {
-      setting:
-        'internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.excerptCodeUnits (L11 D2(a), #383) awaits a maintainer decision',
+      setting: 'limits.coverage.excerptCodeUnits',
       maximum: 'packet.excerptCodeUnitsMax',
     },
     `The adopter: a longer excerpt shows the model more of each usage and discloses more source, at more model input; the excerpt files remain the adopter's choice. Section 5 admitted it as configuration (L11, Q27(a)); limit:packet.facts, limit:signals.reasonCodeUnits and limit:signals.npmMaxMaintainers follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D2(a).`,
@@ -3772,8 +3770,7 @@ export const DEFINITIONS = [
     20,
     'count',
     {
-      setting:
-        'internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.workflows (L11 D6, #383) awaits a maintainer decision',
+      setting: 'limits.coverage.workflows',
       maximum: 'w2.actions.maxWorkflowsMax',
     },
     `The adopter: a smaller setting reads fewer workflow files and records the rest as skipped with a budget gap, so the adopter bears how much of a PR's Actions changes is inventoried. Q9(a) admitted it as configuration with a hard maximum of the session request share over the reads per workflow. ${L11_EXIT_APPROVAL}: D6(a), with the session keeping commits and trees by sha so a later workflow costs its blob reads only.`,

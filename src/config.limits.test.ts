@@ -64,7 +64,7 @@ const unsetMembers = (bound: string, ...set: string[]) =>
   ).map((entry) => `${field(entry)} (default)`);
 
 test('the schema lists exactly the register settings, each an integer of at least 1 with its default', () => {
-  expect(SETTINGS).toHaveLength(29);
+  expect(SETTINGS).toHaveLength(32);
   const listed = Object.entries(schema.properties.limits.properties).flatMap(([group, node]) =>
     Object.entries((node as { properties: Record<string, object> }).properties).map(
       ([name, property]) => [`limits.${group}.${name}`, property] as const,
@@ -299,7 +299,9 @@ test('each setting at 1 is valid or names the bound it breaks, never a value', (
     'limits.evidence.deadlineMs': 'advisory.discovery.spellingCeilingMax',
     'limits.githubRequests.snapshot': 'snapshot.fixedReads',
     'limits.evidenceBytes.snapshot': 'evidence.allocation.transport.snapshot.maxTotalBytes',
-    // The internal workflow cap (limit:w2.actions.maxWorkflows, L11 D6) needs session reads.
+    'limits.coverage.packetChanges': 'packet.changes',
+    'limits.coverage.excerptCodeUnits': 'signals.reasonCodeUnits',
+    // The unset workflow setting's default needs session reads (limit:w2.actions.maxWorkflowsMax).
     'limits.githubRequests.session': 'w2.actions.maxWorkflowsMax',
     'limits.evidenceBytes.session': 'w2.session.maxResponseBytes',
     'limits.evidenceBytes.registry': 'evidence.envelope.maxResponseBytes',
@@ -390,4 +392,31 @@ test('limits.evidenceBytes.session below the session response cap fails with cat
   });
   expect(JSON.stringify(below)).not.toContain(String(cap - 1));
   expect(parseReviewConfig(document({ 'limits.evidenceBytes.session': cap })).ok).toBe(true);
+});
+
+// The session request share bounds the workflow setting (L11 D6): a lowered share fails only when
+// the workflow setting it then implies is above the new maximum, and names it.
+test('a lowered session share fails only when the workflow setting is above the maximum it leaves', () => {
+  const at = (session: number) =>
+    buildRegister(DEFINITIONS, new Map([['evidence.allocation.session.maxRequests', session]])).get(
+      'w2.actions.maxWorkflowsMax',
+    )!.value;
+  const workflows = limit('w2.actions.maxWorkflows');
+  let lowest = limit('evidence.allocation.session.maxRequests');
+  while (at(lowest - 1) >= workflows) lowest -= 1;
+  expect(parseReviewConfig(document({ 'limits.githubRequests.session': lowest })).ok).toBe(true);
+  expect(parseReviewConfig(document({ 'limits.githubRequests.session': lowest - 1 }))).toEqual(
+    limitsError('limits.githubRequests.session', 'w2.actions.maxWorkflowsMax', [
+      'limits.coverage.workflows (default)',
+    ]),
+  );
+  // Setting the workflows to what the lower share leaves makes it valid.
+  expect(
+    parseReviewConfig(
+      document({
+        'limits.githubRequests.session': lowest - 1,
+        'limits.coverage.workflows': at(lowest - 1),
+      }),
+    ).ok,
+  ).toBe(true);
 });

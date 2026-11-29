@@ -514,7 +514,7 @@ test('the budget guide lists every setting with its register entry, default, bou
   const settings = [...REGISTER.values()].filter((entry) =>
     entry.configurable?.setting.startsWith('limits.'),
   );
-  expect(settings).toHaveLength(29);
+  expect(settings).toHaveLength(32);
   const flat = guide.replace(/\n\s*/g, ' ');
   for (const entry of settings) {
     const start = guide.indexOf(`### \`${entry.configurable!.setting}\``);

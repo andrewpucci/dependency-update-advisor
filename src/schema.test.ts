@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { EVIDENCE_REASONS, packetLimits, validateReviewPacket } from './schema.js';
+import { atSettings } from '../tests/support/settings.js';
 import {
   FLOOR_EVIDENCE_REASONS,
   FLOOR_SHAPES,
@@ -1079,6 +1080,24 @@ test('enforces C2 excerpt code-unit bounds without losing immutable facts', () =
     error: { category: 'budget', field: 'context' },
   });
   expect(result.context.dependencies[0].facts[0].excerpt).toHaveLength(500);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): T4 refuses an excerpt past the setting.
+test('limits.coverage.excerptCodeUnits below its default: T4 rejects an excerpt past the setting with budget', () => {
+  const setting = 200;
+  expect(setting).toBeLessThan(limit('packet.excerptCodeUnits'));
+  atSettings({ 'limits.coverage.excerptCodeUnits': setting }, () => {
+    expect(packetLimits().excerptCodeUnits).toBe(setting);
+    const f = contextFixture();
+    f.context.dependencies[0].facts[0].excerpt = 'é'.repeat(setting);
+    f.expected.context = structuredClone(f.context);
+    expect(accepted(f).context.dependencies[0].facts[0].excerpt).toHaveLength(setting);
+    f.context.dependencies[0].facts[0].excerpt += 'é';
+    expect(validateReviewPacket(f.packet, f.expected)).toMatchObject({
+      ok: false,
+      error: { category: 'budget', field: 'context' },
+    });
+  });
 });
 
 test('rejects proposed-version findings and available lookups backed only by base evidence', () => {

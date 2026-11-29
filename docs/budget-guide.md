@@ -31,6 +31,106 @@ when the two differ.
   review more heap than that.
 - Settings do not apply to the reads that load the config file itself.
 
+## Coverage
+
+### `limits.coverage.packetChanges`
+
+- Register entry: `limit:packet.changes`.
+- Default: 128.
+- Minimum: 1.
+- Maximum: `limit:packet.changesMax`: 128 with every other setting at its
+  default.
+- What happens when the review reaches it: The packet is rejected with budget on
+  changes, counted before reference resolution, and no usable packet is
+  returned.
+
+### `limits.coverage.excerptCodeUnits`
+
+- Register entry: `limit:packet.excerptCodeUnits`.
+- Default: 500 code units.
+- Minimum: 1.
+- Maximum: `limit:packet.excerptCodeUnitsMax`: 1,260 code units with every other
+  setting at its default.
+- What happens when the review reaches it: An over-long excerpt rejects the
+  context with budget on context. Policy signals mark an over-long known value
+  as truncated and drop it.
+
+### `limits.coverage.pipSpellings`
+
+- Register entry: `limit:advisory.discovery.spellingCeiling`.
+- Default: 243.
+- Minimum: 1.
+- Maximum: `limit:advisory.discovery.spellingCeilingMax`: 19,683 with every
+  other setting at its default.
+- What happens when the review reaches it: A name with more spellings than the
+  setting (more than 5 separators at the default) is unsupported before any
+  request.
+
+### `limits.coverage.npmRoots`
+
+- Register entry: `limit:w2.npm.maxRoots`.
+- Default: 10.
+- Minimum: 1.
+- Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
+  default.
+- What happens when the review reaches it: Roots past the cap are not read; a
+  budget gap is recorded for the whole inventory and the first sorted roots are
+  kept.
+
+### `limits.coverage.workflows`
+
+- Register entry: `limit:w2.actions.maxWorkflows`.
+- Default: 20.
+- Minimum: 1.
+- Maximum: `limit:w2.actions.maxWorkflowsMax`: 59 with every other setting at
+  its default.
+- What happens when the review reaches it: Files past the cap are not read, are
+  recorded as skipped, and add a budget gap; changes from files already read are
+  kept.
+
+### `limits.coverage.uvRoots`
+
+- Register entry: `limit:w2.uv.maxRoots`.
+- Default: 20.
+- Minimum: 1.
+- Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
+  default.
+- What happens when the review reaches it: Configured roots above the cap make
+  the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are
+  not read and each adds a budget gap.
+
+### `limits.coverage.sourceFileBytes`
+
+- Register entry: `limit:context.maxSourceFileBytes`.
+- Default: 65,536 bytes (64 KiB).
+- Minimum: 1.
+- Maximum: `limit:snapshot.maxBlobBytes`: 760,689 bytes with every other setting
+  at its default.
+- What happens when the review reaches it: A file over the cap is not used:
+  reason file-byte-limit is recorded, no facts come from it, status is partial,
+  and other files are still scanned.
+
+### `limits.coverage.sourceReadBytes`
+
+- Register entry: `limit:context.maxTotalSourceReadBytes`.
+- Default: 1,048,576 bytes (1 MiB).
+- Minimum: 1.
+- Maximum: `limit:evidence.allocation.transport.snapshot.maxTotalBytes`:
+  9,437,184 bytes (9 MiB) with every other setting at its default.
+- What happens when the review reaches it: When the 1 MiB budget is spent, later
+  files are not read. Reason total-read-limit is recorded and collection stops;
+  facts already found are kept (partial).
+
+### `limits.coverage.tagCandidates`
+
+- Register entry: `limit:research.maxTagCandidates`.
+- Default: 100.
+- Minimum: 1.
+- Maximum: `limit:evidence.allocation.upstream.maxRequests`: 240 with every
+  other setting at its default.
+- What happens when the review reaches it: The candidate past the cap fails with
+  reason budget; the upstream stage stops with that reason.
+
 ## Evidence time
 
 ### `limits.evidence.deadlineMs`
@@ -250,73 +350,6 @@ when the two differ.
 - What happens when the review reaches it: Input over the cap throws budget; an
   output that cannot fit is unavailable with reason budget; optional proofs are
   dropped first and scope records kept.
-
-## Coverage
-
-### `limits.coverage.pipSpellings`
-
-- Register entry: `limit:advisory.discovery.spellingCeiling`.
-- Default: 243.
-- Minimum: 1.
-- Maximum: `limit:advisory.discovery.spellingCeilingMax`: 19,683 with every
-  other setting at its default.
-- What happens when the review reaches it: A name with more spellings than the
-  setting (more than 5 separators at the default) is unsupported before any
-  request.
-
-### `limits.coverage.npmRoots`
-
-- Register entry: `limit:w2.npm.maxRoots`.
-- Default: 10.
-- Minimum: 1.
-- Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
-  default.
-- What happens when the review reaches it: Roots past the cap are not read; a
-  budget gap is recorded for the whole inventory and the first sorted roots are
-  kept.
-
-### `limits.coverage.uvRoots`
-
-- Register entry: `limit:w2.uv.maxRoots`.
-- Default: 20.
-- Minimum: 1.
-- Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
-  default.
-- What happens when the review reaches it: Configured roots above the cap make
-  the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are
-  not read and each adds a budget gap.
-
-### `limits.coverage.sourceFileBytes`
-
-- Register entry: `limit:context.maxSourceFileBytes`.
-- Default: 65,536 bytes (64 KiB).
-- Minimum: 1.
-- Maximum: `limit:snapshot.maxBlobBytes`: 760,689 bytes with every other setting
-  at its default.
-- What happens when the review reaches it: A file over the cap is not used:
-  reason file-byte-limit is recorded, no facts come from it, status is partial,
-  and other files are still scanned.
-
-### `limits.coverage.sourceReadBytes`
-
-- Register entry: `limit:context.maxTotalSourceReadBytes`.
-- Default: 1,048,576 bytes (1 MiB).
-- Minimum: 1.
-- Maximum: `limit:evidence.allocation.transport.snapshot.maxTotalBytes`:
-  9,437,184 bytes (9 MiB) with every other setting at its default.
-- What happens when the review reaches it: When the 1 MiB budget is spent, later
-  files are not read. Reason total-read-limit is recorded and collection stops;
-  facts already found are kept (partial).
-
-### `limits.coverage.tagCandidates`
-
-- Register entry: `limit:research.maxTagCandidates`.
-- Default: 100.
-- Minimum: 1.
-- Maximum: `limit:evidence.allocation.upstream.maxRequests`: 240 with every
-  other setting at its default.
-- What happens when the review reaches it: The candidate past the cap fails with
-  reason budget; the upstream stage stops with that reason.
 
 ## Model analysis
 

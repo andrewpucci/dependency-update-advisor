@@ -965,3 +965,27 @@ test('limits.evidenceBytes.actionsRetained below its default: the inventory is t
     expect(Buffer.byteLength(JSON.stringify(limited))).toBeLessThanOrEqual(fullSize - 1);
   });
 });
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): workflows past the setting are skipped.
+test('limits.coverage.workflows below its default: workflows past the setting are skipped with budget', async () => {
+  const setting = 2;
+  expect(setting).toBeLessThan(limit('w2.actions.maxWorkflows'));
+  const f = fixture();
+  const paths = [workflow, ...['a', 'b', 'c'].map((name) => `.github/workflows/${name}.yml`)];
+  for (const path of paths.slice(1)) {
+    f.discovery.files = [
+      ...f.discovery.files,
+      { path, previousPath: null, status: 'modified', blobSha: null },
+    ];
+    for (const side of ['base', 'head'])
+      f.files[`${side}:${path}`] = f.files[`${side}:${workflow}`];
+  }
+  await atSettings({ 'limits.coverage.workflows': setting }, async () => {
+    f.input.limits.maxWorkflows = w2EvidenceLimits().actions.maxWorkflows;
+    expect(f.input.limits.maxWorkflows).toBe(setting);
+    const limited = inventory(await collectActionsInventory(f.input, { session: f.session }));
+    expect(limited.coverage.reasons).toContain('budget');
+    const read = paths.filter((path) => f.calls.some((call) => call.endsWith(`:${path}`)));
+    expect(read).toHaveLength(setting);
+  });
+});

@@ -333,6 +333,24 @@
               "minimum": 1,
               "default": 100,
               "description": "Register entry research.maxTagCandidates (count); its hard bounds are evaluated at the file's settings."
+            },
+            "packetChanges": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 128,
+              "description": "Register entry packet.changes (count); its hard bounds are evaluated at the file's settings."
+            },
+            "excerptCodeUnits": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 500,
+              "description": "Register entry packet.excerptCodeUnits (code units); its hard bounds are evaluated at the file's settings."
+            },
+            "workflows": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 20,
+              "description": "Register entry w2.actions.maxWorkflows (count); its hard bounds are evaluated at the file's settings."
             }
           }
         },
