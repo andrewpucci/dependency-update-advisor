@@ -10,6 +10,11 @@
  *   entry is partial for every reason, and every change id is padded to `idCodeUnits` with a
  *   three-byte character. With n eligible changes and k anchors the limits number (n − k)(k − 1) × 2, so k is the
  *   middle of n.
+ * - `structuralShape`: `expansionShape` on an all-npm packet. The changes that are not npm
+ *   transitive updates rooted on both sides (the scenario's npm additions, its actions change and
+ *   its uv change) are dropped first, with every record that names them, so all n changes are
+ *   eligible, the anchors number ⌈(n − 1) / 2⌉ + 1, and the limits reach the structural maximum,
+ *   maxRelationshipLimits(n) in src/limits.ts (L11 exit D1(b) review, S1).
  * - `denseShape`: the most values per packet byte. Every 64-hex id becomes the shortest distinct
  *   hex string, so ids no longer outweigh the values that reference them.
  */
@@ -51,16 +56,53 @@ type Packet = {
   reachability: unknown[];
 };
 
+const isEligible = (c: Change) =>
+  c.ecosystem === 'npm' &&
+  c.role === 'transitive' &&
+  c.kind === 'update' &&
+  c.to?.root === '.' &&
+  c.from?.root === '.';
+
+type Dump = {
+  packet: unknown;
+  signalAttempts?: { memberId?: string }[];
+};
+
+export function structuralShape(dump: Dump, idCodeUnits: number) {
+  const packet = dump.packet as Packet & {
+    findings: { memberId?: string }[];
+    coverage: Record<string, { sourceIds: string[] }>;
+  };
+  const dropped = new Set(packet.changes.filter((c) => !isEligible(c)).map((c) => c.id));
+  const kept = (id: string | undefined) => id === undefined || !dropped.has(id);
+  packet.changes = packet.changes.filter((c) => !dropped.has(c.id));
+  packet.findings = packet.findings.filter((finding) => kept(finding.memberId));
+  if (dump.signalAttempts)
+    dump.signalAttempts = dump.signalAttempts.filter((attempt) => kept(attempt.memberId));
+  type Subject = { memberId?: string };
+  const used = new Set([
+    ...packet.changes.flatMap((c) => [c.from?.sourceId, c.to?.sourceId]),
+    ...Object.values(packet.coverage).flatMap((entry) => entry.sourceIds),
+  ]);
+  packet.sources = packet.sources.flatMap((source) => {
+    const provenance = source.provenance as { subjects?: Subject[] };
+    const named = [
+      ...(source.memberIds ?? []),
+      ...(provenance.subjects ?? []).flatMap((subject) => subject.memberId ?? []),
+    ];
+    // A source that named only dropped changes goes with them, unless a kept record cites it.
+    if (named.length > 0 && named.every((id) => dropped.has(id)) && !used.has(source.id)) return [];
+    if (source.memberIds) source.memberIds = source.memberIds.filter(kept);
+    if (provenance.subjects)
+      provenance.subjects = provenance.subjects.filter((subject) => kept(subject.memberId));
+    return [source];
+  });
+  return expansionShape(dump, idCodeUnits);
+}
+
 export function expansionShape(dump: { packet: unknown }, idCodeUnits: number) {
   const packet = dump.packet as Packet;
-  const eligible = packet.changes.filter(
-    (c) =>
-      c.ecosystem === 'npm' &&
-      c.role === 'transitive' &&
-      c.kind === 'update' &&
-      c.to?.root === '.' &&
-      c.from?.root === '.',
-  );
+  const eligible = packet.changes.filter(isEligible);
   // (n − k)(k − 1) is largest at k = ⌈(n + 1) / 2⌉ for n eligible changes.
   const anchors = Math.ceil((eligible.length + 1) / 2);
   const bySource = new Map<string, Change[]>();

@@ -43,6 +43,10 @@ when the two differ.
 - What happens when the review reaches it: The packet is rejected with budget on
   changes, counted before reference resolution, and no usable packet is
   returned.
+- Raising it needs `limit:analysis.maxCalls` (`limits.analysis.maxCalls`) raised
+  too. A call analyses at most `limit:analysis.maxUnits` units (8 at the
+  defaults), so the default 32 calls analyse about 256 units; a review with more
+  units leaves the rest without a model assessment.
 
 ### `limits.coverage.excerptCodeUnits`
 
@@ -368,7 +372,7 @@ when the two differ.
 - Register entry: `limit:analysis.completionTokens`.
 - Default: 16,384 tokens.
 - Minimum: 1.
-- Maximum: `limit:analysis.completionTokensMax`: 66,965 tokens with every other
+- Maximum: `limit:analysis.completionTokensMax`: 66,951 tokens with every other
   setting at its default.
 - What happens when the review reaches it: A reply that reaches the cap ends
   with finish_reason length and is reported truncated. The batch splits toward

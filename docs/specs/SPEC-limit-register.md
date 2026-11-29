@@ -653,6 +653,19 @@ other setting at its default (the floor rule). It never exceeds
 extrapolated. The default of `limit:packet.changes` is unchanged. An adopter
 may now raise the change setting up to that maximum.
 
+Amended (L11, D1(b) time maximum; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:packet.changesMax` is also never above `limit:packet.changesTimeMax`.
+That is the largest change count whose deterministic analysis CPU, on the
+cost curve `npm run measure:analysis-time` fits, takes at most
+`limit:analysis.maxAnalysisMs` on a runner 10 times slower (the allowance of
+#467). The whole analysis time is the budget, with no share of it reserved.
+The fit follows the harm-fit rule, and its costliest shape is the all-npm
+structural shape, whose relationship limits reach the structural maximum. The
+expansion heap series also measures that shape, at the largest of 3
+bisections per point. So the maximum is the smallest of three terms: the
+floor rule, `limit:runner.unitExpansionMaxChanges` and the time maximum.
+
 ### 6. Changing a limit
 
 A change edits one register entry: its value and its basis together. The

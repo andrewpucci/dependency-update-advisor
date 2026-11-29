@@ -1304,6 +1304,22 @@ export const harmPoint = (
         (1 / exponent),
   );
 
+/**
+ * The time maximum of the change count (L11, D1(b) time maximum; approved by the maintainer on
+ * 2026-11-29, #383): the largest count whose deterministic analysis CPU, on the measured cost
+ * curve time = msPerChange × count × (n ÷ count)^exponent through the largest count timed, takes
+ * at most the guaranteed analysis time on a runner HARM_SLOWER_RUNNER times slower, with no share
+ * of it reserved, rounded down. It is harmPoint with the whole analysis time in place of a share of
+ * the evidence deadline.
+ */
+export const analysisTimeMaximum = (
+  analysisMs: number,
+  msPerChange: number,
+  count: number,
+  exponent: number,
+): number =>
+  Math.floor(count * (analysisMs / HARM_SLOWER_RUNNER / (msPerChange * count)) ** (1 / exponent));
+
 /** GitHub wraps blob content at 60 base64 characters (the Get a blob response, docs.github.com). */
 const BLOB_BASE64_LINE = 60;
 /**
@@ -1957,7 +1973,34 @@ export const EXPANSION_HEAP_SERIES: readonly ExpansionHeapPoint[] = Object.freez
   { changes: 320, limits: 44_700, heapBytes: 418_516_893 },
   { changes: 448, limits: 87_780, heapBytes: 755_030_704 },
   { changes: 576, limits: 145_260, heapBytes: 1_197_450_692 },
+  { changes: 256, limits: 32_512, heapBytes: 330_171_836 },
+  { changes: 384, limits: 73_344, heapBytes: 687_711_975 },
+  { changes: 576, limits: 165_312, heapBytes: 1_412_008_718 },
 ]);
+
+/**
+ * The analysis time series npm run measure:analysis-time measured on 2026-11-29 (L11, D1(b) time
+ * maximum): per shape and change count, the three timed `assessAndRender` runs in ms. The
+ * structural shape costs more at the largest count, so limit:runner.analysisMsPerChange,
+ * limit:runner.analysisCountChanges and limit:runner.analysisExponentChanges are harmFit of it;
+ * src/limits.test.ts recomputes them.
+ */
+export const ANALYSIS_TIME_SERIES = Object.freeze({
+  structural: [
+    { changes: 128, ms: [1709, 1642, 1897] },
+    { changes: 196, ms: [3286, 2813, 3025] },
+    { changes: 256, ms: [5502, 5571, 6607] },
+    { changes: 384, ms: [10_877, 10_883, 10_681] },
+    { changes: 576, ms: [25_615, 28_043, 30_476] },
+  ],
+  expansion: [
+    { changes: 128, ms: [1653, 1653, 1816] },
+    { changes: 192, ms: [2739, 2908, 3061] },
+    { changes: 256, ms: [5587, 6117, 5435] },
+    { changes: 543, ms: [22_873, 25_649, 25_608] },
+    { changes: 576, ms: [28_542, 25_476, 26_073] },
+  ],
+} as const);
 
 /**
  * The smallest source and reachability verdict records T4 accepts (src/schema.ts source and
@@ -1997,12 +2040,28 @@ export const JSON_ESCAPE_BYTES = 6;
 
 /** The corpus of the three entries npm run measure:heap -- expansion measured (L11 exit D1(b)). */
 const EXPANSION_SERIES_CORPUS =
-  "the largest-expansion shape (tests/parity/heap-shapes.ts) on the large-inventory scenario at 60 npm members and the scenario's 4 other changes, its records repeated 1, 2, 3, 4, 5, 7 and 9 times under fresh ids, so 64, 128, 192, 256, 320, 448 and 576 changes, and the single largest-expansion packet of tests/parity/expansion-packet.ts (124 npm members and 4 others, 128 changes, 4,208,307 bytes), bisected by the same measure.ts in a separate invocation on the same day, which npm run measure:heap -- expansion now runs with the series: in each, about half the npm transitive updates of each packet made direct anchors and the rest each proving a path from one in its own lockfile, every anchor scope verdict failed for all ten reasons, every evidence entry partial for all ten reasons and every change id padded to limit:packet.idCodeUnits with a three-byte character, through validation, revalidation, analysis with a stub model (one call per limit:analysis.maxUnits units) and render, with the change cap at the packet's count, the finding cap at its findings and the call cap at two a change; and the large plain packet (93 members, 1,627,550 bytes) and the same repeated 4 times (6,520,373 bytes) for the plain rate; on Node 24.22.3 (V8 13.6) with a 1 MiB semi space. The packets of 448 and 576 changes end with a render-size gap: the brief, built in full, passes the comment and step-summary caps, as it would in a run";
+  "the largest-expansion shape (tests/parity/heap-shapes.ts) on the large-inventory scenario at 60 npm members and the scenario's 4 other changes, its records repeated 1, 2, 3, 4, 5, 7 and 9 times under fresh ids, so 64, 128, 192, 256, 320, 448 and 576 changes, and the single largest-expansion packet of tests/parity/expansion-packet.ts (124 npm members and 4 others, 128 changes, 4,208,307 bytes), bisected by the same measure.ts in a separate invocation on the same day, which npm run measure:heap -- expansion now runs with the series; and the all-npm structural shape (structuralShape in tests/parity/heap-shapes.ts: the scenario's npm additions, actions change and uv change dropped with the records that name them, so every change is eligible and the relationship limits reach maxRelationshipLimits) at 128 members twice, 192 twice and 192 three times (256, 384 and 576 changes), each bisected 3 times from a bracket around its guess with the batch identity hashed once per run, the largest kept (L11 exit D1(b) review, S1): in each, about half the npm transitive updates of each packet made direct anchors and the rest each proving a path from one in its own lockfile, every anchor scope verdict failed for all ten reasons, every evidence entry partial for all ten reasons and every change id padded to limit:packet.idCodeUnits with a three-byte character, through validation, revalidation, analysis with a stub model (one call per limit:analysis.maxUnits units) and render, with the change cap at the packet's count, the finding cap at its findings and the call cap at two a change; and the large plain packet (93 members, 1,627,550 bytes) and the same repeated 4 times (6,520,373 bytes) for the plain rate; on Node 24.22.3 (V8 13.6) with a 1 MiB semi space. The largest-expansion packets of 448 and 576 changes end with a render-size gap: the brief, built in full, passes the comment and step-summary caps, as it would in a run; the structural packets do not";
 /** Each series packet's figures, which the three entries share. */
 const EXPANSION_SERIES_POINTS =
-  'Per packet, the smallest --max-old-space-size at which it completes, less that of the large plain packet (38 MiB), plus the bisection resolution (1 MiB up to 256 changes; above, 1/256 of the guess as a power of two MiB), less the growth in packet bytes at the plain rate measured in the same run (13.07): 64 changes: 1,740 limits, 2,728,062 bytes, 84 MiB, 34,896,245 heap bytes; 128 changes: 7,080 limits, 5,458,234 bytes, 174 MiB, 93,576,959 heap bytes; 128 changes: 7,564 limits, 4,208,307 bytes, 170 MiB, 105,722,762 heap bytes; 192 changes: 16,020 limits, 8,188,406 bytes, 288 MiB, 177,423,497 heap bytes; 256 changes: 28,560 limits, 10,918,578 bytes, 424 MiB, 284,338,707 heap bytes; 320 changes: 44,700 limits, 13,648,750 bytes, 585 MiB to 2 MiB, 418,516,893 heap bytes; 448 changes: 87,780 limits, 19,109,094 bytes, 974 MiB to 2 MiB, 755,030,704 heap bytes; 576 changes: 145,260 limits, 24,569,438 bytes, 1,462 MiB to 4 MiB, 1,197,450,692 heap bytes';
+  'Per packet, the smallest --max-old-space-size at which it completes, less that of the large plain packet (38 MiB), plus the bisection resolution (1 MiB up to 256 changes; above, 1/256 of the guess as a power of two MiB), less the growth in packet bytes at the plain rate measured in the same run (13.07): 64 changes: 1,740 limits, 2,728,062 bytes, 84 MiB, 34,896,245 heap bytes; 128 changes: 7,080 limits, 5,458,234 bytes, 174 MiB, 93,576,959 heap bytes; 128 changes: 7,564 limits, 4,208,307 bytes, 170 MiB, 105,722,762 heap bytes; 192 changes: 16,020 limits, 8,188,406 bytes, 288 MiB, 177,423,497 heap bytes; 256 changes: 28,560 limits, 10,918,578 bytes, 424 MiB, 284,338,707 heap bytes; 320 changes: 44,700 limits, 13,648,750 bytes, 585 MiB to 2 MiB, 418,516,893 heap bytes; 448 changes: 87,780 limits, 19,109,094 bytes, 974 MiB to 2 MiB, 755,030,704 heap bytes; 576 changes: 145,260 limits, 24,569,438 bytes, 1,462 MiB to 4 MiB, 1,197,450,692 heap bytes; structural 256 changes: 32,512 limits, 8,296,365 bytes, 435 MiB (435, 435 and 435), 330,171,836 heap bytes; structural 384 changes: 73,344 limits, 8,699,361 bytes, 780 MiB to 2 MiB (780, 780 and 780), 687,711,975 heap bytes; structural 576 changes: 165,312 limits, 13,052,259 bytes, 1,523 MiB to 4 MiB (1,523, 1,519 and 1,519), 1,412,008,718 heap bytes';
 const EXPANSION_SERIES_HEADROOM =
   'none: a platform property, not a demand. limit:runner.unitExpansionHeapBytes charges the structural maximum of relationship limits, above what each measured packet reached, and the bisection resolution is added, so the bound is above every measured packet';
+/** The three measured entries of the analysis time fit share their command and corpus. */
+const ANALYSIS_TIME_BASIS = {
+  kind: 'measured',
+  command: 'npm run measure:analysis-time',
+  corpus:
+    "two packet shapes (tests/parity/heap-shapes.ts) on the large-inventory scenario: the structural shape, every change an npm transitive update rooted on both sides, the scenario's npm additions, actions change and uv change dropped with the records that name them, ⌈(n − 1) ÷ 2⌉ + 1 of them made direct anchors and the rest each proving a path from one, so the relationship limits reach the structural maximum, at 128, 196, 256, 384 and 576 changes (128 and 196 members once, 128 twice, 192 twice and three times); and the largest-expansion shape with the scenario's four other changes at 128, 192, 256, 543 and 576 (124 and 188 members once, 124 twice, 177 and 188 three times); every anchor scope verdict failed and every evidence entry partial for all ten reasons, every change id padded to limit:packet.idCodeUnits; each through validation, revalidation, analysis with a stub model, every unit analysed, and render (scripts/measure-heap/measure.ts), after a warm-up, with the batch identity hashed once per run; on Node 24.22.3 (V8 13.6) with a 1 MiB semi space, 4 cores, one process at a time. The expansion packets of 543 and 576 changes end with a render-size gap; the structural ones do not",
+  headroom:
+    'none: a platform property, not a demand; limit:packet.changesTimeMax applies the allowance of #467 for a runner 10 times slower',
+  measured: '2026-11-29',
+} as const;
+/** The per-shape slowest runs, which the three entries state. */
+const ANALYSIS_TIME_POINTS =
+  'the slowest of 3 runs of the assessAndRender stage: structural 1,897 ms at 128 changes, 3,286 at 196, 6,607 at 256, 10,883 at 384 and 30,476 at 576; expansion 1,816 at 128, 3,061 at 192, 6,117 at 256, 25,649 at 543 and 28,542 at 576. The structural shape is the costlier at the largest count and is fitted, under the rule of the harm fits (harmFit in scripts/probe-parse-cost/core.ts): the per-change cost at the largest count rounded up to 4 significant figures and the exponent, the least-squares slope of log time on log count over the series, rounded up to 2 decimals and to at least 1. The expansion shape fits 49.56 ms and 1.89. Before the batch identity was hashed once per run the structural shape took about 6 times as long (14,332 ms at 160 changes, 43,300 at 256)';
+/** The 2026-11-29 decision on the analysis time of the change count. */
+const L11_D1B_TIME_APPROVAL =
+  'Approved by the maintainer on 2026-11-29 (L11, D1(b): speed up batches, then the full analysis time on a runner 10 times slower, #383)';
 /** The L11 exit decision D1(b), approved on 2026-11-29. */
 const L11_D1B_APPROVAL = 'Approved by the maintainer on 2026-11-29 (L11 exit D1(b), #383)';
 
@@ -2080,7 +2139,7 @@ export const DEFINITIONS = [
   },
   {
     id: 'runner.unitExpansionHeapBytesPerLimit',
-    value: 6804,
+    value: 7258,
     unit: 'bytes',
     protects:
       'States the heap one relationship limit of the decision-unit expansion costs (src/units.ts excludeAnchor writes one per excluded anchor and side, and the analysis projection, batches and render carry it), so limit:runner.unitExpansionHeapBytes can follow the change setting.',
@@ -2088,7 +2147,7 @@ export const DEFINITIONS = [
       kind: 'measured',
       command: 'npm run measure:heap -- expansion',
       corpus: EXPANSION_SERIES_CORPUS,
-      statistic: `${EXPANSION_SERIES_POINTS}. The rate is the least-squares fit of the heap on the relationship limits and the change count, through the origin, over the 8 packets, rounded up to a whole byte (expansionHeapFit in src/limits.ts)`,
+      statistic: `${EXPANSION_SERIES_POINTS}. The rate is the least-squares fit of the heap on the relationship limits and the change count, through the origin, over the 11 packets of both shapes, rounded up to a whole byte (expansionHeapFit in src/limits.ts); over the 8 largest-expansion packets alone it was 6,804 (2026-11-29)`,
       headroom: EXPANSION_SERIES_HEADROOM,
       measured: '2026-11-29',
     },
@@ -2098,7 +2157,7 @@ export const DEFINITIONS = [
   },
   {
     id: 'runner.unitExpansionHeapBytesPerChange',
-    value: 423_886,
+    value: 404_639,
     unit: 'bytes',
     protects:
       "States the heap the decision-unit expansion costs per change beside its relationship limits (each change's members, coverage limits and unit strings), so limit:runner.unitExpansionHeapBytes bounds every measured packet.",
@@ -2106,7 +2165,7 @@ export const DEFINITIONS = [
       kind: 'measured',
       command: 'npm run measure:heap -- expansion',
       corpus: EXPANSION_SERIES_CORPUS,
-      statistic: `${EXPANSION_SERIES_POINTS}. With limit:runner.unitExpansionHeapBytesPerLimit fixed, the rate is the largest per-change remainder over the 8 packets, (heap − rate per limit × limits) ÷ changes, rounded up (expansionHeapFit in src/limits.ts), so the bound is at or above every packet; the tightest is the single packet of 128 changes, which sets the rate and which the bound passes by 102 bytes at the limits it reached; the series packets sit 3% to 10% below it`,
+      statistic: `${EXPANSION_SERIES_POINTS}. With limit:runner.unitExpansionHeapBytesPerLimit fixed, the rate is the largest per-change remainder over the 11 packets of both shapes, (heap − rate per limit × limits) ÷ changes, rounded up (expansionHeapFit in src/limits.ts), so the bound is at or above every packet; the tightest is the structural packet of 384 changes, which sets the rate and which the bound passes by 153 bytes; the other structural packets sit 1.5% and 2.8% below it, the single largest-expansion packet 0.9% and the largest-expansion series 7% to 9.4%. Over the 8 largest-expansion packets alone it was 423,886 (2026-11-29)`,
       headroom: EXPANSION_SERIES_HEADROOM,
       measured: '2026-11-29',
     },
@@ -2125,7 +2184,7 @@ export const DEFINITIONS = [
       command: 'npm run measure:heap -- expansion',
       corpus: EXPANSION_SERIES_CORPUS,
       statistic:
-        'the change count of the largest packet in the series, 60 members and 4 other changes repeated 9 times',
+        'the change count of the largest packets in the series, 60 members and 4 other changes repeated 9 times, and the structural shape at 192 members repeated 3 times',
       headroom: EXPANSION_SERIES_HEADROOM,
       measured: '2026-11-29',
     },
@@ -2133,6 +2192,66 @@ export const DEFINITIONS = [
       'Not enforced. limit:packet.changesMax is at most this count; measuring further out would raise it where the floor allows.',
     test: 'src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor',
   },
+  {
+    id: 'runner.analysisMsPerChange',
+    value: 52.91,
+    unit: 'milliseconds',
+    protects:
+      'Records the deterministic analysis CPU one change costs at the largest count timed, on the costlier shape, so limit:packet.changesTimeMax can hold the change setting to the analysis time.',
+    basis: {
+      ...ANALYSIS_TIME_BASIS,
+      statistic: `Per change at the largest count of the structural shape: 30,476 ms for 576 changes, 52.909, rounded up to 52.91. Over the series, ${ANALYSIS_TIME_POINTS}`,
+    },
+    effect:
+      'Not enforced. limit:packet.changesTimeMax derives from it with limit:runner.analysisCountChanges and limit:runner.analysisExponentChanges; a larger cost lowers it.',
+    test: 'src/limits.test.ts > the analysis time maximum recomputes from the recorded timings',
+  },
+  {
+    id: 'runner.analysisCountChanges',
+    value: 576,
+    unit: 'count',
+    protects:
+      'Records the largest change count the analysis time was measured at, the point limit:packet.changesTimeMax extrapolates the cost curve from.',
+    basis: {
+      ...ANALYSIS_TIME_BASIS,
+      statistic: `The largest count of the structural series, 192 members repeated 3 times. ${ANALYSIS_TIME_POINTS}`,
+    },
+    effect: 'Not enforced. limit:packet.changesTimeMax derives from it.',
+    test: 'src/limits.test.ts > the analysis time maximum recomputes from the recorded timings',
+  },
+  {
+    id: 'runner.analysisExponentChanges',
+    value: 1.83,
+    // The register has no ratio unit: the value is the power the cost grows by with the count.
+    unit: 'count',
+    protects:
+      'Records how the analysis CPU grows with the change count, so limit:packet.changesTimeMax extrapolates along the curve, not linearly.',
+    basis: {
+      ...ANALYSIS_TIME_BASIS,
+      statistic: `The least-squares slope of log slowest time on log count over the structural series, 1.8296, rounded up to 1.83. ${ANALYSIS_TIME_POINTS}`,
+    },
+    effect:
+      'Not enforced. limit:packet.changesTimeMax derives from it; a larger exponent lowers it, since the maximum lies beyond the largest count timed.',
+    test: 'src/limits.test.ts > the analysis time maximum recomputes from the recorded timings',
+  },
+  derived(
+    'packet.changesTimeMax',
+    'count',
+    [
+      'analysis.maxAnalysisMs',
+      'runner.analysisMsPerChange',
+      'runner.analysisCountChanges',
+      'runner.analysisExponentChanges',
+    ],
+    analysisTimeMaximum,
+    `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774 at the defaults, 1.34 times the largest count timed. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`,
+    {
+      protects:
+        'Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.',
+      effect: 'Not enforced. limit:packet.changesMax is at most this count.',
+      test: 'src/limits.test.ts > the analysis time maximum recomputes from the recorded timings',
+    },
+  ),
   derived(
     'runner.unitExpansionHeapBytes',
     'bytes',
@@ -2142,7 +2261,7 @@ export const DEFINITIONS = [
       'runner.unitExpansionHeapBytesPerChange',
     ],
     expansionHeapBytesFor,
-    `The heap the decision-unit expansion takes at limit:packet.changes changes, beyond what the packet costs per byte: limit:runner.unitExpansionHeapBytesPerLimit × the most relationship limits the setting allows, maxRelationshipLimits = 2 ⌊(n − 1) ÷ 2⌋ ⌈(n − 1) ÷ 2⌉ (src/units.ts excludeAnchor; 8,064 at 128), plus limit:runner.unitExpansionHeapBytesPerChange × n, rounded up. The measured packets reach fewer limits than that structural maximum (their non-npm changes cannot be anchors), so the bound is above them again by its rate per limit. Measured at 128 changes only it was 108,351,425 bytes (2026-11-28), which pinned limit:packet.changesMax at 128 (D1(a)). ${L11_D1B_APPROVAL}.`,
+    `The heap the decision-unit expansion takes at limit:packet.changes changes, beyond what the packet costs per byte: limit:runner.unitExpansionHeapBytesPerLimit × the most relationship limits the setting allows, maxRelationshipLimits = 2 ⌊(n − 1) ÷ 2⌋ ⌈(n − 1) ÷ 2⌉ (src/units.ts excludeAnchor; 8,064 at 128), plus limit:runner.unitExpansionHeapBytesPerChange × n, rounded up. The largest-expansion packets reach fewer limits than that structural maximum (their non-npm changes cannot be anchors); the structural packets of the series reach it. maxRelationshipLimits does not count ambiguous_anchors limits: each names one relationship record, so there is at most one per relationship, and their bytes are charged with the relationship's by limit:runner.heapBytesPerPacketByte. Measured at 128 changes only it was 108,351,425 bytes (2026-11-28), which pinned limit:packet.changesMax at 128 (D1(a)). ${L11_D1B_APPROVAL}.`,
     {
       protects:
         'States the heap the decision-unit expansion (src/units.ts) takes at its structural maximum for the change setting, beyond what the packet costs per byte, so limit:packet.bytes can set it aside.',
@@ -2518,6 +2637,7 @@ export const DEFINITIONS = [
       'runner.unitExpansionHeapBytesPerLimit',
       'runner.unitExpansionHeapBytesPerChange',
       'runner.unitExpansionMaxChanges',
+      'packet.changesTimeMax',
     ],
     (...values) => {
       const heap = packetHeapInputs(values);
@@ -2531,6 +2651,7 @@ export const DEFINITIONS = [
         perLimit = 0,
         perChange = 0,
         measured = 0,
+        timeMax = 0,
       ] = values.slice(PACKET_HEAP_INPUTS.length);
       const inputs = {
         current,
@@ -2540,9 +2661,11 @@ export const DEFINITIONS = [
         perLimit,
         perChange,
       };
-      return largestAtFloor(measured, 0, (changes) => packetMarginAtChanges(heap, inputs, changes));
+      return largestAtFloor(Math.min(measured, timeMax), 0, (changes) =>
+        packetMarginAtChanges(heap, inputs, changes),
+      );
     },
-    `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). At the defaults it is 543: the evidence phase binds, and at 544 changes the floor (70,955,492 bytes) passes the packet cap (70,790,558), while the analysis phase still leaves 192,839,946. ${L11_D1B_APPROVAL}; D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`,
+    `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 543, the smallest of the three terms: the floor rule gives 543, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 774. The evidence phase binds: at 544 changes the floor (70,955,492 bytes) passes the packet cap (70,790,558), while the analysis phase still leaves 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`,
     {
       protects:
         'Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.',

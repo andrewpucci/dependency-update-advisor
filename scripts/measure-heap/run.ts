@@ -26,7 +26,8 @@
  *   plain rate, plus 1 MiB of resolution, within the derived projection caps.
  * - `limit:runner.unitExpansionHeapBytesPerLimit` and `limit:runner.unitExpansionHeapBytesPerChange`
  *   (L11 exit D1(b)): the same figure for the expansion series, the expansion shape at 64 to 576
- *   changes and the single packet above, fitted by expansionHeapFit (src/limits.ts);
+ *   changes and the single packet above, with the all-npm structural shape at 256, 384 and 576
+ *   changes (the largest of 3 bisections each), fitted by expansionHeapFit (src/limits.ts);
  *   `limit:runner.unitExpansionMaxChanges` is the largest count. `npm run measure:heap --
  *   expansion` measures only the plain rate and the series, in about two hours on 4 cores.
  * - `limit:runner.evidenceHeapBytesPerPacketByte`: the same growth with PHASE=evidence, which stops
@@ -86,6 +87,13 @@ const EXPANSION_MEMBERS = '124';
 /** 60 npm members give 64 changes with the scenario's four others, repeated up to 9 times. */
 const SERIES_MEMBERS = '60';
 const SERIES_COPIES = ['1', '2', '3', '4', '5', '7', '9'].map(Number);
+/**
+ * The structural series (L11 exit D1(b) review, S1): the all-npm structural shape, whose
+ * relationship limits reach maxRelationshipLimits, at 128 members twice, 192 twice and 192 three
+ * times (256, 384 and 576 changes), each bisected STRUCTURAL_INVOCATIONS times, the largest kept.
+ */
+const STRUCTURAL_POINTS = ['128x2', '192x2', '192x3'].map((point) => point.split('x').map(Number));
+const STRUCTURAL_INVOCATIONS = Number('3');
 /** The series packets bisected over the whole heap, whose fit brackets the larger ones. */
 const SERIES_FIT_COPIES = '4';
 /** A larger series packet is bisected to 1/256 of its guess, as a power of two MiB. */
@@ -231,13 +239,18 @@ async function expansionSeries(
 ) {
   // The series, and the single largest-expansion packet at the default change count with it.
   const shapes = [
-    ...SERIES_COPIES.map((copies) => ({ copies, members: SERIES_MEMBERS })),
-    { copies: 1, members: EXPANSION_MEMBERS },
+    ...SERIES_COPIES.map((copies) => ({ copies, members: SERIES_MEMBERS, shape: 'expansion' })),
+    { copies: 1, members: EXPANSION_MEMBERS, shape: 'expansion' },
+    ...STRUCTURAL_POINTS.map(([members, copies]) => ({
+      copies,
+      members: String(members),
+      shape: 'structural',
+    })),
   ];
-  const points = shapes.map(({ copies, members }) => {
-    const file = join(dir, `series-${members}-${copies}.json`);
+  const points = shapes.map(({ copies, members, shape }) => {
+    const file = join(dir, `series-${shape}-${members}-${copies}.json`);
     const built = JSON.parse(
-      node([join(HERE, 'packet.ts'), file, members, String(copies), 'expansion']),
+      node([join(HERE, 'packet.ts'), file, members, String(copies), shape]),
     ) as Built;
     const env = {
       HEAP_LIMIT_OVERRIDES: [
@@ -246,7 +259,7 @@ async function expansionSeries(
         `analysis.maxCalls=${Math.max(2 * built.changes, limit('analysis.maxCalls'))}`,
       ].join(','),
     };
-    return { copies, file, built, env };
+    return { copies, file, built, env, structural: shape === 'structural' };
   });
   const heapOf = (built: Built, mib: number, resolution: number) =>
     Math.ceil(
@@ -266,8 +279,12 @@ async function expansionSeries(
     console.error(JSON.stringify(row));
     return row;
   };
-  const small = points.filter((point) => point.copies <= Number(SERIES_FIT_COPIES));
-  const large = points.filter((point) => point.copies > Number(SERIES_FIT_COPIES));
+  const small = points.filter(
+    (point) => !point.structural && point.copies <= Number(SERIES_FIT_COPIES),
+  );
+  const large = points.filter(
+    (point) => point.structural || point.copies > Number(SERIES_FIT_COPIES),
+  );
   const first = await pool(
     small.map(
       (point) => async () => result(point, await minimumOldSpace(point.file, point.env), 1),
@@ -286,14 +303,11 @@ async function expansionSeries(
   const rest = await pool(
     [...large].reverse().map((point) => async () => {
       const resolution = resolutionOf(guess(point.built));
-      const mib = await minimumOldSpace(
-        point.file,
-        point.env,
-        'measure.ts',
-        guess(point.built),
-        resolution,
-      );
-      return result(point, mib, resolution);
+      const bisect = () =>
+        minimumOldSpace(point.file, point.env, 'measure.ts', guess(point.built), resolution);
+      const runs = point.structural ? STRUCTURAL_INVOCATIONS : 1;
+      const minima = await Promise.all(Array.from({ length: runs }, bisect));
+      return result(point, Math.max(...minima), resolution);
     }),
   );
   return [...first, ...rest.reverse()];

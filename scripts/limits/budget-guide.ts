@@ -112,6 +112,15 @@ const anchor = (title: string) =>
     .replace(/ /g, '-')}`;
 const JOINT_TITLE = 'Joint maximums';
 
+/**
+ * A setting another one must follow, stated beside it: the change setting admits more units than
+ * the default call cap analyses (L11 exit D1(b) review, N4).
+ */
+const FOLLOWS: Readonly<Record<string, (value: (id: string) => number) => string>> = {
+  'packet.changes': (value) =>
+    `Raising it needs ${cite('analysis.maxCalls')} (\`limits.analysis.maxCalls\`) raised too. A call analyses at most ${cite('analysis.maxUnits')} units (${value('analysis.maxUnits')} at the defaults), so the default ${value('analysis.maxCalls')} calls analyse about ${value('analysis.maxUnits') * value('analysis.maxCalls')} units; a review with more units leaves the rest without a model assessment.`,
+};
+
 function settingSection(
   setting: Setting,
   register: ReadonlyMap<string, Limit>,
@@ -140,6 +149,7 @@ function settingSection(
     ...bullet(`Minimum: ${minimum}`),
     ...bullet(`Maximum: ${maximum}`),
     ...bullet(`What happens when the review reaches it: ${entry.effect}`),
+    ...(FOLLOWS[entry.id] === undefined ? [] : bullet(FOLLOWS[entry.id]!(value))),
     '',
   ];
 }

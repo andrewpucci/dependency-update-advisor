@@ -436,3 +436,25 @@ test('a packet near its caps with the largest unit expansion passes the projecti
   });
   expect(result.kind).toBe('prepared');
 }, 120_000);
+
+test('the batch identity hashes the run once and still binds every run-wide input', async () => {
+  // L11, D1(b) batch identity (approved by the maintainer on 2026-11-29, #383): the run-wide
+  // inputs are hashed once per run and that digest stands in each batch's identity.
+  const { input } = await analysisScenario();
+  const id = (changes: Partial<typeof input> & { limits?: ReturnType<typeof analysisLimits> }) => {
+    const result = prepareAnalysisBatch({ ...input, limits: analysisLimits(), ...changes });
+    if (result.kind !== 'prepared') throw new Error('preparation');
+    return result.batch.batchId;
+  };
+  const base = id({});
+  expect(base).toMatch(/^v2:[0-9a-f]{64}$/u);
+  expect(id({})).toBe(base);
+  const limits = { ...analysisLimits(), maxUnits: analysisLimits().maxUnits - 1 };
+  const [first] = input.unitIds;
+  for (const changed of [
+    id({ evaluatedAt: input.evaluatedAt + 1 }),
+    id({ limits }),
+    id({ unitIds: [first] }),
+  ])
+    expect(changed).not.toBe(base);
+});

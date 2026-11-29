@@ -22,6 +22,9 @@ import {
   heapBytesFor,
   maxRelationshipLimits,
   EXPANSION_HEAP_SERIES,
+  ANALYSIS_TIME_SERIES,
+  HARM_SLOWER_RUNNER,
+  analysisTimeMaximum,
   expansionHeapBytesFor,
   expansionHeapFit,
   unitDerivedBytes,
@@ -68,7 +71,7 @@ test('packetLimits() is a frozen view of the register with the same values and k
   expect(Object.isFrozen(packetLimits())).toBe(true);
   const packetIds = [...REGISTER.keys()].filter((id) => id.startsWith('packet.')).sort();
   expect(packetIds).toEqual(keys.map((key) => `packet.${key}`).sort());
-  expect(packetIds).toHaveLength(19);
+  expect(packetIds).toHaveLength(20);
 });
 
 test('checkRegister names an entry whose basis kind is not one of the six', () => {
@@ -268,6 +271,8 @@ test('derived limits are wired to the entries they sum or copy', () => {
     'job.maxEvidenceDeadlineMs',
     'job.window',
     'measureDemand.testTimeoutMs',
+    'packet.changesMax',
+    'packet.changesTimeMax',
     'startup.maxReportedDurationMs',
   ]);
 });
@@ -1115,6 +1120,48 @@ test('the harm fits recompute from the recorded probe timings', () => {
   }
 });
 
+test('the analysis time maximum recomputes from the recorded timings', () => {
+  // L11, D1(b) time maximum, approved by the maintainer on 2026-11-29: the fit entries are harmFit
+  // of the costlier shape at the largest count, and the time maximum is the largest count whose
+  // fitted CPU on a runner 10 times slower fits the whole guaranteed analysis time.
+  const fits = Object.entries(ANALYSIS_TIME_SERIES).map(([shape, rows]) => ({
+    shape,
+    ...harmFit(
+      rows.map((row) => row.changes),
+      rows.map((row) => Math.max(...row.ms)),
+      limit('evidence.envelope.totalTimeoutMs'),
+    ),
+  }));
+  const costliest = fits.reduce((a, b) => (b.msPerUnit > a.msPerUnit ? b : a));
+  expect(costliest.shape).toBe('structural');
+  expect(limit('runner.analysisMsPerChange')).toBe(costliest.msPerUnit);
+  expect(limit('runner.analysisCountChanges')).toBe(costliest.count);
+  expect(limit('runner.analysisExponentChanges')).toBe(costliest.exponent);
+  const maximum = limit('packet.changesTimeMax');
+  expect(maximum).toBe(
+    analysisTimeMaximum(
+      limit('analysis.maxAnalysisMs'),
+      costliest.msPerUnit,
+      costliest.count,
+      costliest.exponent,
+    ),
+  );
+  // Every shape's fitted time at the maximum fits the analysis time on the slower runner, and
+  // one more change passes it on the costliest.
+  const at = (fit: (typeof fits)[number], n: number) =>
+    HARM_SLOWER_RUNNER * fit.msPerUnit * fit.count * (n / fit.count) ** fit.exponent;
+  for (const fit of fits)
+    expect(at(fit, maximum), fit.shape).toBeLessThanOrEqual(limit('analysis.maxAnalysisMs'));
+  expect(at(costliest, maximum + 1)).toBeGreaterThan(limit('analysis.maxAnalysisMs'));
+  expect(limit('packet.changesMax')).toBeLessThanOrEqual(maximum);
+  for (const id of ['runner.analysisMsPerChange', 'runner.analysisCountChanges'] as const)
+    expect(limitEntry(id).basis).toMatchObject({
+      kind: 'measured',
+      command: 'npm run measure:analysis-time',
+    });
+  expect(dependents(REGISTER, 'packet.changesTimeMax')).toContain('packet.changesMax');
+});
+
 test('research byte work is charged at its measured weight and the upstream share fits the work cap', () => {
   const bytes = HARM_FIXTURE.counters['research-bytes'] ?? [];
   const [manifest] = bytes.map(({ units, slowestMs }) =>
@@ -1383,8 +1430,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     // 71,091 before the 25,000,001-byte event buffer was counted off heap (L11, item 11), 70,807
     // before its decoded text was (the item 11 review follow-up), and 70,535 beside the smallest
     // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up),
-    // and 66,974 before the expansion was measured against the change count (L11 exit D1(b)).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_965],
+    // 66,974 before the expansion was measured against the change count (L11 exit D1(b)), and
+    // 66,965 before the structural series joined the expansion fit (the D1(b) review, S1).
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_951],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1393,10 +1441,11 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,510,742 bytes (22,496,261 while the snapshot blob cap was
-  // 1 MiB, L11 area 2, and 22,551,449 before the expansion was measured against the change
-  // count, L11 exit D1(b)); at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_510_742);
+  // At 8 calls the packet cap is 22,447,719 bytes (22,496,261 while the snapshot blob cap was
+  // 1 MiB, L11 area 2, 22,551,449 before the expansion was measured against the change count,
+  // L11 exit D1(b), and 22,510,742 before the structural series joined the fit); at 9 it is
+  // negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_447_719);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.

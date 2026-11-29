@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import { BINARY_BYTES } from './format.js';
-import { buildRegister, limit, REGISTER, type LimitDefinition } from './limits.js';
+import {
+  buildRegister,
+  limit,
+  maxRelationshipLimits,
+  REGISTER,
+  type LimitDefinition,
+} from './limits.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HEAP = join(ROOT, 'scripts/measure-heap');
@@ -17,10 +23,8 @@ const FLAGS = [
   '--import',
   new URL('../scripts/measure-heap/register.mjs', import.meta.url).href,
 ];
-/** The most scenario members per copy the parity builders reach (196, so 200 changes). */
+/** The most scenario members per copy the parity builders reach. */
 const MAX_MEMBERS = 196;
-/** The scenario's changes beside its npm members. */
-const OTHER_CHANGES = 4;
 
 function node(args: string[], env: NodeJS.ProcessEnv = {}) {
   const child = spawnSync(process.execPath, [...FLAGS, ...args], {
@@ -40,14 +44,15 @@ test(
     // register sets aside limit:runner.unitExpansionHeapBytes beside the packet at
     // limit:runner.heapBytesPerPacketByte. The largest-expansion shape at that count, through
     // validation, revalidation, analysis with a stub model and render, completes in that heap
-    // plus the process's own settled heap, and not without the expansion term.
+    // plus the process's own settled heap, and not without the expansion term. The packet is the
+    // structural shape: every change npm, its relationship limits at the structural maximum.
     const changes = limit('packet.changesMax');
     const copies = [...Array(changes).keys()]
       .map((i) => i + 1)
-      .find((k) => changes % k === 0 && changes / k - OTHER_CHANGES <= MAX_MEMBERS);
+      .find((k) => changes % k === 0 && changes / k <= MAX_MEMBERS);
     if (copies === undefined)
       throw new Error(`no expansion packet shape builds ${changes} changes`);
-    const members = changes / copies - OTHER_CHANGES;
+    const members = changes / copies;
     const dir = mkdtempSync(join(tmpdir(), 'expansion-heap-'));
     try {
       const file = join(dir, 'expansion.json');
@@ -57,11 +62,11 @@ test(
           file,
           String(members),
           String(copies),
-          'expansion',
+          'structural',
           // One copy above the default count needs the change cap at its size to collect.
         ],
         {
-          HEAP_LIMIT_OVERRIDES: `packet.changes=${Math.max(members + OTHER_CHANGES, limit('packet.changes'))}`,
+          HEAP_LIMIT_OVERRIDES: `packet.changes=${Math.max(members + 8, limit('packet.changes'))}`,
         },
       );
       expect(built.ok, built.stderr).toBe(true);
@@ -72,6 +77,7 @@ test(
         expansion: { limits: number };
       };
       expect(shape.changes).toBe(changes);
+      expect(shape.expansion.limits).toBe(maxRelationshipLimits(changes));
       // The register at that setting, every other setting at its default.
       const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
         entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -113,8 +119,9 @@ test(
         reason: string | null;
       };
       expect(result.calls).toBe(limit('analysis.maxConcurrentCalls'));
-      // Above about 400 changes this shape's brief passes the comment and step-summary caps, which
-      // the renderer reports as a size gap after building it, so that render's heap is in the run.
+      // Above about 400 changes the expansion shape's brief passes the comment and step-summary
+      // caps, which the renderer reports as a size gap after building it; this shape's did not at
+      // 576 changes (2026-11-29). Either way that render's heap is in the run.
       expect(result.kind === 'incomplete-evidence' || result.reason === 'render-size').toBe(true);
       // The reserve is not slack: without the expansion term the same run runs out of heap.
       expect(measure(modules + packet).ok).toBe(false);
