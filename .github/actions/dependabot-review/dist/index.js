@@ -184,7 +184,11 @@ function settingShapeProblems(entry, id, kind) {
 	const setting = entry.configurable;
 	if (kind !== "config") return setting === void 0 ? [] : [`${id}: only a config entry may set configurable`];
 	if (!isRecord(setting) || typeof setting.setting !== "string") return [`${id}: a config entry needs configurable with its setting`];
-	return [...setting.default === entry.value ? [] : [`${id}: the setting default must equal value`], ...typeof setting.maximum === "string" ? [] : [`${id}: the setting needs a hard maximum`]];
+	return [
+		...setting.default === entry.value ? [] : [`${id}: the setting default must equal value`],
+		...typeof setting.maximum === "string" ? [] : [`${id}: the setting needs a hard maximum`],
+		...setting.followsMaximum === void 0 || setting.followsMaximum === true && setting.joint !== true ? [] : [`${id}: only a setting with its own maximum may follow it`]
+	];
 }
 function settingBounds(entry) {
 	if (!isRecord(entry) || !isRecord(entry.configurable)) return [];
@@ -275,7 +279,7 @@ function resolveValues(definitions, settings = /* @__PURE__ */ new Map()) {
 		const definition = byId.get(id);
 		if (definition === void 0) throw new Error(`unknown limit id: ${id}`);
 		const { basis } = definition;
-		const value = basis.kind === "derived" ? heldValue(id) ?? basis.formula(...basis.inputs.map(valueOfId)) : settings.get(id) ?? definition.value;
+		const value = basis.kind === "derived" ? heldValue(id) ?? basis.formula(...basis.inputs.map(valueOfId)) : settings.get(id) ?? (definition.configurable?.followsMaximum === true ? valueOfId(definition.configurable.maximum) : definition.value);
 		if (value === void 0) throw new Error(`limit ${id} has no value`);
 		values.set(id, value);
 		return value;
@@ -300,9 +304,29 @@ function buildRegister(definitions, settings = /* @__PURE__ */ new Map()) {
 }
 /** The definitions a built register came from, with each setting at the value it holds there. */
 function definitionsOf(register) {
-	return [...register.values()].map(({ value, ...entry }) => entry.basis.kind === "derived" ? entry : {
-		...entry,
-		value
+	return [...register.values()].map(({ value, ...entry }) => {
+		if (entry.basis.kind === "derived") return entry;
+		const setting = entry.configurable;
+		if (setting?.followsMaximum !== true) return {
+			...entry,
+			value
+		};
+		const { followsMaximum: _follows, ...fixed } = setting;
+		return value === register.get(setting.maximum)?.value ? {
+			...entry,
+			value,
+			configurable: {
+				...setting,
+				default: value
+			}
+		} : {
+			...entry,
+			value,
+			configurable: {
+				...fixed,
+				default: value
+			}
+		};
 	});
 }
 function inputsOf(definition) {
@@ -1369,9 +1393,10 @@ function allScaledShareEntries() {
 	return Object.keys(SCALED_SHARES).flatMap((share) => Object.keys(SHARE_DIMENSIONS).flatMap((dimension) => scaledShareEntries(share, dimension)));
 }
 /**
-* The evidence the readers keep in the evidence phase (Q10, #383): the thirteen byte shares and
+* The evidence the readers keep in the evidence phase (Q10, #383): the twelve byte shares and
 * retained caps Q10 makes configuration, the research readers' retained cap, and the trusted
-* config.
+* config. The publish-time byte share left the list on 2026-11-29 (#480): its reader keeps only
+* the times it asked for and bypasses the research cache, so it holds none of the bytes it reads.
 */
 const Q10_RETAINED_INPUTS = [
 	"evidence.allocation.transport.snapshot.maxTotalBytes",
@@ -1379,7 +1404,6 @@ const Q10_RETAINED_INPUTS = [
 	"evidence.allocation.registry.maxTotalBytes",
 	"evidence.allocation.advisory.maxTotalBytes",
 	"evidence.allocation.signals.readers.malware.maxTotalBytes",
-	"evidence.allocation.signals.readers.publishTimes.maxTotalBytes",
 	"evidence.allocation.signals.readers.registry.maxTotalBytes",
 	"evidence.allocation.signals.readers.upstream.maxTotalBytes",
 	"w2.session.maxRetainedBytes",
@@ -1793,7 +1817,7 @@ const DEFINITIONS = [
 		"runner.analysisMsPerChange",
 		"runner.analysisCountChanges",
 		"runner.analysisExponentChanges"
-	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 543 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (543 ÷ 576)^1.83 = 273,571 ms, about 52% of limit:analysis.maxAnalysisMs, which leaves about 251 s for model calls. Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
+	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 565 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (565 ÷ 576)^1.83 = 294,195 ms, about 56% of limit:analysis.maxAnalysisMs, which leaves about 230 s for model calls (543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
 		protects: "Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.",
 		effect: "Not enforced. limit:packet.changesMax is at most this count.",
 		test: "src/limits.test.ts > the analysis time maximum recomputes from the recorded timings"
@@ -1909,7 +1933,7 @@ const DEFINITIONS = [
 				const rate = values.at(-3) ?? 0;
 				return Math.ceil(values.slice(0, -3).reduce((sum, value) => sum + value, 0) * rate) + composed + parse;
 			},
-			description: "The retained state at limit:runner.heapBytesPerRetainedByte: the thirteen Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, publish-time, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase, plus the composed workflow values at the node cap, limit:runner.actionsComposedHeapBytes (L11 exit D7, approved by the maintainer on 2026-11-29), and the workflow parse peak beyond the response in flight, limit:runner.actionsParseHeapBytes (approved by the maintainer on 2026-11-29). The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383."
+			description: "The retained state at limit:runner.heapBytesPerRetainedByte: the twelve Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase, plus the composed workflow values at the node cap, limit:runner.actionsComposedHeapBytes (L11 exit D7, approved by the maintainer on 2026-11-29), and the workflow parse peak beyond the response in flight, limit:runner.actionsParseHeapBytes (approved by the maintainer on 2026-11-29). The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383. The publish-time share left the list on 2026-11-29 (approved by the maintainer, #480): its reader keeps only the times it asked for, inside limit:research.maxRetainedBytes, and bypasses the research cache."
 		},
 		test: "src/limits.test.ts > the evidence retained state is sized at the retained rate"
 	},
@@ -1934,7 +1958,7 @@ const DEFINITIONS = [
 				"runner.actionsParseHeapBytes"
 			],
 			formula: (heap, floor, perPacketByte, inFlight, response, perResponseByte, perRetained, research, config, composed, parse) => Math.floor((heap - floor * perPacketByte - inFlight * response * perResponseByte - composed - parse) / perRetained) - research - config,
-			description: "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, less the composed workflow values (limit:runner.actionsComposedHeapBytes, L11 exit D7, approved by the maintainer on 2026-11-29) and the workflow parse peak beyond the response in flight (limit:runner.actionsParseHeapBytes, approved by the maintainer on 2026-11-29), at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1)."
+			description: "The joint hard maximum of the twelve Q10 byte shares (the publish-time share left them on 2026-11-29, #480) and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, less the composed workflow values (limit:runner.actionsComposedHeapBytes, L11 exit D7, approved by the maintainer on 2026-11-29) and the workflow parse peak beyond the response in flight (limit:runner.actionsParseHeapBytes, approved by the maintainer on 2026-11-29), at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1)."
 		},
 		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
 	},
@@ -2098,7 +2122,7 @@ const DEFINITIONS = [
 			perChange
 		};
 		return largestAtFloor(Math.min(measured, timeMax), 0, (changes) => packetMarginAtChanges(heap, inputs, changes));
-	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 543, the smallest of the three terms: the floor rule gives 543, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 544 changes the floor (70,955,492 bytes) passes the packet cap (70,790,558), while the analysis phase still leaves 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
+	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 565, the smallest of the three terms: the floor rule gives 565, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 566 changes the floor (73,824,314 bytes) passes the packet cap (73,791,194 bytes). The floor rule gave 543 before the npm publish-time byte share left the retained evidence state and the research cache total (#480, 2026-11-29): at 544 changes the floor (70,955,492 bytes) passed the packet cap (70,790,558), while the analysis phase still left 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
 		protects: "Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.",
 		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits evaluates the register at this value.",
 		test: "src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor"
@@ -2654,11 +2678,36 @@ const DEFINITIONS = [
 		effect: "The ceiling of the scaled publish-time request share; the lookup past the share is refused with budget and no request is sent.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time request share allows exactly its count and refuses the next lookup unsent"
 	}),
-	retainedSetting("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", "limits.evidenceBytes.publishTimeSignal", 1.5 * MiB, "bytes", {
-		protects: "Caps npm publish-time response bytes so they cannot exhaust runner memory.",
+	configured("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", 15851038, "bytes", {
+		setting: "limits.evidenceBytes.publishTimeSignal",
+		maximum: "signals.publishTimes.maxTotalBytesMax",
+		followsMaximum: true
+	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults.", {
+		protects: "Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it"
+	}, "Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum"),
+	derived("signals.publishTimes.maxTotalBytesMax", "bytes", ["research.maxWork", "npm.packumentTokensPerByte"], (work, tokensPerByte) => Math.floor(work / tokensPerByte), "The decoded packument bytes the publish-time reader can parse before its work cap stops it: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the largest measured parser tokens per decoded packument byte, limit:npm.packumentTokensPerByte, rounded down: 3,357,250 ÷ 0.2118 = 15,851,038 bytes at the defaults. The reader spends one work unit per parser token over its whole life (src/evidence/npm-publish-times.ts), so a byte share above this never binds before the work cap, and one below it stops members the CPU budget could afford. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1).", {
+		protects: "Keeps an adopter setting of the publish-time byte share within what the work cap lets the reader parse, so a larger share cannot be set that the work cap would stop anyway.",
+		effect: "The config parser rejects a larger setting, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
+		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the measured packument rate"
 	}),
+	{
+		id: "npm.packumentTokensPerByte",
+		value: .2118,
+		unit: "count",
+		protects: "Records how many work units the publish-time reader spends per decoded packument byte, so its byte share can be sized from the work cap.",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:parse-cost -- packument",
+			corpus: "the 30 public npm packuments listed in PACKUMENTS (scripts/probe-parse-cost/packument.ts): widely used packages, packages with long release histories and small ones, 12,925 to 31,623,399 decoded bytes, read from registry.npmjs.org as the publish-time reader reads them (accept: application/json, the body sliced at limit:packet.textBytes, the stream-json parser with the reader's options), on Node 24.22.3. Fixture: tests/probe-parse-cost/fixtures/packument.json holds the bytes and tokens per packument, by position",
+			statistic: "max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. A string cut at a network chunk boundary costs one more token, so a re-run differs in the fifth figure at most",
+			headroom: "none: a platform property of npm registry documents, not a demand; the rounding up makes it an upper bound for the packuments read",
+			measured: "2026-11-29"
+		},
+		effect: "Not enforced. limit:signals.publishTimes.maxTotalBytesMax divides the work cap by it; a larger rate lowers the share.",
+		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the measured packument rate"
+	},
 	derived("evidence.allocation.signals.readers.registry.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "One npm registry policy read per side of a change (npmSide, src/evidence/policy-signals-npm.ts:214-230), for at most limit:packet.changes changes: 2 × 128 = 256, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Caps npm registry policy requests in the signals stage, separate from the W2 registry share, so the stage stays inside the envelope.",
 		effect: "The request past the cap returns budget and no request is sent.",
@@ -2706,8 +2755,11 @@ const DEFINITIONS = [
 		"evidence.allocation.registry.maxTotalBytes",
 		"evidence.allocation.upstream.maxTotalBytes",
 		"evidence.allocation.advisory.maxTotalBytes",
-		"evidence.allocation.signals.maxTotalBytes"
-	], sum, "The cache holds at most the registry, upstream, advisory, and signals byte shares.", {
+		"evidence.allocation.signals.readers.malware.maxTotalBytes",
+		"evidence.allocation.signals.readers.registry.maxTotalBytes",
+		"evidence.allocation.signals.readers.metadata.maxTotalBytes",
+		"evidence.allocation.signals.readers.upstream.maxTotalBytes"
+	], sum, "The cache holds at most the byte shares of the readers that store in it: the registry, upstream and advisory shares and the signals readers but the publish-time reader, which bypasses the cache (approved by the maintainer on 2026-11-29, #480). Before #480 the sum took the whole signals share.", {
 		protects: "Total cache bytes are bounded by the byte shares that fill the cache, so repeated fetches cannot grow the run's memory without limit (memory).",
 		effect: "An entry that would push the cache past its total is not stored, but the response is still returned.",
 		test: "src/evidence/research-cache.test.ts > stores entries up to exactly the register total and passes the next byte through"
@@ -3247,7 +3299,7 @@ const DEFINITIONS = [
 		effect: "Input nested deeper than the cap fails that reader's read with reason budget; the stage is recorded unavailable.",
 		test: "src/evidence/advisory-read.test.ts > advisory JSON depth accepts the register depth exactly and refuses one level deeper"
 	},
-	derived("research.maxRetainedBytes", "bytes", ["research.cache.maxTotalBytes"], copy, "A research reader may keep what research may read: the registry, upstream, advisory, and signals byte shares that bound the run's research cache. That is about 104 MB of raw cached bodies; parsed copies and V8 object overhead make the worst-case heap a few hundred MB to about 1 GB, still within the default Node heap on the smallest standard GitHub-hosted Linux runner (2 CPUs and 8 GB for private repositories, https://docs.github.com/en/actions/reference/runners/github-hosted-runners, checked 2026-11-27). Approved by the maintainer on 2026-11-27, #467.", {
+	derived("research.maxRetainedBytes", "bytes", ["research.cache.maxTotalBytes"], copy, "A research reader may keep what research may read: the registry, upstream, advisory, and signals byte shares that bound the run's research cache. That is about 102 MB of raw cached bodies (about 104 MB before #480); parsed copies and V8 object overhead make the worst-case heap a few hundred MB to about 1 GB, still within the default Node heap on the smallest standard GitHub-hosted Linux runner (2 CPUs and 8 GB for private repositories, https://docs.github.com/en/actions/reference/runners/github-hosted-runners, checked 2026-11-27). Approved by the maintainer on 2026-11-27, #467. Since #480 (2026-11-29) the cache total leaves out the publish-time share, whose reader bypasses the cache and keeps only the times it asked for, inside this cap.", {
 		protects: "Bytes a research stage keeps from untrusted responses are bounded, so retained evidence cannot exhaust memory.",
 		effect: "Exceeding the cap sets the stage stop to budget; the stage stops, keeps the members it already retained, and records the stop.",
 		test: "src/research.test.ts > the npm registry reader retains exactly research.maxRetainedBytes and refuses one byte more"
@@ -36746,7 +36798,8 @@ async function enrichSignalsStage(input, dependencies, readers, progress, fail, 
 	const { githubToken, existence, ...shared } = dependencies;
 	const malware = createMalwareReader(limits(shares.malware, input), shared);
 	const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
-	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), shared);
+	const { cache: _cache, ...uncached } = shared;
+	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), uncached);
 	const upstream = createUpstreamReader(limits(shares.upstream, input), {
 		...shared,
 		githubToken,

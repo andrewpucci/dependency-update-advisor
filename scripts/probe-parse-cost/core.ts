@@ -512,3 +512,22 @@ export function harmFit(
   const harm = harmPoint(deadlineMs, msPerUnit, count, exponent);
   return { count, msPerUnit, exponent, fitted, harm, extrapolation: harm / count };
 }
+
+/** One packument as `npm run probe:parse-cost -- packument` read it: decoded bytes and tokens. */
+export type PackumentPoint = { bytes: number; tokens: number };
+
+/** Significant figures the packument rate is rounded up to, as the harm fits' per-unit cost is. */
+export const PACKUMENT_RATE_FIGURES = HARM_FIT_ROUNDING.costFigures;
+
+/**
+ * The rate limit:npm.packumentTokensPerByte records: the largest tokens per decoded byte of any
+ * packument read, rounded up, so the byte share it sets stays within the work cap on every one.
+ */
+export function packumentTokensPerByte(points: readonly PackumentPoint[]): number {
+  if (points.length === 0 || points.some((point) => point.bytes <= 0))
+    throw new Error('packument points need decoded bytes');
+  return roundUpSignificant(
+    Math.max(...points.map((point) => point.tokens / point.bytes)),
+    PACKUMENT_RATE_FIGURES,
+  );
+}

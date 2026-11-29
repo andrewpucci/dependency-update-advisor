@@ -247,7 +247,7 @@
             "publishTimeSignal": {
               "type": "integer",
               "minimum": 1,
-              "default": 1572864,
+              "default": 15851038,
               "description": "Register entry evidence.allocation.signals.readers.publishTimes.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
             },
             "registrySignal": {

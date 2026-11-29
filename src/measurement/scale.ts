@@ -64,8 +64,17 @@ export function scaledDefinitions(
     // A built register carries each derived entry's resolved value; a definition must not.
     if (entry.basis.kind === 'derived') return entry;
     const scaled = isReadBudget({ ...entry, value }) ? times(value, factor) : value;
-    // An adopter setting's default is its value, so the two scale together.
-    const setting = entry.configurable && { ...entry.configurable, default: scaled };
+    // An adopter setting's default is its value, so the two scale together. A setting that follows
+    // its maximum (#480) is fixed at its scaled value, so the run lifts it by the factor, not by
+    // what its maximum gains from the scaled inputs.
+    const { followsMaximum: _follows, ...bound } = entry.configurable ?? {
+      setting: '',
+      maximum: '',
+    };
+    const setting = entry.configurable && {
+      ...(scaled === value ? entry.configurable : bound),
+      default: scaled,
+    };
     return { ...entry, value: scaled, ...(setting && { configurable: setting }) };
   });
 }

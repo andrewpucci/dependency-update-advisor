@@ -145,7 +145,11 @@ function settingSection(
     `### \`${field}\``,
     '',
     ...bullet(`Register entry: ${cite(entry.id)}.`),
-    ...bullet(`Default: ${amount(entry.value, entry.unit)}.`),
+    ...bullet(
+      bound.followsMaximum === true
+        ? `Default: ${amount(entry.value, entry.unit)} at the defaults. Left out, it follows its maximum at your settings, so a setting that lowers the maximum lowers it too.`
+        : `Default: ${amount(entry.value, entry.unit)}.`,
+    ),
     ...bullet(`Minimum: ${minimum}`),
     ...bullet(`Maximum: ${maximum}`),
     ...bullet(`What happens when the review reaches it: ${entry.effect}`),

@@ -1,0 +1,128 @@
+{
+  "about": "Output of npm run probe:parse-cost -- packument on 2026-11-29 under Node 24.22.3 (#480): per packument of PACKUMENTS in scripts/probe-parse-cost/packument.ts, in list order, its decoded bytes and the parser tokens the publish-time reader spends on it. Aggregates only: no name or URL. tokensPerByte is the largest ratio rounded up to 4 significant figures, the value of limit:npm.packumentTokensPerByte.",
+  "node": "v24.22.3",
+  "measured": "2026-11-29",
+  "tokensPerByte": 0.2118,
+  "points": [
+    {
+      "bytes": 7170415,
+      "tokens": 1157523
+    },
+    {
+      "bytes": 247678,
+      "tokens": 47877
+    },
+    {
+      "bytes": 823570,
+      "tokens": 174424
+    },
+    {
+      "bytes": 878604,
+      "tokens": 147510
+    },
+    {
+      "bytes": 137439,
+      "tokens": 24672
+    },
+    {
+      "bytes": 354453,
+      "tokens": 55620
+    },
+    {
+      "bytes": 195840,
+      "tokens": 34952
+    },
+    {
+      "bytes": 227320,
+      "tokens": 40665
+    },
+    {
+      "bytes": 265730,
+      "tokens": 41277
+    },
+    {
+      "bytes": 111280,
+      "tokens": 18176
+    },
+    {
+      "bytes": 1079918,
+      "tokens": 188980
+    },
+    {
+      "bytes": 466949,
+      "tokens": 80701
+    },
+    {
+      "bytes": 247529,
+      "tokens": 50677
+    },
+    {
+      "bytes": 2147853,
+      "tokens": 342958
+    },
+    {
+      "bytes": 870675,
+      "tokens": 156702
+    },
+    {
+      "bytes": 15993077,
+      "tokens": 3011092
+    },
+    {
+      "bytes": 11226587,
+      "tokens": 2112140
+    },
+    {
+      "bytes": 31623399,
+      "tokens": 6203902
+    },
+    {
+      "bytes": 5262737,
+      "tokens": 747145
+    },
+    {
+      "bytes": 2122367,
+      "tokens": 404268
+    },
+    {
+      "bytes": 10595791,
+      "tokens": 1709674
+    },
+    {
+      "bytes": 835903,
+      "tokens": 133868
+    },
+    {
+      "bytes": 4382322,
+      "tokens": 651202
+    },
+    {
+      "bytes": 3258291,
+      "tokens": 510713
+    },
+    {
+      "bytes": 1264676,
+      "tokens": 174767
+    },
+    {
+      "bytes": 22573,
+      "tokens": 4370
+    },
+    {
+      "bytes": 36183,
+      "tokens": 6361
+    },
+    {
+      "bytes": 17392,
+      "tokens": 3017
+    },
+    {
+      "bytes": 92208,
+      "tokens": 19154
+    },
+    {
+      "bytes": 12925,
+      "tokens": 2106
+    }
+  ]
+}

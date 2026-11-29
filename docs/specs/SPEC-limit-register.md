@@ -622,6 +622,30 @@ at `limit:runner.relaunchHeapBytes`:
   evidence-phase heap rise by what those no longer keep, within the held
   heap.
 
+Amended (#480; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time byte share
+(`limit:evidence.allocation.signals.readers.publishTimes.maxTotalBytes`)
+leaves the Q10 retained state, so twelve byte shares and retained caps share
+`limit:runner.maxEvidenceRetainedBytes`. Its reader streams each packument
+through its token parser, keeps only the times it asked for (inside
+`limit:research.maxRetainedBytes`), and no longer stores packuments in the
+research cache, so the share holds no heap or cache memory:
+
+- The share is time, not memory. Its hard maximum,
+  `limit:signals.publishTimes.maxTotalBytesMax`, is the decoded packument
+  bytes the work cap lets the reader parse:
+  `limit:research.maxWork` divided by the largest measured parser tokens per
+  decoded packument byte, `limit:npm.packumentTokensPerByte`
+  (`npm run probe:parse-cost -- packument`), rounded down.
+- It stays an adopter setting
+  (`limits.evidenceBytes.publishTimeSignal`). Left unset it follows its hard
+  maximum at the run's settings (`followsMaximum` in `configurable`), so a
+  shorter evidence deadline lowers the unset share with the work cap instead
+  of leaving it above its bound. Its listed default is that maximum at the
+  defaults. An explicit setting is kept, and one above the maximum is
+  rejected as before.
+
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):

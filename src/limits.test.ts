@@ -34,7 +34,7 @@ import {
   type LimitDefinition,
   type LimitId,
 } from './limits.js';
-import { COUNTERS, harmFit } from '../scripts/probe-parse-cost/core.js';
+import { COUNTERS, harmFit, packumentTokensPerByte } from '../scripts/probe-parse-cost/core.js';
 import { configRegister, parseReviewConfig } from './config.js';
 import { settingsDocument } from '../tests/support/settings.js';
 
@@ -444,7 +444,7 @@ test('the Q10 byte shares and retained caps are settings under one joint heap ma
   const members = Q10_RETAINED_INPUTS.filter(
     (id) => id !== 'research.maxRetainedBytes' && id !== 'config.maxBytes',
   );
-  expect(members).toHaveLength(13);
+  expect(members).toHaveLength(12);
   for (const id of members)
     expect(limitEntry(id).configurable, id).toMatchObject({
       maximum: 'runner.maxEvidenceRetainedBytes',
@@ -494,7 +494,7 @@ test('the evidence retained state is sized at the retained rate', () => {
   });
   if (basis.kind !== 'derived') throw new Error('derived');
   expect(basis.formula(1, 2, 3, 2.5, 7, 11)).toBe(33);
-  expect(Q10_RETAINED_INPUTS).toHaveLength(15);
+  expect(Q10_RETAINED_INPUTS).toHaveLength(14);
   const retained = Q10_RETAINED_INPUTS.reduce((sum, id) => sum + limit(id), 0);
   expect(limit('runner.evidenceRetainedHeapBytes')).toBe(
     Math.ceil(retained * limit('runner.heapBytesPerRetainedByte')) +
@@ -1157,11 +1157,12 @@ test('the analysis time maximum recomputes from the recorded timings', () => {
     HARM_SLOWER_RUNNER * fit.msPerUnit * fit.count * (n / fit.count) ** fit.exponent;
   for (const fit of fits)
     expect(at(fit, maximum), fit.shape).toBeLessThanOrEqual(limit('analysis.maxAnalysisMs'));
-  // At the setting maximum the fitted CPU takes about 52% of the analysis time (no share is
-  // reserved for model calls, as approved).
+  // At the setting maximum the fitted CPU takes about 56% of the analysis time (no share is
+  // reserved for model calls, as approved); 52% before the publish-time share left the retained
+  // state (#480) and raised the change maximum.
   expect(
     Math.round((100 * at(binding, limit('packet.changesMax'))) / limit('analysis.maxAnalysisMs')),
-  ).toBe(52);
+  ).toBe(56);
   expect(limit('packet.changesMax')).toBeLessThanOrEqual(maximum);
   for (const id of ['runner.analysisMsPerChange', 'runner.analysisCountChanges'] as const)
     expect(limitEntry(id).basis).toMatchObject({
@@ -1440,8 +1441,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     // before its decoded text was (the item 11 review follow-up), and 70,535 beside the smallest
     // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up),
     // 66,974 before the expansion was measured against the change count (L11 exit D1(b)), and
-    // 66,965 before the structural series joined the expansion fit (the D1(b) review, S1).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_951],
+    // 66,965 before the structural series joined the expansion fit (the D1(b) review, S1), and
+    // 66,951 before the publish-time share left the retained state (#480).
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_975],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1450,11 +1452,11 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,447,719 bytes (22,496,261 while the snapshot blob cap was
+  // At 8 calls the packet cap is 22,502,907 bytes (22,496,261 while the snapshot blob cap was
   // 1 MiB, L11 area 2, 22,551,449 before the expansion was measured against the change count,
-  // L11 exit D1(b), and 22,510,742 before the structural series joined the fit); at 9 it is
-  // negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_447_719);
+  // L11 exit D1(b), 22,510,742 before the structural series joined the fit, and 22,447,719
+  // before the publish-time share left the retained state, #480); at 9 it is negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_502_907);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1476,8 +1478,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
   // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
   // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
-  // takes 1,328,720, and the workflow parse peak beyond the response in flight 7,428,249.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(105_878_339);
+  // takes 1,328,720, and the workflow parse peak beyond the response in flight 7,428,249. The
+  // publish-time share leaving the research cache total (#480) gives 1,611,035 back.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(107_489_374);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);
@@ -1571,4 +1574,76 @@ test('no setting below its default raises the run heap above the relaunch heap',
       );
     }
   }
+});
+
+/** The output of npm run probe:parse-cost -- packument, aggregates only (see the file). */
+const PACKUMENT_FIXTURE = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL('../tests/probe-parse-cost/fixtures/packument.json', import.meta.url)),
+    'utf8',
+  ),
+) as { measured: string; tokensPerByte: number; points: { bytes: number; tokens: number }[] };
+
+test('the publish-time byte share is what the work cap lets the reader parse at the measured packument rate', () => {
+  // D1, approved by the maintainer on 2026-11-29 (#480): the share is floor(work cap / rate), at
+  // the largest measured tokens per decoded byte, and its setting follows that maximum.
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const rate = limitEntry('npm.packumentTokensPerByte');
+  expect(rate.basis).toMatchObject({
+    kind: 'measured',
+    command: 'npm run probe:parse-cost -- packument',
+    measured: PACKUMENT_FIXTURE.measured,
+  });
+  expect(PACKUMENT_FIXTURE.points.length).toBeGreaterThanOrEqual(20);
+  expect(packumentTokensPerByte(PACKUMENT_FIXTURE.points)).toBe(rate.value);
+  expect(PACKUMENT_FIXTURE.tokensPerByte).toBe(rate.value);
+  for (const point of PACKUMENT_FIXTURE.points)
+    expect(point.tokens / point.bytes).toBeLessThanOrEqual(rate.value);
+  const maximum = limit('signals.publishTimes.maxTotalBytesMax');
+  expect(maximum).toBe(Math.floor(limit('research.maxWork') / rate.value));
+  expect(maximum).toBe(15_851_038);
+  // The default is the maximum at the defaults, and the setting follows it.
+  expect(limitEntry(id).configurable).toMatchObject({
+    setting: 'limits.evidenceBytes.publishTimeSignal',
+    maximum: 'signals.publishTimes.maxTotalBytesMax',
+    followsMaximum: true,
+    default: maximum,
+  });
+  expect(limit(id)).toBe(maximum);
+  expect(hardMaximum(REGISTER, id)).toBe(maximum);
+  // A share of the maximum never parses past the work cap on any packument measured.
+  expect(Math.ceil(maximum * rate.value)).toBeLessThanOrEqual(limit('research.maxWork'));
+  // The reader keeps no packument, so the share is neither retained state nor cache.
+  expect(Q10_RETAINED_INPUTS).not.toContain(id);
+  const cache = limitEntry('research.cache.maxTotalBytes').basis;
+  expect(cache.kind === 'derived' && cache.inputs).not.toContain(id);
+  expect(cache.kind === 'derived' && cache.inputs).not.toContain(
+    'evidence.allocation.signals.maxTotalBytes',
+  );
+  expect(limit('research.cache.maxTotalBytes')).toBe(
+    limit('evidence.allocation.registry.maxTotalBytes') +
+      limit('evidence.allocation.upstream.maxTotalBytes') +
+      limit('evidence.allocation.advisory.maxTotalBytes') +
+      limit('evidence.allocation.signals.maxTotalBytes') -
+      limit(id),
+  );
+});
+
+test('the publish-time share, unset, follows its maximum when a shorter deadline lowers the work cap', () => {
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const run = registerAt({ 'limits.evidence.deadlineMs': 60_000 });
+  const maximum = run.get('signals.publishTimes.maxTotalBytesMax')!.value;
+  expect(maximum).toBeLessThan(limit('signals.publishTimes.maxTotalBytesMax'));
+  expect(maximum).toBe(
+    Math.floor(run.get('research.maxWork')!.value / limit('npm.packumentTokensPerByte')),
+  );
+  expect(run.get(id)!.value).toBe(maximum);
+  // An explicit setting is kept, and one above the maximum is refused with category limits.
+  expect(registerAt({ 'limits.evidenceBytes.publishTimeSignal': 1_000_000 }).get(id)!.value).toBe(
+    1_000_000,
+  );
+  const above = parseReviewConfig(
+    JSON.stringify(settingsDocument({ 'limits.evidenceBytes.publishTimeSignal': limit(id) + 1 })),
+  );
+  expect(above).toMatchObject({ ok: false, error: { category: 'limits' } });
 });

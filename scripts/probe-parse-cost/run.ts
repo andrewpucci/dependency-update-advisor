@@ -9,6 +9,7 @@
  *   npm run probe:parse-cost -- workflow-parse
  *   npm run probe:parse-cost -- dependabot-parse
  *   npm run probe:parse-cost -- event
+ *   npm run probe:parse-cost -- packument
  *
  * `harm` runs each counter (all by default) in HARM_INVOCATIONS (default and least 3) separate
  * Node processes, measure.ts with the flags it needs: the reader on an input that fills the
@@ -50,12 +51,18 @@
  * limit:startup.maxEventBytes in each dense shape and prints, per shape, the heap its decoded text
  * takes, the heap JSON.parse allocates on top of it (sized as for `heap`), their sum, the heap still
  * held after a full collection with the result kept, and the parse time.
+ *
+ * `packument` (#480) reads a fixed list of public npm packuments the way the publish-time reader
+ * does and prints, per packument by position, its decoded bytes and parser tokens, then the largest
+ * tokens per byte: the rate limit:npm.packumentTokensPerByte records (see packument.ts). It is the
+ * one mode that reads the network.
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as Core from './core.js';
+import type * as Packument from './packument.js';
 import type * as Format from '../../src/format.js';
 import type * as Limits from '../../src/limits.js';
 
@@ -85,7 +92,7 @@ const LIFTED_DEPENDABOT = ['maxFileBytes', 'maxYamlNodes', 'maxUpdates', 'maxRoo
   .join(',');
 
 const USAGE =
-  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event';
+  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event\n       npm run probe:parse-cost -- packument';
 /** A young generation no single parse fills, so the heap after it counts all it allocated. */
 const HEAP_FLAGS = ['--min-semi-space-size=1024', '--max-semi-space-size=1024'];
 
@@ -253,6 +260,12 @@ if (mode === 'harm') {
   // One process per shape, so no shape's garbage is counted in the next.
   for (const shape of ['numbers', 'objects', 'arrays', 'strings', 'keyed'])
     measure(['event', shape], false);
+} else if (mode === 'packument' && rest.length === 0) {
+  // Reads the public npm registry (#480); see packument.ts.
+  const { packumentProbe } = (await import(
+    pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/packument.ts')).href
+  )) as typeof Packument;
+  await packumentProbe();
 } else {
   console.error(USAGE);
   process.exit(1);

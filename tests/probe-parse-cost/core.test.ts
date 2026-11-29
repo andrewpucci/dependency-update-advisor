@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import { parse } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
 import {
+  packumentTokensPerByte,
   CLAIM_SHAPES,
   COUNTERS,
   claimLine,
@@ -192,4 +193,17 @@ test('the parse-probe workflows fill their budget exactly, and only the refused 
   }
   expect(workflowParseDocument('deep-sequences', 20)).toBe('jobs: {}\nx: [[[]]] \n');
   expect(() => workflowParseDocument('occurrences', 30)).toThrow('the byte budget holds no unit');
+});
+
+test('the packument rate is the largest tokens per byte, rounded up to 4 significant figures', () => {
+  expect(
+    packumentTokensPerByte([
+      { bytes: 1000, tokens: 150 },
+      { bytes: 3, tokens: 1 },
+      { bytes: 823_570, tokens: 174_424 },
+    ]),
+  ).toBe(0.3334);
+  expect(packumentTokensPerByte([{ bytes: 823_570, tokens: 174_424 }])).toBe(0.2118);
+  expect(() => packumentTokensPerByte([])).toThrow();
+  expect(() => packumentTokensPerByte([{ bytes: 0, tokens: 1 }])).toThrow();
 });

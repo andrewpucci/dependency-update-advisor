@@ -261,3 +261,14 @@ test('the effective settings are the run register values, read budgets at their 
     [field]: 10 * (REGISTER.get(share)?.value ?? 0),
   });
 });
+
+test('a scaled share that follows its maximum is fixed at its scaled value (#480)', () => {
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const definitions = scaledDefinitions(REGISTER, 10);
+  const entry = definitions.find((definition) => definition.id === id)!;
+  expect(entry.configurable).not.toHaveProperty('followsMaximum');
+  expect(buildRegister(definitions).get(id)?.value).toBe(10 * REGISTER.get(id)!.value);
+  // At factor 1 nothing scales, so the setting still follows its maximum.
+  const unscaled = scaledDefinitions(REGISTER, 1).find((definition) => definition.id === id)!;
+  expect(unscaled.configurable).toMatchObject({ followsMaximum: true });
+});

@@ -3,6 +3,7 @@ import { upstreamScenario } from '../tests/parity/upstream.js';
 import * as advisoryModule from './evidence/advisories.js';
 import * as npmRegistryModule from './evidence/npm-registry.js';
 import * as publishTimesModule from './evidence/npm-publish-times.js';
+import { createResearchCache } from './evidence/research-cache.js';
 import * as signalReadModule from './evidence/policy-signals-read.js';
 import * as advisoryReadModule from './evidence/advisory-read.js';
 import * as upstreamModule from './evidence/upstream.js';
@@ -679,6 +680,29 @@ test('opens every research reader with its register limits and the share the reg
     maxRequests: shares.signals.maxRequests,
     maxTotalBytes: shares.signals.maxTotalBytes,
   });
+});
+
+test('the publish-time reader is opened without the research cache; the other signal readers share it', async () => {
+  const { fixture, packet } = await scenario();
+  const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 24 });
+  for (const mock of [
+    publishTimesModule.createNpmPublishTimeReader,
+    npmRegistryModule.createNpmRegistryReader,
+    advisoryReadModule.createMalwareReader,
+  ])
+    vi.mocked(mock).mockClear();
+  await runResearch({ ...base(fixture, packet), cache });
+  const dependencies = (mock: unknown, index = 0) =>
+    vi.mocked(mock as (limits: unknown, deps: { cache?: unknown }) => unknown).mock.calls[
+      index
+    ]?.[1];
+  // A packument is read once per member and by no other reader, so storing it would only buffer
+  // the whole body ahead of the reader's byte share (#480).
+  const times = dependencies(publishTimesModule.createNpmPublishTimeReader);
+  expect(times).toBeDefined();
+  expect(times).not.toHaveProperty('cache');
+  expect(dependencies(npmRegistryModule.createNpmRegistryReader, 1)?.cache).toBe(cache);
+  expect(dependencies(advisoryReadModule.createMalwareReader)?.cache).toBe(cache);
 });
 
 test('stops research GitHub requests at the quota reserve, keeping other hosts and completed members', async () => {

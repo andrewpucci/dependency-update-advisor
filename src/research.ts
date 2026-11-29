@@ -45,7 +45,7 @@ type ResearchProgress = EnrichedEvidence & {
   signalAttempts: readonly SignalAttempt[];
 };
 type Reader = { close: () => void };
-type StageDependencies = Pick<ResearchInput, 'now' | 'fetch' | 'signal'>;
+type StageDependencies = Pick<ResearchInput, 'now' | 'fetch' | 'signal' | 'cache' | 'quota'>;
 /** What the upstream readers alone receive: the token flag and the run's existence map. */
 type UpstreamStageDependencies = StageDependencies & {
   githubToken: boolean;
@@ -292,7 +292,12 @@ async function enrichSignalsStage(
   const { githubToken, existence, ...shared } = dependencies;
   const malware = createMalwareReader(limits(shares.malware, input), shared);
   const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
-  const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), shared);
+  // The publish-time reader streams each packument through its token parser and keeps only the
+  // times it asked for, so it bypasses the research cache: a stored packument is never read again
+  // (both sides of a member are one read, and no other reader asks for the packument), and storing
+  // it would buffer the whole body before the reader's byte share could stop it (#480).
+  const { cache: _cache, ...uncached } = shared;
+  const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), uncached);
   const upstream = createUpstreamReader(limits(shares.upstream, input), {
     ...shared,
     githubToken,

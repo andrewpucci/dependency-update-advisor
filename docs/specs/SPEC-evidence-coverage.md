@@ -1117,6 +1117,15 @@ the signals stage totals, `limit:research.cache.maxTotalBytes`, and
 `limit:research.githubQuota.researchCeiling` stay derived sums, so they grow
 with the new ceilings. A run's computed shares may total less.
 
+Amended (#480; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time reader no longer uses the research cache, so
+`limit:research.cache.maxTotalBytes`, and with it
+`limit:research.maxRetainedBytes`, sums the registry, upstream and advisory
+byte shares and the signals readers' byte shares other than the publish-time
+share. The signals stage total and `limit:evidence.envelope.maxTotalBytes`
+still include it.
+
 ### uv share sizing verification
 
 - The share tests pin the upstream byte share and the PyPI metadata share

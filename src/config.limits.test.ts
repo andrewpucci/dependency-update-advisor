@@ -197,7 +197,7 @@ test('one millisecond past the evidence deadline maximum breaks the retained-byt
   const maximum = hardMaximum(REGISTER, 'evidence.envelope.totalTimeoutMs');
   // Every retained share and cap is unset, and each shares the joint maximum.
   const members = unsetMembers('runner.maxEvidenceRetainedBytes');
-  expect(members).toHaveLength(13);
+  expect(members).toHaveLength(12);
   expect(members[0]).toBe('limits.evidenceBytes.snapshot (default)');
   expect(parseReviewConfig(document({ 'limits.evidence.deadlineMs': maximum + 1 }))).toEqual(
     limitsError('limits.evidence.deadlineMs', 'runner.maxEvidenceRetainedBytes', members),
@@ -314,6 +314,24 @@ test('each setting at 1 is valid or names the bound it breaks, never a value', (
 /** A copy of the definitions with one setting's default moved, still passing check:limits. */
 function withDefault(id: string): { definitions: LimitDefinition[]; old: number; next: number } {
   const old = REGISTER.get(id)!.value;
+  const setting = REGISTER.get(id)!.configurable!;
+  // A setting that follows its maximum (#480) has the maximum's value as its default, so its
+  // default moves when a measured input of the maximum does: a lower rate raises it.
+  if (setting.followsMaximum === true) {
+    const maximum = REGISTER.get(setting.maximum)!;
+    if (maximum.basis.kind !== 'derived') throw new Error(`${setting.maximum}: derived`);
+    const measured = maximum.basis.inputs.find(
+      (input) => REGISTER.get(input)?.basis.kind === 'measured',
+    )!;
+    const definitions = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
+      entry.id === measured ? { ...entry, value: entry.value! * 0.999 } : entry,
+    );
+    const next = buildRegister(definitions).get(id)!.value;
+    expect(next).toBeGreaterThan(old);
+    expect(checkSettings(definitions, new Map()).problems).toEqual([]);
+    expect(settingProblems(buildRegister(definitions))).toEqual([]);
+    return { definitions, old, next };
+  }
   for (const next of [old - 1, old + 1]) {
     const definitions = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
       entry.id === id
