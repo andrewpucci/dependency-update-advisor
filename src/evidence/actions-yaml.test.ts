@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { Composer, Parser } from 'yaml';
 import { preflight, readWorkflow, type YamlBudget, type YamlLimits } from './actions-yaml.js';
+import { limit } from '../limits.js';
 
 const limits: YamlLimits = {
   maxFileBytes: 100_000,
@@ -329,4 +330,23 @@ test('an aliased workflow whose extraction outgrows the held bytes is budget bef
   );
   expect(budget.held).toBeLessThanOrEqual(bytes * 2);
   expect(budget.held).toBeGreaterThanOrEqual(bytes);
+});
+
+test('a workflow charging exactly w2.actions.maxYamlNodes is read and one node more is budget', () => {
+  // L11 exit D7, approved by the maintainer on 2026-11-29: the cap is the register value.
+  const cap = limit('w2.actions.maxYamlNodes');
+  const yaml = new TextEncoder().encode(`jobs: {}\nx: [${Array(1_000).fill('{}').join(', ')}]\n`);
+  const registered = { ...limits, maxYamlNodes: cap };
+  // What the document charges, preflight and composition together.
+  const counted: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0 };
+  expect(
+    readWorkflow(yaml, { ...limits, maxYamlNodes: Number.MAX_SAFE_INTEGER }, counted).kind,
+  ).toBe('parsed');
+  const charged = counted.nodes;
+  // The budget is cumulative, so earlier workflows have spent the rest of it.
+  const at = { nodes: cap - charged, aliases: 0, occurrences: 0 };
+  expect(readWorkflow(yaml, registered, at).kind).toBe('parsed');
+  expect(at.nodes).toBe(cap);
+  const over = { nodes: cap - charged + 1, aliases: 0, occurrences: 0 };
+  expect(readWorkflow(yaml, registered, over)).toEqual({ kind: 'unavailable', reason: 'budget' });
 });

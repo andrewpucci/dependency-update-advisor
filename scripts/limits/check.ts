@@ -29,8 +29,11 @@ export type AllowedSpecLine = { file: string; line: string; values: number[]; re
  */
 export type SupersededCitation = { file: string; line: string; id: string; amendment: string };
 
-/** Set to false when migration closes (L11); then every unjustified entry is a problem. */
-export const MIGRATION_OPEN = true;
+/**
+ * False since migration closed (L11 exit, #383): every unjustified entry is a problem, so a new
+ * limit without a basis fails check:limits.
+ */
+export const MIGRATION_OPEN = false;
 
 const WORKFLOW_PREFIX = 'workflow.';
 
