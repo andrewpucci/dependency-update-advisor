@@ -166,33 +166,42 @@ async function minimumOldSpace(
   resolution = 1,
 ): Promise<number> {
   const cap = Math.floor(limit('runner.heapBytes') / BINARY_BYTES.MiB);
-  let low = 0;
-  let high = cap;
-  if (guess !== undefined) {
-    let margin = Math.ceil(guess * GUESS_SPREAD) + GUESS_MARGIN_MIB;
-    high = Math.min(cap, Math.ceil(guess) + margin);
-    while (high < cap && !(await completes(file, env, high, script))) {
-      low = high;
-      margin *= 2;
-      high = Math.min(cap, high + margin);
-    }
-    if (low === 0) {
-      low = Math.max(0, Math.floor(guess) - margin);
-      while (low > 0 && (await completes(file, env, low, script))) {
-        high = low;
-        margin *= 2;
-        low = Math.max(0, low - margin);
-      }
-    }
-  }
-  if (high === cap && !(await completes(file, env, high, script)))
-    throw new Error(`${file} fails at the heap limit`);
+  const run = (mib: number) => completes(file, env, mib, script);
+  let [low, high] = guess === undefined ? [0, cap] : await bracket(run, guess, cap);
+  if (high === cap && !(await run(high))) throw new Error(`${file} fails at the heap limit`);
   while (high - low > resolution) {
     const middle = Math.floor((low + high) / 2);
-    if (await completes(file, env, middle, script)) high = middle;
+    if (await run(middle)) high = middle;
     else low = middle;
   }
   return high;
+}
+
+/**
+ * A bracket around `guess`, widened until its top completes (or reaches `cap`) and its bottom does
+ * not (or reaches 0), for minimumOldSpace to bisect.
+ */
+async function bracket(
+  run: (mib: number) => Promise<boolean>,
+  guess: number,
+  cap: number,
+): Promise<[number, number]> {
+  let margin = Math.ceil(guess * GUESS_SPREAD) + GUESS_MARGIN_MIB;
+  let low = 0;
+  let high = Math.min(cap, Math.ceil(guess) + margin);
+  while (high < cap && !(await run(high))) {
+    low = high;
+    margin *= 2;
+    high = Math.min(cap, high + margin);
+  }
+  if (low > 0) return [low, high];
+  low = Math.max(0, Math.floor(guess) - margin);
+  while (low > 0 && (await run(low))) {
+    high = low;
+    margin *= 2;
+    low = Math.max(0, low - margin);
+  }
+  return [low, high];
 }
 
 type Built = {
