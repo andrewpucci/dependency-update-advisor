@@ -175,6 +175,48 @@ malware targets the readers settled and the tag candidates the run requested.
 That file names public packages and tags, so it stays under `.context/` and is
 never committed.
 
+The report's `github` field counts every GitHub API request the run made
+(`totalRequests`), splits it into `restRequests` and `graphqlRequests`, and
+gives research's share (`researchRequests`). `graphqlPoints.known` sums the
+`data.rateLimit.cost` each GraphQL response reported, read from the recorder's
+own copy of the body; `graphqlPoints.unknown` counts GraphQL requests whose
+cost was missing or invalid, which are never counted as 0.
+
+#### Corpus run
+
+The C10 corpus run
+([#397](https://github.com/andrewpucci/dependency-update-advisor/issues/397))
+measures every Dependabot PR in this repository at `MEASURE_SCALE=10`. List
+the PR numbers as a JSON array in a file under `.context/`, such as
+`.context/demand-corpus.json` holding `[<pr>, <pr>, …]`; its order fixes each
+PR's index, and the file stays under `.context/` and is never committed. Then
+run:
+
+```sh
+MEASURE_SCALE=10 MEASURE_CORPUS=.context/demand-corpus.json GITHUB_TOKEN=<read token> npm run measure:demand
+```
+
+It measures each PR in turn, one test per PR, exactly as a single-PR run
+does, and names each one only by its position: `PR 1..n`. It writes, under
+`MEASURE_OUT_DIR` (a path under `.context/`, default
+`.context/demand-corpus/`):
+
+- `pr-<index>.json`: each PR's full report, with `prIndex` in place of `pr`.
+- `summary.json` and `summary.md`: one row per PR with its scale, total and
+  research GitHub requests, REST and GraphQL requests, and GraphQL points;
+  their max, median, and sum; and the max and median against the unbatched
+  baseline of 556 total GitHub requests per PR, which the
+  [advisory lookup spec](docs/specs/SPEC-advisory-lookup.md) cites, in the
+  same unit. A PR with any unknown GraphQL cost shows its points, and
+  the points aggregates, as `unknown`. A PR whose research did not complete
+  is marked `(floor)` and fails its test; a PR with no report is listed as
+  missing.
+
+`MEASURE_CORPUS` replaces `MEASURE_PR`, `MEASURE_OUT`, and
+`MEASURE_TARGETS_OUT`, and the run refuses them together. The summary names no
+PR number, package, or URL, so it can be shared; map an index back to its PR
+only from the local corpus file.
+
 ### Batching equivalence probe
 
 Before a batch path is enabled, the

@@ -21,11 +21,22 @@
  * Optional: MEASURE_TARGETS_OUT (a path under `.context/`) also writes the targets the advisory and
  * malware readers settled and the tag candidates the run requested (see `measurement/targets.ts`).
  * That file names public packages and tags, so it stays out of the report and is never committed.
+ * The `github` field also splits GitHub API requests into REST and GraphQL and sums GraphQL point
+ * cost from each `/graphql` response's `data.rateLimit.cost`, read from the recorder's own copy of
+ * the body; a missing or invalid cost is counted under `graphqlPoints.unknown`, never as 0.
+ *
+ * Corpus mode: MEASURE_CORPUS (a path under `.context/`, a JSON array of PR numbers) measures each
+ * PR in turn, one test per PR, in place of MEASURE_PR. Each PR is named by its 1-based position in
+ * that array, never by number: `prIndex` replaces `pr` in its report. Reports go to
+ * MEASURE_OUT_DIR (a path under `.context/`, default `.context/demand-corpus/`) as
+ * `pr-<index>.json`, and `summary.json` and `summary.md` there hold per-PR rows (scale, total,
+ * research, REST, and GraphQL GitHub requests, and GraphQL points), their max, median, and sum,
+ * and the comparison with the baseline below. MEASURE_TARGETS_OUT is refused in corpus mode.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, vi } from 'vite-plus/test';
+import { afterAll, test, vi } from 'vite-plus/test';
 import { authenticatedFetch, researchFetchWithToken } from '../../src/adapters.js';
 import {
   evidenceReadAllocation,
@@ -34,6 +45,13 @@ import {
 } from '../../src/budget.js';
 import { createEvidenceCollectors, openEvidenceSession } from '../../src/collection.js';
 import { parseReviewBinding } from '../../src/event.js';
+import {
+  corpusRow,
+  corpusTable,
+  parseCorpus,
+  summarizeCorpus,
+  type CorpusRow,
+} from '../../src/measurement/corpus.js';
 import { createGithubQuotaGuard } from '../../src/evidence/github-quota.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
 import { limit } from '../../src/limits.js';
@@ -180,11 +198,18 @@ const [owner, name] = (env.MEASURE_REPO ?? 'andrewpucci/dependency-update-adviso
 const workflowPath = env.MEASURE_CI_WORKFLOW ?? '.github/workflows/ci.yml';
 const contextDir = fileURLToPath(new URL('../../.context/', import.meta.url));
 
-/** The resolved MEASURE_TARGETS_OUT path, which must lie under `.context/`. */
-function targetsPath(value: string): string {
+/**
+ * Total GitHub requests for one PR before batching, measured on 2026-11-19: the 556 the advisory
+ * lookup and policy signals specs cite, which #397 compares the batched corpus run with.
+ */
+// oxlint-disable-next-line limits/no-literal-limit -- a measured baseline the report compares with, not a limit
+const BASELINE_GITHUB_REQUESTS_PER_PR = 556;
+
+/** The resolved path for `variable`, which must lie under `.context/`. */
+function contextPath(variable: string, value: string): string {
   const path = resolve(value);
   if (!path.startsWith(contextDir.endsWith(sep) ? contextDir : contextDir + sep))
-    throw new Error('MEASURE_TARGETS_OUT must be a path under .context/');
+    throw new Error(`${variable} must be a path under .context/`);
   return path;
 }
 
@@ -278,11 +303,21 @@ function units(packet: any): Record<string, number> {
   };
 }
 
-test('measure research read demand', async () => {
-  const token = env.GITHUB_TOKEN ?? '';
-  const pr = Number(env.MEASURE_PR);
-  if (!token || !Number.isSafeInteger(pr)) throw new Error('GITHUB_TOKEN and MEASURE_PR required');
-  const targetsOut = env.MEASURE_TARGETS_OUT ? targetsPath(env.MEASURE_TARGETS_OUT) : null;
+type Measured = {
+  report: Record<string, unknown> & ReturnType<ReturnType<typeof createDemandRecorder>['report']>;
+  completed: boolean;
+  snapshot: unknown;
+  observed: Observed[];
+};
+
+/** Measures one PR; `label` is what its report names it by, the number or a corpus position. */
+async function measurePr(
+  token: string,
+  pr: number,
+  label: Readonly<Record<string, number>>,
+): Promise<Measured> {
+  hooks.reads.length = 0;
+  hooks.sides.clear();
   const now = () => performance.now();
   const recorder = createDemandRecorder(now, { trace: env.MEASURE_QUOTA_TRACE === '1' });
   hooks.phase = recorder.phase;
@@ -374,7 +409,7 @@ test('measure research read demand', async () => {
     },
   );
   const report = {
-    pr,
+    ...label,
     measuredAt: new Date().toISOString(),
     totalMs: Math.round(now() - started),
     result: snapshot,
@@ -388,20 +423,62 @@ test('measure research read demand', async () => {
     },
     ...recorder.report(measured, quota, coverage),
   };
-  const text = JSON.stringify(report, null, 2);
-  if (env.MEASURE_OUT) writeFileSync(env.MEASURE_OUT, text + '\n');
-  console.log(text);
-  if (targetsOut) {
-    const requested = new Set(observed.map(({ url }) => url));
-    const targets = {
-      pr,
-      measuredAt: report.measuredAt,
-      targets: settledTargets(hooks.reads, hooks.sides, requested),
-      tagCandidates: tagCandidates(observed),
-    };
-    mkdirSync(dirname(targetsOut), { recursive: true });
-    writeFileSync(targetsOut, JSON.stringify(targets, null, 2) + '\n');
+  return { report, completed: Object.keys(measured).length > 0, snapshot, observed };
+}
+
+const token = env.GITHUB_TOKEN ?? '';
+const scale = Number(env.MEASURE_SCALE ?? '1');
+
+if (env.MEASURE_CORPUS) {
+  if (env.MEASURE_PR || env.MEASURE_TARGETS_OUT || env.MEASURE_OUT)
+    throw new Error('MEASURE_CORPUS replaces MEASURE_PR, MEASURE_OUT, and MEASURE_TARGETS_OUT');
+  const corpus = parseCorpus(
+    readFileSync(contextPath('MEASURE_CORPUS', env.MEASURE_CORPUS), 'utf8'),
+  );
+  const outDir = contextPath('MEASURE_OUT_DIR', env.MEASURE_OUT_DIR ?? '.context/demand-corpus');
+  const rows: CorpusRow[] = [];
+  afterAll(() => {
+    const summary = summarizeCorpus(rows, corpus.length, BASELINE_GITHUB_REQUESTS_PER_PR);
+    const table = corpusTable(summary);
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+    writeFileSync(join(outDir, 'summary.md'), table + '\n');
+    console.log(table);
+  });
+  for (const [position, pr] of corpus.entries()) {
+    const prIndex = position + 1;
+    test(`measure research read demand, PR ${prIndex}`, async () => {
+      if (!token) throw new Error('GITHUB_TOKEN required');
+      const { report, completed } = await measurePr(token, pr, { prIndex });
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, `pr-${prIndex}.json`), JSON.stringify(report, null, 2) + '\n');
+      rows.push(corpusRow(prIndex, scale, completed, report.github));
+      if (!completed) throw new Error(`research did not complete for PR ${prIndex}`);
+    });
   }
-  if (Object.keys(measured).length === 0)
-    throw new Error(`research did not complete: ${JSON.stringify(snapshot)}`);
-});
+} else {
+  test('measure research read demand', async () => {
+    const pr = Number(env.MEASURE_PR);
+    if (!token || !Number.isSafeInteger(pr))
+      throw new Error('GITHUB_TOKEN and MEASURE_PR required');
+    const targetsOut = env.MEASURE_TARGETS_OUT
+      ? contextPath('MEASURE_TARGETS_OUT', env.MEASURE_TARGETS_OUT)
+      : null;
+    const { report, completed, snapshot, observed } = await measurePr(token, pr, { pr });
+    const text = JSON.stringify(report, null, 2);
+    if (env.MEASURE_OUT) writeFileSync(env.MEASURE_OUT, text + '\n');
+    console.log(text);
+    if (targetsOut) {
+      const requested = new Set(observed.map(({ url }) => url));
+      const targets = {
+        pr,
+        measuredAt: report.measuredAt,
+        targets: settledTargets(hooks.reads, hooks.sides, requested),
+        tagCandidates: tagCandidates(observed),
+      };
+      mkdirSync(dirname(targetsOut), { recursive: true });
+      writeFileSync(targetsOut, JSON.stringify(targets, null, 2) + '\n');
+    }
+    if (!completed) throw new Error(`research did not complete: ${JSON.stringify(snapshot)}`);
+  });
+}
