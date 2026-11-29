@@ -614,6 +614,25 @@ hard maxima are `limit:packet.changesMax`, the change count at which
 only lower the change setting, and `limit:packet.excerptCodeUnitsMax`, the
 longest excerpt of three-byte characters that fits `limit:packet.textBytes`.
 
+Amended (L11, D1(b); approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the unit expansion heap is measured against the change count, so
+`limit:packet.changesMax` is no longer the count it was measured at.
+`npm run measure:heap -- expansion` measures the largest-expansion shape at
+change counts up to `limit:runner.unitExpansionMaxChanges`. The fit has a
+measured rate per relationship limit
+(`limit:runner.unitExpansionHeapBytesPerLimit`) and per change
+(`limit:runner.unitExpansionHeapBytesPerChange`), and its bound is at or above
+every measured packet. `limit:runner.unitExpansionHeapBytes` is derived from
+the change setting. It charges the rate per limit at the structural maximum of
+relationship limits, which grows with the square of the count, plus the rate
+per change. `limit:packet.changesMax` is the largest change count at which
+`limit:packet.bytes` stays at or above `limit:packet.floorBytes`, with every
+other setting at its default (the floor rule). It never exceeds
+`limit:runner.unitExpansionMaxChanges`, so the measured bound is never
+extrapolated. The default of `limit:packet.changes` is unchanged. An adopter
+may now raise the change setting up to that maximum.
+
 ### 6. Changing a limit
 
 A change edits one register entry: its value and its basis together. The

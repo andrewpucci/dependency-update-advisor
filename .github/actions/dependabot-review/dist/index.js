@@ -355,6 +355,11 @@ const UNIT_TEXT = Object.freeze({
 */
 const maxRelationshipLimits = (changes) => 2 * Math.floor((changes - 1) / 2) * Math.ceil((changes - 1) / 2);
 /**
+* The expansion heap at `changes` changes (`limit:runner.unitExpansionHeapBytes`): the measured
+* rate per relationship limit at the structural maximum of limits, and the rate per change.
+*/
+const expansionHeapBytesFor = (changes, perLimit, perChange) => Math.ceil(perLimit * maxRelationshipLimits(changes) + perChange * changes);
+/**
 * String bytes T5 derives beyond copies of packet strings (src/units.ts): per member and
 * evidence category, the link and source ids, the member id, category, second status, reason
 * and signal, and the coverage limits written twice; per member, its id in members, memberIds
@@ -484,6 +489,26 @@ function largestAtFloor(ceiling, floor, packet) {
 		else high = middle;
 	}
 	return low;
+}
+/**
+* limit:packet.bytes less limit:packet.floorBytes with `changes` changes in place of the
+* register's (L11 exit D1(b)). The change setting reaches the packet cap three ways: the metadata
+* byte share grows by its eligible rate per change, and with it the research cache, which is off
+* heap (limit:runner.offHeapBytes, so limit:runner.heapBytes falls), and
+* limit:research.maxRetainedBytes, held at the retained rate
+* (limit:runner.evidenceRetainedHeapBytes, rounded up again, so never below the register's); and
+* the unit expansion follows expansionHeapBytesFor. The floor grows by the floor bytes of the
+* change after the setting for each change more: a change's floor bytes never grow with its index
+* (only the digits of the index, padded away, vary), so this bounds floorBytes from above, and it
+* is exact while the indices keep their digit count, below 1,000 changes from the default.
+*/
+function packetMarginAtChanges(h, c, changes) {
+	const cache = c.metadataRate * (changes - c.current);
+	const heap = heapBytesFor(h.memory, h.youngGeneration, h.offHeap + cache, h.baseline, h.reserved);
+	const packet = packetBytesFor(heap, replyHeapBytesFor(h.calls, h.reply, h.perReplyByte), expansionHeapBytesFor(changes, c.perLimit, c.perChange), h.perPacketByte, h.retained + Math.ceil(cache * c.perRetained), h.readsInFlight, h.response, h.perResponseByte, h.evidencePerPacketByte);
+	const floor = floorBytes(c.current, c.caps);
+	const perChange = floorBytes(c.current + 1, c.caps) - floor;
+	return packet - (floor + (changes - c.current) * perChange);
 }
 /**
 * The reasons T4 admits for an unavailable evidence category (EVIDENCE_REASONS in src/schema.ts,
@@ -1273,11 +1298,54 @@ const WORKFLOW_SESSION_READS = Object.freeze({
 	laterPerSide: 1
 });
 /**
-* The change count of the largest-expansion packet limit:runner.unitExpansionHeapBytes was measured
-* on (tests/parity/expansion-packet.ts at the default limit:packet.changes, npm run measure:heap on
-* 2026-11-28). limit:packet.changesMax copies it (L11 exit D1(a)).
+* The expansion series npm run measure:heap -- expansion measured on 2026-11-29 (L11 exit D1(b)):
+* the largest-expansion shape at 64 to 576 changes, with each packet's change count, the
+* relationship limits it reached and its expansion heap. limit:runner.unitExpansionHeapBytesPerLimit
+* and limit:runner.unitExpansionHeapBytesPerChange are expansionHeapFit of it, and
+* limit:runner.unitExpansionMaxChanges its largest change count; src/limits.test.ts recomputes them.
 */
-const MEASURED_EXPANSION_CHANGES = 128;
+const EXPANSION_HEAP_SERIES = Object.freeze([
+	{
+		changes: 64,
+		limits: 1740,
+		heapBytes: 34896245
+	},
+	{
+		changes: 128,
+		limits: 7080,
+		heapBytes: 93576959
+	},
+	{
+		changes: 128,
+		limits: 7564,
+		heapBytes: 105722762
+	},
+	{
+		changes: 192,
+		limits: 16020,
+		heapBytes: 177423497
+	},
+	{
+		changes: 256,
+		limits: 28560,
+		heapBytes: 284338707
+	},
+	{
+		changes: 320,
+		limits: 44700,
+		heapBytes: 418516893
+	},
+	{
+		changes: 448,
+		limits: 87780,
+		heapBytes: 755030704
+	},
+	{
+		changes: 576,
+		limits: 145260,
+		heapBytes: 1197450692
+	}
+]);
 /**
 * The smallest source and reachability verdict records T4 accepts (src/schema.ts source and
 * reachabilityVerdict): one-character ids, the shortest kind, ecosystem, status, outcome and
@@ -1313,6 +1381,13 @@ const FACT_SKELETON = Object.freeze({
 * serialized size of any excerpt character, whatever the encoder escapes.
 */
 const JSON_ESCAPE_BYTES = 6;
+/** The corpus of the three entries npm run measure:heap -- expansion measured (L11 exit D1(b)). */
+const EXPANSION_SERIES_CORPUS = "the largest-expansion shape (tests/parity/heap-shapes.ts) on the large-inventory scenario at 60 npm members and the scenario's 4 other changes, its records repeated 1, 2, 3, 4, 5, 7 and 9 times under fresh ids, so 64, 128, 192, 256, 320, 448 and 576 changes, and the single largest-expansion packet of tests/parity/expansion-packet.ts (124 npm members and 4 others, 128 changes, 4,208,307 bytes), bisected by the same measure.ts in a separate invocation on the same day, which npm run measure:heap -- expansion now runs with the series: in each, about half the npm transitive updates of each packet made direct anchors and the rest each proving a path from one in its own lockfile, every anchor scope verdict failed for all ten reasons, every evidence entry partial for all ten reasons and every change id padded to limit:packet.idCodeUnits with a three-byte character, through validation, revalidation, analysis with a stub model (one call per limit:analysis.maxUnits units) and render, with the change cap at the packet's count, the finding cap at its findings and the call cap at two a change; and the large plain packet (93 members, 1,627,550 bytes) and the same repeated 4 times (6,520,373 bytes) for the plain rate; on Node 24.22.3 (V8 13.6) with a 1 MiB semi space. The packets of 448 and 576 changes end with a render-size gap: the brief, built in full, passes the comment and step-summary caps, as it would in a run";
+/** Each series packet's figures, which the three entries share. */
+const EXPANSION_SERIES_POINTS = "Per packet, the smallest --max-old-space-size at which it completes, less that of the large plain packet (38 MiB), plus the bisection resolution (1 MiB up to 256 changes; above, 1/256 of the guess as a power of two MiB), less the growth in packet bytes at the plain rate measured in the same run (13.07): 64 changes: 1,740 limits, 2,728,062 bytes, 84 MiB, 34,896,245 heap bytes; 128 changes: 7,080 limits, 5,458,234 bytes, 174 MiB, 93,576,959 heap bytes; 128 changes: 7,564 limits, 4,208,307 bytes, 170 MiB, 105,722,762 heap bytes; 192 changes: 16,020 limits, 8,188,406 bytes, 288 MiB, 177,423,497 heap bytes; 256 changes: 28,560 limits, 10,918,578 bytes, 424 MiB, 284,338,707 heap bytes; 320 changes: 44,700 limits, 13,648,750 bytes, 585 MiB to 2 MiB, 418,516,893 heap bytes; 448 changes: 87,780 limits, 19,109,094 bytes, 974 MiB to 2 MiB, 755,030,704 heap bytes; 576 changes: 145,260 limits, 24,569,438 bytes, 1,462 MiB to 4 MiB, 1,197,450,692 heap bytes";
+const EXPANSION_SERIES_HEADROOM = "none: a platform property, not a demand. limit:runner.unitExpansionHeapBytes charges the structural maximum of relationship limits, above what each measured packet reached, and the bisection resolution is added, so the bound is above every measured packet";
+/** The L11 exit decision D1(b), approved on 2026-11-29. */
+const L11_D1B_APPROVAL = "Approved by the maintainer on 2026-11-29 (L11 exit D1(b), #383)";
 const DEFINITIONS = [
 	{
 		id: "packet.bytes",
@@ -1377,21 +1452,62 @@ const DEFINITIONS = [
 		test: "src/limits.test.ts > the heap inputs of packet.bytes keep their sources and formula"
 	},
 	{
-		id: "runner.unitExpansionHeapBytes",
-		value: 108351425,
+		id: "runner.unitExpansionHeapBytesPerLimit",
+		value: 6804,
 		unit: "bytes",
-		protects: "States the heap the decision-unit expansion (src/units.ts) takes at its structural maximum, beyond what the packet costs per byte, so limit:packet.bytes can set it aside.",
+		protects: "States the heap one relationship limit of the decision-unit expansion costs (src/units.ts excludeAnchor writes one per excluded anchor and side, and the analysis projection, batches and render carry it), so limit:runner.unitExpansionHeapBytes can follow the change setting.",
 		basis: {
 			kind: "measured",
-			command: "npm run measure:heap",
-			corpus: "the largest-expansion packet the parity builders reach (tests/parity/heap-shapes.ts): the large-inventory scenario at limit:packet.changes changes (124 npm members plus 4 others, 2,889,936 bytes), 63 of the npm transitive updates made direct anchors and the other 61 each proving a path from one, every anchor scope verdict failed for all ten reasons, every evidence entry partial for all ten reasons and every change id padded to limit:packet.idCodeUnits with a three-byte character: 7,564 relationship limits of the structural 8,064, through validation, revalidation, analysis with a stub model (16 calls) and render, first with the projection caps lifted and again within the derived caps, where it also completes at 161 MiB; on Node 24.22.3 (V8 13.6) with a 1 MiB semi space",
-			statistic: "the smallest --max-old-space-size at which it completes (161 MiB) less that of the large plain packet (31 MiB), plus 1 MiB of bisection resolution, less the growth in packet bytes (1,846,320) at the plain rate of 15.71: 108,351,424.08 bytes, rounded up. The projection-findings estimate on branch -l11-packet was about 106 MB ±20%",
-			headroom: "none: a platform property, not a demand. The packet reaches 7,564 of the 8,064 relationship limits the counts allow (its four non-npm changes cannot be anchors), so the structural maximum is about 7% above it in that term",
-			measured: "2026-11-28"
+			command: "npm run measure:heap -- expansion",
+			corpus: EXPANSION_SERIES_CORPUS,
+			statistic: `${EXPANSION_SERIES_POINTS}. The rate is the least-squares fit of the heap on the relationship limits and the change count, through the origin, over the 8 packets, rounded up to a whole byte (expansionHeapFit in src/limits.ts)`,
+			headroom: EXPANSION_SERIES_HEADROOM,
+			measured: "2026-11-29"
 		},
-		effect: "Not enforced. limit:packet.bytes subtracts it from the analysis-phase heap; a larger value lowers the packet cap.",
-		test: "src/limits.test.ts > packet.bytes is the packet that fits the runner heap beside the model replies"
+		effect: "Not enforced. limit:runner.unitExpansionHeapBytes multiplies the structural maximum of relationship limits by it; a larger value lowers limit:packet.bytes and limit:packet.changesMax.",
+		test: "src/limits.test.ts > the unit expansion heap is the measured series bound at the change setting"
 	},
+	{
+		id: "runner.unitExpansionHeapBytesPerChange",
+		value: 423886,
+		unit: "bytes",
+		protects: "States the heap the decision-unit expansion costs per change beside its relationship limits (each change's members, coverage limits and unit strings), so limit:runner.unitExpansionHeapBytes bounds every measured packet.",
+		basis: {
+			kind: "measured",
+			command: "npm run measure:heap -- expansion",
+			corpus: EXPANSION_SERIES_CORPUS,
+			statistic: `${EXPANSION_SERIES_POINTS}. With limit:runner.unitExpansionHeapBytesPerLimit fixed, the rate is the largest per-change remainder over the 8 packets, (heap − rate per limit × limits) ÷ changes, rounded up (expansionHeapFit in src/limits.ts), so the bound is at or above every packet; the tightest is the single packet of 128 changes, which sets the rate and which the bound passes by 102 bytes at the limits it reached; the series packets sit 3% to 10% below it`,
+			headroom: EXPANSION_SERIES_HEADROOM,
+			measured: "2026-11-29"
+		},
+		effect: "Not enforced. limit:runner.unitExpansionHeapBytes adds it per change; a larger value lowers limit:packet.bytes and limit:packet.changesMax.",
+		test: "src/limits.test.ts > the unit expansion heap is the measured series bound at the change setting"
+	},
+	{
+		id: "runner.unitExpansionMaxChanges",
+		value: 576,
+		unit: "count",
+		protects: "Records the largest change count the expansion series measured, so limit:packet.changesMax never extrapolates the measured expansion heap beyond it.",
+		basis: {
+			kind: "measured",
+			command: "npm run measure:heap -- expansion",
+			corpus: EXPANSION_SERIES_CORPUS,
+			statistic: "the change count of the largest packet in the series, 60 members and 4 other changes repeated 9 times",
+			headroom: EXPANSION_SERIES_HEADROOM,
+			measured: "2026-11-29"
+		},
+		effect: "Not enforced. limit:packet.changesMax is at most this count; measuring further out would raise it where the floor allows.",
+		test: "src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor"
+	},
+	derived("runner.unitExpansionHeapBytes", "bytes", [
+		"packet.changes",
+		"runner.unitExpansionHeapBytesPerLimit",
+		"runner.unitExpansionHeapBytesPerChange"
+	], expansionHeapBytesFor, `The heap the decision-unit expansion takes at limit:packet.changes changes, beyond what the packet costs per byte: limit:runner.unitExpansionHeapBytesPerLimit × the most relationship limits the setting allows, maxRelationshipLimits = 2 ⌊(n − 1) ÷ 2⌋ ⌈(n − 1) ÷ 2⌉ (src/units.ts excludeAnchor; 8,064 at 128), plus limit:runner.unitExpansionHeapBytesPerChange × n, rounded up. The measured packets reach fewer limits than that structural maximum (their non-npm changes cannot be anchors), so the bound is above them again by its rate per limit. Measured at 128 changes only it was 108,351,425 bytes (2026-11-28), which pinned limit:packet.changesMax at 128 (D1(a)). ${L11_D1B_APPROVAL}.`, {
+		protects: "States the heap the decision-unit expansion (src/units.ts) takes at its structural maximum for the change setting, beyond what the packet costs per byte, so limit:packet.bytes can set it aside.",
+		effect: "Not enforced. limit:packet.bytes subtracts it from the analysis-phase heap; a larger value lowers the packet cap.",
+		test: "src/limits.test.ts > the unit expansion heap is the measured series bound at the change setting"
+	}),
 	{
 		id: "runner.heapBytesPerEvidenceByte",
 		value: 59,
@@ -1630,15 +1746,42 @@ const DEFINITIONS = [
 	configured("packet.changes", 128, "count", {
 		setting: "limits.coverage.packetChanges (provisional)",
 		maximum: "packet.changesMax"
-	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now.`, {
+	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now; the hard maximum derived from the expansion measured against the change count, D1(b), approved by the maintainer on 2026-11-29.`, {
 		protects: "A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.",
 		effect: "The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.",
-		test: "src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet"
+		test: "src/units.test.ts > keeps the entire accepted inventory at the change setting; T4 overflow has no usable packet"
 	}, L11_EXIT_APPROVAL),
-	derived("packet.changesMax", "count", [], () => 128, `The hard maximum of the change setting: the change count at which limit:runner.unitExpansionHeapBytes was measured (MEASURED_EXPANSION_CHANGES in src/limits.ts, the largest-expansion packet of tests/parity/expansion-packet.ts at 128 changes). The expansion grows with the relationship limits, about the square of the change count, so above this count the measured heap no longer bounds it and limit:packet.bytes would fall by an amount no register term states; until the expansion is measured against the change count, an adopter can only lower the setting. ${L11_EXIT_APPROVAL}: D1(a).`, {
-		protects: "Keeps the change setting at or below the count the unit expansion heap was measured at, so the packet cap stays sized for the largest packet a setting admits.",
-		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.",
-		test: "src/units.test.ts > the unit expansion of the largest-expansion packet stays inside its structural bound"
+	derived("packet.changesMax", "count", [
+		...PACKET_HEAP_INPUTS,
+		"packet.changes",
+		"packet.listEntries",
+		"packet.idCodeUnits",
+		"packet.identityBytes",
+		"research.share.signals.metadata.bytes.rate.eligible",
+		"runner.heapBytesPerRetainedByte",
+		"runner.unitExpansionHeapBytesPerLimit",
+		"runner.unitExpansionHeapBytesPerChange",
+		"runner.unitExpansionMaxChanges"
+	], (...values) => {
+		const heap = packetHeapInputs(values);
+		const [current = 0, listEntries = 0, idCodeUnits = 0, identityBytes = 0, metadataRate = 0, perRetained = 0, perLimit = 0, perChange = 0, measured = 0] = values.slice(PACKET_HEAP_INPUTS.length);
+		const inputs = {
+			current,
+			caps: {
+				listEntries,
+				idCodeUnits,
+				identityBytes
+			},
+			metadataRate,
+			perRetained,
+			perLimit,
+			perChange
+		};
+		return largestAtFloor(measured, 0, (changes) => packetMarginAtChanges(heap, inputs, changes));
+	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). At the defaults it is 555: the evidence phase binds, and at 556 changes the floor (72,520,304 bytes) passes the packet cap (72,505,635), while the analysis phase still leaves 190,157,843. ${L11_D1B_APPROVAL}; D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
+		protects: "Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.",
+		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits evaluates the register at this value.",
+		test: "src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor"
 	}),
 	derived("packet.sources", "count", ["packet.bytes", "packet.minSourceBytes"], (bytes, record) => Math.floor(bytes / record), "As many source records as limit:packet.bytes can hold at the smallest source T4 accepts, limit:packet.minSourceBytes, rounded down. The bytes bind first: the count never refuses a packet the byte cap admits, and it rejects an over-long list before any record is validated or linked. #276 recorded 812 sources for 105 members, which the earlier 1,024 left about 1.2 times above. It follows limit:packet.bytes, and through it the heap settings (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
 		protects: "Source record count comes from untrusted input; an unbounded list would let validation and linking work grow without limit.",
