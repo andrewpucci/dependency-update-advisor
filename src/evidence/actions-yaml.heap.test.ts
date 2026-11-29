@@ -34,48 +34,66 @@ function run(mode: string, oldSpaceBytes?: number) {
   };
 }
 
+const TIMEOUT = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
+const BYTES = limit('w2.actions.maxFileBytes');
+
+/**
+ * The heap a workflow read may use (workflow parse heap, approved by the maintainer on
+ * 2026-11-29): the evidence phase holds the larger of the response in flight and one workflow
+ * parse at the file cap, and the composed values beside it. Each case is its own test, since each
+ * spawns a child that builds a full token tree.
+ */
+function grant() {
+  const modules = Number(run('baseline').value?.heapUsed);
+  expect(modules).toBeGreaterThan(0);
+  const parse =
+    limit('runner.actionsParseHeapBytes') +
+    limit('evidence.readsInFlight') *
+      limit('evidence.envelope.maxResponseBytes') *
+      limit('runner.heapBytesPerEvidenceByte');
+  return { modules, parse };
+}
+
+test('the parse reserve covers the measured rate at the file cap', () => {
+  expect(grant().parse).toBeGreaterThanOrEqual(BYTES * limit('runner.heapBytesPerWorkflowByte'));
+});
+
+// With the production limits the depth or node cap refuses the densest files, but only after
+// their token tree is built; the malformed ones are refused at their first error.
+test.each([
+  ['deep-sequences', 'budget'],
+  ['nested-scalars', 'budget'],
+  ['scalars', 'budget'],
+  ['brackets', 'malformed'],
+  ['commas', 'malformed'],
+  ['doc-ends', 'malformed'],
+] as const)(
+  'a worst-case %s workflow at the file cap is read inside the parse reserve',
+  (shape, reason) => {
+    const { modules, parse } = grant();
+    expect(run(`register ${shape}`, modules + parse)).toEqual({
+      ok: true,
+      value: { kind: 'unavailable', reason, bytes: BYTES },
+    });
+  },
+  TIMEOUT.timeout,
+);
+
 test(
-  'a worst-case workflow at the file cap parses inside the heap the register sets aside',
-  { timeout: limit('tests.largeInventoryRenderTimeoutMs') },
+  'the most scalars the node cap admits are composed inside the composed allowance',
+  TIMEOUT,
   () => {
-    // Workflow parse heap, approved by the maintainer on 2026-11-29: the evidence phase holds the
-    // larger of the response in flight and one workflow parse at the file cap, and the composed
-    // values beside it.
-    const baseline = run('baseline').value;
-    const modules = Number(baseline?.heapUsed);
-    expect(modules).toBeGreaterThan(0);
-    const parse =
-      limit('runner.actionsParseHeapBytes') +
-      limit('evidence.readsInFlight') *
-        limit('evidence.envelope.maxResponseBytes') *
-        limit('runner.heapBytesPerEvidenceByte');
-    expect(parse).toBeGreaterThanOrEqual(
-      limit('w2.actions.maxFileBytes') * limit('runner.heapBytesPerWorkflowByte'),
-    );
-    const bytes = limit('w2.actions.maxFileBytes');
-    // With the production limits the depth or node cap refuses the densest files, but only after
-    // their token tree is built; the malformed ones are refused at their first error.
-    for (const [shape, reason] of [
-      ['deep-sequences', 'budget'],
-      ['nested-scalars', 'budget'],
-      ['scalars', 'budget'],
-      ['brackets', 'malformed'],
-      ['commas', 'malformed'],
-      ['doc-ends', 'malformed'],
-    ] as const)
-      expect(run(`register ${shape}`, modules + parse), shape).toEqual({
-        ok: true,
-        value: { kind: 'unavailable', reason, bytes },
-      });
-    // The most scalars the node cap lets through, padded to the file cap, are composed and
-    // expanded too, within the composed allowance beside the parse.
+    const { modules, parse } = grant();
     expect(run('composed', modules + parse + limit('runner.actionsComposedHeapBytes'))).toEqual({
       ok: true,
-      value: { kind: 'parsed', reason: null, bytes },
+      value: { kind: 'parsed', reason: null, bytes: BYTES },
     });
-    // The bound is not slack: the response term alone, without the parse term, is too little.
-    expect(
-      run('register deep-sequences', modules + parse - limit('runner.actionsParseHeapBytes')).ok,
-    ).toBe(false);
   },
 );
+
+test('the response term alone, without the parse term, is too little', TIMEOUT, () => {
+  const { modules, parse } = grant();
+  expect(
+    run('register deep-sequences', modules + parse - limit('runner.actionsParseHeapBytes')).ok,
+  ).toBe(false);
+});

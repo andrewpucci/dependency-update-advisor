@@ -4202,7 +4202,7 @@ export const DEFINITIONS = [
     },
     effect:
       'Not enforced. limit:runner.actionsParseHeapBytes multiplies limit:w2.actions.maxFileBytes by it; a larger value lowers limit:packet.bytes.',
-    test: 'src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside',
+    test: 'src/evidence/actions-yaml.heap.test.ts > the parse reserve covers the measured rate at the file cap',
   },
   derived(
     'runner.actionsParseHeapBytes',
@@ -4222,7 +4222,7 @@ export const DEFINITIONS = [
         "Sets aside the yaml library's token tree and document for one workflow at the file cap, which the node cap cannot bound because the tree is built before it applies.",
       effect:
         'Not enforced. limit:runner.evidenceRetainedHeapBytes adds it; a larger file cap or parse rate lowers limit:packet.bytes.',
-      test: 'src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside',
+      test: 'src/evidence/actions-yaml.heap.test.ts > the parse reserve covers the measured rate at the file cap',
     },
   ),
   {
