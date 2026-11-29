@@ -661,6 +661,27 @@ test('occurrence and alias budgets accumulate across base/head files', async () 
       .reasons,
   ).toContain('budget');
 });
+test('workflow extraction is charged against the retained cap as it grows, across base and head', async () => {
+  // 100 anchored steps aliased in 300 jobs: 30,000 occurrences, about 3.6 MB of JSON, from 11 KB.
+  const steps = Array.from({ length: 100 }, (_, i) => `{uses: example/action@v${i}}`).join(', ');
+  const jobs = Array.from({ length: 300 }, (_, i) => `j${i}: {steps: *s}`).join(', ');
+  const aliased = `jobs: {a: {steps: &s [${steps}]}, ${jobs}}\n`;
+  const f = fixture();
+  Object.assign(f.input.limits, { maxAliasExpansions: 1_000, maxOccurrences: 100_000 });
+  f.files[`base:${workflow}`] = aliased;
+  f.files[`head:${workflow}`] = yaml('v2');
+  const result = inventory(await collectActionsInventory(f.input, { session: f.session }));
+  // The base extraction outgrows the 1,000,000-byte cap before it is kept; the head is read.
+  expect(result.gaps).toContainEqual({
+    path: workflow,
+    side: 'base',
+    jobId: null,
+    stepIndex: null,
+    reason: 'budget',
+  });
+  expect(result.workflows.find((w) => w.side === 'base')?.state).toBe('unavailable');
+  expect(result.workflows.find((w) => w.side === 'head')?.state).toBe('present');
+});
 test('workflow limits and later read failures retain earlier changes', async () => {
   const f = fixture(),
     other = '.github/workflows/other.yml';

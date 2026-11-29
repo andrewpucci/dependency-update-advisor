@@ -9,7 +9,10 @@ import { formDecisionUnits } from './units.js';
 const cap = vi.hoisted(() => ({ bytes: Infinity }));
 vi.mock('./schema.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./schema.js')>();
-  const limits = { ...original.packetLimits() };
+  // The register's verdict count derives from the packet cap (L11, area 12), so it never binds
+  // before the bytes; the fitter's count ceiling is held at the earlier 1,024 here, so its
+  // count-overflow drop order stays tested on fixtures far below the byte cap.
+  const limits = { ...original.packetLimits(), reachability: 1_024 };
   Object.defineProperty(limits, 'bytes', {
     get: () => Math.min(cap.bytes, original.packetLimits().bytes),
   });

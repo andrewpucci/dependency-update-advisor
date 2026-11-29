@@ -409,6 +409,22 @@ function namesTest(line: string, title: string): boolean {
   );
 }
 
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether the source opens the named test with its title on a later line than the call: a formatter
+ * wraps `test(` and the quoted title apart when the call takes options, as does `test.each(...)(`.
+ */
+function namesWrappedTest(source: string, title: string): boolean {
+  return QUOTES.some((quote) => {
+    const quoted = `${quote}${escapeRegExp(title)}${quote}`;
+    return (
+      new RegExp(`(?:^|\\n)[ \\t]*test\\(\\s*${quoted}`).test(source) ||
+      (/[%$]/.test(title) && new RegExp(`\\)\\(\\s*${quoted}`).test(source))
+    );
+  });
+}
+
 function referenceProblems(
   id: string,
   reference: string,
@@ -422,7 +438,9 @@ function referenceProblems(
   if (source === null) return [`${id}: test file ${file} does not exist`];
   if (SKIPPING.test(source))
     return [`${id}: ${file} skips or narrows tests, so the named test might not run`];
-  const live = source.split('\n').some((line) => namesTest(line.trimStart(), title));
+  const live =
+    source.split('\n').some((line) => namesTest(line.trimStart(), title)) ||
+    namesWrappedTest(source, title);
   return live ? [] : [`${id}: no test('${title}' in ${file}`];
 }
 

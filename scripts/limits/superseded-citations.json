@@ -16,5 +16,29 @@
     "line": "4. Allow at most `limit:context.maxSourceRoots` source roots. Roots must be",
     "id": "context.maxSourceRoots",
     "amendment": "Deleted by the L11 item 9(a) amendment under rule 4, approved by the maintainer on 2026-11-28, #383: any number of source roots is accepted."
+  },
+  {
+    "file": "docs/specs/SPEC-advisory-lookup.md",
+    "line": "`limit:advisory.discovery.cursorHeadroomBytes`, which leaves room for the",
+    "id": "advisory.discovery.cursorHeadroomBytes",
+    "amendment": "Deleted by the L11 exit decision D4(a) amendment above the batching bullets, approved by the maintainer on 2026-11-28, #383: first URLs reserve no cursor headroom, and a query whose continuation overflows the cap is resplit."
+  },
+  {
+    "file": "docs/specs/SPEC-advisory-lookup.md",
+    "line": "is at least `limit:advisory.discovery.cursorHeadroomBytes` under the cap, then",
+    "id": "advisory.discovery.cursorHeadroomBytes",
+    "amendment": "Deleted by the L11 exit decision D4(a) amendment above the batching bullets, approved by the maintainer on 2026-11-28, #383: first URLs reserve no cursor headroom, and a query whose continuation overflows the cap is resplit."
+  },
+  {
+    "file": "docs/specs/SPEC-advisory-lookup.md",
+    "line": "(`limit:advisory.discovery.cursorHeadroomBytes`), the page size",
+    "id": "advisory.discovery.cursorHeadroomBytes",
+    "amendment": "Deleted by the L11 exit decision D4(a) amendment above the batching bullets, approved by the maintainer on 2026-11-28, #383: first URLs reserve no cursor headroom, and a query whose continuation overflows the cap is resplit."
+  },
+  {
+    "file": "docs/specs/SPEC-advisory-lookup.md",
+    "line": "| Batch URL length           | `limit:advisory.batch.urlBytes`, less `limit:advisory.batch.cursorHeadroomBytes` | Reuses the discovery cap and headroom. GitHub accepted npm batch URLs up to the URL cap and answered 414 from 8,893; discovery was accepted at 4,371 and answered 414 at 8,259. |",
+    "id": "advisory.batch.cursorHeadroomBytes",
+    "amendment": "Deleted by the L11 exit decision D4(a) amendment above the batching bullets, approved by the maintainer on 2026-11-28, #383: first URLs reserve no cursor headroom, and a query whose continuation overflows the cap is resplit."
   }
 ]

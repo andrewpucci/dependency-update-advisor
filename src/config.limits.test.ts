@@ -299,6 +299,8 @@ test('each setting at 1 is valid or names the bound it breaks, never a value', (
     'limits.evidence.deadlineMs': 'advisory.discovery.spellingCeilingMax',
     'limits.githubRequests.snapshot': 'snapshot.fixedReads',
     'limits.evidenceBytes.snapshot': 'evidence.allocation.transport.snapshot.maxTotalBytes',
+    // The internal workflow cap (limit:w2.actions.maxWorkflows, L11 D6) needs session reads.
+    'limits.githubRequests.session': 'w2.actions.maxWorkflowsMax',
     'limits.evidenceBytes.session': 'w2.session.maxResponseBytes',
     'limits.evidenceBytes.registry': 'evidence.envelope.maxResponseBytes',
     'limits.githubRequests.upstream': 'evidence.allocation.upstream.maxRequests',

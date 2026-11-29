@@ -18,8 +18,14 @@ export type YamlLimits = {
   maxYamlDepth: number;
   maxAliasExpansions: number;
   maxOccurrences: number;
+  /**
+   * When set, the cumulative UTF-8 JSON bytes of the jobs, steps and gaps extraction holds, across
+   * every workflow sharing the budget (L11 exit D8(a)): the in-flight state is charged as it
+   * grows, not only once the inventory is assembled.
+   */
+  maxHeldBytes?: number;
 };
-export type YamlBudget = { nodes: number; aliases: number; occurrences: number };
+export type YamlBudget = { nodes: number; aliases: number; occurrences: number; held?: number };
 export type WorkflowUse =
   | { kind: 'external'; action: string; ref: string; refKind: 'sha' | 'unknown' }
   | { kind: 'local'; path: string }
@@ -52,7 +58,7 @@ export function safeIdentity(value: unknown, units = limit('packet.idCodeUnits')
     !/[\p{Cc}\p{Cs}]/u.test(value)
   );
 }
-function debit(budget: YamlBudget, key: keyof YamlBudget, limit: number) {
+function debit(budget: YamlBudget, key: 'nodes' | 'aliases' | 'occurrences', limit: number) {
   need(budget[key] < limit, 'budget');
   budget[key]++;
 }
@@ -261,6 +267,21 @@ function use(value: Value, budget: YamlBudget, limits: YamlLimits): WorkflowUse 
   };
 }
 type Extraction = { budget: YamlBudget; limits: YamlLimits; gaps: YamlGap[] };
+/**
+ * Charges one value extraction keeps to the held-bytes budget: its JSON bytes and one separator,
+ * so the sum bounds the JSON of the arrays that hold it. Throws budget past the cap.
+ */
+function hold(state: Extraction, value: unknown) {
+  const max = state.limits.maxHeldBytes;
+  if (max === undefined) return;
+  const held = (state.budget.held ?? 0) + Buffer.byteLength(JSON.stringify(value)) + 1;
+  need(held <= max, 'budget');
+  state.budget.held = held;
+}
+function addGap(state: Extraction, gap: YamlGap) {
+  hold(state, gap);
+  state.gaps.push(gap);
+}
 function readUse(
   raw: Value,
   jobId: string,
@@ -271,7 +292,7 @@ function readUse(
     return use(raw, state.budget, state.limits);
   } catch (e) {
     if (e instanceof YamlFailure && e.reason === 'budget') throw e;
-    state.gaps.push({
+    addGap(state, {
       jobId,
       stepIndex,
       reason: e instanceof YamlFailure ? e.reason : 'malformed',
@@ -279,22 +300,26 @@ function readUse(
     return { kind: 'unsupported' };
   }
 }
+function held<T>(state: Extraction, value: T): T {
+  hold(state, value);
+  return value;
+}
 function readStep(step: Value, jobId: string, stepIndex: number, state: Extraction): WorkflowStep {
   if (!(step instanceof Map)) {
-    state.gaps.push({ jobId, stepIndex, reason: 'malformed' });
-    return { id: null, use: { kind: 'unsupported' } };
+    addGap(state, { jobId, stepIndex, reason: 'malformed' });
+    return held(state, { id: null, use: { kind: 'unsupported' } });
   }
   const id = step.get('id');
   if (id !== undefined && !safeIdentity(id))
-    state.gaps.push({ jobId, stepIndex, reason: 'malformed' });
-  return {
+    addGap(state, { jobId, stepIndex, reason: 'malformed' });
+  return held(state, {
     id: safeIdentity(id) ? id : null,
     use: step.has('uses') ? readUse(step.get('uses')!, jobId, stepIndex, state) : null,
-  };
+  });
 }
 function readJob(jobId: string, raw: Value, state: Extraction): WorkflowJob | null {
   if (!safeIdentity(jobId) || !(raw instanceof Map)) {
-    state.gaps.push({
+    addGap(state, {
       jobId: safeIdentity(jobId) ? jobId : null,
       stepIndex: null,
       reason: 'malformed',
@@ -306,9 +331,11 @@ function readJob(jobId: string, raw: Value, state: Extraction): WorkflowJob | nu
   if (raw.has('steps')) {
     const steps = raw.get('steps');
     if (!Array.isArray(steps) || job.use)
-      state.gaps.push({ jobId, stepIndex: null, reason: 'malformed' });
+      addGap(state, { jobId, stepIndex: null, reason: 'malformed' });
     else job.steps = steps.map((step, i) => readStep(step, jobId, i, state));
-  } else if (!job.use) state.gaps.push({ jobId, stepIndex: null, reason: 'malformed' });
+  } else if (!job.use) addGap(state, { jobId, stepIndex: null, reason: 'malformed' });
+  // The job is charged without its steps, which were charged one by one.
+  hold(state, { ...job, steps: job.steps ? [] : null });
   return job;
 }
 function extract(
@@ -334,6 +361,8 @@ export function readWorkflow(
   limits: YamlLimits,
   budget: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0 },
 ): WorkflowRead {
+  // A refused read keeps nothing, so what it held is released; the counts stay charged.
+  const held = budget.held;
   try {
     need(bytes.byteLength <= limits.maxFileBytes, 'budget');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -363,6 +392,8 @@ export function readWorkflow(
     need(docs[0].contents);
     return extract(expand(docs[0].contents, limits, budget), budget, limits);
   } catch (e) {
+    if (held === undefined) delete budget.held;
+    else budget.held = held;
     return { kind: 'unavailable', reason: e instanceof YamlFailure ? e.reason : 'malformed' };
   }
 }

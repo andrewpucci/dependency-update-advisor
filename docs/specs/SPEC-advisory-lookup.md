@@ -1127,6 +1127,24 @@ Ask first. Neither amendment's text is edited.
 | Batch URL length           | `limit:advisory.batch.urlBytes`, less `limit:advisory.batch.cursorHeadroomBytes` | Reuses the discovery cap and headroom. GitHub accepted npm batch URLs up to the URL cap and answered 414 from 8,893; discovery was accepted at 4,371 and answered 414 at 8,259. |
 | Batch `per_page`           | `limit:advisory.batch.pageSize`                                                  | Reuses the discovery page size. The largest npm batch page was 121,579 bytes at GitHub's largest page size. The size is discovery's, set from the `pillow` discovery page.      |
 
+Amended (L11, exit decision D4(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+no first URL reserves cursor headroom, so
+`advisory.discovery.cursorHeadroomBytes` and
+`advisory.batch.cursorHeadroomBytes` leave the register. Discovery and batch
+first URLs are filled to `limit:advisory.discovery.urlBytes` and
+`limit:advisory.batch.urlBytes`. A continuation URL over the cap is never
+sent: the reader splits that query's `affects` values in half and reads each
+half again from its first page, passing on records only from queries read to
+the end. The split query's requests and bytes stay charged. A query of one
+value cannot overflow, since its value and cursor are each at most
+`limit:packet.identityBytes`; if one did, it would be `budget`. This replaces
+the headroom and the continuation `budget` in Package Name Form item 6, the
+malware discovery bullet, the batching item that keeps item 6's rules, and the
+batch URL row above. `npm run probe:batching` does not resplit, so it keeps a
+probe-only cursor room of its own when it fits first URLs; "the headroom" in
+the bullets below means that room.
+
 - **Proposed maximum.** The batch size the Batched Lookup Amendment's
   Verification checks is the largest positive-last batch whose first URL fits
   the batch URL cap less the headroom, at most

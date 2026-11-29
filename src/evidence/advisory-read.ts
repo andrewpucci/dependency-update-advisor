@@ -97,6 +97,17 @@ class ResponseTooLarge extends AdvisoryFailure {
     super('budget');
   }
 }
+/**
+ * A continuation URL, carrying GitHub's `after` cursor, over the query's URL cap. First URLs are
+ * filled to the cap with no room reserved for a cursor (L11 exit D4(a)), so a query whose cursor
+ * overflows is read again as two smaller queries; a query of one value cannot shrink, so it is
+ * `budget`, as any continuation over the cap was before.
+ */
+class CursorOverflow extends AdvisoryFailure {
+  constructor() {
+    super('budget');
+  }
+}
 export function advisoryCheck(value: unknown, reason: EvidenceReason = 'malformed'): asserts value {
   if (!value) throw new AdvisoryFailure(reason);
 }
@@ -188,7 +199,6 @@ export const OSV_QUERY_URL = 'https://api.osv.dev/v1/query';
 /** Approved register values for stored-name discovery (S1 Package Name Form Amendment). */
 const DISCOVERY_PAGE_SIZE = String(limit('advisory.discovery.pageSize'));
 const DISCOVERY_URL_CAP = limit('advisory.discovery.urlBytes');
-const DISCOVERY_CURSOR_HEADROOM = limit('advisory.discovery.cursorHeadroomBytes');
 /**
  * The page sizes a discovery read retries at when a page does not fit the per-response cap: a
  * divisor chain from the register page size down to 1, as the compare and release ladders use.
@@ -244,8 +254,9 @@ export function discoverySpellings(ecosystem: AdvisoryTarget['ecosystem'], name:
   return ecosystem === 'pip' ? pipSpellings(name) : [name];
 }
 /**
- * Package-only discovery URLs over these spellings, each with room left under the cap for a
- * pagination cursor, and none for no spellings. Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
+ * Package-only discovery URLs over these spellings, each filled to at most the URL cap, and none
+ * for no spellings. No room is left for a pagination cursor: a query whose continuation overflows
+ * the cap is resplit (L11 exit D4(a)). Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
  */
 export function discoveryUrls(
   ecosystem: AdvisoryTarget['ecosystem'],
@@ -254,7 +265,7 @@ export function discoveryUrls(
 ): string[] {
   // No spellings means no query: an empty `affects` would list every advisory.
   if (!spellings.length) return [];
-  const limit = DISCOVERY_URL_CAP - DISCOVERY_CURSOR_HEADROOM;
+  const limit = DISCOVERY_URL_CAP;
   const urls: string[] = [];
   let chunk: string[] = [];
   for (const spelling of spellings) {
@@ -785,7 +796,10 @@ class Reader implements AdvisoryReader {
     let next: string | null = url;
     const seen = new Set<string>();
     while (next) {
-      advisoryCheck(cap === undefined || next.length <= cap, 'budget');
+      if (cap !== undefined && next.length > cap) {
+        if (seen.size) throw new CursorOverflow();
+        throw new AdvisoryFailure('budget');
+      }
       seen.add(next);
       let page: Awaited<ReturnType<Reader['page']>>;
       try {
@@ -803,6 +817,36 @@ class Reader implements AdvisoryReader {
       next = continuation(page.link, query, seen);
     }
   }
+  /**
+   * Every page of one query over these `affects` values, resplit on cursor overflow (L11 exit
+   * D4(a)): when a continuation URL is over `cap`, the values are split in half and each half is
+   * read again from its first page. A single value whose continuation overflows is `budget`. Only
+   * the values of queries read to the end are passed to `each`; a resplit query's requests and
+   * bytes stay charged to the share.
+   */
+  private async githubAffects(
+    affects: readonly string[],
+    build: (affects: readonly string[]) => string,
+    each: (value: unknown) => void,
+    cap: number,
+    sizes: readonly number[],
+  ): Promise<void> {
+    const values: unknown[] = [];
+    try {
+      await this.github(build(affects), (value) => values.push(value), cap, sizes);
+    } catch (error) {
+      if (!(error instanceof CursorOverflow) || affects.length < 2) throw error;
+      const half = Math.ceil(affects.length / 2);
+      await this.githubAffects(affects.slice(0, half), build, each, cap, sizes);
+      await this.githubAffects(affects.slice(half), build, each, cap, sizes);
+      return;
+    }
+    for (const value of values) each(value);
+  }
+  /** The `affects` values of a discovery URL, as `githubUrl` joined them. */
+  private discoveryAffects(url: string): string[] {
+    return new URL(url).searchParams.get('affects')!.split(',');
+  }
   /** The stored spellings of the target's package, from package-only queries. */
   private async discover(t: AdvisoryTarget): Promise<string[]> {
     const forms = new Set<string>();
@@ -815,8 +859,9 @@ class Reader implements AdvisoryReader {
       if (!found) {
         const names: string[] = [];
         try {
-          await this.github(
-            url,
+          await this.githubAffects(
+            this.discoveryAffects(url),
+            (affects) => githubUrl(t.ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE),
             (value) => names.push(...storedForms(value, t, this.kind)),
             DISCOVERY_URL_CAP,
             DISCOVERY_PAGE_SIZES,
@@ -988,8 +1033,13 @@ class Reader implements AdvisoryReader {
     try {
       const values: unknown[] = [];
       const affects = batch.map((t) => `${t.name}@${t.version}`);
-      const url = batchUrl('npm', affects, this.kind);
-      await this.github(url, (value) => values.push(value), BATCH_URL_BYTES, BATCH_PAGE_SIZES);
+      await this.githubAffects(
+        affects,
+        (part) => batchUrl('npm', part, this.kind),
+        (value) => values.push(value),
+        BATCH_URL_BYTES,
+        BATCH_PAGE_SIZES,
+      );
       for (const value of values) {
         // npm names are compared exactly as the query sent them.
         const named = [
@@ -1057,8 +1107,9 @@ class Reader implements AdvisoryReader {
       for (const url of this.deps.discoveryPlan?.(planned) ?? planned) {
         advisoryCheck(planned.includes(url));
         const values: unknown[] = [];
-        await this.github(
-          url,
+        await this.githubAffects(
+          this.discoveryAffects(url),
+          (affects) => githubUrl(ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE),
           (value) => values.push(value),
           DISCOVERY_URL_CAP,
           DISCOVERY_PAGE_SIZES,
@@ -1066,7 +1117,7 @@ class Reader implements AdvisoryReader {
         for (const value of values)
           for (const [key, names] of batchNames(value, ecosystem, this.kind, nameKey))
             forms.set(key, new Set([...(forms.get(key) ?? []), ...names]));
-        for (const s of new URL(url).searchParams.get('affects')!.split(',')) fetched.add(s);
+        for (const s of this.discoveryAffects(url)) fetched.add(s);
       }
       // Complete only when every spelling of every batched target was fetched.
       advisoryCheck(all.every((p) => p.spellings.every((s) => fetched.has(s))));

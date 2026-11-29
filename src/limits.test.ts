@@ -65,7 +65,7 @@ test('packetLimits() is a frozen view of the register with the same values and k
   expect(Object.isFrozen(packetLimits())).toBe(true);
   const packetIds = [...REGISTER.keys()].filter((id) => id.startsWith('packet.')).sort();
   expect(packetIds).toEqual(keys.map((key) => `packet.${key}`).sort());
-  expect(packetIds).toHaveLength(15);
+  expect(packetIds).toHaveLength(19);
 });
 
 test('checkRegister names an entry whose basis kind is not one of the six', () => {
@@ -873,7 +873,8 @@ test('the evidence deadline is an adopter setting whose hard maximum leaves one 
     limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs'),
   );
   expect(limit('analysis.publicationReserveMs')).toBe(5 * limit('github.requestTimeoutMs'));
-  expect(limit('job.maxEvidenceDeadlineMs')).toBe(471_971);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
+  expect(limit('job.maxEvidenceDeadlineMs')).toBe(524_569);
   // The window-derived research ceilings follow the setting (L11, Q1(a)).
   const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
     entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -955,7 +956,9 @@ test('the uv and npm collection bounds keep their sources and formulas', () => {
   expect(limit('w2.uv.maxDeclarations')).toBe(
     Math.floor((2 * lockBytes) / limit('uv.minRecordBytes')),
   );
-  expect(limit('w2.uv.maxPackages')).toBe(10_000_000);
+  // 10,000,000 at a 500,000-byte file cap; the cap derived from one blob response (#467) gives
+  // 760,689 bytes, so the count follows it.
+  expect(limit('w2.uv.maxPackages')).toBe(15_213_780);
   expect(limit('w2.npm.maxFileBytes')).toBe(limit('w2.session.maxFileBytes'));
   for (const id of ['w2.npm.maxRoots', 'w2.uv.maxRoots'] as const) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum: 'dependabot.maxRoots' });
@@ -1023,6 +1026,8 @@ const HARM_CAPS = [
   ['w2.registry.maxJsonEntries', 'registry', 'RegistryJsonEntry'],
   ['w2.uv.maxTomlEntries', 'toml', 'UvTomlEntry'],
   ['w2.actions.maxAliasExpansions', 'workflow-aliases', 'AliasExpansion'],
+  ['w2.actions.maxOccurrences', 'workflow-occurrences', 'WorkflowOccurrence'],
+  ['w2.graph.maxGraphWork', 'graph-npm', 'GraphWorkUnit'],
 ] as const;
 
 test('the harm fits recompute from the recorded probe timings', () => {
@@ -1176,7 +1181,8 @@ test('the analysis settings are bounded by the change limit, the calls it needs 
       limit('analysis.publicationReserveMs') -
       limit('job.freshnessAllowance'),
   );
-  expect(limit('job.maxAnalysisTimeMs')).toBe(471_971);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
+  expect(limit('job.maxAnalysisTimeMs')).toBe(524_569);
   // The analysis time cap copies it (L11, 2026-11-28), so it follows the evidence deadline down to
   // the one model call that limit:job.maxEvidenceDeadlineMs leaves.
   expect(limit('analysis.maxAnalysisMs')).toBe(limit('job.maxAnalysisTimeMs'));
@@ -1237,8 +1243,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,496,261 bytes; at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_496_261);
+  // At 8 calls the packet cap is 22,551,449 bytes (22,496,261 while the snapshot blob cap was
+  // 1 MiB, L11 area 2); at 9 it is negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_551_449);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1258,8 +1265,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // response's decoded bytes (760,689, the item 9 review follow-up) gave 287,887 back, and the
   // event's decoded text counted off heap (the item 11 review follow-up) takes 916,120.
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
-  // follow-up) takes 8,926,825.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(114_597_136);
+  // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
+  // decoded bytes (L11, areas 2 and 3) give 38,172 back.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(114_635_308);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

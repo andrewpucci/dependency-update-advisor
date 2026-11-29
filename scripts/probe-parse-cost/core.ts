@@ -80,19 +80,20 @@ export function reportsBudget(result: unknown): boolean {
   const pending: unknown[] = [result];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     if (typeof item !== 'object' || item === null) continue;
-    const fields = item as {
-      reason?: unknown;
-      reasons?: unknown;
-      id?: unknown;
-      memberId?: unknown;
-    };
-    if (fields.reason === 'budget') return true;
-    if (typeof fields.memberId === 'string' && fields.id === npmBudgetFindingId(fields.memberId))
-      return true;
-    if (Array.isArray(fields.reasons) && fields.reasons.includes('budget')) return true;
+    if (namesBudget(item)) return true;
     for (const child of Object.values(item)) pending.push(child);
   }
   return false;
+}
+
+/** Whether one object of a graph result gives `budget` as its reason, or is an npm budget finding. */
+function namesBudget(item: object): boolean {
+  const fields = item as { reason?: unknown; reasons?: unknown; id?: unknown; memberId?: unknown };
+  return (
+    fields.reason === 'budget' ||
+    (typeof fields.memberId === 'string' && fields.id === npmBudgetFindingId(fields.memberId)) ||
+    (Array.isArray(fields.reasons) && fields.reasons.includes('budget'))
+  );
 }
 
 /** Entries as the JSON readers count them: the properties or elements of each object or array. */
@@ -152,6 +153,33 @@ export type WorkflowShape = keyof typeof WORKFLOW_SHAPES;
 export function workflowDocument(shape: WorkflowShape, bytes: number): string {
   const { head, unit, tail } = WORKFLOW_SHAPES[shape];
   return filled(head, unit, tail, bytes);
+}
+
+/** Flow sequences of empty maps or empty sequences, for the composed-heap probe only. */
+export const WORKFLOW_CONTAINERS = Object.freeze({
+  maps: { head: 'jobs: {}\nx: [', unit: '{},', tail: '{}]\n' },
+  sequences: { head: 'jobs: {}\nx: [', unit: '[],', tail: '[]]\n' },
+});
+
+export function containerWorkflowDocument(
+  shape: keyof typeof WORKFLOW_CONTAINERS,
+  bytes: number,
+): string {
+  const { head, unit, tail } = WORKFLOW_CONTAINERS[shape];
+  return filled(head, unit, tail, bytes);
+}
+
+/**
+ * A workflow that anchors a flow map of `keys` one-character values and aliases it `aliases` times
+ * in a flow sequence (L11 exit D7(a)): every alias composes the anchored map again as new plain
+ * values, so the composed node count grows with keys × aliases while the bytes read stay small.
+ * Keys are distinct base-36 names.
+ */
+export function anchoredWorkflowDocument(keys: number, aliases: number): string {
+  if (keys === 0)
+    return `jobs: {}\nx: &a {}\ny: [${Array.from({ length: aliases }, () => '*a').join(', ')}]\n`;
+  const entries = Array.from({ length: keys }, (_, index) => `${index.toString(ALIAS_RADIX)}: a`);
+  return `jobs: {}\nx: &a {${entries.join(', ')}}\ny: [${Array.from({ length: aliases }, () => '*a').join(', ')}]\n`;
 }
 
 /**

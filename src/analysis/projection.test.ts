@@ -5,7 +5,9 @@ import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
 import { analysisLimits, prepareAnalysisBatch, preparedSnapshot } from './contract.js';
 import { snapshotData } from './projection.js';
-import { ANALYSIS_REQUEST_TEXT, limit } from '../limits.js';
+import * as limitsModule from '../limits.js';
+
+const { ANALYSIS_REQUEST_TEXT, limit } = limitsModule;
 
 test('projects actual mixed collector units with short aliases and independent coverage', async () => {
   const { input } = await analysisScenario();
@@ -377,32 +379,38 @@ test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoni
 });
 
 test('the snapshot byte budget admits exactly its registered string bytes of input and refuses one byte more', () => {
-  const cap = limit('analysis.projectionBytes');
-  expect(() => snapshotData('a'.repeat(cap))).not.toThrow();
-  expect(() => snapshotData('a'.repeat(cap + 1))).toThrow('budget');
-  // Multibyte text counts in UTF-8 bytes; an odd cap ends with one one-byte character.
-  const multibyte = 'é'.repeat(Math.floor(cap / 2)) + (cap % 2 ? 'a' : '');
-  expect(Buffer.byteLength(multibyte)).toBe(cap);
-  expect(() => snapshotData(multibyte)).not.toThrow();
-  expect(() => snapshotData(multibyte + 'a')).toThrow('budget');
-}, 120_000);
+  // Exercise the default budget wiring without allocating production-sized fixtures.
+  const cap = 11;
+  const lookup = vi
+    .spyOn(limitsModule, 'limit')
+    .mockImplementation((id) => (id === 'analysis.projectionBytes' ? cap : limit(id)));
+  try {
+    expect(() => snapshotData('a'.repeat(cap))).not.toThrow();
+    expect(() => snapshotData('a'.repeat(cap + 1))).toThrow('budget');
+    const multibyte = 'é'.repeat(5) + 'a';
+    expect(Buffer.byteLength(multibyte)).toBe(cap);
+    expect(() => snapshotData(multibyte)).not.toThrow();
+    expect(() => snapshotData(multibyte + 'a')).toThrow('budget');
+  } finally {
+    lookup.mockRestore();
+  }
+});
 
 test('the snapshot entry budget admits exactly its registered count of values and refuses one more', () => {
-  const cap = limit('analysis.projectionEntries');
-  const zeros = (length: number) => Array.from({ length }, () => 0);
-  // V8 cannot enumerate one array of the cap's length, so the values are spread over shared
-  // rows: every visit counts, however often a row is referenced.
-  const row = zeros(1000);
-  const rows = Math.floor((cap - 2) / (row.length + 1));
-  /** An array of `rows` rows and one array of `rest` values: 2 + rows × 1001 + rest values. */
-  const spread = (rest: number) => [...Array.from({ length: rows }, () => row), zeros(rest)];
-  const rest = cap - 2 - rows * (row.length + 1);
-  expect(() => snapshotData(spread(rest))).not.toThrow();
-  expect(() => snapshotData(spread(rest + 1))).toThrow('budget');
-  // Each array is itself one value, so a row of 1000 needs 1001 of the budget.
-  expect(() => snapshotData(row, { entries: row.length + 1, bytes: 0 })).not.toThrow();
-  expect(() => snapshotData(row, { entries: row.length, bytes: 0 })).toThrow('budget');
-}, 120_000);
+  const row = [0, 0, 0];
+  // The root, two row visits, and six leaves use nine entries.
+  const lookup = vi
+    .spyOn(limitsModule, 'limit')
+    .mockImplementation((id) => (id === 'analysis.projectionEntries' ? 9 : limit(id)));
+  try {
+    expect(() => snapshotData([row, row])).not.toThrow();
+    expect(() => snapshotData([row, row, 0])).toThrow('budget');
+    expect(() => snapshotData(row, { entries: row.length + 1, bytes: 0 })).not.toThrow();
+    expect(() => snapshotData(row, { entries: row.length, bytes: 0 })).toThrow('budget');
+  } finally {
+    lookup.mockRestore();
+  }
+});
 
 test('the snapshot depth cap admits a leaf at the registered depth and refuses one level deeper', () => {
   const cap = limit('analysis.maxProjectionDepth');

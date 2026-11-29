@@ -6,12 +6,6 @@
     "reason": "measurement: about 20,000 list elements fitting under the node cap, measured on yaml@2.9.1 on 2026-11-11, not a register value"
   },
   {
-    "file": "docs/specs/SPEC-actions-inventory.md",
-    "line": "composition: C4 `x: {` with 60,000 commas measured 35 ms `budget` before and",
-    "values": [60000],
-    "reason": "measurement: the 60,000-comma test document from the 2026-11-11 timing, an input size, not a register value"
-  },
-  {
     "file": "docs/specs/SPEC-advisory-lookup.md",
     "line": "any of package or package@version\", up to 1,000 packages, as long as the",
     "values": [1000],
@@ -181,7 +175,7 @@
   },
   {
     "file": "docs/specs/SPEC-review-orchestration.md",
-    "line": "- `http-server` \u2014 status 500 through 599; and",
+    "line": "- `http-server` — status 500 through 599; and",
     "values": [500],
     "reason": "HTTP status code: the 5xx range start for the http-server category, not a register value"
   },

@@ -620,6 +620,18 @@ at `limit:runner.relaunchHeapBytes`:
   so the caps sized from the evidence-phase heap rise by what research no
   longer keeps, within the held heap.
 
+Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
+maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:packet.changes` and `limit:packet.excerptCodeUnits` are adopter
+configuration, an exception to "schema and identity bounds shared with model
+projection" above. The adopter bears the PR size they accept and the excerpt
+disclosure; T4 still rejects anything past the setting, never trimming. Their
+hard maxima are `limit:packet.changesMax`, the change count at which
+`limit:runner.unitExpansionHeapBytes` was measured, so for now an adopter can
+only lower the change setting, and `limit:packet.excerptCodeUnitsMax`, the
+longest excerpt of three-byte characters that fits `limit:packet.textBytes`.
+
 ### 6. Changing a limit
 
 A change edits one register entry: its value and its basis together. The

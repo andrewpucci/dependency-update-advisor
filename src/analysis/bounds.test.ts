@@ -305,3 +305,40 @@ test('the old response ceiling is too small for the new completion budget', asyn
   });
   expect(result).toEqual({ kind: 'invalid', attempted: false, category: 'budget' });
 });
+
+test('a maximal documented Mistral envelope fits the envelope allowance', () => {
+  // L11 exit D10(a): the documented fields at their bounds, every content chunk a thinking chunk
+  // wrapping one empty text chunk; the token text itself is counted by the completion tokens.
+  const large = Number.MAX_SAFE_INTEGER;
+  const envelope = {
+    id: 'f'.repeat(64),
+    object: 'chat.completion',
+    created: large,
+    model: '\u0000'.repeat(limit('config.maxModelCodeUnits')),
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: Array.from({ length: limit('analysis.maxContentChunks') }, () => ({
+            type: 'thinking',
+            thinking: [{ type: 'text', text: '' }],
+          })),
+          tool_calls: null,
+          prefix: false,
+        },
+        finish_reason: 'stop',
+        logprobs: null,
+      },
+    ],
+    usage: {
+      prompt_tokens: large,
+      completion_tokens: large,
+      total_tokens: large,
+      prompt_audio_seconds: null,
+    },
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(envelope));
+  expect(bytes).toBe(4_961);
+  expect(bytes).toBeLessThan(limit('analysis.responseEnvelopeBytes'));
+});

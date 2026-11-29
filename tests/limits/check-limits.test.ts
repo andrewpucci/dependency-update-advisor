@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
+  type AllowedSpecLine,
   PENDING_AMENDMENT,
   citationProblems,
   migrationProblems,
@@ -189,10 +191,39 @@ test('a test reference naming a missing title is a problem', () => {
 });
 
 test('an unjustified entry is a problem only while migration is closed', () => {
-  expect(migrationProblems(REGISTER, false)).toContainEqual(
-    expect.stringContaining('packet.changes'),
+  // A synthetic entry, so the real register's progress cannot make this test vacuous.
+  const guessed: Limit = {
+    ...entryOf('handoff.maxTraces'),
+    id: 'example.guessed',
+    basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
+  };
+  const only = new Map([[guessed.id, guessed]]);
+  expect(migrationProblems(only, false)).toEqual([
+    'example.guessed: unjustified entry while migration is closed',
+  ]);
+  expect(migrationProblems(only, true)).toEqual([]);
+});
+
+test('with migration closed, a new unjustified entry fails and a justified register passes', () => {
+  // The L11 exit criteria (#383): no pending amendment is allowlisted, and once every entry has a
+  // basis, closing migration (MIGRATION_OPEN = false) reports nothing, while one new unjustified
+  // entry is a problem, so check:limits fails.
+  const allowlist = JSON.parse(
+    readFileSync(new URL('../../scripts/limits/spec-allowlist.json', import.meta.url), 'utf8'),
+  ) as AllowedSpecLine[];
+  expect(allowlist.filter((entry) => entry.reason.startsWith(PENDING_AMENDMENT))).toEqual([]);
+  const justified = new Map(
+    [...REGISTER].filter(([, entry]) => entry.basis.kind !== 'unjustified'),
   );
-  expect(migrationProblems(REGISTER, true)).toEqual([]);
+  expect(migrationProblems(justified, false, allowlist)).toEqual([]);
+  const added: Limit = {
+    ...entryOf('handoff.maxTraces'),
+    id: 'example.newCap',
+    basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
+  };
+  expect(migrationProblems(new Map([...justified, [added.id, added]]), false, allowlist)).toEqual([
+    'example.newCap: unjustified entry while migration is closed',
+  ]);
 });
 
 test('a step-level timeout is checked like a job timeout', () => {
@@ -233,7 +264,7 @@ test('only the unlisted line in a file with an allowlisted one is a problem', ()
 });
 
 test.each([
-  ['Read blobs of at most 1 MiB.', 'snapshot.maxBlobBytes'],
+  ['Read responses of at most 1 MiB.', 'github.maxResponseBytes'],
   ['An evidence response holds at most 1 MiB.', 'evidence.envelope.maxResponseBytes'],
   [
     'Each signals reader gets 1.5 MiB.',
@@ -275,6 +306,36 @@ test('a structural test reference is checked like the entry test', () => {
   expect(testProblems(broken, reading({ 'src/a.test.ts': "test('here', () => {});\n" }))).toEqual([
     expect.stringContaining("no test('gone'"),
   ]);
+});
+
+test('a test call wrapped across lines names its test', () => {
+  const only = (title: string) =>
+    new Map([['packet.bytes', { ...entryOf('packet.bytes'), test: `src/a.test.ts > ${title}` }]]);
+  const files = {
+    'src/a.test.ts': [
+      'test(',
+      "  'the packet floor is the largest required-only packet T4 accepts at the change cap',",
+      '  FILLED,',
+      '  () => {},',
+      ');',
+      'test.each(cases)(',
+      '',
+      "  'rejects window $value in the parser',",
+      '  () => {},',
+      ');',
+      '// test(',
+      "//   'a commented-out title',",
+      '',
+    ].join('\n'),
+  };
+  for (const title of [
+    'the packet floor is the largest required-only packet T4 accepts at the change cap',
+    'rejects window $value in the parser',
+  ])
+    expect(testProblems(only(title), reading(files)), title).toEqual([]);
+  // A title wrapped inside a comment is not a test, and a prefix is not the title.
+  expect(testProblems(only('a commented-out title'), reading(files))).toHaveLength(1);
+  expect(testProblems(only('the packet floor'), reading(files))).toHaveLength(1);
 });
 
 test('a test.each template or a double-quoted title names a test', () => {

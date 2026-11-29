@@ -377,6 +377,13 @@ registry duration starts after bounded input validation and includes graph
 traversal and metadata reads. Count/byte budgets preserve request order;
 duration/cancellation yield explicit fixed-reason gaps.
 
+Amended (L11, exit decision D9(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxGraphWork` is `limit:w2.graph.maxGraphWork`, the CPU harm
+point of the npm graph stage measured by
+`npm run probe:parse-cost -- harm graph-npm`. The uv graph stage shares the
+same budget.
+
 Dependencies supply trusted `fetch`, monotonic `now`, and optional `signal`.
 The registry module exports `createNpmRegistryReader(limits, dependencies)`
 with sequential, attempt-local `read(request)`, and pure

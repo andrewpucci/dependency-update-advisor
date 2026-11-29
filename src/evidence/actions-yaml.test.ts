@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { Composer, Parser } from 'yaml';
-import { preflight, readWorkflow, type YamlLimits } from './actions-yaml.js';
+import { preflight, readWorkflow, type YamlBudget, type YamlLimits } from './actions-yaml.js';
 
 const limits: YamlLimits = {
   maxFileBytes: 100_000,
@@ -271,4 +271,62 @@ g:
   // + block-seq + y
   expect(preflightNodes(kinds)).toBe(1 + 7 + 4 + 1 + 1 + 1 + 1 + 1);
   expect(preflightNodes(`${kinds}\n\n# trailing\n`)).toBe(preflightNodes(kinds));
+});
+
+/** Anchors `steps` uses: steps in one job and aliases them in `jobs` more jobs. */
+function aliasedSteps(steps: number, jobs: number) {
+  const list = Array.from({ length: steps }, (_, i) => `{uses: example/action@v${i}}`).join(', ');
+  const rest = Array.from({ length: jobs }, (_, i) => `j${i}: {steps: *s}`).join(', ');
+  return `jobs: {a: {steps: &s [${list}]}, ${rest}}\n`;
+}
+const lifted = { maxYamlNodes: 1_000_000, maxAliasExpansions: 1_000, maxOccurrences: 100_000 };
+
+test('the held bytes bound the JSON of the jobs and gaps an extraction keeps, across workflows', () => {
+  const budget: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0 };
+  const files = [ordinary, aliasedSteps(10, 30), 'jobs: {bad: 1, also: {steps: 2}}\n'];
+  let kept = 0;
+  for (const yaml of files) {
+    const result = readWorkflow(
+      new TextEncoder().encode(yaml),
+      { ...limits, ...lifted, maxHeldBytes: 10_000_000 },
+      budget,
+    );
+    if (result.kind !== 'parsed') throw new Error('expected a parsed workflow');
+    kept +=
+      Buffer.byteLength(JSON.stringify(result.jobs)) +
+      Buffer.byteLength(JSON.stringify(result.gaps));
+  }
+  expect(budget.held).toBeGreaterThanOrEqual(kept);
+  // Without the setting nothing is charged (the Dependabot reader shares the composer).
+  const unheld = { nodes: 0, aliases: 0, occurrences: 0 };
+  readWorkflow(new TextEncoder().encode(ordinary), limits, unheld);
+  expect(unheld).not.toHaveProperty('held');
+});
+
+test('an aliased workflow whose extraction outgrows the held bytes is budget before it is kept', () => {
+  // The 300 aliases of 100 anchored steps hold 30,000 occurrences from a small file.
+  const yaml = aliasedSteps(100, 300);
+  const open = readWorkflow(new TextEncoder().encode(yaml), { ...limits, ...lifted });
+  if (open.kind !== 'parsed') throw new Error('expected a parsed workflow');
+  const bytes = Buffer.byteLength(JSON.stringify(open.jobs));
+  expect(bytes).toBeGreaterThan(100 * new TextEncoder().encode(yaml).byteLength);
+  expect(
+    readWorkflow(new TextEncoder().encode(yaml), { ...limits, ...lifted, maxHeldBytes: bytes - 1 }),
+  ).toEqual({ kind: 'unavailable', reason: 'budget' });
+  // A refused read holds nothing, so it releases what it charged.
+  const refused: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0, held: 7 };
+  readWorkflow(
+    new TextEncoder().encode(yaml),
+    { ...limits, ...lifted, maxHeldBytes: bytes },
+    refused,
+  );
+  expect(refused.held).toBe(7);
+  const budget: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0 };
+  readWorkflow(
+    new TextEncoder().encode(yaml),
+    { ...limits, ...lifted, maxHeldBytes: bytes * 2 },
+    budget,
+  );
+  expect(budget.held).toBeLessThanOrEqual(bytes * 2);
+  expect(budget.held).toBeGreaterThanOrEqual(bytes);
 });

@@ -456,11 +456,15 @@ test('line and fact caps retain identity, complete characters, and visible limit
     ok: true,
     dependencies: [{ facts: [], reasons: ['excerpt-limit'] }],
   });
-  const paths = Array.from({ length: 21 }, (_, i) => `src/usage-${String(i).padStart(2, '0')}.ts`);
+  const facts = limit('context.maxSourceFactsPerDependency');
+  const paths = Array.from(
+    { length: facts + 1 },
+    (_, i) => `src/usage-${String(i).padStart(2, '0')}.ts`,
+  );
   for (const path of paths) await source(root, path, 'example-package');
   result = await collectSourceContext(enabled(root, paths.reverse()));
   if (!result.ok) throw new Error('expected source context');
-  expect(result.dependencies[0].facts).toHaveLength(20);
+  expect(result.dependencies[0].facts).toHaveLength(facts);
   expect(result.dependencies[0].facts[0].path).toBe('src/usage-00.ts');
   expect(result.dependencies[0].reasons).toContain('fact-limit');
 });

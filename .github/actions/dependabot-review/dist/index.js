@@ -424,6 +424,23 @@ const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 3574 });
 * code it comes from, so a new category, reason or action text fails that test until this
 * changes with it.
 */
+/**
+* The fixed visits corroborateUv (src/evidence/uv-corroboration.ts) makes to each entry beyond the
+* claims × changes comparison term, per kind of entry. candidate() runs twice (the capacity check
+* and the result). In one build a claim is visited 4 times (its text mapped, the lines joined, the
+* lines hashed for the assertion id, and the assertion list sliced), a changed member 4 times
+* (sourceChunks, its subjects copied into the chunk, the chunk ids hashed for the source id, and
+* the observation's member ids), and a source 2 times (the source filter and, on a conflict, the
+* file-list status map). compare() visits each claim once more, and each matched member once more
+* when it spreads them for the sort. The sort's comparisons and the SHA-256 hashing proportional
+* to the claim text's bytes are not visits and are not counted. src/evidence/uv-corroboration.test.ts
+* pins the reservation to this count.
+*/
+const CORROBORATION_VISITS = Object.freeze({
+	claim: 9,
+	member: 9,
+	source: 4
+});
 const UNIT_TEXT = Object.freeze({
 	/** Evidence categories one change may carry: 3 required, installScript, 4 optional signals. */
 	categories: 8,
@@ -945,6 +962,8 @@ function derived(id, unit, inputs, formula, description, audit = {}) {
 const L11_APPROVAL = "approved by the maintainer on 2026-11-27 (L11, #383)";
 /** The 2026-11-28 approval of the decisions for the stopped L11 entries (#383). */
 const L11_STOPS_APPROVAL = "approved by the maintainer on 2026-11-28 (L11, decisions for the stopped entries, #383)";
+/** The 2026-11-28 approval of the L11 exit decisions D1 to D11 (#383), option (a) for each. */
+const L11_EXIT_APPROVAL = "Approved by the maintainer on 2026-11-28 (L11 exit decisions, #383)";
 /** The 2026-11-28 approval that set five parse and work caps at their measured CPU harm points. */
 const L11_HARM_APPROVAL = "Approved by the maintainer on 2026-11-28 (L11, follow-up to Q8(a), #383): the basis is a measured platform property, which E4 admits when the measuring command is recorded";
 /** The shared part of every harm fit's measured basis. */
@@ -1374,6 +1393,60 @@ const SIGNAL_EXCERPT = Object.freeze({
 * Pinned by the structural test named on context.maxSourceCandidates.
 */
 const SNAPSHOT_FIXED_READS = 7;
+/**
+* The GitHub reads the session spends on workflows (src/github-read.ts). Every session makes
+* `fixed` reads whatever it collects: the pull request, the compare page that completes it, and
+* the dependency graph comparison, besides the file-list pages. The first workflow on a side reads
+* the commit, the root, .github and workflows trees and the blob; the session keeps commits and
+* trees by sha (L11 exit D6(a)), so each later workflow on that side reads only its blob. Pinned by
+* the structural test named on limit:w2.actions.maxWorkflowsMax.
+*/
+const WORKFLOW_SESSION_READS = Object.freeze({
+	fixed: 3,
+	firstPerSide: 5,
+	laterPerSide: 1
+});
+/**
+* The change count of the largest-expansion packet limit:runner.unitExpansionHeapBytes was measured
+* on (tests/parity/expansion-packet.ts at the default limit:packet.changes, npm run measure:heap on
+* 2026-11-28). limit:packet.changesMax copies it (L11 exit D1(a)).
+*/
+const MEASURED_EXPANSION_CHANGES = 128;
+/**
+* The smallest source and reachability verdict records T4 accepts (src/schema.ts source and
+* reachabilityVerdict): one-character ids, the shortest kind, ecosystem, status, outcome and
+* reason that validate together. src/schema.test.ts pins that a packet carrying each validates.
+*/
+const SMALLEST_SOURCE = Object.freeze({
+	id: "a",
+	kind: "file",
+	ecosystems: ["uv"],
+	memberIds: [],
+	status: "unavailable",
+	reasons: ["budget"],
+	provenance: { kind: "unavailable" }
+});
+const SMALLEST_VERDICT = Object.freeze({
+	ecosystem: "uv",
+	side: "base",
+	sourceId: "a",
+	anchorId: "a",
+	memberId: "a",
+	outcome: "unreachable",
+	reasons: []
+});
+/** A context fact (src/schema.ts context) with its path and excerpt empty, as T4 serializes it. */
+const FACT_SKELETON = Object.freeze({
+	kind: "package-usage",
+	path: "",
+	excerpt: "",
+	excerptTruncated: false
+});
+/**
+* The most bytes JSON can write for one UTF-16 code unit, a \uXXXX escape: an upper bound on the
+* serialized size of any excerpt character, whatever the encoder escapes.
+*/
+const JSON_ESCAPE_BYTES = 6;
 const DEFINITIONS = [
 	{
 		id: "packet.bytes",
@@ -1417,7 +1490,7 @@ const DEFINITIONS = [
 				identityBytes
 			}),
 			description: "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 16.7 MB at the change cap, against about 4.2 MB for npm and 3.4 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
-			structuralTest: "src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts at the change cap"
+			structuralTest: "src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts"
 		},
 		test: "src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor"
 	},
@@ -1699,30 +1772,29 @@ const DEFINITIONS = [
 		},
 		test: "src/limits.test.ts > no setting below its default raises the run heap above the relaunch heap"
 	},
-	{
-		id: "packet.changes",
-		value: 128,
-		unit: "count",
+	configured("packet.changes", 128, "count", {
+		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.packetChanges (L11 D1(a), #383) awaits a maintainer decision",
+		maximum: "packet.changesMax"
+	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now.`, {
 		protects: "A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.",
 		effect: "The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.",
-		basis: {
-			kind: "unjustified",
-			note: "awaiting L8 measurement"
-		},
 		test: "src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet"
-	},
-	{
-		id: "packet.sources",
-		value: 1024,
-		unit: "count",
+	}, L11_EXIT_APPROVAL),
+	derived("packet.changesMax", "count", [], () => 128, `The hard maximum of the change setting: the change count at which limit:runner.unitExpansionHeapBytes was measured (MEASURED_EXPANSION_CHANGES in src/limits.ts, the largest-expansion packet of tests/parity/expansion-packet.ts at 128 changes). The expansion grows with the relationship limits, about the square of the change count, so above this count the measured heap no longer bounds it and limit:packet.bytes would fall by an amount no register term states; until the expansion is measured against the change count, an adopter can only lower the setting. ${L11_EXIT_APPROVAL}: D1(a).`, {
+		protects: "Keeps the change setting at or below the count the unit expansion heap was measured at, so the packet cap stays sized for the largest packet a setting admits.",
+		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.",
+		test: "src/units.test.ts > the unit expansion of the largest-expansion packet stays inside its structural bound"
+	}),
+	derived("packet.sources", "count", ["packet.bytes", "packet.minSourceBytes"], (bytes, record) => Math.floor(bytes / record), "As many source records as limit:packet.bytes can hold at the smallest source T4 accepts, limit:packet.minSourceBytes, rounded down. The bytes bind first: the count never refuses a packet the byte cap admits, and it rejects an over-long list before any record is validated or linked. #276 recorded 812 sources for 105 members, which the earlier 1,024 left about 1.2 times above. It follows limit:packet.bytes, and through it the heap settings (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
 		protects: "Source record count comes from untrusted input; an unbounded list would let validation and linking work grow without limit.",
-		effect: "Overflow rejects the whole packet with budget on sources; counts include duplicates and nothing is sliced to fit.",
-		basis: {
-			kind: "unjustified",
-			note: "awaiting L8 measurement"
-		},
-		test: "src/schema.test.ts > accepts 1024 source records and rejects the overflow record"
-	},
+		effect: "Overflow rejects the whole packet with budget on sources before any record is validated; counts include duplicates and nothing is sliced to fit.",
+		test: "src/schema.test.ts > a source list at packet.sources passes its count check and one more record is budget"
+	}),
+	derived("packet.minSourceBytes", "bytes", [], () => Buffer.byteLength(JSON.stringify(SMALLEST_SOURCE)) + 1, "The serialized size of the smallest source record T4 accepts (SMALLEST_SOURCE in src/limits.ts): a one-character id, the kind file, the ecosystem uv, no members, status unavailable for the reason budget and unavailable provenance, plus the comma that separates it from the next record. Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
+		protects: "Sizes limit:packet.sources from the packet byte cap, so the count bound never sits below what the bytes admit.",
+		effect: "Not enforced: it is the divisor of limit:packet.sources.",
+		test: "src/schema.test.ts > the smallest source and verdict T4 accepts serialize to their register sizes"
+	}),
 	{
 		id: "packet.findings",
 		value: 512,
@@ -1748,18 +1820,20 @@ const DEFINITIONS = [
 		},
 		test: "src/schema.test.ts > accepts 256 distinct proofs and rejects the overflow proof"
 	},
-	{
-		id: "packet.reachability",
-		value: 1024,
-		unit: "count",
+	derived("packet.reachability", "count", [
+		"packet.bytes",
+		"packet.minVerdictBytes",
+		"packet.changes"
+	], (bytes, record, changes) => Math.max(Math.floor(bytes / record), 2 * changes), "As many verdicts as limit:packet.bytes can hold at the smallest verdict T4 accepts, limit:packet.minVerdictBytes, rounded down, and never fewer than one scope record per side of each change, 2 × limit:packet.changes (docs/specs/SPEC-reachability-evidence.md, Bounds). The bytes bind first: the count never refuses a packet the byte cap admits, and the assembler still drops optional verdicts first to fit the bytes. It follows limit:packet.bytes and limit:packet.changes (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
 		protects: "Reachability verdicts come from collector output and an unbounded set would grow the verdict list without limit; overflow must reject rather than trim, so no record is silently lost.",
 		effect: "Overflow rejects the packet with budget on reachability; the list is never trimmed. The assembler drops optional verdicts first.",
-		basis: {
-			kind: "unjustified",
-			note: "awaiting L8 measurement"
-		},
-		test: "src/schema.test.ts > accepts exactly 1,024 verdicts and rejects one beyond without trimming"
-	},
+		test: "src/schema.test.ts > a verdict list at packet.reachability passes its count check and one more verdict is budget"
+	}),
+	derived("packet.minVerdictBytes", "bytes", [], () => Buffer.byteLength(JSON.stringify(SMALLEST_VERDICT)) + 1, "The serialized size of the smallest reachability verdict T4 accepts (SMALLEST_VERDICT in src/limits.ts): the ecosystem uv, one-character source, anchor and member ids, the outcome unreachable with no reasons, plus the comma that separates it from the next verdict. Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
+		protects: "Sizes limit:packet.reachability from the packet byte cap, so the count bound never sits below what the bytes admit.",
+		effect: "Not enforced: it is the divisor of limit:packet.reachability.",
+		test: "src/schema.test.ts > the smallest source and verdict T4 accepts serialize to their register sizes"
+	}),
 	{
 		id: "packet.pathInstances",
 		value: 32,
@@ -1834,30 +1908,28 @@ const DEFINITIONS = [
 		},
 		test: "src/schema.test.ts > enforces exactly the serialized context byte cap across 128 dependencies"
 	},
-	{
-		id: "packet.excerptCodeUnits",
-		value: 500,
-		unit: "code units",
+	configured("packet.excerptCodeUnits", 500, "code units", {
+		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.excerptCodeUnits (L11 D2(a), #383) awaits a maintainer decision",
+		maximum: "packet.excerptCodeUnitsMax"
+	}, `The adopter: a longer excerpt shows the model more of each usage and discloses more source, at more model input; the excerpt files remain the adopter's choice. Section 5 admitted it as configuration (L11, Q27(a)); limit:packet.facts, limit:signals.reasonCodeUnits and limit:signals.npmMaxMaintainers follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D2(a).`, {
 		protects: "Repository excerpts are untrusted text that is passed to the analysis model; an unbounded excerpt would grow the model input and the packet.",
 		effect: "An over-long excerpt rejects the context with budget on context. Policy signals mark an over-long known value as truncated and drop it.",
-		basis: {
-			kind: "unjustified",
-			note: "awaiting L8 measurement"
-		},
 		test: "src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts"
-	},
-	{
-		id: "packet.facts",
-		value: 20,
-		unit: "count",
+	}, L11_EXIT_APPROVAL),
+	derived("packet.excerptCodeUnitsMax", "code units", ["packet.textBytes"], (bytes) => Math.floor(bytes / 3), `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,782 ÷ 3⌋ = 1,260. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,260 − 69) ÷ 2⌋ = 595 and the cut reason's finding rationale at most 660 code units and about 1,850 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,817, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`, {
+		protects: "Keeps the excerpt setting within the text byte cap T4 applies to every excerpt, so a configured excerpt is never refused for its bytes.",
+		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.",
+		test: "src/schema.test.ts > the excerpt hard maximum fits the text byte cap at three bytes a code unit"
+	}),
+	derived("packet.facts", "count", [
+		"packet.contextBytes",
+		"packet.excerptCodeUnits",
+		"packet.identityBytes"
+	], (context, excerpt, identity) => Math.floor(context / (6 * excerpt + 2 * identity + Buffer.byteLength(JSON.stringify(FACT_SKELETON)) + 1)), "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊121,026 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
 		protects: "Facts per dependency come from repository scanning; an unbounded count multiplies the context bytes and the excerpt checks.",
-		effect: "More than 20 facts for one dependency rejects the context with budget on context.",
-		basis: {
-			kind: "unjustified",
-			note: "awaiting L8 measurement"
-		},
+		effect: "More than limit:packet.facts facts for one dependency rejects the context with budget on context.",
 		test: "src/schema.test.ts > enforces the context fact count independently of excerpt and packet bounds"
-	},
+	}),
 	configured("workflow.dependabotReview.review.steps.1.timeoutMinutes", 15, "minutes", {
 		setting: "reusable-workflow input timeout-minutes (L13, provisional)",
 		maximum: "job.reviewStepMaxMinutes"
@@ -1920,10 +1992,25 @@ const DEFINITIONS = [
 		effect: "Not reached directly; it is the input to job.window, which sets the pipeline's deadlines.",
 		test: "none: derived into job.window; no code compares against job.budget itself. JOB_BUDGET_MS (src/budget.ts:4) is read only by budget.test.ts, and job.window (src/budget.ts:15) is compared in src/runtime.ts:187 (now - started >= window) and used as the analysis deadline in src/pipeline.ts:500"
 	}),
-	unjustified("job.preStartupAllowance", 6e4, "milliseconds", {
+	{
+		id: "runner.startupMs",
+		value: 740.17,
+		unit: "milliseconds",
+		protects: "Records the in-step time before runStartup takes the job start: Node load, the relaunch and the startup self-check, so limit:job.preStartupAllowance can keep the job window inside the review step.",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:runtime-baseline",
+			corpus: "after npm run build, 2 invocations of 5 runs each of the built action bundle with no workflow environment, so it relaunches, runs its startup self-check and exits 78 at the missing runtime inputs; Node 24.22.3 on Linux x64, 4 CPUs, a development container, not a hosted runner",
+			statistic: "startupMs, the slowest run from the parent process start to the relaunched child exit, which follows right after runStartup takes the job start: 740.165 ms in the first invocation and 657.658 ms in the second (its runs 573.9 to 657.7 ms), so 740.165, rounded up to 2 decimals",
+			headroom: "none: a platform property, not a demand; limit:job.preStartupAllowance applies the allowance of #467 for a runner 10 times slower",
+			measured: "2026-11-28"
+		},
+		effect: "Not enforced: limit:job.preStartupAllowance derives from it.",
+		test: "tests/probe-runtime-baseline/core.test.ts > the in-step startup runs from the parent start to the child exit, the slowest run kept"
+	},
+	derived("job.preStartupAllowance", "milliseconds", ["runner.startupMs"], (startup) => Math.ceil(10 * startup), `The in-step time before runStartup takes the job start, limit:runner.startupMs, on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, rounded up: ⌈10 × 740.17⌉ = 7,402 ms. The review's timeout is on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step count against the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes), not this window (L11, item 10(b), approved 2026-11-28). The earlier 60,000 was the user's 2026-11-11 choice. ${L11_EXIT_APPROVAL}: D3(a), measured locally rather than on a hosted runner.`, {
 		protects: "The pipeline clock starts at runStartup, after the review step has spent time on Node load, the relaunch and the self-check; this allowance keeps the window inside the step's timeout.",
-		effect: "Shortens the job window by 60,000 ms, so the analysis and freshness deadlines move earlier; it converts no outcome to success.",
-		note: "pending a hosted-runner run (L11, item 10(b), approved by the maintainer on 2026-11-28, #383): the review's timeout is now on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step no longer count against it (they count against the job timeout, limit:workflow.dependabotReview.review.timeoutMinutes). What remains is the in-step time before runStartup takes the job start: Node load, the relaunch and the self-check, a platform property. The recorded command is npm run probe:runtime-baseline, after npm run build, inside a workflow step on the smallest supported hosted runner (ubuntu-latest, 2 CPUs); it reports startupMs, the slowest of 5 runs from the parent's process start to the relaunched child's exit, which follows right after the job start. It has not been run: the proposal expects it to free about 55 s of the 60,000. The value stays the user's 2026-11-11 choice until that run gives a basis",
+		effect: "Shortens the job window by the allowance, so the analysis and freshness deadlines move earlier; it converts no outcome to success.",
 		test: "none: subtracted only inside job.window (src/budget.ts:9 and :15); the window is enforced by src/runtime.ts:187, covered by the existing test in src/runtime.test.ts:267, and the analysis deadline at src/pipeline.ts:500 is pinned by the existing deadline tests"
 	}),
 	derived("job.window", "milliseconds", ["job.budget", "job.preStartupAllowance"], (budget, preStartup) => budget - preStartup, "The job window is the runner budget less the time spent before startup.", {
@@ -2176,21 +2263,15 @@ const DEFINITIONS = [
 			url: "https://github.com/andrewpucci/dependency-update-advisor/issues/390",
 			checked: "2026-11-26",
 			platformValue: 5694,
-			margin: "none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. A first URL leaves limit:advisory.discovery.cursorHeadroomBytes under it, so every continuation stays within it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383).",
+			margin: "none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383). A first URL is filled to the cap with no room reserved for a cursor, and a query whose continuation URL overflows it is resplit (L11 exit D4(a), approved by the maintainer on 2026-11-28, #383).",
 			probe: {
 				command: "npm run probe:batching",
 				repositoryType: "GitHub's public global advisory database (api.github.com/advisories); the targets file names the corpus targets, and the report holds lengths and counts only"
 			}
 		},
-		effect: "Spellings split across as many discovery requests as the cap requires; a continuation URL over it is budget.",
-		test: "src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is budget"
+		effect: "Spellings split across as many discovery requests as the cap requires, each first URL filled to the cap. A continuation URL over it is never sent: the query is split in half and each half read again from its first page (L11 exit D4(a)); a query of one value cannot overflow, since its value and cursor are each at most limit:packet.identityBytes, and would be budget.",
+		test: "src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is resplit, never sent"
 	},
-	unjustified("advisory.discovery.cursorHeadroomBytes", 256, "bytes", {
-		protects: "Each discovery request's first URL leaves room under the URL cap for GitHub's `after` cursor.",
-		effect: "A first discovery URL is filled to at most the URL cap minus this headroom.",
-		note: "stopped (L11, Q12(a), #383): the approved basis is external, the most bytes an `after` cursor GitHub returned adds to a query URL, from npm run probe:batching, which now reports it as longest.cursorHeadroomBytes. The C3 run of 2026-11-26 predates that field, and the probe needs a GitHub token and the corpus targets file, neither of which this session has, so the probed value is unknown and 256 stays. Run the probe and set the value it reports, with no margin",
-		test: "src/evidence/advisory-read.name-forms.test.ts > discovery fills a request up to exactly the cursor headroom under the cap"
-	}),
 	configured("advisory.discovery.spellingCeiling", 243, "count", {
 		setting: "limits.coverage.pipSpellings",
 		maximum: "advisory.discovery.spellingCeilingMax"
@@ -2199,16 +2280,12 @@ const DEFINITIONS = [
 		effect: "A name with more spellings than the setting (more than 5 separators at the default) is unsupported before any request.",
 		test: "src/evidence/advisory-read.name-forms.test.ts > a name over the spelling ceiling sends no request"
 	}, L11_STOPS_APPROVAL),
-	derived("advisory.discovery.spellingCeilingMax", "count", [
-		"advisory.discovery.urlBytes",
-		"advisory.discovery.cursorHeadroomBytes",
-		"evidence.allocation.advisory.maxRequests"
-	], (urlBytes, headroom, requests) => {
-		const room = urlBytes - headroom - DISCOVERY_URL_TEXT.fixedBytes;
+	derived("advisory.discovery.spellingCeilingMax", "count", ["advisory.discovery.urlBytes", "evidence.allocation.advisory.maxRequests"], (urlBytes, requests) => {
+		const room = urlBytes - DISCOVERY_URL_TEXT.fixedBytes;
 		let separators = 0;
 		while (spellingRequests(separators + 1, room) <= requests) separators += 1;
 		return PIP_SEPARATOR_COUNT ** separators;
-	}, "The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less limit:advisory.discovery.cursorHeadroomBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,355 bytes at the defaults, and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 162 requests and n = 10 needs 530, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).", {
+	}, "The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,611 bytes at the defaults, with no cursor headroom since L11 exit D4(a), and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 156 requests and n = 10 needs 508, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).", {
 		protects: "Keeps an adopter setting of the spelling ceiling from fanning one name out past the advisory request share.",
 		effect: "The config parser rejects a larger ceiling, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
 		test: "src/evidence/advisory-read.name-forms.test.ts > the spelling ceiling maximum is the largest power of three whose shortest spellings fit the advisory share"
@@ -2230,13 +2307,8 @@ const DEFINITIONS = [
 	},
 	derived("advisory.batch.urlBytes", "bytes", ["advisory.discovery.urlBytes"], copy, "Batch URLs reuse the discovery URL cap (user-approved 2026-11-26), which is the longest accepted URL of the same probe (L11, Q12(a), 2026-11-27, #383). The C3 probe (`npm run probe:batching`, L8 corpus targets) saw npm batch URLs answered 200 up to 5,694 bytes and 414 from 8,893 bytes; the discovery probe saw 200 at 4,371 and 414 at 8,259.", {
 		protects: "Batch URLs stay within the longest URL GitHub accepted on the advisory endpoint, below the shortest it rejected as too long (8,259 bytes, on discovery; npm batches from 8,893).",
-		effect: "A batch's first URL is filled to at most this cap less limit:advisory.batch.cursorHeadroomBytes, and the next target starts another batch; a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the cursor headroom; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
-		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
-	}),
-	derived("advisory.batch.cursorHeadroomBytes", "bytes", ["advisory.discovery.cursorHeadroomBytes"], copy, "Batches reuse discovery's first-URL cursor headroom (user-approved 2026-11-26).", {
-		protects: "Each batch's first URL leaves room under the URL cap for GitHub's `after` cursor on later pages.",
-		effect: "A batch's first URL is at most limit:advisory.batch.urlBytes less this headroom.",
-		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
+		effect: "A batch's first URL is filled to at most this cap, with no room reserved for a cursor, and the next target starts another batch; a batch whose continuation URL overflows the cap is split in half and each half is read again (L11 exit D4(a)); a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the probe cursor room; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
+		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap fits; one byte longer does not"
 	}),
 	derived("advisory.batch.pageSize", "count", ["advisory.discovery.pageSize"], copy, "Batches reuse discovery's page size and its page-size ladder (user-approved 2026-11-26; the ladder L11, E6, 2026-11-27, #383). The C3 probe's largest npm batch page was 121,579 bytes at per_page=100; discovery's 100-record pillow page (1,009,662 bytes) shows how heavily advised record sets approach limit:evidence.envelope.maxResponseBytes, which the ladder handles by retrying smaller.", {
 		protects: "The start size of the batch page-size ladder is bounded, so a batch page of heavily advised packages that does not fit the per-response cap is retried smaller.",
@@ -2337,22 +2409,20 @@ const DEFINITIONS = [
 		effect: "Examining one row beyond the cap throws budget, discovery is partial with reason budget, and the earlier rows are retained.",
 		test: "src/github-read.test.ts > accepts exact file entry count and rejects one beyond %s"
 	}),
-	unjustified("w2.session.maxJsonEntries", 2e5, "count", {
+	derived("w2.session.maxJsonEntries", "count", ["w2.session.maxTotalBytes"], (bytes) => Math.floor(bytes / 2), `Half the session byte cap, limit:w2.session.maxTotalBytes, rounded down: every JSON property or array element takes at least 2 bytes with its separator, and the count is cumulative across the session's responses, which that cap also bounds, so the count never binds before the bytes and refuses no response the share admits. 12,582,912 ÷ 2 = 6,291,456 at the defaults. It stays under the measured CPU harm point: as the session reads, parses and walks a response of empty arrays, the costliest shape, doubling around limit:w2.session.maxResponseBytes from 87,381 to 1,398,101 entries, the slowest of 5 runs takes 19.6 to 475.5 ms, growing as the count to the power 1.21, so with the allowance of #467 for a runner 10 times slower harm begins near 11.3 million entries, a quarter of limit:evidence.envelope.totalTimeoutMs (npm run probe:parse-cost -- harm session, on 2026-11-28 under Node 24.22.3). It follows the session byte setting (L11, Q1(a)). ${L11_EXIT_APPROVAL}: D5(a).`, {
 		protects: "Caps JSON properties and array elements across examined GitHub responses, so a hostile or very large response cannot make the reader walk unbounded structure (memory and CPU).",
 		effect: "Crossing the cumulative count throws budget and marks the session stopped, so the current read fails and later reads are refused.",
-		test: "src/github-read.test.ts > accepts exact cumulative JSON-entry boundary at %s",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm. The harm is measured: as the session reads, parses and walks a response of empty arrays, the costliest of three shapes per entry, doubling around limit:w2.session.maxResponseBytes from 87,381 to 1,398,101 entries, the slowest of 5 runs takes 19.6 to 475.5 ms, each doubling multiplying it by 1.89, 2.08, 3.62 and 1.71 (npm run probe:parse-cost -- harm session, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.21 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 11.3 million entries, a quarter of limit:evidence.envelope.totalTimeoutMs. The largest legitimate use is not: the count is cumulative across every pull-request, file-list, commit, tree, blob and dependency-comparison response of the run, and their entries depend on the repository's trees and file lists, which no recorded response gives (the 20 recorded GitHub example responses, at most 498 entries each, cover none of these reads). It needs a live run over large repositories. Value unchanged"
+		test: "src/github-read.test.ts > accepts exact cumulative JSON-entry boundary at %s"
 	}),
 	derived("w2.session.maxResponseBytes", "bytes", ["evidence.envelope.maxResponseBytes"], copy, "The session reader's response cap is the envelope's response cap.", {
 		protects: "Caps the streamed bytes of one GitHub response, error bodies included, so one PR-driven response cannot exhaust memory.",
 		effect: "The body stream is aborted and the read throws budget on the first chunk that crosses the cap, with the session marked stopped.",
 		test: "src/github-read.test.ts > counts UTF-8 streamed bytes at exact %s boundary"
 	}),
-	unjustified("w2.session.maxFileBytes", 5e5, "bytes", {
+	derived("w2.session.maxFileBytes", "bytes", ["w2.session.maxResponseBytes", "github.blobEnvelopeBytes"], blobDecodedCapacity, "The most decoded bytes one Get a blob response can carry inside the session reader's response cap, limit:w2.session.maxResponseBytes, with an envelope of limit:github.blobEnvelopeBytes: the session reads every file through git/blobs (blobBytes in src/github-read.ts), which GitHub returns base64, wrapped at 60 characters, each line break written as an escaped \\n, so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts), about (1,048,576 − 512) × 45 ÷ 62. A larger file could never arrive: its response would cross the response cap first and stop the session with budget instead of getting its own file size failure. It follows the evidence response cap. Approved by the maintainer on 2026-11-27 (L11, area 3, #383); the envelope it waited on became a register entry in the L11 item 9 and 12 review follow-up (2026-11-28). The derivation is also the #467 reviewer's calculation of the decoded bytes the response budget fits (2026-11-28). limit:w2.uv.maxFileBytes and limit:w2.npm.maxFileBytes copy it; limit:w2.actions.maxFileBytes keeps GitHub's own, lower workflow file limit. The recorded blob response that pins the base64 rule is still owed (L11 stops proposal, live runs).", {
 		protects: "Caps the decoded bytes of one immutable file the session returns, so a PR's lockfile or workflow blob cannot make the reader decode and retain unbounded content.",
 		effect: "A blob whose decoded size exceeds the cap throws budget before the content is decoded, and the session is marked stopped.",
-		test: "src/github-read.test.ts > accepts exact decoded file budget and rejects overflow at %s bytes",
-		note: "awaiting L8 measurement"
+		test: "src/github-read.test.ts > a blob at w2.session.maxFileBytes fits one session response and one byte more is refused before decoding"
 	}),
 	derived("w2.session.maxTotalBytes", "bytes", ["evidence.allocation.session.maxTotalBytes"], copy, "The session reader's byte cap is its allocation share's byte cap.", {
 		protects: "Caps streamed response bytes plus decoded file bytes for the session, so PR-driven reads cannot exceed the session's share of the evidence envelope.",
@@ -2441,17 +2511,24 @@ const DEFINITIONS = [
 		effect: "The workflow read returns unavailable with reason budget before decoding, so no jobs from that file are parsed.",
 		test: "src/evidence/actions-yaml.test.ts > enforces byte, node, nesting and occurrence limits with fatal UTF-8 decoding"
 	},
-	unjustified("w2.actions.maxWorkflows", 20, "count", {
+	configured("w2.actions.maxWorkflows", 20, "count", {
+		setting: "internal: not a config field yet (L12, #384): the approved L12 contract has 29 fields; exposing it as limits.coverage.workflows (L11 D6, #383) awaits a maintainer decision",
+		maximum: "w2.actions.maxWorkflowsMax"
+	}, `The adopter: a smaller setting reads fewer workflow files and records the rest as skipped with a budget gap, so the adopter bears how much of a PR's Actions changes is inventoried. Q9(a) admitted it as configuration with a hard maximum of the session request share over the reads per workflow. ${L11_EXIT_APPROVAL}: D6(a), with the session keeping commits and trees by sha so a later workflow costs its blob reads only.`, {
 		protects: "Caps workflow files read per run, so a PR touching many workflows cannot multiply session reads beyond the request and time budgets.",
 		effect: "Files past the cap are not read, are recorded as skipped, and add a budget gap; changes from files already read are kept.",
-		test: "src/evidence/actions.test.ts > workflow limits and later read failures retain earlier changes",
-		note: "awaiting L8 measurement"
+		test: "src/evidence/actions.test.ts > workflow limits and later read failures retain earlier changes"
+	}, L11_EXIT_APPROVAL),
+	derived("w2.actions.maxWorkflowsMax", "count", ["evidence.allocation.session.maxRequests", "w2.session.maxPages"], (requests, pages) => 1 + Math.floor((requests - WORKFLOW_SESSION_READS.fixed - pages - 2 * WORKFLOW_SESSION_READS.firstPerSide) / (2 * WORKFLOW_SESSION_READS.laterPerSide)), `The hard maximum of the workflow setting: the workflows, each read on base and head, that limit:evidence.allocation.session.maxRequests can pay for after the reads every session makes. The session makes ${WORKFLOW_SESSION_READS.fixed} fixed reads (the pull request, the compare page that completes it and the dependency graph comparison) and up to limit:w2.session.maxPages file-list pages; the first workflow costs ${WORKFLOW_SESSION_READS.firstPerSide} reads a side (commit, the root, .github and workflows trees, and the blob), and since the session keeps commits and trees by sha (src/github-read.ts, L11 exit D6(a)) each later workflow costs ${WORKFLOW_SESSION_READS.laterPerSide} a side (WORKFLOW_SESSION_READS in src/limits.ts). So 1 + ⌊(160 − 3 − 30 − 10) ÷ 2⌋ = 59 at the defaults, against 16 before the reuse. npm and uv reads share the session, so a run that also reads lockfiles reaches the request cap sooner and reports budget for the workflows it could not read; the maximum bounds what workflows alone can be set to spend. It follows the session request share and the page cap. ${L11_EXIT_APPROVAL}: D6(a).`, {
+		protects: "Keeps the workflow setting at or below what the session request share can read, so a larger setting cannot promise coverage the session cannot pay for.",
+		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.",
+		test: "src/github-read.test.ts > a later workflow on the same side costs one blob read, reusing the commit and trees"
 	}),
 	unjustified("w2.actions.maxYamlNodes", 1e5, "count", {
 		protects: "Caps YAML nodes per PR-controlled workflow, so a node-amplifying document cannot make composition unbounded (memory and CPU).",
 		effect: "Debiting past the cap throws budget and the workflow read is unavailable with reason budget.",
 		test: "src/evidence/actions-yaml.test.ts > counts cumulative nodes and UTF-8 bytes at exact boundaries and bounds deeply nested flow input before composition",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition. The largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, and limit:w2.actions.maxWorkflows (20) count 142,600; a Dependabot Actions update changes every workflow that uses the action. Harm: as the reader parses, composes and reads a workflow doubling around limit:w2.actions.maxFileBytes from 124,994 to 1,999,994 nodes, the slowest run of 3 invocations of 5 takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms, the invocations differing by up to 1.26 times, so the cost grows as the count to the power 1.03, 0.004781 ms a node at the largest (npm run probe:parse-cost -- harm workflow-nodes, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 1,272,000 nodes (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. Aliases decouple the composed document from the bytes read: every expansion composes the anchored subtree again as new plain values, charged only to this cap, so no byte cap bounds it. A 12,650-byte workflow that anchors a map of 1,000 keys and aliases it 1,555 times composes 1,559,114 nodes, which hold 44,774,736 bytes of heap after a full collection, 28.7 a node (10.4 a node for a sequence of scalars; measured on 2026-11-28 under Node 24.22.3), so at the current cap of 100,000 nodes such a document holds about 2.9 MB, and at the harm point about 36.5 MB. That heap is about 3,540 bytes per byte read, beyond the 59 of limit:runner.heapBytesPerEvidenceByte and the 27.47 of limit:runner.heapBytesPerRetainedByte, and no register term sets it aside. limit:packet.bytes would not move (nothing derives from this cap), but the cap needs a heap term of its own, or a node charge per byte read, before it can rise. Value unchanged"
+		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition. The largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, and limit:w2.actions.maxWorkflows (20) count 142,600; a Dependabot Actions update changes every workflow that uses the action. Harm: as the reader parses, composes and reads a workflow doubling around limit:w2.actions.maxFileBytes from 124,994 to 1,999,994 nodes, the slowest run of 3 invocations of 5 takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms, the invocations differing by up to 1.26 times, so the cost grows as the count to the power 1.03, 0.004781 ms a node at the largest (npm run probe:parse-cost -- harm workflow-nodes, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 1,272,000 nodes (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. Aliases decouple the composed document from the bytes read: every expansion composes the anchored subtree again as new plain values, charged only to this cap, so no byte cap bounds it. A 12,650-byte workflow that anchors a map of 1,000 keys and aliases it 1,555 times composes 1,559,114 nodes, which hold 44,774,736 bytes of heap after a full collection, 28.7 a node (10.4 a node for a sequence of scalars; measured on 2026-11-28 under Node 24.22.3), so at the current cap of 100,000 nodes such a document holds about 2.9 MB, and at the harm point about 36.5 MB. That heap is about 3,540 bytes per byte read, beyond the 59 of limit:runner.heapBytesPerEvidenceByte and the 27.47 of limit:runner.heapBytesPerRetainedByte, and no register term sets it aside. limit:packet.bytes would not move (nothing derives from this cap), but the cap needs a heap term of its own, or a node charge per byte read, before it can rise.  Stopped again (L11 exit D7(a), 2026-11-29): the approved move adds a composed-node heap term at 28.7 bytes a node and sets the cap at the harm point, about 36.5 MB. npm run probe:parse-cost -- workflow-heap (added for this, each shape in its own process, under Node 24.22.3) reproduces 28.62 bytes a node for the anchored map of 1,000 keys aliased 1,555 times (1,559,114 nodes), but that shape is not the densest: a flow sequence of empty maps at limit:w2.actions.maxFileBytes composes 166,665 nodes holding 192.43 bytes each (32,071,344 bytes; an anchored empty map aliased 200,000 times holds 97.19, empty sequences 40.37, scalars 8.27; the largest of 3 runs each). At that rate the harm point of about 1,272,118 nodes holds about 244.8 MB, not 36.5 MB, which would take limit:packet.bytes from 143,568,822 to about 126.9 million (the evidence phase binds; the floor is 16,708,676), and the current cap of 100,000 already holds about 19.2 MB that no register term sets aside. The cost the decision accepted is about 6.7 times too low, so the move needs the maintainer again: the term at 192.43 with the cap at the harm point, or a cap sized to the accepted 36.5 MB (about 189,700 nodes), or a node charge per byte read. Value unchanged"
 	}),
 	{
 		id: "w2.actions.maxYamlDepth",
@@ -2492,11 +2569,32 @@ const DEFINITIONS = [
 		spread: "1.56 times",
 		extrapolation: "0.99"
 	}),
-	unjustified("w2.actions.maxOccurrences", 1e3, "count", {
-		protects: "Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing and retained output unbounded (memory and CPU).",
-		effect: "Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files.",
-		test: "src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head. The largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so 7 such workflows in one PR count 1,162, and limit:w2.actions.maxWorkflows (20) count 3,320. Harm: as the reader reads a workflow of uses: entries doubling around limit:w2.actions.maxFileBytes from 8,927 to 142,855 occurrences, the slowest run of 3 invocations of 5 takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms, the invocations differing by up to 1.37 times, so the cost is linear in the count (a fit of 0.98, taken as 1), 0.02699 ms an occurrence at the largest (npm run probe:parse-cost -- harm workflow-occurrences, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 222,000 occurrences (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. The reader keeps every parsed occurrence in its state until the inventory is assembled, and only then checks the result against limit:w2.actions.maxRetainedBytes (2,000,000), so this count, not a byte cap, bounds what is held in flight. Aliases decouple it from the bytes read: an 11,194-byte workflow that anchors 100 steps and aliases them in 300 jobs holds 30,000 occurrences, 3,608,326 bytes of JSON and 5,575,136 bytes of heap after a full collection, from 62,608 nodes (measured on 2026-11-28 under Node 24.22.3). At the current limit:w2.actions.maxYamlNodes the reachable count is about 48,000, about 5.8 MB of JSON held in flight, nearly 3 times the retained cap; at the harm point with the node cap raised it would be about 26.7 MB. limit:packet.bytes would not move (nothing derives from this cap), but the in-flight state needs a byte bound before the cap can rise. Value unchanged"
+	derived("w2.actions.maxOccurrences", "count", [
+		"evidence.envelope.totalTimeoutMs",
+		"runner.parseMsPerWorkflowOccurrence",
+		"runner.parseCountWorkflowOccurrence",
+		"runner.parseExponentWorkflowOccurrence"
+	], harmPoint, `The CPU harm point of the cumulative uses: occurrence count (harmPoint in src/limits.ts): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountWorkflowOccurrence occurrences at limit:runner.parseMsPerWorkflowOccurrence each, growing as the count to the power limit:runner.parseExponentWorkflowOccurrence: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 142,855 × (6,000 ÷ 3,855.7)^(1/1) = 222,304 at the defaults, 1.56 times the largest count timed. It follows the evidence deadline setting. Legitimate use is far below it: the largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so limit:w2.actions.maxWorkflows (20) such workflows count 3,320, which the earlier 1,000 refused. The count no longer bounds memory: every job, step and gap the extraction keeps is charged, as it is made, at its UTF-8 JSON bytes to limit:w2.actions.maxRetainedBytes across all workflows read (maxHeldBytes in src/evidence/actions-yaml.ts, L11 exit D8(a)), so the state held in flight is the retained cap the register already sets aside, not this count; limit:packet.bytes does not depend on it. ${L11_EXIT_APPROVAL}: D8(a).`, {
+		protects: "Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing unbounded in CPU; the bytes they hold are bounded by the retained cap.",
+		effect: "Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files. Held extraction state past limit:w2.actions.maxRetainedBytes is budget for that workflow read the same way.",
+		test: "src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files"
+	}),
+	...parseFit({
+		cost: "runner.parseMsPerWorkflowOccurrence",
+		count: "runner.parseCountWorkflowOccurrence",
+		exponent: "runner.parseExponentWorkflowOccurrence"
+	}, "w2.actions.maxOccurrences", {
+		counter: "workflow-occurrences",
+		corpus: "workflows of one job whose steps are each a uses: reference, filling doubling sizes around limit:w2.actions.maxFileBytes, parsed, composed and read by the actions reader (src/evidence/actions-yaml.ts) with its count caps lifted",
+		shape: "uses: steps",
+		series: "8,927 to 142,855 occurrences, the slowest run takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms",
+		count: 142855,
+		slowestMs: "3,855.1",
+		msPerUnit: .02699,
+		fitted: "0.9832",
+		exponent: 1,
+		spread: "1.37 times",
+		extrapolation: "1.56"
 	}),
 	retainedSetting("w2.actions.maxRetainedBytes", "limits.evidenceBytes.actionsRetained", 2e6, "bytes", {
 		protects: "Caps the serialized actions inventory bytes kept in memory.",
@@ -2628,11 +2726,32 @@ const DEFINITIONS = [
 		effect: "The metadata is trimmed to the longest fitting root prefix with explicit budget gaps; if no prefix fits the result is unavailable with reason budget.",
 		test: "src/evidence/uv.test.ts > retention keeps a deterministic root prefix and every omitted file scope visible"
 	}),
-	unjustified("w2.graph.maxGraphWork", 5e5, "count", {
+	derived("w2.graph.maxGraphWork", "count", [
+		"evidence.envelope.totalTimeoutMs",
+		"runner.parseMsPerGraphWorkUnit",
+		"runner.parseCountGraphWorkUnit",
+		"runner.parseExponentGraphWorkUnit"
+	], harmPoint, `The CPU harm point of the graph work count (harmPoint in src/limits.ts), measured on the npm stage, the costlier per unit (the uv stage charges the same budget): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountGraphWorkUnit units at limit:runner.parseMsPerGraphWorkUnit each, growing as the count to the power limit:runner.parseExponentGraphWorkUnit: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 490,061 × (6,000 ÷ 975.7)^(1/1) = 3,013,561 at the defaults, 6.15 times the largest count timed. It follows the evidence deadline setting. The probe's synthetic npm lockfiles at limit:w2.npm.maxFileBytes need 108,259 units (chain) and 123,293 (star), and the synthetic uv locks of the earlier stop note needed up to 2,527,674 units at 469 packages (npm run probe:parse-cost -- harm graph-uv, 2026-11-28); no real uv PR has been timed, and a real lock is a shallower graph than those. A higher count enlarges no structure: the graph stage's input and output are held inside limit:w2.graph.maxRetainedBytes. limit:packet.bytes does not depend on it. ${L11_EXIT_APPROVAL}: D9(a), as with the other harm-point caps (${L11_HARM_APPROVAL}).`, {
 		protects: "Caps structural inspection and proof-search steps in the npm and uv graph stages, so PR-controlled dependency graphs cannot drive unbounded CPU time.",
 		effect: "Exhaustion throws budget: the uv graph result is unavailable with reason budget, while the uv core inventory with budget observations is kept at the minimum passing work; npm proofs past the cut are truncated with budget reasons.",
-		test: "src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm, and the largest legitimate use is not established. The probe's locks are synthetic: with one member changed, a lock in uv's format needs 398,072 units at 290 packages and 1,477,888 at 582 when each package depends on the next, and 656,604 at 234 packages and 2,527,674 at 469 when the project depends on every package (npm run probe:parse-cost -- harm graph-uv, on 2026-11-28 under Node 24.22.3), so the uv work grows faster than the package count, but a real lock is a shallow graph, not a chain or a star, and these figures do not say what one needs. Of the 4 recorded public uv.lock files (up to 1,009 packages, npm run probe:parse-cost -- use, on 2026-11-28), only 1, of 97 packages, is within limit:w2.uv.maxFileBytes, and it gives no work figure: no manifest was recorded with it, and against one rebuilt from the lock the stage reports a declaration conflict and unsupported entries and reads no change. It needs a live run over real uv PRs, each lock with its pyproject.toml, base and head. The npm stage needs 71,471 and 81,389 units for the two shapes at limit:w2.npm.maxFileBytes (2,096 and 2,255 packages). Harm, for the record: the npm stage is the costlier per unit; on chain lockfiles doubling around limit:w2.npm.maxFileBytes from 18,125 to 283,087 units, the slowest of 5 runs takes 14.9 to 369.1 ms, each doubling multiplying it by 2.40, 2.00, 1.85 and 2.80 (npm run probe:parse-cost -- harm graph-npm, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.13 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 3.4 million units, a quarter of limit:evidence.envelope.totalTimeoutMs. Value unchanged"
+		test: "src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit"
+	}),
+	...parseFit({
+		cost: "runner.parseMsPerGraphWorkUnit",
+		count: "runner.parseCountGraphWorkUnit",
+		exponent: "runner.parseExponentGraphWorkUnit"
+	}, "w2.graph.maxGraphWork", {
+		counter: "graph-npm",
+		corpus: "npm package-lock.json pairs of chain and star graphs filling doubling sizes around limit:w2.npm.maxFileBytes (190,172 to 3,042,756 bytes), one member changed, run through the npm graph stage (src/evidence/npm-graph.ts) with its work cap lifted; measured on 2026-11-28 for the L11 exit, after the file cap became 760,689 bytes",
+		shape: "star",
+		series: "31,313 to 490,061 units, the slowest run takes 77.6, 138.3, 207.3, 478.1 and 975.7 ms",
+		count: 490061,
+		slowestMs: "975.7",
+		msPerUnit: .001991,
+		fitted: "0.9171",
+		exponent: 1,
+		spread: "4.38 times",
+		extrapolation: "6.15"
 	}),
 	retainedSetting("w2.graph.maxRetainedBytes", "limits.evidenceBytes.graphRetained", 2e6, "bytes", {
 		protects: "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
@@ -2767,10 +2886,9 @@ const DEFINITIONS = [
 		effect: "Not enforced directly: limit:config.maxBytes and limit:dependabot.maxFileBytes copy it.",
 		test: "src/snapshot.test.ts > a blob at snapshot.maxReadableBlobBytes fits one GitHub blob response and one byte more does not"
 	}),
-	unjustified("snapshot.maxBlobBytes", MiB, "bytes", {
+	derived("snapshot.maxBlobBytes", "bytes", ["github.maxResponseBytes", "github.blobEnvelopeBytes"], blobDecodedCapacity, "The most decoded bytes one Get a blob response can carry inside the GitHub response cap, limit:github.maxResponseBytes, with an envelope of limit:github.blobEnvelopeBytes: GitHub returns blob content base64, wrapped at 60 characters, each line break written as an escaped \\n (https://docs.github.com/en/rest/git/blobs), so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts), about (1,048,576 − 512) × 45 ÷ 62. The reader cannot fetch a larger blob in one response, so a larger cap would only let a file pass the size check and then fail its response cap. It follows the evidence response cap. Approved by the maintainer on 2026-11-27 (L11, area 2, #383). The recorded blob response that pins the base64 rule is still owed (L11 stops proposal, live runs).", {
 		protects: "A repository blob larger than the cap is refused before it is fetched, so one file cannot make the snapshot read unbounded bytes (memory and network).",
 		effect: "The blob is refused before fetching with reason budget; the snapshot read is reported unusable with that reason.",
-		note: "awaiting L8 measurement",
 		test: "src/snapshot.test.ts > a link target at snapshot.maxBlobBytes is read and one byte more is refused unfetched"
 	}),
 	derived("snapshot.maxTreeEntries", "count", ["evidence.allocation.transport.snapshot.maxTotalBytes", "snapshot.minTreeEntryBytes"], (bytes, entryBytes) => Math.floor(bytes / entryBytes), "As many tree entries as the snapshot byte share, limit:evidence.allocation.transport.snapshot.maxTotalBytes, can carry at the smallest entry the snapshot accepts, limit:snapshot.minTreeEntryBytes, rounded down. GitHub documents no entry limit for a non-recursive tree, and the bytes bound the listing first, so the count never cuts a listing the share admits. It follows the snapshot byte setting (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, Q7(a), #383).", {
@@ -2849,8 +2967,8 @@ const DEFINITIONS = [
 		test: "src/context.test.ts > exact 500-unit excerpts and multibyte file-byte boundaries are enforced"
 	}),
 	derived("context.maxSourceFactsPerDependency", "count", ["packet.facts"], copy, "The fact cap per dependency mirrors the packet's fact cap.", {
-		protects: "The packet caps facts per dependency at 20, so the collector must stop adding facts at that count.",
-		effect: "The 21st fact for a dependency is not added. Reason fact-limit is recorded, status is partial, and the first 20 facts are kept.",
+		protects: "The packet caps facts per dependency at limit:packet.facts, so the collector must stop adding facts at that count.",
+		effect: "The fact past the cap for a dependency is not added. Reason fact-limit is recorded, status is partial, and the facts up to the cap are kept.",
 		test: "src/context.test.ts > line and fact caps retain identity, complete characters, and visible limits"
 	}),
 	derived("snapshot.fixedReads", "count", [], () => 7, `The snapshot reads ${7} times before any excerpt file in the shallowest layout: the repository, the commit, the root listing, the .github listing, the config blob, the Dependabot blob and one source-root listing (src/snapshot.ts), fixed call sites. It is the hard minimum of the snapshot request share, so a share cannot fall below the reads every snapshot makes (L12, decision 6(b), approved by the maintainer on 2026-11-28, #384).`, {
@@ -3579,12 +3697,18 @@ const DEFINITIONS = [
 		effect: "Caller limits whose responseBytes is below the reply formula fail preparation as budget (src/analysis/projection.ts). A reply over limit:analysis.responseBytes fails as response-size at runtime.",
 		test: "src/analysis/bounds.test.ts > every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle"
 	},
-	unjustified("analysis.responseEnvelopeBytes", 65536, "bytes", {
+	{
+		id: "analysis.responseEnvelopeBytes",
+		value: 65536,
+		unit: "bytes",
 		protects: "Allowance for the reply's JSON envelope on top of the token text, so a maximal valid reply is not rejected as oversize.",
+		basis: {
+			kind: "safety",
+			reason: `Largest legitimate use: the documented chat completion fields (https://docs.mistral.ai/api/endpoint/chat) that the transport reads or allows (src/analysis/mistral.ts document and replyText) at their bounds, written compactly: a 64-character id, the object chat.completion, created and the three usage counts at the largest safe integer, a model id of limit:config.maxModelCodeUnits code units each escaped to 6 bytes, one choice with index, finish_reason stop and null logprobs, and an assistant message whose content is limit:analysis.maxContentChunks chunks, every one a thinking chunk wrapping one empty text chunk, with null tool_calls and false prefix. That envelope is 4,961 bytes (src/analysis/bounds.test.ts); every thinking and text character is a completion token, which limit:analysis.completionTokens × limit:analysis.maxTokenCodeUnits already counts. The rest, about 13 times that envelope, covers fields Mistral may add without notice. Harm above: every envelope byte is one more limit:analysis.responseBytes byte for each call in flight, which limit:analysis.replyHeapBytes holds at the reply heap rate, so a larger allowance lowers limit:packet.bytes; at 65,536 it is 0.39% of limit:analysis.responseBytes. No real reply is recorded in the repository. ${L11_EXIT_APPROVAL}: D10(a).`
+		},
 		effect: "Caller limits whose responseBytes is below the formula fail preparation as budget (projection.ts:132-137). A reply over responseBytes fails as response-size at runtime (mistral.ts:350).",
-		test: "src/analysis/bounds.test.ts > every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle",
-		note: "stopped (L11, #383): the approved basis is safety, whose largest legitimate use is the id, model, usage and choices metadata of a real Mistral reply. No reply is recorded in the repository (the replies in src/analysis/mistral.test.ts are synthetic), and this session has no Mistral key to record one, so the largest legitimate use cannot be checked offline. The harm above is measured by the register: every envelope byte is one more limit:analysis.responseBytes byte per call, carried into limit:analysis.replyHeapBytes. Value unchanged."
-	}),
+		test: "src/analysis/bounds.test.ts > a maximal documented Mistral envelope fits the envelope allowance"
+	},
 	derived("advisories.maxLookups", "count", ["packet.changes"], (changes) => 2 * changes, "The advisory lookup cap is one identity per side of each packet change.", {
 		protects: "Public identity and action-version lookups sent to advisory sources are bounded to one per side of each packet change, so lookup requests cannot grow past the change count (outbound requests).",
 		effect: "An input with more lookups than the cap fails validation before any lookup is sent, with reason malformed by advisoryCheck's default.",
@@ -3757,11 +3881,10 @@ const DEFINITIONS = [
 		effect: "A longer line is skipped and yields no claim; the remaining lines are still read.",
 		test: "src/evidence/uv-corroboration.test.ts > a changelog line at the registered code-unit cap is read and one code unit longer is skipped"
 	},
-	unjustified("uv.corroborationWorkPerEntry", 64, "count", {
+	derived("uv.corroborationWorkPerEntry", "count", [], () => Math.max(...Object.values(CORROBORATION_VISITS)), `The most fixed visits corroborateUv makes to one claim, changed member or source beyond the claims × changes comparison term (CORROBORATION_VISITS in src/limits.ts): 9 for a claim or a member, 4 for a source, so the reservation covers the most-visited kind. The earlier 64 had no structural count behind it. The members' sort comparisons and the hashing proportional to the claim text's bytes are not visits and stay uncharged, as before; the work is still spent against limit:w2.graph.maxGraphWork. ${L11_EXIT_APPROVAL}: D11(a).`, {
 		protects: "Each corroborated entry reserves a fixed work cost before any contradiction is learned, so corroboration cannot run past the work budget (CPU).",
 		effect: "Work that exceeds the graph budget stops corroboration with reason budget, while the validated inventory is kept.",
-		note: "stopped (L11, #383): the approved basis is derived from a structural test with no inputs, and no structural count gives 64. The reservation stands in for work that the candidate and comparison steps of src/evidence/uv-corroboration.ts do without charging it. corroborateUv builds the candidate twice, and each build visits every claim, changed member and source a fixed small number of times (the claim lines, their join and the canonical form hashed for the assertion id; each member's source chunk, its chunk id and the member list; the source filter and, on a conflict, the status map); the comparison visits each claim once more, besides the claims × changes term the reservation already adds. That is fewer than ten visits per entry, plus a sort of the members and SHA-256 hashing proportional to the claim text's bytes, and the observations and gaps each build copies are not in the reserved sum at all. The approval said the row then moves to a changed value, which needs a new approval. Value unchanged",
-		test: "none: a multiplier inside the corroboration reservation at src/evidence/uv-corroboration.ts:326; the sum is spent against the graph work budget, which graphWork enforces (src/evidence/uv-input.ts:59-61, left < 0 throws budget) with the limit w2.graph.maxGraphWork (src/collection.ts:60)"
+		test: "src/evidence/uv-corroboration.test.ts > the corroboration reservation charges the structural visits per entry"
 	}),
 	{
 		id: "handoff.maxTraces",
@@ -3918,9 +4041,9 @@ const DEFINITIONS = [
 			url: "https://docs.github.com/en/rest/security-advisories/global-advisories",
 			checked: "2026-11-26",
 			platformValue: 1e3,
-			margin: "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes less limit:advisory.batch.cursorHeadroomBytes; the URL cap, not this value, sets it on real targets"
+			margin: "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes; the URL cap, not this value, sets it on real targets"
 		},
-		effect: "Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap less the cursor headroom; the proposed-maximum batch must complete for the verdict to.",
+		effect: "Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap; the proposed-maximum batch must complete for the verdict to.",
 		test: "tests/measure-batching/probe.test.ts > npm batches reach the register maximum and one more, and the sweep splits a larger group at the maximum"
 	},
 	{
@@ -3935,6 +4058,11 @@ const DEFINITIONS = [
 		effect: "Agreement queries carry at most this many candidates each, and the cost sweep halves down from this value to one.",
 		test: "tests/measure-batching/probe.test.ts > tag queries carry at most the register maximum, and one more candidate starts a second query"
 	},
+	derived("probe.batching.cursorRoomBytes", "bytes", ["packet.identityBytes"], (identity) => 7 + 3 * identity, `The room the batching probe leaves under limit:advisory.batch.urlBytes when it fits a first URL, since the probe, unlike the reader, does not resplit a query whose continuation overflows (L11 exit D4(a)): the longest continuation the reader accepts adds the \`&after=\` key and a cursor of at most limit:packet.identityBytes bytes, each percent-encoded as at most 3, so 7 + 3 × 1,024 = 3,079 at the defaults. So every continuation the probe follows stays within the cap. It follows the identity cap. ${L11_EXIT_APPROVAL}: D4(a).`, {
+		protects: "Keeps every continuation URL the batching probe sends within the approved URL cap, since the probe sends GitHub's cursor as it is and never resplits.",
+		effect: "The probe fills a first URL to at most the URL cap less this room; a target that cannot fit alone is not batched by the probe.",
+		test: "tests/measure-batching/probe.test.ts > the sweep fits each first URL at the longest page size, leaving the probe cursor room"
+	}),
 	...allScaledShareEntries()
 ];
 /** The register at the defaults: what a run uses for every setting its config leaves unset. */
@@ -12877,12 +13005,27 @@ function use(value, budget, limits) {
 		refKind: /^[a-f\d]{40}$/iu.test(ref) ? "sha" : "unknown"
 	};
 }
+/**
+* Charges one value extraction keeps to the held-bytes budget: its JSON bytes and one separator,
+* so the sum bounds the JSON of the arrays that hold it. Throws budget past the cap.
+*/
+function hold(state, value) {
+	const max = state.limits.maxHeldBytes;
+	if (max === void 0) return;
+	const held = (state.budget.held ?? 0) + Buffer.byteLength(JSON.stringify(value)) + 1;
+	need$5(held <= max, "budget");
+	state.budget.held = held;
+}
+function addGap$1(state, gap) {
+	hold(state, gap);
+	state.gaps.push(gap);
+}
 function readUse(raw, jobId, stepIndex, state) {
 	try {
 		return use(raw, state.budget, state.limits);
 	} catch (e) {
 		if (e instanceof YamlFailure && e.reason === "budget") throw e;
-		state.gaps.push({
+		addGap$1(state, {
 			jobId,
 			stepIndex,
 			reason: e instanceof YamlFailure ? e.reason : "malformed"
@@ -12890,32 +13033,36 @@ function readUse(raw, jobId, stepIndex, state) {
 		return { kind: "unsupported" };
 	}
 }
+function held(state, value) {
+	hold(state, value);
+	return value;
+}
 function readStep(step, jobId, stepIndex, state) {
 	if (!(step instanceof Map)) {
-		state.gaps.push({
+		addGap$1(state, {
 			jobId,
 			stepIndex,
 			reason: "malformed"
 		});
-		return {
+		return held(state, {
 			id: null,
 			use: { kind: "unsupported" }
-		};
+		});
 	}
 	const id = step.get("id");
-	if (id !== void 0 && !safeIdentity(id)) state.gaps.push({
+	if (id !== void 0 && !safeIdentity(id)) addGap$1(state, {
 		jobId,
 		stepIndex,
 		reason: "malformed"
 	});
-	return {
+	return held(state, {
 		id: safeIdentity(id) ? id : null,
 		use: step.has("uses") ? readUse(step.get("uses"), jobId, stepIndex, state) : null
-	};
+	});
 }
 function readJob(jobId, raw, state) {
 	if (!safeIdentity(jobId) || !(raw instanceof Map)) {
-		state.gaps.push({
+		addGap$1(state, {
 			jobId: safeIdentity(jobId) ? jobId : null,
 			stepIndex: null,
 			reason: "malformed"
@@ -12930,16 +13077,20 @@ function readJob(jobId, raw, state) {
 	if (raw.has("uses")) job.use = readUse(raw.get("uses"), jobId, null, state);
 	if (raw.has("steps")) {
 		const steps = raw.get("steps");
-		if (!Array.isArray(steps) || job.use) state.gaps.push({
+		if (!Array.isArray(steps) || job.use) addGap$1(state, {
 			jobId,
 			stepIndex: null,
 			reason: "malformed"
 		});
 		else job.steps = steps.map((step, i) => readStep(step, jobId, i, state));
-	} else if (!job.use) state.gaps.push({
+	} else if (!job.use) addGap$1(state, {
 		jobId,
 		stepIndex: null,
 		reason: "malformed"
+	});
+	hold(state, {
+		...job,
+		steps: job.steps ? [] : null
 	});
 	return job;
 }
@@ -12968,6 +13119,7 @@ function readWorkflow(bytes, limits, budget = {
 	aliases: 0,
 	occurrences: 0
 }) {
+	const held = budget.held;
 	try {
 		need$5(bytes.byteLength <= limits.maxFileBytes, "budget");
 		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -12994,6 +13146,8 @@ function readWorkflow(bytes, limits, budget = {
 		need$5(docs[0].contents);
 		return extract$3(expand$2(docs[0].contents, limits, budget), budget, limits);
 	} catch (e) {
+		if (held === void 0) delete budget.held;
+		else budget.held = held;
 		return {
 			kind: "unavailable",
 			reason: e instanceof YamlFailure ? e.reason : "malformed"
@@ -13510,10 +13664,13 @@ const packetLimits = perRun(() => Object.freeze({
 	bytes: limit("packet.bytes"),
 	floorBytes: limit("packet.floorBytes"),
 	changes: limit("packet.changes"),
+	changesMax: limit("packet.changesMax"),
 	sources: limit("packet.sources"),
+	minSourceBytes: limit("packet.minSourceBytes"),
 	findings: limit("packet.findings"),
 	relationships: limit("packet.relationships"),
 	reachability: limit("packet.reachability"),
+	minVerdictBytes: limit("packet.minVerdictBytes"),
 	pathInstances: limit("packet.pathInstances"),
 	idCodeUnits: limit("packet.idCodeUnits"),
 	identityBytes: limit("packet.identityBytes"),
@@ -13521,6 +13678,7 @@ const packetLimits = perRun(() => Object.freeze({
 	listEntries: limit("packet.listEntries"),
 	contextBytes: limit("packet.contextBytes"),
 	excerptCodeUnits: limit("packet.excerptCodeUnits"),
+	excerptCodeUnitsMax: limit("packet.excerptCodeUnitsMax"),
 	facts: limit("packet.facts")
 }));
 const ECOSYSTEMS = [
@@ -15222,10 +15380,11 @@ const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
 const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
 /** A batch page over the per-response cap is retried at the next smaller size of this chain. */
 const BATCH_PAGE_SIZES = Object.freeze(divisorChain(limit("advisory.batch.pageSize")));
-/** A batch's continuation URL over this cap is `budget`. */
+/**
+* A batch's first URL is filled to at most this cap, with no room reserved for GitHub's `after`
+* cursor; a batch whose continuation URL is over it is resplit (L11 exit D4(a)).
+*/
 const BATCH_URL_BYTES = limit("advisory.batch.urlBytes");
-/** A batch's first URL leaves room under the URL cap for GitHub's `after` cursor. */
-const BATCH_FIRST_URL_BYTES = BATCH_URL_BYTES - limit("advisory.batch.cursorHeadroomBytes");
 const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQuery");
 /**
 * Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
@@ -15262,12 +15421,21 @@ function batchUrl(ecosystem, affects, kind) {
 }
 /**
 * Versioned `affects` values (`name@version`) split into advisory batches: each holds at most the
-* approved target count and has a first URL within the URL cap less the cursor headroom. A value
+* approved target count and has a first URL within the URL cap. A value
 * too long to fit alone is `unbatched`, left to its singleton query. `fits` replaces the URL check
 * only in tests, since on real targets the URL cap binds long before the target count.
 */
-function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_FIRST_URL_BYTES) {
+function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_URL_BYTES) {
 	return splitBatches(affects, BATCH_MAX_TARGETS, fits);
+}
+/**
+* Tag existence candidates split into GraphQL queries of at most the approved size. Every
+* candidate lands in a query: `fits` accepts any batch, so `unbatched` is always empty.
+*/
+function tagQueryBatches(candidates) {
+	const { batches, unbatched } = splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true);
+	if (unbatched.length) throw new Error("tagQueryBatches: a candidate fit no query");
+	return batches;
 }
 
 // src/evidence/advisory-read.ts
@@ -15283,6 +15451,17 @@ var AdvisoryFailure = class extends Error {
 * room: the page, not the share, is too large, so a page-size ladder may retry it smaller.
 */
 var ResponseTooLarge = class extends AdvisoryFailure {
+	constructor() {
+		super("budget");
+	}
+};
+/**
+* A continuation URL, carrying GitHub's `after` cursor, over the query's URL cap. First URLs are
+* filled to the cap with no room reserved for a cursor (L11 exit D4(a)), so a query whose cursor
+* overflows is read again as two smaller queries; a query of one value cannot shrink, so it is
+* `budget`, as any continuation over the cap was before.
+*/
+var CursorOverflow = class extends AdvisoryFailure {
 	constructor() {
 		super("budget");
 	}
@@ -15381,7 +15560,6 @@ const OSV_QUERY_URL = "https://api.osv.dev/v1/query";
 /** Approved register values for stored-name discovery (S1 Package Name Form Amendment). */
 const DISCOVERY_PAGE_SIZE = String(limit("advisory.discovery.pageSize"));
 const DISCOVERY_URL_CAP = limit("advisory.discovery.urlBytes");
-const DISCOVERY_CURSOR_HEADROOM = limit("advisory.discovery.cursorHeadroomBytes");
 /**
 * The page sizes a discovery read retries at when a page does not fit the per-response cap: a
 * divisor chain from the register page size down to 1, as the compare and release ladders use.
@@ -15430,12 +15608,13 @@ function discoverySpellings(ecosystem, name) {
 	return ecosystem === "pip" ? pipSpellings(name) : [name];
 }
 /**
-* Package-only discovery URLs over these spellings, each with room left under the cap for a
-* pagination cursor, and none for no spellings. Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
+* Package-only discovery URLs over these spellings, each filled to at most the URL cap, and none
+* for no spellings. No room is left for a pagination cursor: a query whose continuation overflows
+* the cap is resplit (L11 exit D4(a)). Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
 */
 function discoveryUrls(ecosystem, spellings, kind) {
 	if (!spellings.length) return [];
-	const limit = DISCOVERY_URL_CAP - DISCOVERY_CURSOR_HEADROOM;
+	const limit = DISCOVERY_URL_CAP;
 	const urls = [];
 	let chunk = [];
 	for (const spelling of spellings) {
@@ -15855,7 +16034,10 @@ var Reader$1 = class {
 		let next = url;
 		const seen = /* @__PURE__ */ new Set();
 		while (next) {
-			advisoryCheck(cap === void 0 || next.length <= cap, "budget");
+			if (cap !== void 0 && next.length > cap) {
+				if (seen.size) throw new CursorOverflow();
+				throw new AdvisoryFailure("budget");
+			}
 			seen.add(next);
 			let page;
 			try {
@@ -15873,6 +16055,30 @@ var Reader$1 = class {
 			next = continuation(page.link, query, seen);
 		}
 	}
+	/**
+	* Every page of one query over these `affects` values, resplit on cursor overflow (L11 exit
+	* D4(a)): when a continuation URL is over `cap`, the values are split in half and each half is
+	* read again from its first page. A single value whose continuation overflows is `budget`. Only
+	* the values of queries read to the end are passed to `each`; a resplit query's requests and
+	* bytes stay charged to the share.
+	*/
+	async githubAffects(affects, build, each, cap, sizes) {
+		const values = [];
+		try {
+			await this.github(build(affects), (value) => values.push(value), cap, sizes);
+		} catch (error) {
+			if (!(error instanceof CursorOverflow) || affects.length < 2) throw error;
+			const half = Math.ceil(affects.length / 2);
+			await this.githubAffects(affects.slice(0, half), build, each, cap, sizes);
+			await this.githubAffects(affects.slice(half), build, each, cap, sizes);
+			return;
+		}
+		for (const value of values) each(value);
+	}
+	/** The `affects` values of a discovery URL, as `githubUrl` joined them. */
+	discoveryAffects(url) {
+		return new URL(url).searchParams.get("affects").split(",");
+	}
 	/** The stored spellings of the target's package, from package-only queries. */
 	async discover(t) {
 		const forms = /* @__PURE__ */ new Set();
@@ -15881,7 +16087,7 @@ var Reader$1 = class {
 			if (!found) {
 				const names = [];
 				try {
-					await this.github(url, (value) => names.push(...storedForms(value, t, this.kind)), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
+					await this.githubAffects(this.discoveryAffects(url), (affects) => githubUrl(t.ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE), (value) => names.push(...storedForms(value, t, this.kind)), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
 					found = { forms: names };
 				} catch (error) {
 					found = { failure: error instanceof AdvisoryFailure ? error.reason : "unknown" };
@@ -16048,8 +16254,7 @@ var Reader$1 = class {
 		try {
 			const values = [];
 			const affects = batch.map((t) => `${t.name}@${t.version}`);
-			const url = batchUrl("npm", affects, this.kind);
-			await this.github(url, (value) => values.push(value), BATCH_URL_BYTES, BATCH_PAGE_SIZES);
+			await this.githubAffects(affects, (part) => batchUrl("npm", part, this.kind), (value) => values.push(value), BATCH_URL_BYTES, BATCH_PAGE_SIZES);
 			for (const value of values) {
 				const named = [...batchNames(value, "npm", this.kind, (n) => byName.has(n) ? n : void 0).keys()];
 				const records = named.map((name) => normalize(value, byName.get(name), this.kind));
@@ -16098,9 +16303,9 @@ var Reader$1 = class {
 			for (const url of this.deps.discoveryPlan?.(planned) ?? planned) {
 				advisoryCheck(planned.includes(url));
 				const values = [];
-				await this.github(url, (value) => values.push(value), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
+				await this.githubAffects(this.discoveryAffects(url), (affects) => githubUrl(ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE), (value) => values.push(value), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
 				for (const value of values) for (const [key, names] of batchNames(value, ecosystem, this.kind, nameKey)) forms.set(key, /* @__PURE__ */ new Set([...forms.get(key) ?? [], ...names]));
-				for (const s of new URL(url).searchParams.get("affects").split(",")) fetched.add(s);
+				for (const s of this.discoveryAffects(url)) fetched.add(s);
 			}
 			advisoryCheck(all.every((p) => p.spellings.every((s) => fetched.has(s))));
 		} catch {
@@ -18042,6 +18247,88 @@ function upstreamGithubUrl(t) {
 		case "releases": return base + "/releases?per_page=" + t.perPage + "&page=" + t.page;
 	}
 }
+/** The one GraphQL route: tag existence queries only (amendment item 8). */
+const GITHUB_GRAPHQL_URL = GITHUB_API_ORIGIN + "/graphql";
+/**
+* The fixed existence query for `count` candidates. Its text depends on the count alone: every
+* owner, name, and tag is a variable (amendment item 1), so no candidate value enters the text.
+*/
+function tagExistenceQuery(count) {
+	const params = [];
+	const fields = [];
+	for (let i = 0; i < count; i++) {
+		params.push(`$o${i}: String!, $n${i}: String!, $q${i}: String!`);
+		fields.push(`c${i}: repository(owner: $o${i}, name: $n${i}) { nameWithOwner ref(qualifiedName: $q${i}) { target { oid } } }`);
+	}
+	return `query(${params.join(", ")}) { ${fields.join(" ")} rateLimit { cost } }`;
+}
+/** The variables for one query's candidates, in alias order. */
+function tagExistenceVariables(batch) {
+	const variables = {};
+	batch.forEach((c, i) => {
+		const [owner, name] = c.repository.split("/");
+		variables[`o${i}`] = owner;
+		variables[`n${i}`] = name;
+		variables[`q${i}`] = "refs/tags/" + c.tag;
+	});
+	return variables;
+}
+/** A candidate the REST ref probe could also ask about; anything else is never sent. */
+function tagCandidate(value) {
+	if (!isPlainObject(value)) return false;
+	try {
+		githubTarget({
+			kind: "github",
+			repository: value.repository,
+			resource: "ref",
+			ref: "tags/" + String(value.tag)
+		});
+		return isEvidencePath(value.tag);
+	} catch {
+		return false;
+	}
+}
+/** One alias's answer: absent only for a resolved, same-named repository with a null ref (item 2). */
+function aliasExistence(value, repository) {
+	if (!isPlainObject(value) || typeof value.nameWithOwner !== "string") return "unknown";
+	if (value.nameWithOwner.toLowerCase() !== repository.toLowerCase()) return "unknown";
+	if (value.ref === null) return "absent";
+	return isPlainObject(value.ref) ? "present" : "unknown";
+}
+/**
+* Each candidate's answer in one GraphQL response, in alias order. An error naming an alias makes
+* that alias `unknown`; an error without a path, or no `data` object, makes every alias `unknown`
+* (item 4).
+*/
+function tagExistenceAnswers(response, batch) {
+	const unknown = batch.map(() => "unknown");
+	if (!isPlainObject(response) || !isPlainObject(response.data)) return unknown;
+	const errors = response.errors === void 0 ? [] : response.errors;
+	if (!Array.isArray(errors)) return unknown;
+	const named = /* @__PURE__ */ new Set();
+	for (const error of errors) {
+		const path = isPlainObject(error) && Array.isArray(error.path) ? error.path : [];
+		if (typeof path[0] !== "string") return unknown;
+		named.add(path[0]);
+	}
+	const data = response.data;
+	return batch.map((c, i) => {
+		const alias = "c" + i;
+		return named.has(alias) || !Object.hasOwn(data, alias) ? "unknown" : aliasExistence(data[alias], c.repository);
+	});
+}
+/** Whether a 200 GraphQL response reports its own primary limit spent. */
+function graphqlPrimaryError(response) {
+	return isPlainObject(response) && Array.isArray(response.errors) && response.errors.some((e) => isPlainObject(e) && e.type === "RATE_LIMITED");
+}
+/**
+* Whether a rate-limited GraphQL refusal is GraphQL's own primary limit: its spent `graphql`
+* counter, with no retry time or secondary-limit message. Anything else is a secondary limit,
+* shared with REST (item 5).
+*/
+function graphqlPrimaryRefusal(response, bytes) {
+	return response.headers.get("x-ratelimit-resource") === "graphql" && response.headers.get("x-ratelimit-remaining") === "0" && !response.headers.has("retry-after") && !/secondary rate limit/iu.test(bytes.toString("utf8"));
+}
 function targetUrl(t) {
 	if (t.kind === "github") return upstreamGithubUrl(t);
 	const identity = encodeURIComponent(t.name) + "/" + encodeURIComponent(t.version);
@@ -18072,6 +18359,8 @@ var Reader = class {
 	effort = 0;
 	nextPages = /* @__PURE__ */ new Map();
 	pages = 0;
+	/** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
+	graphqlSpent = false;
 	npm;
 	/** Responses served from the run cache; a hit is a read for attempt outcomes, not a charge. */
 	hits = 0;
@@ -18341,6 +18630,117 @@ var Reader = class {
 			reasons: [reason]
 		});
 	}
+	/**
+	* One existence query, sent with neither the research cache nor the quota guard: GraphQL
+	* answers never go through the shared cache (item 7), and GraphQL draws on its own budget, not
+	* the REST quota the guard keeps. It counts one request and its bytes against this reader's
+	* share. A secondary limit gets REST's single wait and resend. Any failure answers every
+	* candidate `unknown`.
+	*
+	* The response body streams through the same `body` check as a REST read, so the share's
+	* `maxResponseBytes` (the smaller of `evidence.envelope.maxResponseBytes` and the share's total
+	* bytes) refuses an oversized answer as `budget`, and every candidate is then `unknown`.
+	*
+	* The query asks for `rateLimit { cost }`, but nothing reads it. GraphQL cost is charged in
+	* points against GitHub's separate `graphql` primary limit, so cost accounting would land
+	* there, beside `graphqlSpent`. It would not charge the quota guard, which ignores a reading
+	* that names any resource but `core` (and is never given this query), or this reader's share,
+	* which counts each query as one request whatever its cost. Today the reader learns that the
+	* `graphql` limit is spent only from a `RATE_LIMITED` error or a spent `graphql` refusal.
+	*/
+	async tagQuery(batch) {
+		const unknown = batch.map(() => "unknown");
+		if (this.graphqlSpent) return unknown;
+		try {
+			for (;;) try {
+				const parsed = await this.graphqlSend(batch);
+				if (graphqlPrimaryError(parsed)) this.graphqlSpent = true;
+				return tagExistenceAnswers(parsed, batch);
+			} catch (error) {
+				if (!await this.waitedForRetry(GITHUB_GRAPHQL_URL, error)) throw error;
+			}
+		} catch {
+			return unknown;
+		}
+	}
+	async graphqlSend(batch) {
+		this.rateLimited = null;
+		this.dispatch(GITHUB_GRAPHQL_URL);
+		const { fetch, now, signal } = this.deps;
+		return await boundedGet({
+			fetch,
+			now,
+			...signal ? { signal } : {}
+		}, {
+			url: GITHUB_GRAPHQL_URL,
+			accept: "application/json",
+			json: {
+				query: tagExistenceQuery(batch.length),
+				variables: tagExistenceVariables(batch)
+			},
+			timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
+			charge: () => this.charge()
+		}, (cancel) => {
+			this.active = cancel;
+		}, (response, aborted) => this.graphqlResponse(response, aborted));
+	}
+	async graphqlResponse(response, aborted) {
+		requireUpstream(!response.redirected && (!response.url || response.url === GITHUB_GRAPHQL_URL), "unsupported");
+		if (response.status !== HTTP_STATUS.ok) {
+			let bytes = Buffer.alloc(0);
+			try {
+				if (response.body) bytes = await this.body(response, aborted, false);
+			} catch {}
+			throw new UpstreamFailure(this.graphqlRefused(response, bytes));
+		}
+		requireUpstream(/^application\/(?:[\w.+-]*\+)?json(?:\s*;|$)/iu.test(response.headers.get("content-type") ?? ""), "unsupported");
+		const bytes = response.body ? await this.body(response, aborted, false) : Buffer.alloc(0);
+		this.remaining();
+		return this.copy(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+	}
+	/**
+	* A rate-limited refusal: GraphQL's primary limit stops only later existence queries; a
+	* secondary limit blocks the origin as a REST rate limit does and is `rate_limit`, which the
+	* caller's wait may lift. Every other refusal is `unknown`.
+	*/
+	graphqlRefused(response, bytes) {
+		if (httpReason$2(response, bytes) !== "rate_limit") return "unknown";
+		if (graphqlPrimaryRefusal(response, bytes)) {
+			this.graphqlSpent = true;
+			return "unknown";
+		}
+		this.limitedBy(GITHUB_GRAPHQL_URL, response);
+		return "rate_limit";
+	}
+	async tagExistence(value) {
+		const candidates = Array.isArray(value) ? value : [];
+		const unique = /* @__PURE__ */ new Map();
+		for (const c of candidates) {
+			if (!tagCandidate(c)) continue;
+			const key = JSON.stringify([c.repository, c.tag]);
+			if (!unique.has(key)) unique.set(key, {
+				candidate: {
+					repository: c.repository,
+					tag: c.tag
+				},
+				answer: "unknown"
+			});
+		}
+		const answers = () => freeze$3([...unique.values()].map((entry) => ({ ...entry })));
+		if (!this.deps.githubToken || this.busy) return answers();
+		this.busy = true;
+		try {
+			for (const batch of tagQueryBatches([...unique.values()])) {
+				const result = await this.tagQuery(batch.map((entry) => entry.candidate));
+				batch.forEach((entry, j) => {
+					entry.answer = result[j] ?? "unknown";
+				});
+			}
+		} finally {
+			this.busy = false;
+		}
+		return answers();
+	}
 	async read(value) {
 		const before = this.reads;
 		let url = null;
@@ -18387,10 +18787,12 @@ function createUpstreamReader(value, deps) {
 			reader: Object.freeze({
 				limits,
 				read: (t) => reader.read(t),
+				tagExistence: (candidates) => reader.tagExistence(candidates),
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
-				stopLimit: () => reader.stopLimit()
+				stopLimit: () => reader.stopLimit(),
+				...deps.existence ? { existence: deps.existence } : {}
 			})
 		};
 	} catch {
@@ -19894,7 +20296,59 @@ function repositoryCandidate(metadata) {
 		directory: String(directory)
 	};
 }
+/** GitHub repository names are case-insensitive; tag names are compared exactly. */
+function existenceKey(repository, tag) {
+	return JSON.stringify([repository.toLowerCase(), tag]);
+}
+/**
+* Asks the reader's existence query about each candidate the run's map has not answered, and keeps
+* every answer for the run (amendment item 7). Without a map, or a reader that can ask, it does
+* nothing, so every candidate is probed over REST as today.
+*/
+async function settleTagExistence(reader, candidates) {
+	const map = reader.existence;
+	if (!map || !reader.tagExistence) return;
+	const unanswered = /* @__PURE__ */ new Map();
+	for (const candidate of candidates) {
+		const key = existenceKey(candidate.repository, candidate.tag);
+		if (!map.has(key)) unanswered.set(key, candidate);
+	}
+	if (!unanswered.size) return;
+	const answers = await reader.tagExistence([...unanswered.values()]);
+	const settled = /* @__PURE__ */ new Map();
+	for (const { candidate, answer } of answers) {
+		const key = existenceKey(candidate.repository, candidate.tag);
+		const prior = settled.get(key);
+		settled.set(key, prior === void 0 || prior === answer ? answer : "unknown");
+	}
+	for (const key of unanswered.keys()) map.set(key, settled.get(key) ?? "unknown");
+}
+/**
+* The exact tags the release and comparison stages probe for one package side, within the
+* candidate cap; none when its metadata names no supported repository.
+*/
+function packageTagCandidates(target, reader) {
+	let repo;
+	try {
+		repo = repositoryCandidate(target.metadata);
+	} catch (error) {
+		if (error instanceof UpstreamFailure || invalidUrl(error)) return [];
+		throw error;
+	}
+	return packageTags(target, repo).slice(0, reader.limits.maxTagCandidates).map((tag) => ({
+		repository: repo.repository,
+		tag
+	}));
+}
+/** The error `new URL` throws for a string it cannot parse. */
+function invalidUrl(error) {
+	return error instanceof TypeError && error.code === "ERR_INVALID_URL";
+}
 async function resolveUpstreamRef(repository, ref, reader) {
+	if (ref.startsWith("tags/") && reader.existence?.get(existenceKey(repository, ref.slice(5))) === "absent") return {
+		status: "unavailable",
+		reason: "missing"
+	};
 	try {
 		const data = await githubData(reader, {
 			repository,
@@ -22961,17 +23415,20 @@ function metadataCoverage(change, side, lookup, sourceIds) {
 		}
 	}
 }
-async function metadata$2(input, output, change, side, reader, pypiReader) {
-	const instance = side === "base" ? change.from : change.to;
-	if (!instance) return;
+async function metadataLookup(input, change, side, reader, pypiReader) {
+	if (!(side === "base" ? change.from : change.to)) return;
 	const target = metadataTarget(input, change, side);
-	const lookup = target ? target.kind === "pypi" && pypiReader ? await sharedPyPILookup(target, pypiReader) : await reader.read(target) : {
+	return target ? target.kind === "pypi" && pypiReader ? await sharedPyPILookup(target, pypiReader) : await reader.read(target) : {
 		status: "unavailable",
 		fetched: false,
 		url: null,
 		data: null,
 		reasons: ["unsupported"]
 	};
+}
+function metadata$2(input, output, change, side, lookup) {
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance || !lookup) return;
 	const sourceIds = [];
 	if (lookup.status === "available") {
 		const source = metadataSource(input, change, side, lookup);
@@ -23277,7 +23734,116 @@ function rollback(output, point, reason) {
 function markUnresearched(output, from, reason) {
 	for (let index = from; index < output.changes.length; index++) if (!("basis" in output.changes[index])) rollback(output, checkpoint(output, index), reason);
 }
-async function enrichChange(input, output, change, reader, pypiReader, index, mark) {
+/**
+* Reads every package member's metadata before any member's tags are probed, so the pre-pass sees
+* every candidate (amendment item 1). A side that throws ends its member, as it does in the member
+* loop. Each side's metadata is also retained in a scratch copy and bounded there, so a member
+* over its bounds stops reading about where it did in the member loop. The scratch is only
+* approximately the real output's size at the same point. It can be smaller, since it holds no
+* research from earlier members; then a side is read that the member loop would not have read,
+* though the loop still refuses it at the same point. It can be larger, where an earlier member's
+* research rewrote its upstream evidence to something shorter than its metadata coverage; then a
+* side the member loop would have read is left unread and its member ends with `budget`. Reading
+* stops at a reader stop; `stop` names the member whose read it was and the reason.
+*/
+async function prefetchMetadata(input, output, reader, pypiReader) {
+	const members = /* @__PURE__ */ new Map();
+	const scratch = structuredClone(output);
+	for (const [index, change] of output.changes.entries()) {
+		if ("basis" in change || change.ecosystem === "actions") continue;
+		const sides = /* @__PURE__ */ new Map();
+		members.set(index, sides);
+		const point = checkpoint(scratch, index);
+		for (const side of ["base", "head"]) try {
+			const lookup = await metadataLookup(input, change, side, reader, pypiReader);
+			sides.set(side, { lookup });
+			metadata$2(input, scratch, scratch.changes[index], side, lookup);
+			bounds(scratch, input.limits, scratch.changes[index]);
+		} catch (error) {
+			if (!sides.has(side)) sides.set(side, { error });
+			else if (side === "base") sides.set("head", { error });
+			rollback(scratch, point, upstreamFailureReason(error));
+			break;
+		}
+		const reason = reader.stopped?.();
+		if (reason) return {
+			members,
+			stop: {
+				index,
+				reason
+			}
+		};
+	}
+	return {
+		members,
+		stop: null
+	};
+}
+/** Retains a member's read-ahead metadata as the member loop does; what it throws ends the member. */
+function attachMetadata(input, output, change, prefetched) {
+	const lookups = /* @__PURE__ */ new Map();
+	for (const side of ["base", "head"]) {
+		const read = prefetched?.get(side);
+		if (read && "error" in read) throw read.error;
+		const lookup = read?.lookup;
+		metadata$2(input, output, change, side, lookup);
+		if (lookup) lookups.set(side, lookup);
+		bounds(output, input.limits, change);
+	}
+	return lookups;
+}
+/**
+* A reader stop while reading ahead at member `stopAt`: every member up to it keeps the metadata
+* read for it and is then marked stopped exactly as a later member is marked unresearched, with no
+* GitHub stage read. Members after it are unresearched as before.
+*/
+function stopAfterPrefetch(input, output, members, stopAt, reason) {
+	for (let index = 0; index <= stopAt; index++) {
+		const change = output.changes[index];
+		if ("basis" in change) continue;
+		const point = checkpoint(output, index);
+		try {
+			if (change.ecosystem !== "actions") attachMetadata(input, output, change, members.get(index));
+		} catch (error) {
+			rollback(output, point, upstreamFailureReason(error));
+		}
+		rollback(output, checkpoint(output, index), reason);
+	}
+	output.stopped = reason;
+	markUnresearched(output, stopAt + 1, reason);
+}
+/** The exact tags the upstream stage may probe for one member: its target and comparison base. */
+function memberTagCandidates(change, sides, reader) {
+	if (change.ecosystem === "actions" || "basis" in change) return [];
+	const instance = change.to ?? change.from, lookup = sides.get(change.to ? "head" : "base")?.lookup, base = sides.get("base")?.lookup;
+	const candidates = [];
+	const side = (name, version, data) => candidates.push(...packageTagCandidates({
+		ecosystem: change.ecosystem,
+		name,
+		version,
+		metadata: data
+	}, reader));
+	if (instance && lookup?.data) side(instance.name, instance.version, lookup.data);
+	if (change.from && change.to && base?.data) side(change.from.name, change.from.version, base.data);
+	return candidates;
+}
+/**
+* One existence query pass over every member's candidates. A member whose candidates cannot be
+* listed is left out, so only its tags go to REST; a failed query leaves every candidate to REST.
+*/
+async function tagPrepass(changes, members, reader) {
+	const candidates = [...members].flatMap(([index, sides]) => {
+		try {
+			return memberTagCandidates(changes[index], sides, reader);
+		} catch {
+			return [];
+		}
+	});
+	try {
+		await settleTagExistence(reader, candidates);
+	} catch {}
+}
+async function enrichChange(input, output, change, reader, prefetched, index, mark) {
 	if ("basis" in change) return;
 	if (change.ecosystem === "actions") {
 		mark(checkpoint(output, index));
@@ -23288,15 +23854,28 @@ async function enrichChange(input, output, change, reader, pypiReader, index, ma
 		return;
 	}
 	mark(checkpoint(output, index));
-	const lookups = /* @__PURE__ */ new Map();
-	for (const side of ["base", "head"]) {
-		const lookup = await metadata$2(input, output, change, side, reader, pypiReader);
-		if (lookup) lookups.set(side, lookup);
-		bounds(output, input.limits, change);
-	}
+	const lookups = attachMetadata(input, output, change, prefetched);
 	mark(checkpoint(output, index));
 	await packageResearch(input, output, change, lookups, reader);
 	bounds(output, input.limits, change);
+}
+/** Researches each member in order, from its read-ahead metadata, until the reader stops. */
+async function researchMembers(input, output, members, reader) {
+	for (let index = 0; index < output.changes.length; index++) {
+		const marks = [];
+		try {
+			await enrichChange(input, output, output.changes[index], reader, members.get(index), index, (p) => marks.push(p));
+		} catch (error) {
+			const point = marks.at(-1);
+			if (point) rollback(output, point, upstreamFailureReason(error));
+		}
+		const stopped = reader.stopped?.() ?? null;
+		if (stopped) {
+			output.stopped = stopped;
+			markUnresearched(output, index + 1, stopped);
+			return;
+		}
+	}
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 async function enrichUpstream(value, dependencies) {
@@ -23326,20 +23905,12 @@ async function enrichUpstream(value, dependencies) {
 	};
 	try {
 		bounds(output, input.limits);
-		for (let index = 0; index < output.changes.length; index++) {
-			const marks = [];
-			try {
-				await enrichChange(input, output, output.changes[index], dependencies.reader, dependencies.pypiReader, index, (p) => marks.push(p));
-			} catch (error) {
-				const point = marks.at(-1);
-				if (point) rollback(output, point, upstreamFailureReason(error));
-			}
-			const stopped = dependencies.reader.stopped?.() ?? null;
-			if (stopped) {
-				output.stopped = stopped;
-				markUnresearched(output, index + 1, stopped);
-				break;
-			}
+		const { reader, pypiReader } = dependencies;
+		const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
+		if (stop) stopAfterPrefetch(input, output, members, stop.index, stop.reason);
+		else {
+			await tagPrepass(output.changes, members, reader);
+			await researchMembers(input, output, members, reader);
 		}
 		return freeze$3(output);
 	} catch (error) {
@@ -25016,6 +25587,18 @@ function researchFetch(token, fetchImpl) {
 	const authenticated = authenticatedFetch(token, fetchImpl);
 	const open = publicFetch(fetchImpl);
 	return async (url, init) => httpsUrl(url).origin === "https://api.github.com" ? authenticated(url, init) : open(url, init);
+}
+/**
+* The research fetch carrying the flag research needs: `researchFetch` adds the read token to
+* every api.github.com request, so research may send the batched tag existence query. The flag is
+* a property of the fetch itself, so it cannot travel without the fetch that attaches the token.
+*/
+function researchFetchWithToken(token, fetchImpl) {
+	return Object.assign(researchFetch(token, fetchImpl), { githubToken: true });
+}
+/** `wrapped`, carrying `original`'s token flag, for a wrapper that still sends through it. */
+function withTokenFlag(wrapped, original) {
+	return original.githubToken ? Object.assign(wrapped, { githubToken: true }) : wrapped;
 }
 /**
 * Binds every request to one attempt: nothing starts once the attempt has ended or ownership is
@@ -29078,7 +29661,10 @@ async function readSideResult(state, side, path) {
 		path,
 		result.blobSha
 	]);
-	const parsed = readWorkflow(result.bytes, state.limits, state.budget);
+	const parsed = readWorkflow(result.bytes, {
+		...state.limits,
+		maxHeldBytes: state.limits.maxRetainedBytes
+	}, state.budget);
 	const source = {
 		id: snapshot.sourceId,
 		kind: "file",
@@ -34207,6 +34793,13 @@ var ReadSession = class {
 	entries = 0;
 	retained = 0;
 	stopped = null;
+	/**
+	* Commits and trees are immutable by sha, so each is read once per session and later file reads
+	* reuse it (L11 exit D6(a)). Only the validated rows are kept; their bytes were already counted
+	* in the session byte cap when they streamed.
+	*/
+	rootTrees = /* @__PURE__ */ new Map();
+	trees = /* @__PURE__ */ new Map();
 	active = null;
 	started;
 	lastTime;
@@ -34543,30 +35136,50 @@ var ReadSession = class {
 		}
 	}
 	async rootTree(prefix, commitSha) {
+		const key = `${prefix}@${commitSha}`;
+		const cached = this.rootTrees.get(key);
+		if (cached !== void 0) return cached;
 		const { value: commit } = await this.get(`${prefix}/git/commits/${commitSha}`);
 		this.consumeEntries(commit);
 		requireRead(record(commit) && fullSha(commit.sha) === commitSha && record(commit.tree));
 		const root = fullSha(commit.tree.sha);
 		requireRead(root);
+		this.rootTrees.set(key, root);
 		return root;
 	}
-	async treeEntry(prefix, treeSha, name) {
+	async treeRows(prefix, treeSha) {
+		const key = `${prefix}@${treeSha}`;
+		const cached = this.trees.get(key);
+		if (cached !== void 0) return cached;
 		const { value: tree } = await this.get(`${prefix}/git/trees/${treeSha}`);
 		this.consumeEntries(tree);
 		requireRead(record(tree) && fullSha(tree.sha) === treeSha && typeof tree.truncated === "boolean" && Array.isArray(tree.tree));
 		requireRead(!tree.truncated, "truncated");
-		let found = null;
+		const rows = [];
 		for (const item of tree.tree) {
 			requireRead(record(item) && typeof item.path === "string" && item.path !== "" && !item.path.includes("/") && typeof item.mode === "string" && typeof item.type === "string");
 			const sha = fullSha(item.sha);
 			requireRead(sha);
+			rows.push({
+				path: item.path,
+				mode: item.mode,
+				type: item.type,
+				sha
+			});
+		}
+		this.trees.set(key, rows);
+		return rows;
+	}
+	async treeEntry(prefix, treeSha, name) {
+		let found = null;
+		for (const item of await this.treeRows(prefix, treeSha)) {
 			if (item.path !== name) continue;
 			requireRead(!found, "conflict");
 			requireRead(Object.hasOwn(TYPE_FOR_MODE, item.mode), "unsupported");
 			requireRead(TYPE_FOR_MODE[item.mode] === item.type);
 			found = {
 				mode: item.mode,
-				sha
+				sha: item.sha
 			};
 		}
 		return found;
@@ -35661,10 +36274,15 @@ async function enrichAdvisoryStage(input, dependencies, readers, progress, fail,
 async function enrichSignalsStage(input, dependencies, readers, progress, fail, metadata, stageShares) {
 	const limitsForStage = limits(stageShares.signals, input);
 	const { readers: shares } = stageShares.signals;
-	const malware = createMalwareReader(limits(shares.malware, input), dependencies);
-	const registry = createNpmRegistryReader(limits(shares.registry, input), dependencies);
-	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), dependencies);
-	const upstream = createUpstreamReader(limits(shares.upstream, input), dependencies);
+	const { githubToken, existence, ...shared } = dependencies;
+	const malware = createMalwareReader(limits(shares.malware, input), shared);
+	const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
+	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), shared);
+	const upstream = createUpstreamReader(limits(shares.upstream, input), {
+		...shared,
+		githubToken,
+		existence
+	});
 	for (const opened of [malware, times]) if (opened.kind === "ready") readers.push(opened);
 	if (upstream.kind === "ready") readers.push(upstream.reader);
 	if (malware.kind !== "ready" || registry.kind !== "ready" || times.kind !== "ready" || !metadata || upstream.kind !== "ready") return fail("signals", "malformed");
@@ -35706,6 +36324,11 @@ async function runResearch(input) {
 			wallNow: input.wallNow ?? Date.now,
 			windowMs: limit("research.githubQuota.windowMs")
 		})
+	};
+	const upstreamDependencies = {
+		...dependencies,
+		githubToken: input.githubToken === true,
+		existence: /* @__PURE__ */ new Map()
 	};
 	const unavailable = [];
 	const stopLimits = /* @__PURE__ */ new Map();
@@ -35761,7 +36384,7 @@ async function runResearch(input) {
 		const metadata = createPolicySignalReader(limits(shares.signals.readers.metadata, input), dependencies);
 		const sharedMetadata = metadata.kind === "ready" ? metadata : null;
 		if (sharedMetadata) readers.push(sharedMetadata);
-		await runStage("upstream", () => enrichUpstreamStage(input, dependencies, readers, progress, fail, shares, sharedMetadata ?? void 0));
+		await runStage("upstream", () => enrichUpstreamStage(input, upstreamDependencies, readers, progress, fail, shares, sharedMetadata ?? void 0));
 		const gapInput = {
 			changes: progress.changes,
 			sources: progress.sources,
@@ -35772,7 +36395,7 @@ async function runResearch(input) {
 		};
 		progress.identityGaps = identityGaps(gapInput);
 		await runStage("advisories", () => enrichAdvisoryStage(input, dependencies, readers, progress, fail, shares));
-		await runStage("signals", () => enrichSignalsStage(input, dependencies, readers, progress, fail, sharedMetadata, shares));
+		await runStage("signals", () => enrichSignalsStage(input, upstreamDependencies, readers, progress, fail, sharedMetadata, shares));
 		restorePacketOrder(progress, packet);
 		const retryAt = dependencies.quota.latestRetryAt();
 		observe({
@@ -35824,7 +36447,6 @@ const MAX_CONTEXT_DEPENDENCIES = limit("context.maxDependencies");
 const MAX_CONTEXT_ID_CODE_UNITS = limit("context.maxIdCodeUnits");
 const MAX_CONTEXT_PATH_BYTES = limit("context.maxPathBytes");
 const MAX_SOURCE_EXCERPT_CODE_UNITS = limit("context.maxSourceExcerptCodeUnits");
-const MAX_SOURCE_FACTS_PER_DEPENDENCY = limit("context.maxSourceFactsPerDependency");
 const REASONS = [
 	"no-match",
 	"missing-source",
@@ -36120,31 +36742,40 @@ function leadingCommentBlock(lines) {
 	const comments = [];
 	let close;
 	for (const [index, line] of lines.entries()) {
-		let rest = line;
-		for (;;) {
-			if (close !== void 0) {
-				const end = rest.indexOf(close);
-				if (end === -1) {
-					comments.push(rest);
-					break;
-				}
-				comments.push(rest.slice(0, end));
-				rest = rest.slice(end + close.length);
-				close = void 0;
-			}
-			const trimmed = rest.trimStart();
-			if (trimmed === "") break;
-			if (trimmed.startsWith("//") || index === 0 && rest === line && trimmed.startsWith("#!")) {
-				comments.push(trimmed);
-				break;
-			}
-			const opener = BLOCK_COMMENTS.find(([open]) => trimmed.startsWith(open));
-			if (opener === void 0) return comments;
-			rest = trimmed.slice(opener[0].length);
-			close = opener[1];
-		}
+		const open = lineComments(line, index === 0, close, comments);
+		if (open === null) return comments;
+		close = open;
 	}
 	return comments;
+}
+/**
+* Adds one line's comment text to `comments`, given the block comment still `open` from the line
+* before. Returns the block comment still open at the line's end, or null when code ends the block.
+*/
+function lineComments(line, first, open, comments) {
+	let rest = line;
+	let close = open;
+	for (;;) {
+		if (close !== void 0) {
+			const end = rest.indexOf(close);
+			if (end === -1) {
+				comments.push(rest);
+				return close;
+			}
+			comments.push(rest.slice(0, end));
+			rest = rest.slice(end + close.length);
+		}
+		const trimmed = rest.trimStart();
+		if (trimmed === "") return void 0;
+		if (trimmed.startsWith("//") || first && rest === line && trimmed.startsWith("#!")) {
+			comments.push(trimmed);
+			return;
+		}
+		const opener = BLOCK_COMMENTS.find(([start]) => trimmed.startsWith(start));
+		if (opener === void 0) return null;
+		rest = trimmed.slice(opener[0].length);
+		close = opener[1];
+	}
 }
 function blockedFile(lines) {
 	if (leadingCommentBlock(lines).some((comment) => /@generated|auto-generated|autogenerated|generated file/i.test(comment))) return "excluded-source";
@@ -36305,7 +36936,7 @@ function findSourceFact(path, lines, entry, result) {
 			addReason(result, "excerpt-limit", entry);
 			continue;
 		}
-		if (entry.facts.length >= MAX_SOURCE_FACTS_PER_DEPENDENCY) {
+		if (entry.facts.length >= limit("context.maxSourceFactsPerDependency")) {
 			addReason(result, "fact-limit", entry);
 			break;
 		}
@@ -37007,7 +37638,7 @@ async function runReview(input) {
 		return evaluateEvidence({
 			...input,
 			githubFetch: guard(input.githubFetch),
-			publicFetch: guard(input.publicFetch)
+			publicFetch: withTokenFlag(guard(input.publicFetch), input.publicFetch)
 		}, binding, started, attempt.signal, () => state, stillCurrent, halted);
 	};
 	let outcome;
@@ -37192,6 +37823,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 				npmInventory,
 				comparison: null,
 				fetch: input.publicFetch,
+				...input.publicFetch.githubToken ? { githubToken: true } : {},
 				cache: researchCache,
 				now: input.now,
 				deadline: evidenceDeadline,
@@ -37608,7 +38240,7 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 			claims,
 			sink,
 			githubFetch: authenticatedFetch(runtime.githubToken, dependencies.fetch),
-			publicFetch: researchFetch(runtime.githubToken, dependencies.fetch),
+			publicFetch: researchFetchWithToken(runtime.githubToken, dependencies.fetch),
 			model: dependencies.model,
 			now: dependencies.now,
 			jobStartedAt,

@@ -293,6 +293,13 @@ used as the protection for payloads; [GitHub does not guarantee that redaction](
    check:limits lists them as superseded citations
    (`scripts/limits/superseded-citations.json`).
 
+   Amended (L11, area 2; approved by the maintainer on 2026-11-27,
+   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+   `limit:snapshot.maxBlobBytes` is now itself the decoded bytes one GitHub blob
+   response carries base64, so it equals `limit:snapshot.maxReadableBlobBytes`
+   and no longer sits above it. The config and Dependabot file caps keep their
+   value.
+
 5. Allow local overrides of only the ten named advisory verdict rules above.
    Apply an override before combining independent findings. Local policy can
    be more or less restrictive than the default, but cannot delete findings,

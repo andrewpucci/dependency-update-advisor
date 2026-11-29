@@ -5,6 +5,7 @@
  *   npm run probe:parse-cost -- harm [counter ...]
  *   npm run probe:parse-cost -- use <corpus directory>
  *   npm run probe:parse-cost -- heap
+ *   npm run probe:parse-cost -- workflow-heap
  *   npm run probe:parse-cost -- event
  *
  * `harm` runs each counter (all by default) in HARM_INVOCATIONS (default and least 3) separate
@@ -26,6 +27,10 @@
  * parse allocates (an upper bound on its peak: the young generation is sized so no collection runs
  * during one parse) and the heap still held after a full collection with the result kept, which
  * shows whether the parse is transient.
+ *
+ * `workflow-heap` (L11 exit D7(a)) composes each workflow shape with the actions composer, its
+ * count caps lifted, and prints the heap the composed value holds after a full collection per
+ * composed node: the rate limit:runner.heapBytesPerYamlNode records (see measure.ts).
  *
  * `event` (L11, item 11 review follow-up) parses a webhook-shaped event of exactly
  * limit:startup.maxEventBytes in each dense shape and prints, per shape, the heap its decoded text
@@ -60,7 +65,7 @@ const LIFTED_DEPENDABOT = ['maxFileBytes', 'maxYamlNodes', 'maxUpdates', 'maxRoo
   .join(',');
 
 const USAGE =
-  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- event';
+  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- event';
 /** A young generation no single parse fills, so the heap after it counts all it allocated. */
 const HEAP_FLAGS = ['--min-semi-space-size=1024', '--max-semi-space-size=1024'];
 
@@ -146,6 +151,10 @@ if (mode === 'harm') {
   measure(['use', rest[0] as string]);
 } else if (mode === 'heap' && rest.length === 0) {
   measure(['heap'], false);
+} else if (mode === 'workflow-heap' && rest.length === 0) {
+  // One process per shape, so no shape's garbage is counted in the next.
+  for (const shape of ['scalars', 'maps', 'sequences', 'anchored'])
+    measure(['workflow-heap', shape], false);
 } else if (mode === 'event' && rest.length === 0) {
   // One process per shape, so no shape's garbage is counted in the next.
   for (const shape of ['numbers', 'objects', 'arrays', 'strings', 'keyed'])

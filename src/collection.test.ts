@@ -11,7 +11,9 @@ import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
 import { createEvidenceCollectors, openEvidenceSession, w2EvidenceLimits } from './collection.js';
 import type { DependabotRootsOutcome } from './dependabot-roots.js';
 import type { GithubReadSession } from './github-read.js';
-import { REGISTER } from './limits.js';
+import { readWorkflow } from './evidence/actions-yaml.js';
+import { readToml } from './evidence/uv-toml.js';
+import { REGISTER, limit } from './limits.js';
 import { assembleReviewPacket } from './packet.js';
 
 vi.mock('./evidence/npm.js', async (original) => {
@@ -551,8 +553,54 @@ test('wires every W2 reader limit to its own register entry', () => {
   // w2.session.maxPages. The values are read from the register, never from a production constant.
   const wired = leaves(w2EvidenceLimits(), 'w2');
   for (const [id, value] of wired) expect(value, id).toBe(REGISTER.get(id)?.value);
-  // Every w2 register entry is wired, so none is left to a hard-coded value.
-  expect(wired.map(([id]) => id).sort()).toEqual(
-    [...REGISTER.keys()].filter((id) => id.startsWith('w2.')).sort(),
+  // Every w2 register entry is wired, so none is left to a hard-coded value. A setting's hard
+  // maximum is not a reader limit: check:limits checks the setting's default against it.
+  const maxima = new Set(
+    [...REGISTER.values()].flatMap((entry) =>
+      entry.configurable?.maximum ? [entry.configurable.maximum] : [],
+    ),
   );
+  expect(wired.map(([id]) => id).sort()).toEqual(
+    [...REGISTER.keys()].filter((id) => id.startsWith('w2.') && !maxima.has(id)).sort(),
+  );
+  expect(maxima.has('w2.actions.maxWorkflowsMax')).toBe(true);
+});
+
+test('the npm, uv and Actions readers inherit or override the session file cap', () => {
+  const session = w2EvidenceLimits().session.maxFileBytes;
+  expect(session).toBe(limit('w2.session.maxFileBytes'));
+  // Every reader takes its bytes from the session, so a file over the session cap never reaches
+  // it; each reader's own cap can only lower the bound.
+  const padded = (prefix: string, size: number) =>
+    new TextEncoder().encode(`${prefix}#${'x'.repeat(size - prefix.length - 2)}\n`);
+  // uv and npm inherit: each cap is a copy of the session cap, so they refuse at the same byte
+  // (src/evidence/npm.test.ts pins the npm reader's boundary at its registered cap).
+  for (const id of ['w2.uv.maxFileBytes', 'w2.npm.maxFileBytes'] as const) {
+    expect(REGISTER.get(id)?.basis, id).toMatchObject({
+      kind: 'derived',
+      inputs: ['w2.session.maxFileBytes'],
+    });
+    expect(limit(id), id).toBe(session);
+  }
+  expect(w2EvidenceLimits().uv.maxFileBytes).toBe(session);
+  expect(w2EvidenceLimits().npm.maxFileBytes).toBe(session);
+  expect(readToml(padded('a = 1\n', session), w2EvidenceLimits().uv)).toMatchObject({
+    kind: 'parsed',
+  });
+  expect(readToml(padded('a = 1\n', session + 1), w2EvidenceLimits().uv)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // Actions overrides with GitHub's own, lower workflow file limit, so a workflow the session
+  // returns whole can still be refused by the reader.
+  expect(REGISTER.get('w2.actions.maxFileBytes')?.basis.kind).not.toBe('derived');
+  expect(limit('w2.actions.maxFileBytes')).toBeLessThan(session);
+  const actions = w2EvidenceLimits().actions.maxFileBytes;
+  expect(readWorkflow(padded('jobs: {}\n', actions), w2EvidenceLimits().actions)).toMatchObject({
+    kind: 'parsed',
+  });
+  expect(readWorkflow(padded('jobs: {}\n', actions + 1), w2EvidenceLimits().actions)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
 });
