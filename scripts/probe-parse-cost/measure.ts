@@ -817,60 +817,6 @@ function workflowHeapOf(shape: keyof typeof WORKFLOW_HEAP_SHAPES): void {
   );
 }
 
-/** Workflows at limit:w2.actions.maxFileBytes for the parse-peak probe, densest forms first. */
-const WORKFLOW_PARSE_SHAPES = {
-  // The smallest workflow, whose run is the baseline the others are measured against.
-  empty: () => 'jobs: {}\n',
-  maps: () => core.containerWorkflowDocument('maps', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  sequences: () =>
-    core.containerWorkflowDocument('sequences', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  scalars: () => core.workflowDocument('nodes', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  aliases: () => core.workflowDocument('aliases', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  occurrences: () => core.workflowDocument('occurrences', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  'block-scalars': () =>
-    core.containerWorkflowDocument('block-scalars', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-  'block-maps': () =>
-    core.containerWorkflowDocument('block-maps', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
-} as const;
-
-/**
- * One workflow parse before expansion (L11, workflow parse heap): the steps of readWorkflow
- * (src/evidence/actions-yaml.ts) up to composition, decoding the bytes, building the yaml
- * library's token tree with the preflight walk, and composing the document, with the count caps
- * lifted. run.ts bisects the smallest --max-old-space-size at which this completes, which is the
- * peak; `heldBytes` is what stays after a full collection with the text, tokens and document kept.
- */
-function workflowParseOf(shape: keyof typeof WORKFLOW_PARSE_SHAPES): void {
-  const used = () => process.memoryUsage().heapUsed;
-  const bytes = encode(WORKFLOW_PARSE_SHAPES[shape]());
-  collect();
-  collect();
-  const before = used();
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  const budget = { nodes: 0, aliases: 0, occurrences: 0 };
-  const tokens = [];
-  for (const token of new Parser().parse(text)) {
-    preflight(token, LIFTED_YAML, budget);
-    tokens.push(token);
-  }
-  const docs = [...new Composer(COMPOSER_OPTIONS).compose(tokens)];
-  if (docs.length !== 1 || docs[0]?.errors.length) throw new Error(`${shape}: malformed`);
-  collect();
-  collect();
-  const heldBytes = used() - before;
-  console.log(
-    JSON.stringify({
-      node: process.version,
-      reader: 'actions',
-      shape,
-      bytes: bytes.byteLength,
-      preflightNodes: budget.nodes,
-      heldBytes,
-      kept: tokens.length > 0 && text.length > 0,
-    }),
-  );
-}
-
 /** The densest forms of a JSON event: the elements a parse makes the most heap for per byte. */
 const EVENT_SHAPES = {
   numbers: '0',
@@ -956,14 +902,6 @@ if (counter === 'event') {
 }
 if (counter === 'heap') {
   heapOf();
-  process.exit(0);
-}
-if (counter === 'workflow-parse') {
-  if (!corpus || !(corpus in WORKFLOW_PARSE_SHAPES))
-    throw new Error(
-      `usage: measure.ts workflow-parse <${Object.keys(WORKFLOW_PARSE_SHAPES).join('|')}>`,
-    );
-  workflowParseOf(corpus as keyof typeof WORKFLOW_PARSE_SHAPES);
   process.exit(0);
 }
 if (counter === 'workflow-heap') {

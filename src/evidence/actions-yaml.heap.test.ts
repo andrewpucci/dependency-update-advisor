@@ -17,13 +17,13 @@ const SCRIPT = fileURLToPath(
   new URL('../../scripts/probe-parse-cost/workflow-read.ts', import.meta.url),
 );
 
-/** Runs workflow-read.ts under an old generation of `oldSpaceBytes` (rounded up to whole MiB). */
+/** Runs `workflow-read.ts <mode>` (its words split on spaces) under an old generation of `oldSpaceBytes` (rounded up to whole MiB). */
 function run(mode: string, oldSpaceBytes?: number) {
   const space =
     oldSpaceBytes === undefined
       ? []
       : [`--max-old-space-size=${Math.ceil(oldSpaceBytes / BINARY_BYTES.MiB)}`];
-  const child = spawnSync(process.execPath, [...space, ...FLAGS, SCRIPT, mode], {
+  const child = spawnSync(process.execPath, [...space, ...FLAGS, SCRIPT, ...mode.split(' ')], {
     cwd: ROOT,
     encoding: 'utf8',
   });
@@ -42,8 +42,8 @@ test(
     // larger of the response in flight and one workflow parse at the file cap, and the composed
     // values beside it.
     const baseline = run('baseline').value;
-    expect(baseline?.bytes).toBe(limit('w2.actions.maxFileBytes'));
     const modules = Number(baseline?.heapUsed);
+    expect(modules).toBeGreaterThan(0);
     const parse =
       limit('runner.actionsParseHeapBytes') +
       limit('evidence.readsInFlight') *
@@ -52,18 +52,29 @@ test(
     expect(parse).toBeGreaterThanOrEqual(
       limit('w2.actions.maxFileBytes') * limit('runner.heapBytesPerWorkflowByte'),
     );
-    // With the production limits the node cap refuses the file, but only after the token tree.
-    expect(run('register', modules + parse)).toEqual({
-      ok: true,
-      value: { kind: 'unavailable', bytes: limit('w2.actions.maxFileBytes') },
-    });
+    const bytes = limit('w2.actions.maxFileBytes');
+    // With the production limits the depth or node cap refuses the densest files, but only after
+    // their token tree is built; the malformed ones are refused at their first error.
+    for (const [shape, reason] of [
+      ['deep-sequences', 'budget'],
+      ['nested-scalars', 'budget'],
+      ['scalars', 'budget'],
+      ['brackets', 'malformed'],
+      ['commas', 'malformed'],
+    ] as const)
+      expect(run(`register ${shape}`, modules + parse), shape).toEqual({
+        ok: true,
+        value: { kind: 'unavailable', reason, bytes },
+      });
     // The most scalars the node cap lets through, padded to the file cap, are composed and
     // expanded too, within the composed allowance beside the parse.
     expect(run('composed', modules + parse + limit('runner.actionsComposedHeapBytes'))).toEqual({
       ok: true,
-      value: { kind: 'parsed', bytes: limit('w2.actions.maxFileBytes') },
+      value: { kind: 'parsed', reason: null, bytes },
     });
     // The bound is not slack: the response term alone, without the parse term, is too little.
-    expect(run('register', modules + parse - limit('runner.actionsParseHeapBytes')).ok).toBe(false);
+    expect(
+      run('register deep-sequences', modules + parse - limit('runner.actionsParseHeapBytes')).ok,
+    ).toBe(false);
   },
 );

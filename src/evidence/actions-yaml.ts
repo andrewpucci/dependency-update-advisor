@@ -355,6 +355,26 @@ function extract(
   return { kind: 'parsed', jobs, gaps };
 }
 
+/**
+ * Makes `composer` throw malformed at the first error it reports, and only record that it warned.
+ * Its own handler builds an error object per problem, and malformed text whose tokens preflight
+ * does not charge (a run of commas in a flow sequence) can hold one a byte; the first error already
+ * makes the read malformed, and a warning unsupported unless an error follows, so neither outcome
+ * changes. The handler is the composer's own instance field (yaml 2.9), which is private in its
+ * types; src/evidence/actions-yaml.test.ts checks that it is still called.
+ */
+export function stopAtFirstError(composer: Composer): { value: boolean } {
+  const warned = { value: false };
+  const handler = (_source: unknown, _code: string, _message: string, warning?: boolean) => {
+    need(warning === true);
+    warned.value = true;
+  };
+  // Fails closed if a yaml release drops the field: every read would be malformed, not unbounded.
+  need('onError' in composer);
+  Object.assign(composer, { onError: handler });
+  return warned;
+}
+
 /** Parses bounded immutable bytes only; caller owns cumulative budget across revisions/files. */
 export function readWorkflow(
   bytes: Uint8Array,
@@ -369,26 +389,29 @@ export function readWorkflow(
     const tokens = [];
     let documentTokens = 0;
     for (const token of new Parser().parse(text)) {
-      // Only one document is accepted, so stop before inspecting or composing a second.
+      // Only one document is accepted, so stop before inspecting or composing a second. A parse
+      // error is malformed, as the composer would report it; refusing it here keeps a run of error
+      // tokens, which preflight does not charge, from reaching the composer one error object each.
+      need(token.type !== 'error');
       if (token.type === 'document') need(++documentTokens === 1);
       preflight(token, limits, budget);
       tokens.push(token);
     }
-    const docs = [
-      ...new Composer({
-        version: '1.2',
-        schema: 'core',
-        strict: true,
-        stringKeys: true,
-        uniqueKeys: true,
-        merge: false,
-        resolveKnownTags: false,
-        prettyErrors: false,
-        logLevel: 'silent',
-      }).compose(tokens),
-    ];
+    const composer = new Composer({
+      version: '1.2',
+      schema: 'core',
+      strict: true,
+      stringKeys: true,
+      uniqueKeys: true,
+      merge: false,
+      resolveKnownTags: false,
+      prettyErrors: false,
+      logLevel: 'silent',
+    });
+    const warned = stopAtFirstError(composer);
+    const docs = [...composer.compose(tokens)];
     need(docs.length === 1 && docs[0].errors.length === 0);
-    need(docs[0].warnings.length === 0, 'unsupported');
+    need(!warned.value && docs[0].warnings.length === 0, 'unsupported');
     need(docs[0].contents);
     return extract(expand(docs[0].contents, limits, budget), budget, limits);
   } catch (e) {

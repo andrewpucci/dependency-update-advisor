@@ -155,15 +155,10 @@ export function workflowDocument(shape: WorkflowShape, bytes: number): string {
   return filled(head, unit, tail, bytes);
 }
 
-/**
- * Flow sequences of empty maps or empty sequences, a block sequence of one-character scalars and a
- * block sequence of empty flow maps, for the heap probes only.
- */
+/** Flow sequences of empty maps or empty sequences, for the composed-heap probe only. */
 export const WORKFLOW_CONTAINERS = Object.freeze({
   maps: { head: 'jobs: {}\nx: [', unit: '{},', tail: '{}]\n' },
   sequences: { head: 'jobs: {}\nx: [', unit: '[],', tail: '[]]\n' },
-  'block-scalars': { head: 'jobs: {}\nx:\n', unit: '- a\n', tail: '- a\n' },
-  'block-maps': { head: 'jobs: {}\nx:\n', unit: '- {}\n', tail: '- {}\n' },
 });
 
 export function containerWorkflowDocument(
@@ -172,6 +167,52 @@ export function containerWorkflowDocument(
 ): string {
   const { head, unit, tail } = WORKFLOW_CONTAINERS[shape];
   return filled(head, unit, tail, bytes);
+}
+
+/**
+ * The workflows the parse-peak probe reads at limit:w2.actions.maxFileBytes (L11, workflow parse
+ * heap), each a `jobs` map and one dense form repeated: `head`, then `unit` as many times as fits,
+ * then `tail`; a shape with `close` nests `unit` that many levels deep and closes each level. Flow
+ * forms build the most token tree per byte, nested collections and deep nesting the most of all;
+ * `brackets` and `commas` are malformed, a parse error and a composer error a byte.
+ */
+export const WORKFLOW_PARSE_SHAPES = Object.freeze({
+  scalars: { head: 'jobs: {}\nx: [', unit: 'a,', tail: 'a]' },
+  maps: { head: 'jobs: {}\nx: [', unit: '{},', tail: '{}]' },
+  sequences: { head: 'jobs: {}\nx: [', unit: '[],', tail: '[]]' },
+  'nested-scalars': { head: 'jobs: {}\nx: [', unit: '[a],', tail: '[a]]' },
+  'nested-pairs': { head: 'jobs: {}\nx: [', unit: '[a,a],', tail: '[a]]' },
+  'nested-maps': { head: 'jobs: {}\nx: [', unit: '{a},', tail: '{a}]' },
+  'nested-entries': { head: 'jobs: {}\nx: [', unit: '[a:a],', tail: '[a]]' },
+  'deep-sequences': { head: 'jobs: {}\nx: ', unit: '[', close: ']' },
+  'deep-maps': { head: 'jobs: {}\nx: ', unit: '{', close: '}' },
+  quoted: { head: 'jobs: {}\nx: [', unit: "'',", tail: "'']" },
+  aliases: { head: 'jobs: {}\nx: &a a\ny: [', unit: '*a,', tail: '*a]' },
+  'ambiguous-aliases': { head: 'jobs: {}\nx: &a a\ny: [', unit: '*a:,', tail: '*a]' },
+  occurrences: { head: 'jobs: {j: {steps: [', unit: '{uses: a/b@c},', tail: '{uses: a/b@c}]}}' },
+  'block-scalars': { head: 'jobs: {}\nx:\n', unit: '- a\n', tail: '- a' },
+  'block-maps': { head: 'jobs: {}\nx:\n', unit: '- {}\n', tail: '- {}' },
+  'block-nested': { head: 'jobs: {}\nx:\n', unit: '- [a]\n', tail: '- a' },
+  comments: { head: 'jobs: {}\n', unit: '#\n', tail: '' },
+  brackets: { head: 'jobs: {}\nx: [a]\n', unit: ']', tail: '' },
+  commas: { head: 'jobs: {}\nx: [a', unit: ',', tail: 'a]' },
+});
+export type WorkflowParseShape = keyof typeof WORKFLOW_PARSE_SHAPES;
+
+/** A parse-probe workflow of exactly `bytes` ASCII bytes, padded with spaces before its newline. */
+export function workflowParseDocument(shape: WorkflowParseShape, bytes: number): string {
+  const form: { head: string; unit: string; tail?: string; close?: string } =
+    WORKFLOW_PARSE_SHAPES[shape];
+  const tail = form.tail ?? '';
+  const room = bytes - 1 - form.head.length;
+  const count =
+    form.close === undefined ? Math.floor((room - tail.length) / form.unit.length) : room >> 1;
+  if (count < 1) throw new Error('the byte budget holds no unit');
+  const text =
+    form.head +
+    form.unit.repeat(count) +
+    (form.close === undefined ? tail : form.close.repeat(count));
+  return `${text}${' '.repeat(bytes - 1 - text.length)}\n`;
 }
 
 /**
