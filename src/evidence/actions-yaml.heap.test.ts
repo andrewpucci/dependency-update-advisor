@@ -61,6 +61,7 @@ test(
       ['scalars', 'budget'],
       ['brackets', 'malformed'],
       ['commas', 'malformed'],
+      ['doc-ends', 'malformed'],
     ] as const)
       expect(run(`register ${shape}`, modules + parse), shape).toEqual({
         ok: true,

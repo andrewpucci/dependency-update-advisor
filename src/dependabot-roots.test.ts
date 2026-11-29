@@ -432,6 +432,43 @@ test('the YAML node cap admits exactly the registered node count and refuses one
   });
 });
 
+test('refuses a run of document ends, or one with no document before it, before composing', () => {
+  const cap = dependabotRootLimits().maxFileBytes;
+  const head = 'version: 2\nupdates: []\n';
+  const text = `${head}${'...\n'.repeat(Math.floor((cap - head.length) / 4))}`;
+  expect(text.length).toBeLessThanOrEqual(cap);
+  const compose = vi.spyOn(Composer.prototype, 'compose');
+  const next = vi.spyOn(Parser.prototype, 'next');
+  try {
+    expect(parseDependabotRoots(encode(text))).toEqual({
+      kind: 'unavailable',
+      reason: 'malformed',
+    });
+    expect(compose).not.toHaveBeenCalled();
+    expect(next.mock.calls.length).toBeLessThan(cap / 4);
+  } finally {
+    compose.mockRestore();
+    next.mockRestore();
+  }
+  // yaml 2.9.1 never emits an orphan document end, but the composer would report one without
+  // its error handler.
+  const parse = vi.spyOn(Parser.prototype, 'parse').mockImplementation(function* () {
+    yield { type: 'doc-end', offset: 0, source: '...' } as never;
+  });
+  const composed = vi.spyOn(Composer.prototype, 'compose');
+  try {
+    expect(parseDependabotRoots(encode('...\n'))).toEqual({
+      kind: 'unavailable',
+      reason: 'malformed',
+    });
+    expect(composed).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+    composed.mockRestore();
+  }
+  expect(parseDependabotRoots(encode(`${head}...\n`))).toMatchObject({ kind: 'roots' });
+});
+
 test('refuses a parse error or a composer error as malformed at the first, before the rest', () => {
   const cap = dependabotRootLimits().maxFileBytes;
   const head = 'version: 2\nupdates: []\nx: [a]\n';

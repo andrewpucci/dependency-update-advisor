@@ -174,7 +174,8 @@ export function containerWorkflowDocument(
  * heap), each a `jobs` map and one dense form repeated: `head`, then `unit` as many times as fits,
  * then `tail`; a shape with `close` nests `unit` that many levels deep and closes each level. Flow
  * forms build the most token tree per byte, nested collections and deep nesting the most of all;
- * `brackets` and `commas` are malformed, a parse error and a composer error a byte.
+ * `brackets` and `commas` are malformed, a parse error and a composer error a byte, and so is
+ * `doc-ends`, a document end a line, which the readers refuse at the second document.
  */
 export const WORKFLOW_PARSE_SHAPES = Object.freeze({
   scalars: { head: 'jobs: {}\nx: [', unit: 'a,', tail: 'a]' },
@@ -196,6 +197,7 @@ export const WORKFLOW_PARSE_SHAPES = Object.freeze({
   comments: { head: 'jobs: {}\n', unit: '#\n', tail: '' },
   brackets: { head: 'jobs: {}\nx: [a]\n', unit: ']', tail: '' },
   commas: { head: 'jobs: {}\nx: [a', unit: ',', tail: 'a]' },
+  'doc-ends': { head: 'jobs: {}\n', unit: '...\n', tail: '' },
 });
 export type WorkflowParseShape = keyof typeof WORKFLOW_PARSE_SHAPES;
 
