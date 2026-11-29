@@ -946,6 +946,7 @@ const HARM_CAPS = [
   ['w2.registry.maxJsonEntries', 'registry', 'RegistryJsonEntry'],
   ['w2.uv.maxTomlEntries', 'toml', 'UvTomlEntry'],
   ['w2.actions.maxAliasExpansions', 'workflow-aliases', 'AliasExpansion'],
+  ['w2.actions.maxOccurrences', 'workflow-occurrences', 'WorkflowOccurrence'],
   ['w2.graph.maxGraphWork', 'graph-npm', 'GraphWorkUnit'],
 ] as const;
 

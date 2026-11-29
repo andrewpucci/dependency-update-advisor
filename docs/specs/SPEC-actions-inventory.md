@@ -117,6 +117,16 @@ by SHA within the session, so each workflow after the first costs one blob
 read a side. A run that also reads lockfiles shares those requests and reports
 `budget` for workflows it could not read.
 
+Amended (L11, exit decision D8(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+every job, step and gap that workflow extraction keeps is charged, as it is
+made, at its UTF-8 JSON bytes against `limit:w2.actions.maxRetainedBytes`,
+across all workflows read. A workflow whose extraction would pass it is
+unavailable with `budget`, and a refused read releases what it charged. The
+in-flight state therefore never exceeds the retained cap the inventory is
+checked against, and the occurrence count, `limit:w2.actions.maxOccurrences`,
+is set at its CPU harm point.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |

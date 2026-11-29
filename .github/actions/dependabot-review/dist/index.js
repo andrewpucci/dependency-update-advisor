@@ -2386,7 +2386,7 @@ const DEFINITIONS = [
 		protects: "Caps YAML nodes per PR-controlled workflow, so a node-amplifying document cannot make composition unbounded (memory and CPU).",
 		effect: "Debiting past the cap throws budget and the workflow read is unavailable with reason budget.",
 		test: "src/evidence/actions-yaml.test.ts > counts cumulative nodes and UTF-8 bytes at exact boundaries and bounds deeply nested flow input before composition",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition. The largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, and limit:w2.actions.maxWorkflows (20) count 142,600; a Dependabot Actions update changes every workflow that uses the action. Harm: as the reader parses, composes and reads a workflow doubling around limit:w2.actions.maxFileBytes from 124,994 to 1,999,994 nodes, the slowest run of 3 invocations of 5 takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms, the invocations differing by up to 1.26 times, so the cost grows as the count to the power 1.03, 0.004781 ms a node at the largest (npm run probe:parse-cost -- harm workflow-nodes, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 1,272,000 nodes (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. Aliases decouple the composed document from the bytes read: every expansion composes the anchored subtree again as new plain values, charged only to this cap, so no byte cap bounds it. A 12,650-byte workflow that anchors a map of 1,000 keys and aliases it 1,555 times composes 1,559,114 nodes, which hold 44,774,736 bytes of heap after a full collection, 28.7 a node (10.4 a node for a sequence of scalars; measured on 2026-11-28 under Node 24.22.3), so at the current cap of 100,000 nodes such a document holds about 2.9 MB, and at the harm point about 36.5 MB. That heap is about 3,540 bytes per byte read, beyond the 59 of limit:runner.heapBytesPerEvidenceByte and the 27.47 of limit:runner.heapBytesPerRetainedByte, and no register term sets it aside. limit:packet.bytes would not move (nothing derives from this cap), but the cap needs a heap term of its own, or a node charge per byte read, before it can rise. Value unchanged"
+		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition. The largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, and limit:w2.actions.maxWorkflows (20) count 142,600; a Dependabot Actions update changes every workflow that uses the action. Harm: as the reader parses, composes and reads a workflow doubling around limit:w2.actions.maxFileBytes from 124,994 to 1,999,994 nodes, the slowest run of 3 invocations of 5 takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms, the invocations differing by up to 1.26 times, so the cost grows as the count to the power 1.03, 0.004781 ms a node at the largest (npm run probe:parse-cost -- harm workflow-nodes, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 1,272,000 nodes (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. Aliases decouple the composed document from the bytes read: every expansion composes the anchored subtree again as new plain values, charged only to this cap, so no byte cap bounds it. A 12,650-byte workflow that anchors a map of 1,000 keys and aliases it 1,555 times composes 1,559,114 nodes, which hold 44,774,736 bytes of heap after a full collection, 28.7 a node (10.4 a node for a sequence of scalars; measured on 2026-11-28 under Node 24.22.3), so at the current cap of 100,000 nodes such a document holds about 2.9 MB, and at the harm point about 36.5 MB. That heap is about 3,540 bytes per byte read, beyond the 59 of limit:runner.heapBytesPerEvidenceByte and the 27.47 of limit:runner.heapBytesPerRetainedByte, and no register term sets it aside. limit:packet.bytes would not move (nothing derives from this cap), but the cap needs a heap term of its own, or a node charge per byte read, before it can rise.  Stopped again (L11 exit D7(a), 2026-11-29): the approved move adds a composed-node heap term at 28.7 bytes a node and sets the cap at the harm point, about 36.5 MB. npm run probe:parse-cost -- workflow-heap (added for this, each shape in its own process, under Node 24.22.3) reproduces 28.62 bytes a node for the anchored map of 1,000 keys aliased 1,555 times (1,559,114 nodes), but that shape is not the densest: a flow sequence of empty maps at limit:w2.actions.maxFileBytes composes 166,665 nodes holding 192.43 bytes each (32,071,344 bytes; an anchored empty map aliased 200,000 times holds 97.19, empty sequences 40.37, scalars 8.27; the largest of 3 runs each). At that rate the harm point of about 1,272,118 nodes holds about 244.8 MB, not 36.5 MB, which would take limit:packet.bytes from 143,568,822 to about 126.9 million (the evidence phase binds; the floor is 16,708,676), and the current cap of 100,000 already holds about 19.2 MB that no register term sets aside. The cost the decision accepted is about 6.7 times too low, so the move needs the maintainer again: the term at 192.43 with the cap at the harm point, or a cap sized to the accepted 36.5 MB (about 189,700 nodes), or a node charge per byte read. Value unchanged"
 	}),
 	{
 		id: "w2.actions.maxYamlDepth",
@@ -2427,11 +2427,32 @@ const DEFINITIONS = [
 		spread: "1.56 times",
 		extrapolation: "0.99"
 	}),
-	unjustified("w2.actions.maxOccurrences", 1e3, "count", {
-		protects: "Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing and retained output unbounded (memory and CPU).",
-		effect: "Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files.",
-		test: "src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files",
-		note: "stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head. The largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so 7 such workflows in one PR count 1,162, and limit:w2.actions.maxWorkflows (20) count 3,320. Harm: as the reader reads a workflow of uses: entries doubling around limit:w2.actions.maxFileBytes from 8,927 to 142,855 occurrences, the slowest run of 3 invocations of 5 takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms, the invocations differing by up to 1.37 times, so the cost is linear in the count (a fit of 0.98, taken as 1), 0.02699 ms an occurrence at the largest (npm run probe:parse-cost -- harm workflow-occurrences, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 222,000 occurrences (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. The reader keeps every parsed occurrence in its state until the inventory is assembled, and only then checks the result against limit:w2.actions.maxRetainedBytes (2,000,000), so this count, not a byte cap, bounds what is held in flight. Aliases decouple it from the bytes read: an 11,194-byte workflow that anchors 100 steps and aliases them in 300 jobs holds 30,000 occurrences, 3,608,326 bytes of JSON and 5,575,136 bytes of heap after a full collection, from 62,608 nodes (measured on 2026-11-28 under Node 24.22.3). At the current limit:w2.actions.maxYamlNodes the reachable count is about 48,000, about 5.8 MB of JSON held in flight, nearly 3 times the retained cap; at the harm point with the node cap raised it would be about 26.7 MB. limit:packet.bytes would not move (nothing derives from this cap), but the in-flight state needs a byte bound before the cap can rise. Value unchanged"
+	derived("w2.actions.maxOccurrences", "count", [
+		"evidence.envelope.totalTimeoutMs",
+		"runner.parseMsPerWorkflowOccurrence",
+		"runner.parseCountWorkflowOccurrence",
+		"runner.parseExponentWorkflowOccurrence"
+	], harmPoint, `The CPU harm point of the cumulative uses: occurrence count (harmPoint in src/limits.ts): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountWorkflowOccurrence occurrences at limit:runner.parseMsPerWorkflowOccurrence each, growing as the count to the power limit:runner.parseExponentWorkflowOccurrence: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 142,855 × (6,000 ÷ 3,855.7)^(1/1) = 222,304 at the defaults, 1.56 times the largest count timed. It follows the evidence deadline setting. Legitimate use is far below it: the largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so limit:w2.actions.maxWorkflows (20) such workflows count 3,320, which the earlier 1,000 refused. The count no longer bounds memory: every job, step and gap the extraction keeps is charged, as it is made, at its UTF-8 JSON bytes to limit:w2.actions.maxRetainedBytes across all workflows read (maxHeldBytes in src/evidence/actions-yaml.ts, L11 exit D8(a)), so the state held in flight is the retained cap the register already sets aside, not this count; limit:packet.bytes does not depend on it. ${L11_EXIT_APPROVAL}: D8(a).`, {
+		protects: "Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing unbounded in CPU; the bytes they hold are bounded by the retained cap.",
+		effect: "Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files. Held extraction state past limit:w2.actions.maxRetainedBytes is budget for that workflow read the same way.",
+		test: "src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files"
+	}),
+	...parseFit({
+		cost: "runner.parseMsPerWorkflowOccurrence",
+		count: "runner.parseCountWorkflowOccurrence",
+		exponent: "runner.parseExponentWorkflowOccurrence"
+	}, "w2.actions.maxOccurrences", {
+		counter: "workflow-occurrences",
+		corpus: "workflows of one job whose steps are each a uses: reference, filling doubling sizes around limit:w2.actions.maxFileBytes, parsed, composed and read by the actions reader (src/evidence/actions-yaml.ts) with its count caps lifted",
+		shape: "uses: steps",
+		series: "8,927 to 142,855 occurrences, the slowest run takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms",
+		count: 142855,
+		slowestMs: "3,855.1",
+		msPerUnit: .02699,
+		fitted: "0.9832",
+		exponent: 1,
+		spread: "1.37 times",
+		extrapolation: "1.56"
 	}),
 	retainedSetting("w2.actions.maxRetainedBytes", "limits.actionsRetainedBytes", 2e6, "bytes", {
 		protects: "Caps the serialized actions inventory bytes kept in memory.",
@@ -12803,12 +12824,27 @@ function use(value, budget, limits) {
 		refKind: /^[a-f\d]{40}$/iu.test(ref) ? "sha" : "unknown"
 	};
 }
+/**
+* Charges one value extraction keeps to the held-bytes budget: its JSON bytes and one separator,
+* so the sum bounds the JSON of the arrays that hold it. Throws budget past the cap.
+*/
+function hold(state, value) {
+	const max = state.limits.maxHeldBytes;
+	if (max === void 0) return;
+	const held = (state.budget.held ?? 0) + Buffer.byteLength(JSON.stringify(value)) + 1;
+	need$5(held <= max, "budget");
+	state.budget.held = held;
+}
+function addGap$1(state, gap) {
+	hold(state, gap);
+	state.gaps.push(gap);
+}
 function readUse(raw, jobId, stepIndex, state) {
 	try {
 		return use(raw, state.budget, state.limits);
 	} catch (e) {
 		if (e instanceof YamlFailure && e.reason === "budget") throw e;
-		state.gaps.push({
+		addGap$1(state, {
 			jobId,
 			stepIndex,
 			reason: e instanceof YamlFailure ? e.reason : "malformed"
@@ -12816,32 +12852,36 @@ function readUse(raw, jobId, stepIndex, state) {
 		return { kind: "unsupported" };
 	}
 }
+function held(state, value) {
+	hold(state, value);
+	return value;
+}
 function readStep(step, jobId, stepIndex, state) {
 	if (!(step instanceof Map)) {
-		state.gaps.push({
+		addGap$1(state, {
 			jobId,
 			stepIndex,
 			reason: "malformed"
 		});
-		return {
+		return held(state, {
 			id: null,
 			use: { kind: "unsupported" }
-		};
+		});
 	}
 	const id = step.get("id");
-	if (id !== void 0 && !safeIdentity(id)) state.gaps.push({
+	if (id !== void 0 && !safeIdentity(id)) addGap$1(state, {
 		jobId,
 		stepIndex,
 		reason: "malformed"
 	});
-	return {
+	return held(state, {
 		id: safeIdentity(id) ? id : null,
 		use: step.has("uses") ? readUse(step.get("uses"), jobId, stepIndex, state) : null
-	};
+	});
 }
 function readJob(jobId, raw, state) {
 	if (!safeIdentity(jobId) || !(raw instanceof Map)) {
-		state.gaps.push({
+		addGap$1(state, {
 			jobId: safeIdentity(jobId) ? jobId : null,
 			stepIndex: null,
 			reason: "malformed"
@@ -12856,16 +12896,20 @@ function readJob(jobId, raw, state) {
 	if (raw.has("uses")) job.use = readUse(raw.get("uses"), jobId, null, state);
 	if (raw.has("steps")) {
 		const steps = raw.get("steps");
-		if (!Array.isArray(steps) || job.use) state.gaps.push({
+		if (!Array.isArray(steps) || job.use) addGap$1(state, {
 			jobId,
 			stepIndex: null,
 			reason: "malformed"
 		});
 		else job.steps = steps.map((step, i) => readStep(step, jobId, i, state));
-	} else if (!job.use) state.gaps.push({
+	} else if (!job.use) addGap$1(state, {
 		jobId,
 		stepIndex: null,
 		reason: "malformed"
+	});
+	hold(state, {
+		...job,
+		steps: job.steps ? [] : null
 	});
 	return job;
 }
@@ -12894,6 +12938,7 @@ function readWorkflow(bytes, limits, budget = {
 	aliases: 0,
 	occurrences: 0
 }) {
+	const held = budget.held;
 	try {
 		need$5(bytes.byteLength <= limits.maxFileBytes, "budget");
 		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -12920,6 +12965,8 @@ function readWorkflow(bytes, limits, budget = {
 		need$5(docs[0].contents);
 		return extract$3(expand$2(docs[0].contents, limits, budget), budget, limits);
 	} catch (e) {
+		if (held === void 0) delete budget.held;
+		else budget.held = held;
 		return {
 			kind: "unavailable",
 			reason: e instanceof YamlFailure ? e.reason : "malformed"
@@ -28913,7 +28960,10 @@ async function readSideResult(state, side, path) {
 		path,
 		result.blobSha
 	]);
-	const parsed = readWorkflow(result.bytes, state.limits, state.budget);
+	const parsed = readWorkflow(result.bytes, {
+		...state.limits,
+		maxHeldBytes: state.limits.maxRetainedBytes
+	}, state.budget);
 	const source = {
 		id: snapshot.sourceId,
 		kind: "file",

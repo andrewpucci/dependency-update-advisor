@@ -178,7 +178,13 @@ async function readSideResult(
   need(sha(result.blobSha) && result.bytes instanceof Uint8Array);
   snapshot.blobSha = result.blobSha;
   snapshot.sourceId = identity(state, 'file', [repository, commitSha, path, result.blobSha]);
-  const parsed = readWorkflow(result.bytes, state.limits, state.budget);
+  // What every workflow's extraction holds until the inventory is assembled is charged, as it
+  // grows, against the retained cap the inventory is checked against (L11 exit D8(a)).
+  const parsed = readWorkflow(
+    result.bytes,
+    { ...state.limits, maxHeldBytes: state.limits.maxRetainedBytes },
+    state.budget,
+  );
   const source: PacketSource = {
     id: snapshot.sourceId,
     kind: 'file',

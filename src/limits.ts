@@ -3671,14 +3671,48 @@ const DEFINITIONS = [
       extrapolation: '0.99',
     },
   ),
-  unjustified('w2.actions.maxOccurrences', 1_000, 'count', {
-    protects:
-      'Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing and retained output unbounded (memory and CPU).',
-    effect:
-      'Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files.',
-    test: 'src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files',
-    note: 'stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head. The largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so 7 such workflows in one PR count 1,162, and limit:w2.actions.maxWorkflows (20) count 3,320. Harm: as the reader reads a workflow of uses: entries doubling around limit:w2.actions.maxFileBytes from 8,927 to 142,855 occurrences, the slowest run of 3 invocations of 5 takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms, the invocations differing by up to 1.37 times, so the cost is linear in the count (a fit of 0.98, taken as 1), 0.02699 ms an occurrence at the largest (npm run probe:parse-cost -- harm workflow-occurrences, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 222,000 occurrences (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. The reader keeps every parsed occurrence in its state until the inventory is assembled, and only then checks the result against limit:w2.actions.maxRetainedBytes (2,000,000), so this count, not a byte cap, bounds what is held in flight. Aliases decouple it from the bytes read: an 11,194-byte workflow that anchors 100 steps and aliases them in 300 jobs holds 30,000 occurrences, 3,608,326 bytes of JSON and 5,575,136 bytes of heap after a full collection, from 62,608 nodes (measured on 2026-11-28 under Node 24.22.3). At the current limit:w2.actions.maxYamlNodes the reachable count is about 48,000, about 5.8 MB of JSON held in flight, nearly 3 times the retained cap; at the harm point with the node cap raised it would be about 26.7 MB. limit:packet.bytes would not move (nothing derives from this cap), but the in-flight state needs a byte bound before the cap can rise. Value unchanged',
-  }),
+  derived(
+    'w2.actions.maxOccurrences',
+    'count',
+    [
+      'evidence.envelope.totalTimeoutMs',
+      'runner.parseMsPerWorkflowOccurrence',
+      'runner.parseCountWorkflowOccurrence',
+      'runner.parseExponentWorkflowOccurrence',
+    ],
+    harmPoint,
+    `The CPU harm point of the cumulative uses: occurrence count (harmPoint in src/limits.ts): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountWorkflowOccurrence occurrences at limit:runner.parseMsPerWorkflowOccurrence each, growing as the count to the power limit:runner.parseExponentWorkflowOccurrence: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 142,855 × (6,000 ÷ 3,855.7)^(1/1) = 222,304 at the defaults, 1.56 times the largest count timed. It follows the evidence deadline setting. Legitimate use is far below it: the largest of the 4 recorded large public workflows has 83 uses: entries (npm run probe:parse-cost -- use, on 2026-11-28), so limit:w2.actions.maxWorkflows (20) such workflows count 3,320, which the earlier 1,000 refused. The count no longer bounds memory: every job, step and gap the extraction keeps is charged, as it is made, at its UTF-8 JSON bytes to limit:w2.actions.maxRetainedBytes across all workflows read (maxHeldBytes in src/evidence/actions-yaml.ts, L11 exit D8(a)), so the state held in flight is the retained cap the register already sets aside, not this count; limit:packet.bytes does not depend on it. ${L11_EXIT_APPROVAL}: D8(a).`,
+    {
+      protects:
+        'Caps action-use occurrences across read workflows, so a workflow with unbounded uses entries cannot make identity parsing unbounded in CPU; the bytes they hold are bounded by the retained cap.',
+      effect:
+        'Debiting past the cap throws budget for that workflow read; the shared budget also accumulates across base and head files. Held extraction state past limit:w2.actions.maxRetainedBytes is budget for that workflow read the same way.',
+      test: 'src/evidence/actions.test.ts > occurrence and alias budgets accumulate across base/head files',
+    },
+  ),
+  ...parseFit(
+    {
+      cost: 'runner.parseMsPerWorkflowOccurrence',
+      count: 'runner.parseCountWorkflowOccurrence',
+      exponent: 'runner.parseExponentWorkflowOccurrence',
+    },
+    'w2.actions.maxOccurrences',
+    {
+      counter: 'workflow-occurrences',
+      corpus:
+        'workflows of one job whose steps are each a uses: reference, filling doubling sizes around limit:w2.actions.maxFileBytes, parsed, composed and read by the actions reader (src/evidence/actions-yaml.ts) with its count caps lifted',
+      shape: 'uses: steps',
+      series:
+        '8,927 to 142,855 occurrences, the slowest run takes 275.9, 517.0, 1,062.1, 2,414.6 and 3,855.1 ms',
+      count: 142_855,
+      slowestMs: '3,855.1',
+      msPerUnit: 0.02699,
+      fitted: '0.9832',
+      exponent: 1,
+      spread: '1.37 times',
+      extrapolation: '1.56',
+    },
+  ),
   retainedSetting(
     'w2.actions.maxRetainedBytes',
     'limits.actionsRetainedBytes',
