@@ -383,8 +383,8 @@ test('the Q10 byte shares and retained caps are settings under one joint heap ma
   const { basis } = limitEntry('runner.maxEvidenceRetainedBytes');
   if (basis.kind !== 'derived') throw new Error('derived');
   // (H − packet × rate − reads × response × parse rate) ÷ retained rate − research − config.
-  expect(basis.formula(1000, 10, 2, 1, 4, 5, 2, 100, 50)).toBe(
-    Math.floor((1000 - 20 - 20) / 2) - 150,
+  expect(basis.formula(1000, 10, 2, 1, 4, 5, 2, 100, 50, 60)).toBe(
+    Math.floor((1000 - 20 - 20 - 60) / 2) - 150,
   );
   // The defaults fit under it, with the packet at its value.
   const total = members.reduce((sum, id) => sum + limit(id), 0);
@@ -404,15 +404,56 @@ test('the evidence retained state is sized at the retained rate', () => {
   const { basis } = limitEntry('runner.evidenceRetainedHeapBytes');
   expect(basis).toMatchObject({
     kind: 'derived',
-    inputs: [...Q10_RETAINED_INPUTS, 'runner.heapBytesPerRetainedByte'],
+    inputs: [
+      ...Q10_RETAINED_INPUTS,
+      'runner.heapBytesPerRetainedByte',
+      'runner.actionsComposedHeapBytes',
+    ],
   });
   if (basis.kind !== 'derived') throw new Error('derived');
-  expect(basis.formula(1, 2, 3, 2.5)).toBe(15);
+  expect(basis.formula(1, 2, 3, 2.5, 7)).toBe(22);
   expect(Q10_RETAINED_INPUTS).toHaveLength(15);
   const retained = Q10_RETAINED_INPUTS.reduce((sum, id) => sum + limit(id), 0);
   expect(limit('runner.evidenceRetainedHeapBytes')).toBe(
-    Math.ceil(retained * limit('runner.heapBytesPerRetainedByte')),
+    Math.ceil(retained * limit('runner.heapBytesPerRetainedByte')) +
+      limit('runner.actionsComposedHeapBytes'),
   );
+});
+
+test('the composed workflow heap fits its allowance and the node cap stays under its harm point', () => {
+  // L11 exit D7, option (b), approved by the maintainer on 2026-11-29: the node cap follows the
+  // approved 36.5 MB at the densest measured shape, never above the CPU harm point.
+  expect(limitEntry('runner.heapBytesPerYamlNode').basis).toMatchObject({
+    kind: 'measured',
+    command: 'npm run probe:parse-cost -- workflow-heap',
+  });
+  const allowance = limit('runner.actionsComposedHeapAllowanceBytes');
+  const perNode = limit('runner.heapBytesPerYamlNode');
+  const cap = limit('w2.actions.maxYamlNodes');
+  expect(allowance).toBe(36_500_000);
+  expect(perNode).toBe(192.43);
+  expect(cap).toBe(Math.floor(allowance / perNode));
+  expect(cap).toBe(189_679);
+  expect(limit('runner.actionsComposedHeapBytes')).toBe(Math.ceil(cap * perNode));
+  expect(limit('runner.actionsComposedHeapBytes')).toBeLessThanOrEqual(allowance);
+  expect((cap + 1) * perNode).toBeGreaterThan(allowance);
+  // The harm point, recomputed from the recorded timings, lies above the heap-sized cap.
+  const [nodes] = HARM_FIXTURE.counters['workflow-nodes'] ?? [];
+  if (!nodes) throw new Error('workflow-nodes timings');
+  const fit = harmFit(nodes.units, nodes.slowestMs, HARM_FIXTURE.deadlineMs);
+  expect([
+    limit('runner.parseMsPerYamlNode'),
+    limit('runner.parseCountYamlNode'),
+    limit('runner.parseExponentYamlNode'),
+  ]).toEqual([fit.msPerUnit, fit.count, fit.exponent]);
+  expect(fit.harm).toBe(1_272_118);
+  expect(cap).toBeLessThan(fit.harm);
+  // The derivation takes the smaller of the two, so a cheaper heap rate cannot pass the harm point.
+  const { basis } = limitEntry('w2.actions.maxYamlNodes');
+  if (basis.kind !== 'derived') throw new Error('derived');
+  expect(
+    basis.formula(allowance, 1, HARM_FIXTURE.deadlineMs, fit.msPerUnit, fit.count, fit.exponent),
+  ).toBe(fit.harm);
 });
 
 test('the runner heap derives from runner memory less what is not old generation', () => {
@@ -1187,8 +1228,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // event's decoded text counted off heap (the item 11 review follow-up) takes 916,120.
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
   // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
-  // decoded bytes (L11, areas 2 and 3) give 38,172 back.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(114_635_308);
+  // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
+  // takes 1,328,720.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(113_306_588);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

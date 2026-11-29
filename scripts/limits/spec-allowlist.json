@@ -163,12 +163,6 @@
   },
   {
     "file": "docs/specs/SPEC-review-orchestration.md",
-    "line": "expectations of an analysis deadline of 755,000 ms (job start -100,000) and",
-    "values": [100000],
-    "reason": "test fixture: the injected job-start clock offset in a recorded src/pipeline.test.ts expectation, not a register value"
-  },
-  {
-    "file": "docs/specs/SPEC-review-orchestration.md",
     "line": "covers any non-200 or redirected response, is replaced in the M1 category",
     "values": [200],
     "reason": "HTTP status code: the 200 OK status, not a register value"

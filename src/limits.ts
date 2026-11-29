@@ -1076,24 +1076,6 @@ export const blobDecodedCapacity = (responseBytes: number, envelopeBytes: number
 /** What the audit (L7) found for an entry; a field it has not filled stays PENDING_AUDIT. */
 type Audit = Readonly<{ protects?: string; effect?: string; test?: string; note?: string }>;
 
-/** A hand-picked value with no recorded basis yet; `note` says what would supply one. */
-function unjustified<const Id extends string>(
-  id: Id,
-  value: number,
-  unit: LimitUnit,
-  audit: Audit = {},
-) {
-  return {
-    id,
-    value,
-    unit,
-    protects: audit.protects ?? PENDING_AUDIT,
-    effect: audit.effect ?? PENDING_AUDIT,
-    basis: { kind: 'unjustified', note: audit.note ?? PENDING_AUDIT },
-    test: audit.test ?? PENDING_AUDIT,
-  } as const;
-}
-
 /** A value computed from other entries; `description` states the relation in words. */
 function derived<const Id extends string>(
   id: Id,
@@ -1951,13 +1933,20 @@ const DEFINITIONS = [
       'Not enforced. limit:packet.bytes and limit:runner.evidenceHeapBytes subtract it from the evidence-phase heap; a larger retained state lowers the packet cap.',
     basis: {
       kind: 'derived',
-      inputs: [...Q10_RETAINED_INPUTS, 'runner.heapBytesPerRetainedByte'],
+      inputs: [
+        ...Q10_RETAINED_INPUTS,
+        'runner.heapBytesPerRetainedByte',
+        'runner.actionsComposedHeapBytes',
+      ],
       formula: (...values) => {
-        const rate = values.at(-1) ?? 0;
-        return Math.ceil(values.slice(0, -1).reduce((sum, value) => sum + value, 0) * rate);
+        const composed = values.at(-1) ?? 0;
+        const rate = values.at(-2) ?? 0;
+        return (
+          Math.ceil(values.slice(0, -2).reduce((sum, value) => sum + value, 0) * rate) + composed
+        );
       },
       description:
-        'The retained state at limit:runner.heapBytesPerRetainedByte: the thirteen Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, publish-time, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase. The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383.',
+        'The retained state at limit:runner.heapBytesPerRetainedByte: the thirteen Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, publish-time, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase, plus the composed workflow values at the node cap, limit:runner.actionsComposedHeapBytes (L11 exit D7, approved by the maintainer on 2026-11-29). The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383.',
     },
     test: 'src/limits.test.ts > the evidence retained state is sized at the retained rate',
   },
@@ -1980,6 +1969,7 @@ const DEFINITIONS = [
         'runner.heapBytesPerRetainedByte',
         'research.maxRetainedBytes',
         'config.maxBytes',
+        'runner.actionsComposedHeapBytes',
       ],
       formula: (
         heap,
@@ -1991,14 +1981,16 @@ const DEFINITIONS = [
         perRetained,
         research,
         config,
+        composed,
       ) =>
         Math.floor(
-          (heap - floor * perPacketByte - inFlight * response * perResponseByte) / perRetained,
+          (heap - floor * perPacketByte - inFlight * response * perResponseByte - composed) /
+            perRetained,
         ) -
         research -
         config,
       description:
-        "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1).",
+        "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, less the composed workflow values (limit:runner.actionsComposedHeapBytes, L11 exit D7, approved by the maintainer on 2026-11-29), at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1).",
     },
     test: 'none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula',
   },
@@ -3606,14 +3598,100 @@ const DEFINITIONS = [
       test: 'src/github-read.test.ts > a later workflow on the same side costs one blob read, reusing the commit and trees',
     },
   ),
-  unjustified('w2.actions.maxYamlNodes', 100_000, 'count', {
+  derived(
+    'w2.actions.maxYamlNodes',
+    'count',
+    [
+      'runner.actionsComposedHeapAllowanceBytes',
+      'runner.heapBytesPerYamlNode',
+      'evidence.envelope.totalTimeoutMs',
+      'runner.parseMsPerYamlNode',
+      'runner.parseCountYamlNode',
+      'runner.parseExponentYamlNode',
+    ],
+    (allowance, perNode, deadline, cost, count, exponent) =>
+      Math.min(Math.floor(allowance / perNode), harmPoint(deadline, cost, count, exponent)),
+    `The YAML nodes whose composed value fits the approved heap allowance, limit:runner.actionsComposedHeapAllowanceBytes ÷ limit:runner.heapBytesPerYamlNode, rounded down, and never above the CPU harm point (harmPoint in src/limits.ts on limit:runner.parseMsPerYamlNode, limit:runner.parseCountYamlNode and limit:runner.parseExponentYamlNode): 36,500,000 ÷ 192.43 = 189,679 at the defaults, against a harm point of 1,272,118, so the heap binds. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition; aliases decouple the composed value from the bytes read, so the node count, not a byte cap, bounds it, and its heap is set aside as limit:runner.actionsComposedHeapBytes. Legitimate use is far below it: the largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, which the earlier 100,000 refused, and limit:w2.actions.maxWorkflows (20) count 71,300 a side. ${L11_EXIT_APPROVAL}: D7, option (b) on 2026-11-29, keeping the 36.5 MB the decision accepted at the densest measured shape.`,
+    {
+      protects:
+        'Caps YAML nodes across PR-controlled workflows, so a node-amplifying document cannot make composition unbounded in memory or CPU.',
+      effect:
+        'Debiting past the cap throws budget and the workflow read is unavailable with reason budget.',
+      test: 'src/evidence/actions-yaml.test.ts > a workflow charging exactly w2.actions.maxYamlNodes is read and one node more is budget',
+    },
+  ),
+  {
+    id: 'runner.actionsComposedHeapAllowanceBytes',
+    value: 36_500_000,
+    unit: 'bytes',
     protects:
-      'Caps YAML nodes per PR-controlled workflow, so a node-amplifying document cannot make composition unbounded (memory and CPU).',
+      'Sets the heap the composed values of PR-controlled workflows may hold at once, so limit:w2.actions.maxYamlNodes can be sized from it and limit:packet.bytes can set it aside.',
+    basis: {
+      kind: 'safety',
+      reason: `The allowance the L11 exit decision D7 accepted: about 36.5 MB of evidence heap for composed workflow nodes, the cost the proposal gave for the node cap at its harm point (about 1,272,000 nodes at 28.7 bytes a node). That rate was the anchored-map shape; the densest measured shape holds 192.43 bytes a node (limit:runner.heapBytesPerYamlNode), so the maintainer kept the 36.5 MB, written as 36,500,000 bytes, and let the node cap follow it rather than the harm point (option (b)). Harm: above it the composed value takes heap from limit:packet.bytes at limit:runner.evidenceHeapBytesPerPacketByte; this allowance takes about 2.5 million bytes of packet cap. ${L11_EXIT_APPROVAL}: D7, option (b) on 2026-11-29.`,
+    },
     effect:
-      'Debiting past the cap throws budget and the workflow read is unavailable with reason budget.',
-    test: 'src/evidence/actions-yaml.test.ts > counts cumulative nodes and UTF-8 bytes at exact boundaries and bounds deeply nested flow input before composition',
-    note: 'stopped (L11, Q8(a), #383): the approved basis is safety, and the check fails: legitimate use reaches the cap. The count is cumulative across every workflow read, base and head, and charges both the preflight and the composition. The largest of the 4 recorded large public workflows charges 3,565 nodes (npm run probe:parse-cost -- use, on 2026-11-28), so 15 such workflows in one PR count 106,950, and limit:w2.actions.maxWorkflows (20) count 142,600; a Dependabot Actions update changes every workflow that uses the action. Harm: as the reader parses, composes and reads a workflow doubling around limit:w2.actions.maxFileBytes from 124,994 to 1,999,994 nodes, the slowest run of 3 invocations of 5 takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms, the invocations differing by up to 1.26 times, so the cost grows as the count to the power 1.03, 0.004781 ms a node at the largest (npm run probe:parse-cost -- harm workflow-nodes, on 2026-11-28 under Node 24.22.3); with the allowance of #467 for a runner 10 times slower, harm begins near 1,272,000 nodes (harmPoint), a quarter of limit:evidence.envelope.totalTimeoutMs. Stopped again (L11, follow-up to Q8(a), 2026-11-28): the approved move to that harm point fails its heap check. Aliases decouple the composed document from the bytes read: every expansion composes the anchored subtree again as new plain values, charged only to this cap, so no byte cap bounds it. A 12,650-byte workflow that anchors a map of 1,000 keys and aliases it 1,555 times composes 1,559,114 nodes, which hold 44,774,736 bytes of heap after a full collection, 28.7 a node (10.4 a node for a sequence of scalars; measured on 2026-11-28 under Node 24.22.3), so at the current cap of 100,000 nodes such a document holds about 2.9 MB, and at the harm point about 36.5 MB. That heap is about 3,540 bytes per byte read, beyond the 59 of limit:runner.heapBytesPerEvidenceByte and the 27.47 of limit:runner.heapBytesPerRetainedByte, and no register term sets it aside. limit:packet.bytes would not move (nothing derives from this cap), but the cap needs a heap term of its own, or a node charge per byte read, before it can rise.  Stopped again (L11 exit D7(a), 2026-11-29): the approved move adds a composed-node heap term at 28.7 bytes a node and sets the cap at the harm point, about 36.5 MB. npm run probe:parse-cost -- workflow-heap (added for this, each shape in its own process, under Node 24.22.3) reproduces 28.62 bytes a node for the anchored map of 1,000 keys aliased 1,555 times (1,559,114 nodes), but that shape is not the densest: a flow sequence of empty maps at limit:w2.actions.maxFileBytes composes 166,665 nodes holding 192.43 bytes each (32,071,344 bytes; an anchored empty map aliased 200,000 times holds 97.19, empty sequences 40.37, scalars 8.27; the largest of 3 runs each). At that rate the harm point of about 1,272,118 nodes holds about 244.8 MB, not 36.5 MB, which would take limit:packet.bytes from 143,568,822 to about 126.9 million (the evidence phase binds; the floor is 16,708,676), and the current cap of 100,000 already holds about 19.2 MB that no register term sets aside. The cost the decision accepted is about 6.7 times too low, so the move needs the maintainer again: the term at 192.43 with the cap at the harm point, or a cap sized to the accepted 36.5 MB (about 189,700 nodes), or a node charge per byte read. Value unchanged',
-  }),
+      'Not enforced. limit:w2.actions.maxYamlNodes divides it by limit:runner.heapBytesPerYamlNode.',
+    test: 'src/limits.test.ts > the composed workflow heap fits its allowance and the node cap stays under its harm point',
+  },
+  {
+    id: 'runner.heapBytesPerYamlNode',
+    value: 192.43,
+    unit: 'bytes',
+    protects:
+      'States how much heap one composed workflow YAML node holds after composition, on the densest shape, so the node cap can be sized from a heap allowance.',
+    basis: {
+      kind: 'measured',
+      command: 'npm run probe:parse-cost -- workflow-heap',
+      corpus:
+        'crafted workflows, never a recorded file, composed by the actions composer (expand, src/evidence/actions-yaml.ts) with its count caps lifted, each shape in its own process: flow sequences of one-character scalars, empty maps and empty sequences at limit:w2.actions.maxFileBytes, and an anchored map aliased in a flow sequence (1,000 keys aliased 1,555 times, and an empty map aliased 200,000 times); on Node 24.22.3 (V8 13.6) with a 1 GiB semi space',
+      statistic:
+        'per shape, the heap the composed value holds after a full collection with the parsed document already held, divided by the nodes expand charged; the densest shape is kept, and the largest of 3 runs: empty maps, 32,071,344 bytes for 166,665 nodes, 192.4300 (anchored empty map 97.19, anchored map 28.62, empty sequences 40.37, scalars 8.27), measured on 2026-11-29',
+      headroom:
+        'none: a platform property, not a demand; the densest shape is an upper bound on the composed shapes measured',
+      measured: '2026-11-29',
+    },
+    effect:
+      'Not enforced. limit:w2.actions.maxYamlNodes divides the allowance by it and limit:runner.actionsComposedHeapBytes multiplies the cap by it; a larger value lowers the node cap.',
+    test: 'src/limits.test.ts > the composed workflow heap fits its allowance and the node cap stays under its harm point',
+  },
+  derived(
+    'runner.actionsComposedHeapBytes',
+    'bytes',
+    ['w2.actions.maxYamlNodes', 'runner.heapBytesPerYamlNode'],
+    (nodes, perNode) => Math.ceil(nodes * perNode),
+    `The heap the composed values of the workflows read hold at once at the node cap: limit:w2.actions.maxYamlNodes × limit:runner.heapBytesPerYamlNode, rounded up, 36,499,930 at the defaults, within limit:runner.actionsComposedHeapAllowanceBytes. The cap is cumulative, so it bounds what every workflow composes together. limit:runner.evidenceRetainedHeapBytes adds it to the evidence the readers keep, so limit:packet.bytes sets it aside. ${L11_EXIT_APPROVAL}: D7, option (b) on 2026-11-29.`,
+    {
+      protects:
+        'Sets aside the heap of composed workflow values in the evidence phase, so the node cap cannot take heap the packet cap assumes.',
+      effect:
+        'Not enforced. limit:runner.evidenceRetainedHeapBytes adds it; a larger value lowers limit:packet.bytes.',
+      test: 'src/limits.test.ts > the composed workflow heap fits its allowance and the node cap stays under its harm point',
+    },
+  ),
+  ...parseFit(
+    {
+      cost: 'runner.parseMsPerYamlNode',
+      count: 'runner.parseCountYamlNode',
+      exponent: 'runner.parseExponentYamlNode',
+    },
+    'w2.actions.maxYamlNodes',
+    {
+      counter: 'workflow-nodes',
+      corpus:
+        'workflows whose flow sequence holds one-character scalars, filling doubling sizes around limit:w2.actions.maxFileBytes, parsed, composed and read by the actions reader (src/evidence/actions-yaml.ts) with its count caps lifted',
+      shape: 'scalars',
+      series:
+        '124,994 to 1,999,994 nodes, the slowest run takes 579.1, 1,104.1, 2,398.6, 4,867.4 and 9,560.1 ms',
+      count: 1_999_994,
+      slowestMs: '9,560.1',
+      msPerUnit: 0.004781,
+      fitted: '1.0230',
+      exponent: 1.03,
+      spread: '1.26 times',
+      extrapolation: '0.64',
+    },
+  ),
   {
     id: 'w2.actions.maxYamlDepth',
     value: 32,

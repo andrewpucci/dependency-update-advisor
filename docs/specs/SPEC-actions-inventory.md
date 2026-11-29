@@ -127,6 +127,15 @@ in-flight state therefore never exceeds the retained cap the inventory is
 checked against, and the occurrence count, `limit:w2.actions.maxOccurrences`,
 is set at its CPU harm point.
 
+Amended (L11, exit decision D7; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the node count, `limit:w2.actions.maxYamlNodes`, is the composed nodes whose
+heap fits the approved allowance, `limit:runner.actionsComposedHeapAllowanceBytes`
+(36.5 MB), at the densest measured shape, `limit:runner.heapBytesPerYamlNode`
+(192.43 bytes a node, from `npm run probe:parse-cost -- workflow-heap`). The
+count never exceeds its CPU harm point. The register sets that heap aside in
+the evidence phase as `limit:runner.actionsComposedHeapBytes`.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |
