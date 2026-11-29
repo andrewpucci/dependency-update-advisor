@@ -141,8 +141,11 @@ Amended (L11, workflow parse heap; approved by the maintainer on 2026-11-29,
 the yaml library builds a workflow's whole token tree before the node count
 applies, so no count cap bounds that heap. The register charges the measured
 parse peak, `limit:runner.heapBytesPerWorkflowByte` (from
-`npm run probe:parse-cost -- workflow-parse`), for one workflow at
-`limit:w2.actions.maxFileBytes`. Workflows are read one at a time, after their
+`npm run probe:parse-cost -- workflow-parse`, the bisected minimum old space
+of the production read on the densest shape), for one workflow at
+`limit:w2.actions.maxFileBytes`. A parse error or composer error refuses the
+read as malformed at the first one, so malformed text is never composed into
+one error object per byte. Workflows are read one at a time, after their
 blob response is released, so the parse and the response in flight are
 alternative peaks. `limit:runner.actionsParseHeapBytes` holds the parse beyond
 the response term, and the evidence phase sets it aside.

@@ -2547,15 +2547,15 @@ const DEFINITIONS = [
 	},
 	{
 		id: "runner.heapBytesPerWorkflowByte",
-		value: 433.17,
+		value: 531.84,
 		unit: "bytes",
-		protects: "States the heap one workflow parse takes per input byte before expansion: the decoded text, the yaml library's whole token tree, which it builds before the node cap applies, and the composed document, so the evidence phase can set the parse of one workflow at limit:w2.actions.maxFileBytes aside.",
+		protects: "States the heap one production workflow read takes per input byte at limit:w2.actions.maxFileBytes: the decoded text, the yaml library's whole token tree, which it builds before the node and depth caps apply, and what readWorkflow composes from it, so the evidence phase can set the parse of one workflow at the file cap aside.",
 		basis: {
 			kind: "measured",
 			command: "npm run probe:parse-cost -- workflow-parse",
-			corpus: "crafted workflows, never a recorded file, at limit:w2.actions.maxFileBytes (500,000 bytes): flow sequences of empty maps, empty sequences and one-character scalars, a flow sequence of aliases, one job of uses: steps, and block sequences of scalars and of empty flow maps, each run through readWorkflow's steps up to composition (src/evidence/actions-yaml.ts) with the count caps lifted, each in its own process; on Node 24.22.3 (V8 13.6)",
-			statistic: "per shape, the larger of two figures per input byte: the smallest --max-old-space-size at which the parse completes with a 1 MiB semi space, less that of the empty workflow (19 MiB), plus 1 MiB of bisection resolution, and the heap still held after a full collection with the text, token tree and document kept; the densest shape is kept: one-character scalars, a peak of 212,860,928 bytes (221 MiB) and 216,583,440 held, 433.17 a byte, the held figure, stable to 0.01 over 3 runs (empty maps 392.17 and 390.42, empty sequences 394.26, aliases 398.46, block maps 206.44, block scalars 188.62, uses: steps 170.79), measured on 2026-11-29",
-			headroom: "none: a platform property, not a demand; the larger of the bisected peak and the held heap is kept, and the bisection adds 1 MiB",
+			corpus: "crafted workflows, never a recorded file, each exactly limit:w2.actions.maxFileBytes (500,000 bytes; WORKFLOW_PARSE_SHAPES in scripts/probe-parse-cost/core.ts): flow sequences of one-character scalars, empty maps, empty sequences, quoted empty scalars, aliases and ambiguous aliases, flow sequences of nested one- and two-scalar sequences, one-key maps and one-entry sequences, sequences and maps nested to the file cap, one job of uses: steps, block sequences of scalars, empty flow maps and one-scalar flow sequences, comment lines, and two malformed shapes, a run of stray brackets (a parse error a byte) and a run of commas in a flow sequence (a composer error a byte), each read by the production path, scripts/probe-parse-cost/workflow-read.ts register, with the production limits, each run in its own process; on Node 24.22.3 (V8 13.6)",
+			statistic: "per shape, the bisected minimum old space on the production path: the smallest --max-old-space-size, in whole MiB, at which workflow-read.ts register completes with a 1 MiB semi space, the largest of 3 bisections, less the heap the loaded modules hold after a full collection (workflow-read.ts baseline, 14,052,288 bytes), the baseline src/evidence/actions-yaml.heap.test.ts adds the parse term to, divided by the input bytes and rounded up to 0.01; the densest shape is kept: sequences nested to the file cap, which the depth cap refuses as budget only after the parser has built the tree, 267 MiB (279,969,792 bytes; 267, 266 and 266 over the 3 bisections), less the modules, 265,917,504 bytes, 531.835008 a byte, rounded up to 531.84 (nested one-scalar sequences 487.79, aliases 473.11, empty maps 458.43, empty sequences 454.24, nested two-scalar sequences 441.66, one-entry sequences 418.59, one-character scalars 408.10, block one-scalar sequences 380.84, one-key maps 361.97, quoted 359.87, nested maps 336.80, ambiguous aliases 309.54, block maps 252.91, block scalars 227.75, uses: steps 194.19, commas 124.99, comments 122.89, stray brackets 15.94), measured on 2026-11-29",
+			headroom: "none: a platform property, not a demand; the bisection gives the smallest whole MiB that completes, an upper bound on the minimum, and the largest of 3 bisections is kept",
 			measured: "2026-11-29"
 		},
 		effect: "Not enforced. limit:runner.actionsParseHeapBytes multiplies limit:w2.actions.maxFileBytes by it; a larger value lowers limit:packet.bytes.",
@@ -2567,7 +2567,7 @@ const DEFINITIONS = [
 		"evidence.readsInFlight",
 		"evidence.envelope.maxResponseBytes",
 		"runner.heapBytesPerEvidenceByte"
-	], (file, perByte, inFlight, response, perResponseByte) => Math.max(0, Math.ceil(file * perByte) - inFlight * response * perResponseByte), `The heap one workflow parse needs beyond the response in flight the evidence phase already sets aside. Workflows are read one at a time, after their blob response is parsed and released (collectFile and readSideResult in src/evidence/actions.ts await each read, and readWorkflow is synchronous), so the parse of a workflow at limit:w2.actions.maxFileBytes, at limit:runner.heapBytesPerWorkflowByte, and the response in flight, limit:evidence.readsInFlight × limit:evidence.envelope.maxResponseBytes × limit:runner.heapBytesPerEvidenceByte, are alternative peaks, never held together. The phase must hold the larger, so this term is the parse peak less the response term, never below 0: ⌈500,000 × 433.17⌉ − 1 × 1,048,576 × 59 = 216,585,000 − 61,865,984 = 154,719,016 at the defaults. With the response term, nothing is counted twice. The composed values expansion builds beside the token tree are limit:runner.actionsComposedHeapBytes. limit:runner.evidenceRetainedHeapBytes adds it, so limit:packet.bytes sets it aside. ${L11_PARSE_HEAP_APPROVAL}.`, {
+	], (file, perByte, inFlight, response, perResponseByte) => Math.max(0, Math.ceil(file * perByte) - inFlight * response * perResponseByte), `The heap one workflow parse needs beyond the response in flight the evidence phase already sets aside. Workflows are read one at a time, after their blob response is parsed and released (collectFile and readSideResult in src/evidence/actions.ts await each read, and readWorkflow is synchronous), so the parse of a workflow at limit:w2.actions.maxFileBytes, at limit:runner.heapBytesPerWorkflowByte, and the response in flight, limit:evidence.readsInFlight × limit:evidence.envelope.maxResponseBytes × limit:runner.heapBytesPerEvidenceByte, are alternative peaks, never held together. The phase must hold the larger, so this term is the parse peak less the response term, never below 0: ⌈500,000 × 531.84⌉ − 1 × 1,048,576 × 59 = 265,920,001 − 61,865,984 = 204,054,017 at the defaults (the product is a hair above 265,920,000 in floating point, so the ceiling adds a byte). With the response term, nothing is counted twice. The composed values expansion builds beside the token tree are limit:runner.actionsComposedHeapBytes. limit:runner.evidenceRetainedHeapBytes adds it, so limit:packet.bytes sets it aside. ${L11_PARSE_HEAP_APPROVAL}.`, {
 		protects: "Sets aside the yaml library's token tree and document for one workflow at the file cap, which the node cap cannot bound because the tree is built before it applies.",
 		effect: "Not enforced. limit:runner.evidenceRetainedHeapBytes adds it; a larger file cap or parse rate lowers limit:packet.bytes.",
 		test: "src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside"
@@ -3086,7 +3086,7 @@ const DEFINITIONS = [
 		effect: "When the 1 MiB budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).",
 		test: "src/context.test.ts > total returned bytes, including overflow probes, never exceed one MiB"
 	}),
-	derived("dependabot.maxFileBytes", "bytes", ["snapshot.maxReadableBlobBytes"], copy, "The Dependabot config is a blob the snapshot reads, so it can be no larger than limit:snapshot.maxReadableBlobBytes, the largest blob one response carries under the base64 rule, which binds before limit:snapshot.maxBlobBytes; a larger file is refused from its tree size, unfetched, with budget, rather than stopping the snapshot read share at its blob response (L11 item 12 review follow-up, 2026-11-28; it was a copy of limit:snapshot.maxBlobBytes). No document gives a Dependabot file size limit, and the file is controlled by the PR, so this is a parse bound and never an adopter setting. It covers the largest recorded legitimate configs (68,918, 71,729 and 82,528 bytes, among the largest dependabot.yml files GitHub code search returned on 2026-11-28), which the earlier 65,536 refused. The parse is transient: at 1 MiB, above this cap, with the other Dependabot caps of the register, each of the three crafted shapes (densest nodes, updates and roots) is refused with budget at its count cap, after the parser has built the whole document; one parse allocates at most 918,691,592 bytes of heap (an upper bound on its peak, measured with a 1 GiB young generation so no collection runs during it), and after a full collection with the result kept at most 60,928 bytes stay held; the slowest of 5 parses takes 2,646 ms, inside the CPU harm point of limit:dependabot.maxYamlNodes (npm run probe:parse-cost -- heap, on 2026-11-28 under Node 24.22.3). The parse runs in the snapshot, before any evidence is retained, inside limit:runner.heapBytes. Approved by the maintainer on 2026-11-28 (L11, item 12(a), #383).", {
+	derived("dependabot.maxFileBytes", "bytes", ["snapshot.maxReadableBlobBytes"], copy, "The Dependabot config is a blob the snapshot reads, so it can be no larger than limit:snapshot.maxReadableBlobBytes, the largest blob one response carries under the base64 rule, which binds before limit:snapshot.maxBlobBytes; a larger file is refused from its tree size, unfetched, with budget, rather than stopping the snapshot read share at its blob response (L11 item 12 review follow-up, 2026-11-28; it was a copy of limit:snapshot.maxBlobBytes). No document gives a Dependabot file size limit, and the file is controlled by the PR, so this is a parse bound and never an adopter setting. It covers the largest recorded legitimate configs (68,918, 71,729 and 82,528 bytes, among the largest dependabot.yml files GitHub code search returned on 2026-11-28), which the earlier 65,536 refused. The parse is transient: at 1 MiB, above this cap, with the other Dependabot caps of the register, each of the three crafted shapes (densest nodes, updates and roots) is refused with budget at its count cap, after the parser has built the whole document; one parse allocates at most 918,691,592 bytes of heap (an upper bound on its peak, measured with a 1 GiB young generation so no collection runs during it), and after a full collection with the result kept at most 60,928 bytes stay held; the slowest of 5 parses takes 2,646 ms, inside the CPU harm point of limit:dependabot.maxYamlNodes (npm run probe:parse-cost -- heap, on 2026-11-28 under Node 24.22.3). On the production path at this cap, bisected as for limit:runner.heapBytesPerWorkflowByte, the densest of the workflow parse-probe shapes, sequences nested to the cap, which the depth cap refuses with budget after the tree is built, completes in 400 MiB of old space with a 1 MiB semi space, 405,362,680 bytes beyond the loaded modules, the largest of 3 bisections, inside the bound above; a parse error or composer error is refused as malformed at the first, so the bracket and comma runs take 7,952,376 and 96,032,760 (npm run probe:parse-cost -- dependabot-parse, on 2026-11-29 under Node 24.22.3). The parse runs in the snapshot, before any evidence is retained, inside limit:runner.heapBytes. Approved by the maintainer on 2026-11-28 (L11, item 12(a), #383).", {
 		protects: "The Dependabot config is parsed in memory, so its size is capped before any YAML parsing.",
 		effect: "A file over the cap is not parsed. The whole file is unavailable with reason budget, and no roots are kept.",
 		test: "src/dependabot-roots.test.ts > accepts values exactly at each limit"
@@ -13154,6 +13154,24 @@ function extract$3(value, budget, limits) {
 		gaps
 	};
 }
+/**
+* Makes `composer` throw malformed at the first error it reports, and only record that it warned.
+* Its own handler builds an error object per problem, and malformed text whose tokens preflight
+* does not charge (a run of commas in a flow sequence) can hold one a byte; the first error already
+* makes the read malformed, and a warning unsupported unless an error follows, so neither outcome
+* changes. The handler is the composer's own instance field (yaml 2.9), which is private in its
+* types; src/evidence/actions-yaml.test.ts checks that it is still called.
+*/
+function stopAtFirstError(composer) {
+	const warned = { value: false };
+	const handler = (_source, _code, _message, warning) => {
+		need$5(warning === true);
+		warned.value = true;
+	};
+	need$5("onError" in composer);
+	Object.assign(composer, { onError: handler });
+	return warned;
+}
 /** Parses bounded immutable bytes only; caller owns cumulative budget across revisions/files. */
 function readWorkflow(bytes, limits, budget = {
 	nodes: 0,
@@ -13167,11 +13185,12 @@ function readWorkflow(bytes, limits, budget = {
 		const tokens = [];
 		let documentTokens = 0;
 		for (const token of new import_dist.Parser().parse(text)) {
+			need$5(token.type !== "error");
 			if (token.type === "document") need$5(++documentTokens === 1);
 			preflight$1(token, limits, budget);
 			tokens.push(token);
 		}
-		const docs = [...new import_dist.Composer({
+		const composer = new import_dist.Composer({
 			version: "1.2",
 			schema: "core",
 			strict: true,
@@ -13181,9 +13200,11 @@ function readWorkflow(bytes, limits, budget = {
 			resolveKnownTags: false,
 			prettyErrors: false,
 			logLevel: "silent"
-		}).compose(tokens)];
+		});
+		const warned = stopAtFirstError(composer);
+		const docs = [...composer.compose(tokens)];
 		need$5(docs.length === 1 && docs[0].errors.length === 0);
-		need$5(docs[0].warnings.length === 0, "unsupported");
+		need$5(!warned.value && docs[0].warnings.length === 0, "unsupported");
 		need$5(docs[0].contents);
 		return extract$3(expand$2(docs[0].contents, limits, budget), budget, limits);
 	} catch (e) {
@@ -29421,11 +29442,12 @@ function parseDependabotRoots(bytes) {
 		const tokens = [];
 		let documentTokens = 0;
 		for (const token of new import_dist.Parser().parse(text)) {
+			if (token.type === "error") fail("malformed");
 			if (token.type === "document" && ++documentTokens > 1) fail("malformed");
 			preflight$1(token, limits, budget);
 			tokens.push(token);
 		}
-		const documents = [...new import_dist.Composer({
+		const composer = new import_dist.Composer({
 			version: "1.2",
 			schema: "core",
 			strict: true,
@@ -29435,10 +29457,12 @@ function parseDependabotRoots(bytes) {
 			resolveKnownTags: false,
 			prettyErrors: false,
 			logLevel: "silent"
-		}).compose(tokens)];
+		});
+		const warned = stopAtFirstError(composer);
+		const documents = [...composer.compose(tokens)];
 		if (documents.length !== 1) fail("malformed");
 		const [document] = documents;
-		if (document.errors.length > 0 || document.warnings.length > 0 || !document.contents) fail("malformed");
+		if (warned.value || document.errors.length > 0 || document.warnings.length > 0 || !document.contents) fail("malformed");
 		if (!(0, import_dist.isMap)(document.contents) && !(0, import_dist.isSeq)(document.contents)) fail("malformed");
 		return extract$2(expand$2(document.contents, limits, {
 			nodes: 0,

@@ -7,6 +7,7 @@
  *   npm run probe:parse-cost -- heap
  *   npm run probe:parse-cost -- workflow-heap
  *   npm run probe:parse-cost -- workflow-parse
+ *   npm run probe:parse-cost -- dependabot-parse
  *   npm run probe:parse-cost -- event
  *
  * `harm` runs each counter (all by default) in HARM_INVOCATIONS (default and least 3) separate
@@ -33,19 +34,25 @@
  * count caps lifted, and prints the heap the composed value holds after a full collection per
  * composed node: the rate limit:runner.heapBytesPerYamlNode records (see measure.ts).
  *
- * `workflow-parse` (L11, workflow parse heap) runs readWorkflow's steps up to composition on each
- * workflow shape at limit:w2.actions.maxFileBytes, its count caps lifted, each in its own process,
- * and prints the parse peak: the smallest --max-old-space-size at which the text, token tree and
- * document fit, with a 1 MiB semi space, less that of the empty workflow, plus 1 MiB of bisection
- * resolution, per input byte, beside what they hold after a full collection. It is the rate
+ * `workflow-parse` (L11, workflow parse heap) reads each parse-probe shape (WORKFLOW_PARSE_SHAPES
+ * in core.ts) at limit:w2.actions.maxFileBytes on the production path, `workflow-read.ts register`
+ * with the production limits, and bisects the smallest --max-old-space-size at which the read
+ * completes, with a 1 MiB semi space, three times side by side, keeping the largest. It prints, per
+ * shape, the outcome and that minimum less the heap the loaded modules hold (`workflow-read.ts
+ * baseline`), in bytes and per input byte, and then the worst shape: the rate
  * limit:runner.heapBytesPerWorkflowByte records.
+ *
+ * `dependabot-parse` bisects the same shapes the same way through the production Dependabot path,
+ * `workflow-read.ts dependabot`: each behind a `version: 2` line at limit:dependabot.maxFileBytes,
+ * read by parseDependabotRoots with the register's caps.
  *
  * `event` (L11, item 11 review follow-up) parses a webhook-shaped event of exactly
  * limit:startup.maxEventBytes in each dense shape and prints, per shape, the heap its decoded text
  * takes, the heap JSON.parse allocates on top of it (sized as for `heap`), their sum, the heap still
  * held after a full collection with the result kept, and the parse time.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as Core from './core.js';
@@ -61,6 +68,7 @@ const FLAGS = [
   pathToFileURL(join(ROOT, 'scripts/measure-heap/register.mjs')).href,
 ];
 const MEASURE = join(ROOT, 'scripts/probe-parse-cost/measure.ts');
+const execFileAsync = promisify(execFile);
 // Loaded by path, not by a static import, so Node can run this file directly (see check.ts).
 const core = (await import(
   pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/core.ts')).href
@@ -77,7 +85,7 @@ const LIFTED_DEPENDABOT = ['maxFileBytes', 'maxYamlNodes', 'maxUpdates', 'maxRoo
   .join(',');
 
 const USAGE =
-  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- event';
+  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event';
 /** A young generation no single parse fills, so the heap after it counts all it allocated. */
 const HEAP_FLAGS = ['--min-semi-space-size=1024', '--max-semi-space-size=1024'];
 
@@ -87,6 +95,8 @@ const LEAST_INVOCATIONS = 3;
 const INVOCATIONS = Number(process.env.HARM_INVOCATIONS ?? String(LEAST_INVOCATIONS));
 if (!Number.isSafeInteger(INVOCATIONS) || INVOCATIONS < LEAST_INVOCATIONS)
   throw new Error('HARM_INVOCATIONS must be an integer of at least 3');
+/** Bisections per parse-probe shape, run side by side; the largest minimum is kept. */
+const PEAK_INVOCATIONS = LEAST_INVOCATIONS;
 
 function measure(args: string[], lifted = true): void {
   process.stdout.write(output(args, lifted));
@@ -151,69 +161,72 @@ function output(args: string[], lifted = true): string {
   });
 }
 
-/** The old generation the parse-peak runs bisect over, and the semi space they run with. */
+/** The semi space the parse-peak runs bisect with, as in src/evidence/actions-yaml.heap.test.ts. */
 const PEAK_SEMI_SPACE = ['--max-semi-space-size=1'];
+const WORKFLOW_READ = join(ROOT, 'scripts/probe-parse-cost/workflow-read.ts');
 
-/** Whether `measure.ts workflow-parse <shape>` completes in an old space of `mib` MiB. */
-function parseCompletes(shape: string, mib: number): boolean {
-  const run = spawnSync(
-    process.execPath,
-    [`--max-old-space-size=${mib}`, ...PEAK_SEMI_SPACE, ...FLAGS, MEASURE, 'workflow-parse', shape],
-    {
-      cwd: ROOT,
-      env: { ...process.env, DEPENDABOT_MAX_FILE_BYTES: String(limit('dependabot.maxFileBytes')) },
-      stdio: 'ignore',
-    },
-  );
-  return run.status === 0;
+/** `workflow-read.ts <args>` in an old space of `mib` MiB, or the default; its stdout, or null. */
+async function workflowRead(args: string[], mib?: number): Promise<string | null> {
+  const space = mib === undefined ? [] : [`--max-old-space-size=${mib}`];
+  try {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [...space, ...PEAK_SEMI_SPACE, ...FLAGS, WORKFLOW_READ, ...args],
+      { cwd: ROOT, encoding: 'utf8' },
+    );
+    return stdout;
+  } catch {
+    return null;
+  }
 }
 
-/** The smallest --max-old-space-size, in MiB, at which the shape's parse completes. */
-function parseMinimum(shape: string): number {
+/** The smallest --max-old-space-size, in MiB, at which the production read of `shape` completes. */
+async function readMinimum(reader: string, shape: string): Promise<number> {
   let low = 0;
   let high = Math.floor(limit('runner.heapBytes') / MIB);
-  if (!parseCompletes(shape, high)) throw new Error(`${shape} fails at the heap limit`);
+  if ((await workflowRead([reader, shape], high)) === null)
+    throw new Error(`${shape} fails at the heap limit`);
   while (high - low > 1) {
     const middle = Math.floor((low + high) / 2);
-    if (parseCompletes(shape, middle)) high = middle;
-    else low = middle;
+    if ((await workflowRead([reader, shape], middle)) === null) low = middle;
+    else high = middle;
   }
   return high;
 }
 
 /**
- * Per workflow shape at limit:w2.actions.maxFileBytes, the parse peak: the smallest old space at
- * which readWorkflow's steps up to composition complete, less that of the empty workflow, plus
- * 1 MiB of bisection resolution, in bytes and per input byte, beside what stays held.
+ * Per parse-probe shape at its reader's file cap, the heap the production read takes: the smallest
+ * old space at which `workflow-read.ts <reader> <shape>` completes (`register` for the workflow
+ * reader, `dependabot` for the Dependabot one), the most of
+ * PEAK_INVOCATIONS bisections run side by side, less the heap the loaded modules hold (the
+ * baseline the heap test adds the parse term to), in bytes and per input byte, with the outcome.
  */
-function workflowParsePeaks() {
-  const baseline = parseMinimum('empty');
-  return [
-    'maps',
-    'sequences',
-    'scalars',
-    'aliases',
-    'occurrences',
-    'block-scalars',
-    'block-maps',
-  ].map((shape) => {
-    const held = JSON.parse(output(['workflow-parse', shape], false)) as {
-      bytes: number;
-      heldBytes: number;
-    };
-    const minimum = parseMinimum(shape);
-    const peakBytes = (minimum - baseline + 1) * MIB;
-    return {
+async function workflowParsePeaks(reader: 'register' | 'dependabot') {
+  const baseline = await workflowRead(['baseline']);
+  if (baseline === null) throw new Error('the baseline run failed');
+  const modules = (JSON.parse(baseline) as { heapUsed: number }).heapUsed;
+  const lines = [];
+  for (const shape of Object.keys(core.WORKFLOW_PARSE_SHAPES)) {
+    const outcome = await workflowRead([reader, shape]);
+    if (outcome === null) throw new Error(`${shape} fails`);
+    const read = JSON.parse(outcome) as { kind: string; reason: string | null; bytes: number };
+    const minima = await Promise.all(
+      Array.from({ length: PEAK_INVOCATIONS }, async () => readMinimum(reader, shape)),
+    );
+    const peakBytes = Math.max(...minima) * MIB - modules;
+    lines.push({
       node: process.version,
+      reader: reader === 'register' ? 'actions' : 'dependabot',
       shape,
-      bytes: held.bytes,
-      baselineMib: baseline,
-      minimumMib: minimum,
+      ...read,
+      modulesHeapUsed: modules,
+      minimumMib: minima,
       peakBytes,
-      peakPerByte: peakBytes / held.bytes,
-      heldBytes: held.heldBytes,
-    };
-  });
+      peakPerByte: peakBytes / read.bytes,
+    });
+  }
+  const worst = lines.reduce((a, b) => (b.peakPerByte > a.peakPerByte ? b : a));
+  return [...lines, { worstShape: worst.shape, peakPerByte: worst.peakPerByte }];
 }
 
 const [mode, ...rest] = process.argv.slice(2);
@@ -229,7 +242,9 @@ if (mode === 'harm') {
 } else if (mode === 'heap' && rest.length === 0) {
   measure(['heap'], false);
 } else if (mode === 'workflow-parse' && rest.length === 0) {
-  for (const line of workflowParsePeaks()) console.log(JSON.stringify(line));
+  for (const line of await workflowParsePeaks('register')) console.log(JSON.stringify(line));
+} else if (mode === 'dependabot-parse' && rest.length === 0) {
+  for (const line of await workflowParsePeaks('dependabot')) console.log(JSON.stringify(line));
 } else if (mode === 'workflow-heap' && rest.length === 0) {
   // One process per shape, so no shape's garbage is counted in the next.
   for (const shape of ['scalars', 'maps', 'sequences', 'anchored'])

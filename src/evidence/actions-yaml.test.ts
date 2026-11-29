@@ -1,6 +1,13 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { Composer, Parser } from 'yaml';
-import { preflight, readWorkflow, type YamlBudget, type YamlLimits } from './actions-yaml.js';
+import {
+  preflight,
+  readWorkflow,
+  stopAtFirstError,
+  YamlFailure,
+  type YamlBudget,
+  type YamlLimits,
+} from './actions-yaml.js';
 import { limit } from '../limits.js';
 
 const limits: YamlLimits = {
@@ -111,6 +118,48 @@ test.each([
   } finally {
     compose.mockRestore();
   }
+});
+
+test('refuses a parse error as malformed at its first error token, before composing', () => {
+  const text = `jobs: {}\nx: [a]\n${']'.repeat(limits.maxFileBytes / 2)}\n`;
+  const tokens = [...new Parser().parse(text)];
+  // A run of stray brackets is one top-level error token a byte, which preflight does not charge.
+  expect(tokens.filter((token) => token.type === 'error').length).toBeGreaterThan(
+    limits.maxFileBytes / 4,
+  );
+  const compose = vi.spyOn(Composer.prototype, 'compose');
+  const next = vi.spyOn(Parser.prototype, 'next');
+  try {
+    expect(read(text)).toEqual({ kind: 'unavailable', reason: 'malformed' });
+    expect(compose).not.toHaveBeenCalled();
+    // The parse stops at the first error, far short of the bracket run.
+    expect(next.mock.calls.length).toBeLessThan(limits.maxFileBytes / 4);
+  } finally {
+    compose.mockRestore();
+    next.mockRestore();
+  }
+  // The same malformed input, one error token, is refused with the category it had before.
+  expect(read('jobs: {}\nx: [a]\n]\n')).toEqual({ kind: 'unavailable', reason: 'malformed' });
+});
+
+test('stops composing at the first composer error and keeps no warning objects', () => {
+  // Each comma past the first in a flow sequence is a composer error, with no error token and no
+  // charged node, so composition must stop at the first one.
+  const commas = `jobs: {}\nx: [a${','.repeat(limits.maxFileBytes / 2)}a]\n`;
+  expect(read(commas)).toEqual({ kind: 'unavailable', reason: 'malformed' });
+  const composer = new Composer();
+  const warned = stopAtFirstError(composer);
+  expect(() => [...composer.compose(new Parser().parse(commas))]).toThrow(YamlFailure);
+  expect(warned.value).toBe(false);
+  // Warnings still refuse as unsupported, an error after them as malformed, and none is kept.
+  const ambiguous = `jobs: {}\nx: &a a\ny: [${'*a:,'.repeat(1000)}*a:]\n`;
+  expect(read(ambiguous)).toEqual({ kind: 'unavailable', reason: 'unsupported' });
+  expect(read(`${ambiguous}z: [a,,a]\n`)).toEqual({ kind: 'unavailable', reason: 'malformed' });
+  const quiet = new Composer();
+  const flag = stopAtFirstError(quiet);
+  const [doc] = [...quiet.compose(new Parser().parse(ambiguous))];
+  expect(flag.value).toBe(true);
+  expect(doc.warnings).toEqual([]);
 });
 
 test('keeps independent jobs after an unsupported semantic use without retaining its text', () => {
