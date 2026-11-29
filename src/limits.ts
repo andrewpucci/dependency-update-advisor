@@ -211,6 +211,14 @@ function derivedGraph(definitions: readonly unknown[]): Map<string, string[]> {
     );
     graph.set(entry.id, inputs);
   }
+  // An unset setting that follows its maximum (#480) resolves from that entry, so it is an edge
+  // too: a maximum that depends on its own following setting is a cycle, reported here rather
+  // than overflowing the stack when the register resolves.
+  for (const entry of definitions) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !isRecord(entry.configurable)) continue;
+    const { followsMaximum, maximum } = entry.configurable;
+    if (followsMaximum === true && typeof maximum === 'string') graph.set(entry.id, [maximum]);
+  }
   return graph;
 }
 
@@ -312,12 +320,37 @@ export function buildRegister(
     throw new Error(`invalid limit register:\n${problems.join('\n')}`);
   }
   const values = resolveValues(definitions, settings);
+  if (settings.size === 0) {
+    const unfollowed = followProblems(definitions, values);
+    if (unfollowed.length > 0) throw new Error(`invalid limit register:\n${unfollowed.join('\n')}`);
+  }
   return new Map(
     definitions.map((definition): [string, Limit] => [
       definition.id,
       Object.freeze({ ...definition, value: values.get(definition.id) ?? Number.NaN }),
     ]),
   );
+}
+
+/**
+ * A setting that follows its maximum (#480) must list that maximum at the defaults as its value
+ * and default, so the schema, the guide and an explicit copy of the default name what an unset
+ * run gets. Checked whenever a register is built at its defaults.
+ */
+function followProblems(
+  definitions: readonly LimitDefinition[],
+  values: ReadonlyMap<string, number>,
+): string[] {
+  return definitions.flatMap((definition) => {
+    const setting = definition.configurable;
+    if (setting?.followsMaximum !== true) return [];
+    const maximum = values.get(setting.maximum);
+    return definition.value === maximum && setting.default === maximum
+      ? []
+      : [
+          `${definition.id}: a setting that follows its maximum must list it at the defaults (${String(maximum)})`,
+        ];
+  });
 }
 
 /** The definitions a built register came from, with each setting at the value it holds there. */
@@ -3800,7 +3833,7 @@ export const DEFINITIONS = [
       corpus:
         "the 30 public npm packuments listed in PACKUMENTS (scripts/probe-parse-cost/packument.ts): widely used packages, packages with long release histories and small ones, 12,925 to 31,623,399 decoded bytes, read from registry.npmjs.org as the publish-time reader reads them (accept: application/json, the body sliced at limit:packet.textBytes, the stream-json parser with the reader's options), on Node 24.22.3. Fixture: tests/probe-parse-cost/fixtures/packument.json holds the bytes and tokens per packument, by position",
       statistic:
-        'max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. A string cut at a network chunk boundary costs one more token, so a re-run differs in the fifth figure at most',
+        'max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. The probe reads live registry documents, which grow with every release and which nothing pins, so the rate is re-measured, not reproduced: a re-run reads other bytes and may give another rate. The probe measures whole documents, while the reader parses at most min(limit:evidence.envelope.maxResponseBytes, the share) of each one, 1 MiB at the defaults; on the 12 packuments over 1 MiB, the rate over their first 1 MiB was at most 0.2053 in a spot check on 2026-11-29 (not a recorded probe run), under the adopted 0.2118, which is kept',
       headroom:
         'none: a platform property of npm registry documents, not a demand; the rounding up makes it an upper bound for the packuments read',
       measured: '2026-11-29',

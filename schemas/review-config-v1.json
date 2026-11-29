@@ -248,7 +248,7 @@
               "type": "integer",
               "minimum": 1,
               "default": 15851038,
-              "description": "Register entry evidence.allocation.signals.readers.publishTimes.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+              "description": "Register entry evidence.allocation.signals.readers.publishTimes.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings. Left unset, it follows its hard maximum (signals.publishTimes.maxTotalBytesMax) at the file's settings; the default shown is that maximum at the defaults, and writing it explicitly pins the value, so it no longer follows."
             },
             "registrySignal": {
               "type": "integer",

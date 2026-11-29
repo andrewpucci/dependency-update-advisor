@@ -8,8 +8,10 @@
  * through the stream-json parser with the reader's options, one work unit per token. It prints one
  * line per packument, by its position in the list, with its decoded bytes and tokens, and then the
  * fixture line (tests/probe-parse-cost/fixtures/packument.json) with the largest rate. It prints
- * no name or URL. A body arrives in network chunks of the transport's choosing, and a string cut
- * at a chunk boundary costs one more token, so a run can differ from the last in a few tokens.
+ * no name or URL. It reads live registry documents, which grow with every release and which
+ * nothing pins, so each run re-measures the rate against the documents as they are then rather
+ * than reproducing an earlier one. It measures whole documents; the reader parses at most
+ * min(limit:evidence.envelope.maxResponseBytes, its share) of each.
  */
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';

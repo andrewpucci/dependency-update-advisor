@@ -80,6 +80,16 @@ test('the schema lists exactly the register settings, each an integer of at leas
       description: expect.stringContaining(`Register entry ${entry.id} `),
     });
     expect(property).not.toHaveProperty('maximum');
+    // A setting that follows its maximum (#480) says so, and that writing the default pins it.
+    const follows = entry.configurable?.followsMaximum === true;
+    expect(
+      (property as { description: string }).description.includes('it follows its hard maximum'),
+      path,
+    ).toBe(follows);
+    if (follows)
+      expect((property as { description: string }).description).toContain(
+        'writing it explicitly pins the value',
+      );
   }
   // The response cap and the job timeout are configurable entries but never fields.
   for (const id of [
@@ -311,6 +321,22 @@ test('each setting at 1 is valid or names the bound it breaks, never a value', (
   });
 });
 
+/**
+ * The definitions with each setting that follows its maximum (#480) listing that maximum at the
+ * defaults, as the register requires, after another default it depends on moved.
+ */
+function relisted(definitions: LimitDefinition[]): LimitDefinition[] {
+  const following = definitions.filter((entry) => entry.configurable?.followsMaximum === true);
+  if (following.length === 0) return definitions;
+  // An explicit setting skips the listing check, so the maximums resolve at the moved defaults.
+  const register = buildRegister(definitions, new Map(following.map((entry) => [entry.id, 1])));
+  return definitions.map((entry): LimitDefinition => {
+    if (entry.configurable?.followsMaximum !== true) return entry;
+    const value = register.get(entry.configurable.maximum)!.value;
+    return { ...entry, value, configurable: { ...entry.configurable, default: value } };
+  });
+}
+
 /** A copy of the definitions with one setting's default moved, still passing check:limits. */
 function withDefault(id: string): { definitions: LimitDefinition[]; old: number; next: number } {
   const old = REGISTER.get(id)!.value;
@@ -323,20 +349,29 @@ function withDefault(id: string): { definitions: LimitDefinition[]; old: number;
     const measured = maximum.basis.inputs.find(
       (input) => REGISTER.get(input)?.basis.kind === 'measured',
     )!;
-    const definitions = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
+    const moved = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
       entry.id === measured ? { ...entry, value: entry.value! * 0.999 } : entry,
     );
-    const next = buildRegister(definitions).get(id)!.value;
+    // The listed default must be the new maximum at the defaults, as the register requires.
+    const next = buildRegister(moved, new Map([[id, 1]])).get(setting.maximum)!.value;
+    const definitions = moved.map((entry): LimitDefinition =>
+      entry.id === id
+        ? { ...entry, value: next, configurable: { ...entry.configurable!, default: next } }
+        : entry,
+    );
+    expect(() => buildRegister(moved)).toThrow(/must list it at the defaults/u);
     expect(next).toBeGreaterThan(old);
     expect(checkSettings(definitions, new Map()).problems).toEqual([]);
     expect(settingProblems(buildRegister(definitions))).toEqual([]);
     return { definitions, old, next };
   }
   for (const next of [old - 1, old + 1]) {
-    const definitions = (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
-      entry.id === id
-        ? { ...entry, value: next, configurable: { ...entry.configurable!, default: next } }
-        : entry,
+    const definitions = relisted(
+      (DEFINITIONS as readonly LimitDefinition[]).map((entry): LimitDefinition =>
+        entry.id === id
+          ? { ...entry, value: next, configurable: { ...entry.configurable!, default: next } }
+          : entry,
+      ),
     );
     const register = buildRegister(definitions);
     if (checkSettings(definitions, new Map()).problems.length === 0) {

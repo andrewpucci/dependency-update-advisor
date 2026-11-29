@@ -65,14 +65,19 @@ export function scaledDefinitions(
     if (entry.basis.kind === 'derived') return entry;
     const scaled = isReadBudget({ ...entry, value }) ? times(value, factor) : value;
     // An adopter setting's default is its value, so the two scale together. A setting that follows
-    // its maximum (#480) is fixed at its scaled value, so the run lifts it by the factor, not by
-    // what its maximum gains from the scaled inputs.
+    // its maximum (#480) keeps following it only while unscaled and at the maximum, as
+    // definitionsOf keeps it; otherwise it is fixed at its value, so a measured setting below the
+    // maximum stays, and a scaled share lifts by the factor, not by what its maximum gains.
+    const follows =
+      entry.configurable?.followsMaximum === true &&
+      scaled === value &&
+      value === register.get(entry.configurable.maximum)?.value;
     const { followsMaximum: _follows, ...bound } = entry.configurable ?? {
       setting: '',
       maximum: '',
     };
     const setting = entry.configurable && {
-      ...(scaled === value ? entry.configurable : bound),
+      ...(follows ? entry.configurable : bound),
       default: scaled,
     };
     return { ...entry, value: scaled, ...(setting && { configurable: setting }) };

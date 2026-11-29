@@ -112,6 +112,31 @@ test('a config entry needs its setting, a default equal to its value and defined
   ).toEqual([expect.stringMatching(/b: only a config entry may set configurable/)]);
 });
 
+test('a setting that follows its maximum lists that maximum at the defaults, and a cycle through it is reported', () => {
+  const follows = (value: number) => setting('a', value, 'max', { followsMaximum: true });
+  const definitions = [follows(10), unjustified('max', 10)];
+  expect(buildRegister(definitions).get('a')?.value).toBe(10);
+  expect(() => buildRegister([follows(9), unjustified('max', 10)])).toThrow(
+    /a: a setting that follows its maximum must list it at the defaults \(10\)/u,
+  );
+  // An explicit setting is kept, and the listed default is not checked against it.
+  expect(
+    buildRegister([follows(9), unjustified('max', 10)], new Map([['a', 3]])).get('a')?.value,
+  ).toBe(3);
+  // A maximum derived from its own following setting is a cycle, refused before it resolves.
+  expect(checkRegister([follows(10), derived('max', ['a'], (a) => a)])).toEqual([
+    'derived cycle: a -> max',
+  ]);
+  // Every following setting in the register lists its maximum at the defaults.
+  const following = [...REGISTER.values()].filter((entry) => entry.configurable?.followsMaximum);
+  expect(following.length).toBeGreaterThan(0);
+  for (const entry of following) {
+    const maximum = limit(entry.configurable!.maximum as LimitId);
+    expect(entry.value, entry.id).toBe(maximum);
+    expect(entry.configurable!.default, entry.id).toBe(maximum);
+  }
+});
+
 test('a register built at a setting moves the entries derived from it, and only settings move', () => {
   const definitions = [
     setting('a', 4, 'max'),

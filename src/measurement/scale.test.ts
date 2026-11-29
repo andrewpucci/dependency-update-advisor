@@ -272,3 +272,22 @@ test('a scaled share that follows its maximum is fixed at its scaled value (#480
   const unscaled = scaledDefinitions(REGISTER, 1).find((definition) => definition.id === id)!;
   expect(unscaled.configurable).toMatchObject({ followsMaximum: true });
 });
+
+test('at factor 1 a measured setting of a share that follows its maximum is kept, not the maximum', () => {
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const production = definitionsOf(REGISTER);
+  const { definitions, register } = measuredLimits(
+    production,
+    1,
+    new Map([[id, 1_000_000]]),
+    checkSettings,
+    buildRegister,
+  );
+  expect(register.get(id)?.value).toBe(1_000_000);
+  expect(definitions.find((entry) => entry.id === id)?.configurable).not.toHaveProperty(
+    'followsMaximum',
+  );
+  // Unset, at factor 1, it still follows its maximum.
+  const unset = measuredLimits(production, 1, new Map(), checkSettings, buildRegister).register;
+  expect(unset.get(id)?.value).toBe(REGISTER.get('signals.publishTimes.maxTotalBytesMax')?.value);
+});

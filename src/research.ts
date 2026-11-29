@@ -293,9 +293,12 @@ async function enrichSignalsStage(
   const malware = createMalwareReader(limits(shares.malware, input), shared);
   const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
   // The publish-time reader streams each packument through its token parser and keeps only the
-  // times it asked for, so it bypasses the research cache: a stored packument is never read again
-  // (both sides of a member are one read, and no other reader asks for the packument), and storing
-  // it would buffer the whole body before the reader's byte share could stop it (#480).
+  // times it asked for, so it bypasses the research cache (#480): storing a packument would buffer
+  // the whole body before the reader's byte share could stop it, and the cache saved little. Both
+  // sides of a member are one read, no other reader asks for the packument, and an identical
+  // target is answered from the reader's own results. The same name with other version targets
+  // (another member of that package) is now read again; each such read is charged to the share and
+  // the work cap like any other, so the repeats are bounded by them.
   const { cache: _cache, ...uncached } = shared;
   const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), uncached);
   const upstream = createUpstreamReader(limits(shares.upstream, input), {

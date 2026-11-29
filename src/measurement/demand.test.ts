@@ -136,6 +136,50 @@ test('records only the bytes the consumer read before cancelling, not the whole 
   expect(whole.byteLength).toBe(10000);
 });
 
+test('a body whose source fails part way records the bytes read before the failure', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  let pulled = 0;
+  const fetch = recorder.wrap(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulled += 1;
+              if (pulled > 2) controller.error(new Error('connection reset'));
+              else controller.enqueue(new Uint8Array(500));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+  );
+  const response = await labelShare('registry', fetch)('https://registry.npmjs.org/a/1.0.0', {});
+  // The consumer sees the source's own failure, and the two chunks it read are counted.
+  await expect(response.arrayBuffer()).rejects.toThrow('connection reset');
+  expect(recorder.report({}).byShare.registry).toMatchObject({ requests: 1, bytes: 1000 });
+});
+
+test('a response the copy cannot carry is returned as it is, its bytes left at 0', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const original = new Response('abc');
+  // A null-body status with a body: Response refuses to build the counting copy.
+  Object.defineProperty(original, 'status', { value: 204 });
+  expect(() => new Response(new ReadableStream(), { status: 204 })).toThrow();
+  const returned = await labelShare(
+    'registry',
+    recorder.wrap(async () => original),
+  )('https://registry.npmjs.org/a/1.0.0', {});
+  expect(returned).toBe(original);
+  // The body was never taken, so the consumer can still read it.
+  expect(await returned.text()).toBe('abc');
+  expect(recorder.report({}).byShare.registry).toMatchObject({
+    requests: 1,
+    bytes: 0,
+    statuses: { '204': 1 },
+  });
+});
+
 test('a publish-time read stopped by its byte share records what it read, not the packument', async () => {
   const recorder = createDemandRecorder(() => 0);
   const chunkBytes = 1000;
