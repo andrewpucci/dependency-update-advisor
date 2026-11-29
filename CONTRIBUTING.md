@@ -211,9 +211,32 @@ does, and names each one only by its position: `PR 1..n`. It writes, under
   the count of unknown ones, such as `12 (+1 unknown)`; the points sum does
   the same, and the points max and median show as `unknown`. A PR whose
   research did not complete is marked `(floor)` and fails its test; its row
-  stays in the table, but it is left out of the max, median, sum, and
-  baseline comparison, and the summary states how many PRs were excluded. A
-  PR with no report is listed as missing.
+  stays in the table, but it is left out of the max, median, sum, baseline
+  comparison, and fit rows, and the summary states how many PRs were
+  excluded. A PR with no report is listed as missing.
+
+A PR whose research completed is still censored, a lower bound on some
+shares, when any research stage reports a stop reason (such as an upstream
+`budget` stop), its report lists a `censored` stage, a member lost an
+evidence category to a share (a `budget` reason in `coverage`), or the quota
+guard refused a GitHub request (`github.refusals`). Its row is marked
+`(lower bound: <shares>)` with the shares cut: a stage cuts the shares it
+reads against (upstream `upstream`, advisories `advisory`, signals every
+`signals.*` reader); a coverage category the shares that feed it
+(`upstream` and `installScript` `upstream`, `vulnerability` `advisory`,
+`malware` `signals.malware`, `publishTime` `signals.publishTimes`,
+`deprecation`, `trust`, and `publisher` `signals.registry` and
+`signals.metadata`); and a revalidation stop, a quota refusal, or a category
+not named here every share, since none can be placed on one share. Censored
+PRs stay in the max, median, sum, and baseline comparison, since their
+requests were all made; the baseline line and a `Censored:` line state how
+many there are and what cut each one.
+
+The fit rows section (`fit` in `summary.json`) gives, per share, the
+completed PRs uncensored on it, their highest requests and bytes against it,
+and the PRs censored on it as lower bounds. A PR censored only on
+`signals.publishTimes` is still an uncensored row for `upstream`, and so on;
+fit a share only from its uncensored rows.
 
 `MEASURE_CORPUS` replaces `MEASURE_PR`, `MEASURE_OUT`, and
 `MEASURE_TARGETS_OUT`, and the run refuses them together. The summary names no

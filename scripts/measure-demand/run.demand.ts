@@ -31,7 +31,10 @@
  * MEASURE_OUT_DIR (a path under `.context/`, default `.context/demand-corpus/`) as
  * `pr-<index>.json`, and `summary.json` and `summary.md` there hold per-PR rows (scale, total,
  * research, REST, and GraphQL GitHub requests, and GraphQL points), their max, median, and sum,
- * and the comparison with the baseline below. MEASURE_TARGETS_OUT is refused in corpus mode.
+ * and the comparison with the baseline below. A completed PR whose shares were cut (a stage stop,
+ * a `budget` coverage reason, or a quota refusal) is marked as a lower bound on those shares, and
+ * the per-share fit rows split each share's uncensored PRs from its lower bounds (see
+ * `summarizeCorpus`). MEASURE_TARGETS_OUT is refused in corpus mode.
  *
  * Optional: MEASURE_SETTINGS (a JSON object of adopter settings by config field, for example
  * `{"limits.coverage.packetChanges": 160}`) measures as if the adopter's config set them: the run
@@ -522,7 +525,7 @@ if (env.MEASURE_CORPUS) {
       const { report, completed, effective } = await measurePr(token, pr, { prIndex });
       mkdirSync(outDir, { recursive: true });
       writeFileSync(join(outDir, `pr-${prIndex}.json`), JSON.stringify(report, null, 2) + '\n');
-      rows.push(corpusRow(prIndex, scale, completed, report.github, effective));
+      rows.push(corpusRow(prIndex, scale, completed, report, effective));
       if (!completed) throw new Error(`research did not complete for PR ${prIndex}`);
     });
   }

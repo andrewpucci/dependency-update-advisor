@@ -181,7 +181,10 @@ test('the parse-probe workflows fill their budget exactly, and only the refused 
     const text = workflowParseDocument(shape, bytes);
     expect(text.length, shape).toBe(bytes);
     expect(text.endsWith('\n'), shape).toBe(true);
-    const parsed = () => parseYaml(text, { maxAliasCount: -1, uniqueKeys: false });
+    // `error` keeps every throw, but logs none of the warnings the ambiguous aliases and a
+    // collection key raise on a green run (`silent` would drop the throws too).
+    const parsed = () =>
+      parseYaml(text, { maxAliasCount: -1, uniqueKeys: false, logLevel: 'error' });
     // The malformed shapes, and the aliases ending in a colon, which name no anchor.
     if (['brackets', 'commas', 'doc-ends', 'ambiguous-aliases'].includes(shape))
       expect(parsed, shape).toThrow();

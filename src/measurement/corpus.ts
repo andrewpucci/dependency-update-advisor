@@ -1,6 +1,75 @@
 import type { DemandReport } from './demand.js';
 
 /**
+ * The research shares a demand fit sizes (`SCALED_SHARES` in src/limits.ts), named as
+ * `readerShare` in src/measurement/demand.ts labels them.
+ */
+export const FIT_SHARES = [
+  'upstream',
+  'advisory',
+  'signals.malware',
+  'signals.publishTimes',
+  'signals.registry',
+  'signals.metadata',
+  'signals.upstream',
+] as const;
+export type FitShare = (typeof FIT_SHARES)[number];
+const SIGNALS_SHARES = FIT_SHARES.filter((share) => share.startsWith('signals.'));
+
+/**
+ * The shares a research stage reads against, which its stop leaves short. Revalidation reads
+ * nothing of its own, so a stop there cannot be placed on one share and cuts them all.
+ */
+const STAGE_SHARES: Record<DemandReport['stages'][number]['stage'], readonly FitShare[]> = {
+  upstream: ['upstream'],
+  advisories: ['advisory'],
+  signals: SIGNALS_SHARES,
+  revalidation: FIT_SHARES,
+};
+
+/**
+ * The shares whose reads feed an evidence category (src/schema.ts EVIDENCE_CATEGORIES), so a
+ * member that lost the category to a `budget` share leaves those shares' demand a floor. The npm
+ * registry reader serves npm's deprecation, trust, and publisher signals, and the metadata reader
+ * Actions' and PyPI's. A category not named here cuts every share.
+ */
+const CATEGORY_SHARES: Readonly<Record<string, readonly FitShare[]>> = {
+  upstream: ['upstream'],
+  installScript: ['upstream'],
+  vulnerability: ['advisory'],
+  malware: ['signals.malware'],
+  publishTime: ['signals.publishTimes'],
+  deprecation: ['signals.registry', 'signals.metadata'],
+  trust: ['signals.registry', 'signals.metadata'],
+  publisher: ['signals.registry', 'signals.metadata'],
+};
+
+/**
+ * One reason a completed row's demand is a lower bound: a stage stop (`stage`), a member's
+ * category lost to a share (`coverage`), or the quota guard refusing GitHub requests (`quota`),
+ * with the shares it leaves short. The guard's refusals are not attributed to a share, so they
+ * cut every share.
+ */
+export type Censoring = {
+  source: 'stage' | 'coverage' | 'quota';
+  /** The stage, the evidence category, or `github`. */
+  name: string;
+  /** The stop reason, `budget` for coverage, or the refusal count for quota. */
+  detail: string;
+  shares: FitShare[];
+};
+
+/** A share's measured demand on one row: requests and bytes counted against it. */
+export type ShareDemand = { requests: number; bytes: number };
+
+/**
+ * The report fields a corpus row reads: the GitHub counts, and what censoring needs. Each field
+ * past `github` is optional so a report from before it existed still makes a row.
+ */
+export type CorpusReport = Pick<DemandReport, 'github'> &
+  Partial<Pick<DemandReport, 'stages' | 'censored' | 'coverage' | 'byShare'>>;
+
+/**
  * One corpus PR's GitHub demand, named by its 1-based position in the corpus file, never by its
  * number, so a summary can leave the machine without naming the corpus.
  */
@@ -9,6 +78,18 @@ export type CorpusRow = {
   scale: number;
   /** False when research did not complete; the counts are then a floor. */
   completed: boolean;
+  /**
+   * `incomplete` when research did not complete; `censored` when it did but a stage stopped, a
+   * member lost a category to a share, or the quota guard refused a request, so some shares'
+   * demand is a lower bound; else `uncensored`.
+   */
+  status: 'incomplete' | 'censored' | 'uncensored';
+  /** Why the row is censored, empty unless `status` is `censored`. */
+  censoring: Censoring[];
+  /** The shares `censoring` leaves short, in FIT_SHARES order. */
+  censoredShares: FitShare[];
+  /** Each fit share's requests and bytes, 0 for a share the run never read against. */
+  shares: Record<FitShare, ShareDemand>;
   githubRequests: number;
   researchGithubRequests: number;
   restRequests: number;
@@ -22,6 +103,11 @@ export type CorpusRow = {
 };
 
 export type Aggregate = { max: number; median: number; sum: number };
+export type ShareFit = {
+  uncensored: number[];
+  max: ShareDemand | null;
+  lowerBounds: ({ pr: number } & ShareDemand)[];
+};
 /**
  * As `Aggregate` over the rows' known GraphQL points: `sum` is the known sum, and max and median are
  * null when any row has a request of unknown cost, since that row's points are then only a floor.
@@ -38,10 +124,21 @@ export type CorpusSummary = {
   missing: number[];
   /**
    * Corpus positions whose research did not complete. Their rows stay in `rows`, marked as a
-   * floor, but they are left out of `aggregates` and `baseline`.
+   * floor, but they are left out of `aggregates`, `baseline`, and `fit`.
    */
   incomplete: number[];
-  /** Aggregates over the completed rows only. */
+  /**
+   * Completed corpus positions whose demand is a lower bound on some share. They stay in
+   * `aggregates` and `baseline`, since their requests were all made, but each share's `fit`
+   * counts them only as a lower bound when they cut that share.
+   */
+  censored: number[];
+  /**
+   * Per fit share, over the completed rows: the positions uncensored on the share, their highest
+   * requests and bytes on it (null with none), and the rows censored on it as lower bounds.
+   */
+  fit: Record<FitShare, ShareFit>;
+  /** Aggregates over the completed rows, censored ones included. */
   aggregates: {
     githubRequests: Aggregate;
     researchGithubRequests: Aggregate;
@@ -67,17 +164,86 @@ export type CorpusSummary = {
   };
 };
 
+const ALL_SHARES = new Set<FitShare>(FIT_SHARES);
+
+/** The stage stops and `censored` entries, one per stage, with the shares each leaves short. */
+function stageCensoring(report: CorpusReport): Censoring[] {
+  const stops = new Map<string, Censoring>();
+  const stopped = [
+    ...(report.stages ?? []).flatMap(({ stage, reason }) =>
+      reason === null ? [] : [{ stage, reason }],
+    ),
+    ...(report.censored ?? []),
+  ];
+  for (const { stage, reason } of stopped)
+    if (!stops.has(stage))
+      stops.set(stage, {
+        source: 'stage',
+        name: stage,
+        detail: reason,
+        shares: [...(STAGE_SHARES[stage] ?? FIT_SHARES)],
+      });
+  return [...stops.values()];
+}
+
+/** The categories in which some member lost coverage to a `budget` share. */
+function coverageCensoring(report: CorpusReport): Censoring[] {
+  return Object.entries(report.coverage ?? {})
+    .filter(([, category]) => (category.reasons.budget ?? 0) > 0)
+    .map(([name]) => ({
+      source: 'coverage',
+      name,
+      detail: 'budget',
+      shares: [...(CATEGORY_SHARES[name] ?? FIT_SHARES)],
+    }));
+}
+
+/** Every reason a completed run's demand is a lower bound, in stage, coverage, quota order. */
+export function censoringOf(report: CorpusReport): Censoring[] {
+  const refusals = report.github.refusals;
+  return [
+    ...stageCensoring(report),
+    ...coverageCensoring(report),
+    ...(refusals > 0
+      ? [
+          {
+            source: 'quota' as const,
+            name: 'github',
+            detail: String(refusals),
+            shares: [...FIT_SHARES],
+          },
+        ]
+      : []),
+  ];
+}
+
+function shareDemand(report: CorpusReport): Record<FitShare, ShareDemand> {
+  return Object.fromEntries(
+    FIT_SHARES.map((share) => {
+      const row = report.byShare?.[share];
+      return [share, { requests: row?.requests ?? 0, bytes: row?.bytes ?? 0 }];
+    }),
+  ) as Record<FitShare, ShareDemand>;
+}
+
 export function corpusRow(
   pr: number,
   scale: number,
   completed: boolean,
-  github: DemandReport['github'],
+  report: CorpusReport,
   settings: Readonly<Record<string, number>> = {},
 ): CorpusRow {
+  const { github } = report;
+  const censoring = completed ? censoringOf(report) : [];
+  const cut = new Set(censoring.flatMap((entry) => entry.shares));
   return {
     pr,
     scale,
     completed,
+    status: !completed ? 'incomplete' : censoring.length > 0 ? 'censored' : 'uncensored',
+    censoring,
+    censoredShares: FIT_SHARES.filter((share) => cut.has(share)),
+    shares: shareDemand(report),
     githubRequests: github.totalRequests,
     researchGithubRequests: github.researchRequests,
     restRequests: github.restRequests,
@@ -110,6 +276,32 @@ function pointsAggregate(rows: readonly CorpusRow[]): PartialAggregate {
     : points;
 }
 
+/** One share's fit over the completed rows: uncensored positions and max, and lower bounds. */
+function shareFit(completed: readonly CorpusRow[], share: FitShare): ShareFit {
+  const uncensored = completed.filter((row) => !row.censoredShares.includes(share));
+  const max = (key: keyof ShareDemand) =>
+    Math.max(...uncensored.map((row) => row.shares[share][key]));
+  return {
+    uncensored: uncensored.map((row) => row.pr),
+    max: uncensored.length > 0 ? { requests: max('requests'), bytes: max('bytes') } : null,
+    lowerBounds: completed
+      .filter((row) => row.censoredShares.includes(share))
+      .map((row) => ({ pr: row.pr, ...row.shares[share] })),
+  };
+}
+
+function copyRow(row: CorpusRow): CorpusRow {
+  return {
+    ...row,
+    censoring: row.censoring.map((entry) => ({ ...entry, shares: [...entry.shares] })),
+    censoredShares: [...row.censoredShares],
+    shares: Object.fromEntries(
+      FIT_SHARES.map((share) => [share, { ...row.shares[share] }]),
+    ) as CorpusRow['shares'],
+    settings: { ...row.settings },
+  };
+}
+
 function ratio(value: number, baseline: number): number | null {
   return baseline > 0 ? Number((value / baseline).toFixed(2)) : null;
 }
@@ -132,9 +324,13 @@ export function summarizeCorpus(
   return {
     prs: `PR 1..${size}`,
     settings: { ...settings },
-    rows: ordered.map((row) => ({ ...row, settings: { ...row.settings } })),
+    rows: ordered.map(copyRow),
     missing: Array.from({ length: size }, (_, index) => index + 1).filter((pr) => !present.has(pr)),
     incomplete: ordered.filter((row) => !row.completed).map((row) => row.pr),
+    censored: completed.filter((row) => row.status === 'censored').map((row) => row.pr),
+    fit: Object.fromEntries(
+      FIT_SHARES.map((share) => [share, shareFit(completed, share)]),
+    ) as Record<FitShare, ShareFit>,
     aggregates: {
       githubRequests: totals,
       researchGithubRequests: aggregate(column('researchGithubRequests')),
@@ -198,6 +394,57 @@ function effectiveLines(rows: readonly CorpusRow[]): string[] {
 
 const prList = (prs: readonly number[]) => prs.map((pr) => `PR ${pr}`).join(', ');
 
+/** The shares a censored row cuts, or `all shares` when it cuts every one. */
+function cutText(row: CorpusRow): string {
+  return row.censoredShares.length === ALL_SHARES.size
+    ? 'all shares'
+    : row.censoredShares.join(', ');
+}
+
+/** What cut one row: `upstream stage: budget`, `publishTime coverage: budget`, `GitHub quota: 2 refusals`. */
+function censoringText(entry: Censoring): string {
+  if (entry.source === 'quota') return `GitHub quota: ${entry.detail} refused`;
+  return `${entry.name} ${entry.source}: ${entry.detail}`;
+}
+
+function censoredLines(summary: CorpusSummary): string[] {
+  const completed = summary.rows.filter((row) => row.completed).length;
+  if (summary.censored.length === 0)
+    return completed > 0 ? [`Censored: none of ${completed} completed PRs.`] : [];
+  const reasons = summary.rows
+    .filter((row) => row.status === 'censored')
+    .map((row) => `PR ${row.pr} (${row.censoring.map(censoringText).join('; ')})`);
+  return [
+    `Censored: ${summary.censored.length} of ${completed} completed PRs are lower bounds on some ` +
+      `share; they count in the statistics and baseline, since their requests were made: ` +
+      `${reasons.join(', ')}.`,
+  ];
+}
+
+/** The per-share fit rows: uncensored positions and their max, then the lower bounds. */
+function fitLines(summary: CorpusSummary): string[] {
+  const line = (cells: readonly string[]) => `| ${cells.join(' | ')} |`;
+  const header = ['share', 'uncensored PRs', 'max requests', 'max bytes', 'lower bounds'];
+  return [
+    'Fit rows (completed PRs; a PR censored on one share is uncensored on the others):',
+    '',
+    line(header),
+    line(header.map(() => '---')),
+    ...FIT_SHARES.map((share) => {
+      const fit = summary.fit[share];
+      return line([
+        share,
+        fit.uncensored.length > 0 ? prList(fit.uncensored) : 'none',
+        fit.max ? String(fit.max.requests) : 'none',
+        fit.max ? String(fit.max.bytes) : 'none',
+        fit.lowerBounds.length > 0
+          ? fit.lowerBounds.map((bound) => `PR ${bound.pr} ≥ ${bound.requests} requests`).join(', ')
+          : 'none',
+      ]);
+    }),
+  ];
+}
+
 /**
  * The summary as a Markdown table, rows then max, median, and sum over the completed rows, for
  * pasting into an issue.
@@ -217,7 +464,12 @@ export function corpusTable(summary: CorpusSummary): string {
         ? points(totals.graphqlPoints.sum, totals.graphqlUnknownCost)
         : cell(totals.graphqlPoints[name]),
     ]);
-  const flagged = (row: CorpusRow) => (row.completed ? `PR ${row.pr}` : `PR ${row.pr} (floor)`);
+  const flagged = (row: CorpusRow) => {
+    if (!row.completed) return `PR ${row.pr} (floor)`;
+    return row.status === 'censored'
+      ? `PR ${row.pr} (lower bound: ${cutText(row)})`
+      : `PR ${row.pr}`;
+  };
   return [
     line([...COLUMNS]),
     line(COLUMNS.map(() => '---')),
@@ -239,7 +491,8 @@ export function corpusTable(summary: CorpusSummary): string {
     `Baseline: ${summary.baseline.value} ${summary.baseline.unit}; max ${summary.baseline.max} ` +
       `(${cell(summary.baseline.maxRatio)}×), median ${summary.baseline.median} ` +
       `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ` +
-      `${summary.baseline.compared} completed PRs above.`,
+      `${summary.baseline.compared} completed PRs above (${summary.censored.length} censored).`,
+    ...censoredLines(summary),
     `Settings: ${settingsText(summary.settings)}.`,
     ...effectiveLines(summary.rows),
     ...(summary.incomplete.length > 0
@@ -253,6 +506,8 @@ export function corpusTable(summary: CorpusSummary): string {
     ...(totals.graphqlUnknownCost > 0
       ? [`GraphQL requests with unknown cost: ${totals.graphqlUnknownCost}.`]
       : []),
+    '',
+    ...fitLines(summary),
   ].join('\n');
 }
 
