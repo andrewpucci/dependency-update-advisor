@@ -7,6 +7,7 @@
  *   npm run probe:parse-cost -- heap
  *   npm run probe:parse-cost -- workflow-heap
  *   npm run probe:parse-cost -- workflow-parse
+ *   npm run probe:parse-cost -- dependabot-parse
  *   npm run probe:parse-cost -- event
  *
  * `harm` runs each counter (all by default) in HARM_INVOCATIONS (default and least 3) separate
@@ -40,6 +41,10 @@
  * shape, the outcome and that minimum less the heap the loaded modules hold (`workflow-read.ts
  * baseline`), in bytes and per input byte, and then the worst shape: the rate
  * limit:runner.heapBytesPerWorkflowByte records.
+ *
+ * `dependabot-parse` bisects the same shapes the same way through the production Dependabot path,
+ * `workflow-read.ts dependabot`: each behind a `version: 2` line at limit:dependabot.maxFileBytes,
+ * read by parseDependabotRoots with the register's caps.
  *
  * `event` (L11, item 11 review follow-up) parses a webhook-shaped event of exactly
  * limit:startup.maxEventBytes in each dense shape and prints, per shape, the heap its decoded text
@@ -80,7 +85,7 @@ const LIFTED_DEPENDABOT = ['maxFileBytes', 'maxYamlNodes', 'maxUpdates', 'maxRoo
   .join(',');
 
 const USAGE =
-  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- event';
+  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event';
 /** A young generation no single parse fills, so the heap after it counts all it allocated. */
 const HEAP_FLAGS = ['--min-semi-space-size=1024', '--max-semi-space-size=1024'];
 
@@ -176,40 +181,42 @@ async function workflowRead(args: string[], mib?: number): Promise<string | null
 }
 
 /** The smallest --max-old-space-size, in MiB, at which the production read of `shape` completes. */
-async function readMinimum(shape: string): Promise<number> {
+async function readMinimum(reader: string, shape: string): Promise<number> {
   let low = 0;
   let high = Math.floor(limit('runner.heapBytes') / MIB);
-  if ((await workflowRead(['register', shape], high)) === null)
+  if ((await workflowRead([reader, shape], high)) === null)
     throw new Error(`${shape} fails at the heap limit`);
   while (high - low > 1) {
     const middle = Math.floor((low + high) / 2);
-    if ((await workflowRead(['register', shape], middle)) === null) low = middle;
+    if ((await workflowRead([reader, shape], middle)) === null) low = middle;
     else high = middle;
   }
   return high;
 }
 
 /**
- * Per parse-probe shape at limit:w2.actions.maxFileBytes, the heap the production read takes: the
- * smallest old space at which `workflow-read.ts register <shape>` completes, the most of
+ * Per parse-probe shape at its reader's file cap, the heap the production read takes: the smallest
+ * old space at which `workflow-read.ts <reader> <shape>` completes (`register` for the workflow
+ * reader, `dependabot` for the Dependabot one), the most of
  * PEAK_INVOCATIONS bisections run side by side, less the heap the loaded modules hold (the
  * baseline the heap test adds the parse term to), in bytes and per input byte, with the outcome.
  */
-async function workflowParsePeaks() {
+async function workflowParsePeaks(reader: 'register' | 'dependabot') {
   const baseline = await workflowRead(['baseline']);
   if (baseline === null) throw new Error('the baseline run failed');
   const modules = (JSON.parse(baseline) as { heapUsed: number }).heapUsed;
   const lines = [];
   for (const shape of Object.keys(core.WORKFLOW_PARSE_SHAPES)) {
-    const outcome = await workflowRead(['register', shape]);
+    const outcome = await workflowRead([reader, shape]);
     if (outcome === null) throw new Error(`${shape} fails`);
     const read = JSON.parse(outcome) as { kind: string; reason: string | null; bytes: number };
     const minima = await Promise.all(
-      Array.from({ length: PEAK_INVOCATIONS }, async () => readMinimum(shape)),
+      Array.from({ length: PEAK_INVOCATIONS }, async () => readMinimum(reader, shape)),
     );
     const peakBytes = Math.max(...minima) * MIB - modules;
     lines.push({
       node: process.version,
+      reader: reader === 'register' ? 'actions' : 'dependabot',
       shape,
       ...read,
       modulesHeapUsed: modules,
@@ -235,7 +242,9 @@ if (mode === 'harm') {
 } else if (mode === 'heap' && rest.length === 0) {
   measure(['heap'], false);
 } else if (mode === 'workflow-parse' && rest.length === 0) {
-  for (const line of await workflowParsePeaks()) console.log(JSON.stringify(line));
+  for (const line of await workflowParsePeaks('register')) console.log(JSON.stringify(line));
+} else if (mode === 'dependabot-parse' && rest.length === 0) {
+  for (const line of await workflowParsePeaks('dependabot')) console.log(JSON.stringify(line));
 } else if (mode === 'workflow-heap' && rest.length === 0) {
   // One process per shape, so no shape's garbage is counted in the next.
   for (const shape of ['scalars', 'maps', 'sequences', 'anchored'])

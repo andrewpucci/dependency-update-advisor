@@ -2943,7 +2943,7 @@ const DEFINITIONS = [
 		effect: "When the 1 MiB budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).",
 		test: "src/context.test.ts > total returned bytes, including overflow probes, never exceed one MiB"
 	}),
-	derived("dependabot.maxFileBytes", "bytes", ["snapshot.maxReadableBlobBytes"], copy, "The Dependabot config is a blob the snapshot reads, so it can be no larger than limit:snapshot.maxReadableBlobBytes, the largest blob one response carries under the base64 rule, which binds before limit:snapshot.maxBlobBytes; a larger file is refused from its tree size, unfetched, with budget, rather than stopping the snapshot read share at its blob response (L11 item 12 review follow-up, 2026-11-28; it was a copy of limit:snapshot.maxBlobBytes). No document gives a Dependabot file size limit, and the file is controlled by the PR, so this is a parse bound and never an adopter setting. It covers the largest recorded legitimate configs (68,918, 71,729 and 82,528 bytes, among the largest dependabot.yml files GitHub code search returned on 2026-11-28), which the earlier 65,536 refused. The parse is transient: at 1 MiB, above this cap, with the other Dependabot caps of the register, each of the three crafted shapes (densest nodes, updates and roots) is refused with budget at its count cap, after the parser has built the whole document; one parse allocates at most 918,691,592 bytes of heap (an upper bound on its peak, measured with a 1 GiB young generation so no collection runs during it), and after a full collection with the result kept at most 60,928 bytes stay held; the slowest of 5 parses takes 2,646 ms, inside the CPU harm point of limit:dependabot.maxYamlNodes (npm run probe:parse-cost -- heap, on 2026-11-28 under Node 24.22.3). The parse runs in the snapshot, before any evidence is retained, inside limit:runner.heapBytes. Approved by the maintainer on 2026-11-28 (L11, item 12(a), #383).", {
+	derived("dependabot.maxFileBytes", "bytes", ["snapshot.maxReadableBlobBytes"], copy, "The Dependabot config is a blob the snapshot reads, so it can be no larger than limit:snapshot.maxReadableBlobBytes, the largest blob one response carries under the base64 rule, which binds before limit:snapshot.maxBlobBytes; a larger file is refused from its tree size, unfetched, with budget, rather than stopping the snapshot read share at its blob response (L11 item 12 review follow-up, 2026-11-28; it was a copy of limit:snapshot.maxBlobBytes). No document gives a Dependabot file size limit, and the file is controlled by the PR, so this is a parse bound and never an adopter setting. It covers the largest recorded legitimate configs (68,918, 71,729 and 82,528 bytes, among the largest dependabot.yml files GitHub code search returned on 2026-11-28), which the earlier 65,536 refused. The parse is transient: at 1 MiB, above this cap, with the other Dependabot caps of the register, each of the three crafted shapes (densest nodes, updates and roots) is refused with budget at its count cap, after the parser has built the whole document; one parse allocates at most 918,691,592 bytes of heap (an upper bound on its peak, measured with a 1 GiB young generation so no collection runs during it), and after a full collection with the result kept at most 60,928 bytes stay held; the slowest of 5 parses takes 2,646 ms, inside the CPU harm point of limit:dependabot.maxYamlNodes (npm run probe:parse-cost -- heap, on 2026-11-28 under Node 24.22.3). On the production path at this cap, bisected as for limit:runner.heapBytesPerWorkflowByte, the densest of the workflow parse-probe shapes, sequences nested to the cap, which the depth cap refuses with budget after the tree is built, completes in 400 MiB of old space with a 1 MiB semi space, 405,362,680 bytes beyond the loaded modules, the largest of 3 bisections, inside the bound above; a parse error or composer error is refused as malformed at the first, so the bracket and comma runs take 7,952,376 and 96,032,760 (npm run probe:parse-cost -- dependabot-parse, on 2026-11-29 under Node 24.22.3). The parse runs in the snapshot, before any evidence is retained, inside limit:runner.heapBytes. Approved by the maintainer on 2026-11-28 (L11, item 12(a), #383).", {
 		protects: "The Dependabot config is parsed in memory, so its size is capped before any YAML parsing.",
 		effect: "A file over the cap is not parsed. The whole file is unavailable with reason budget, and no roots are kept.",
 		test: "src/dependabot-roots.test.ts > accepts values exactly at each limit"
@@ -29299,11 +29299,12 @@ function parseDependabotRoots(bytes) {
 		const tokens = [];
 		let documentTokens = 0;
 		for (const token of new import_dist.Parser().parse(text)) {
+			if (token.type === "error") fail("malformed");
 			if (token.type === "document" && ++documentTokens > 1) fail("malformed");
 			preflight$1(token, limits, budget);
 			tokens.push(token);
 		}
-		const documents = [...new import_dist.Composer({
+		const composer = new import_dist.Composer({
 			version: "1.2",
 			schema: "core",
 			strict: true,
@@ -29313,10 +29314,12 @@ function parseDependabotRoots(bytes) {
 			resolveKnownTags: false,
 			prettyErrors: false,
 			logLevel: "silent"
-		}).compose(tokens)];
+		});
+		const warned = stopAtFirstError(composer);
+		const documents = [...composer.compose(tokens)];
 		if (documents.length !== 1) fail("malformed");
 		const [document] = documents;
-		if (document.errors.length > 0 || document.warnings.length > 0 || !document.contents) fail("malformed");
+		if (warned.value || document.errors.length > 0 || document.warnings.length > 0 || !document.contents) fail("malformed");
 		if (!(0, import_dist.isMap)(document.contents) && !(0, import_dist.isSeq)(document.contents)) fail("malformed");
 		return extract$2(expand$2(document.contents, limits, {
 			nodes: 0,
