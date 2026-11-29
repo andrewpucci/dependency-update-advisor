@@ -81,7 +81,8 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('../../src/limits.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/limits.js')>();
-  const { scaledDefinitions } = await import('../../src/measurement/scale.js');
+  const { measuredSettingsCheck, scaledDefinitions } =
+    await import('../../src/measurement/scale.js');
   const factor = Number(process.env.MEASURE_SCALE ?? '1');
   const definitions = scaledDefinitions(actual.REGISTER, factor);
   const register = actual.buildRegister(definitions);
@@ -94,6 +95,12 @@ vi.mock('../../src/limits.js', async (importOriginal) => {
     ...actual,
     REGISTER: register,
     runLimits: () => ({ definitions, register }),
+    // Config settings are held to the production bounds; the run uses the scaled register.
+    checkSettings: measuredSettingsCheck(
+      actual.checkSettings,
+      actual.definitionsOf(actual.REGISTER),
+      actual.buildRegister,
+    ),
     limitEntry,
     limit: (id: string) => limitEntry(id).value,
   };

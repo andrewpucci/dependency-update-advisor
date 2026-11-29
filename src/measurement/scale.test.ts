@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test';
-import { buildRegister, REGISTER } from '../limits.js';
-import { scaledDefinitions } from './scale.js';
+import { buildRegister, checkSettings, definitionsOf, REGISTER } from '../limits.js';
+import { measuredSettingsCheck, scaledDefinitions } from './scale.js';
 
 const valueAt = (factor: number, id: string) =>
   buildRegister(scaledDefinitions(REGISTER, factor)).get(id)?.value;
@@ -143,4 +143,23 @@ test('the snapshot blob cap follows the scaled response cap; the session file ca
   );
   for (const id of ['w2.session.maxFileBytes', 'w2.npm.maxFileBytes'])
     expect(valueAt(10, id), id).toBe(REGISTER.get(id)?.value);
+});
+
+test('a scaled run holds the adopter settings to the production bounds', () => {
+  const production = definitionsOf(REGISTER);
+  const scaled = scaledDefinitions(REGISTER, 10);
+  // The scaled defaults break the production joint maxima by design (the GitHub request shares
+  // pass the token quota), so checking the scaled register would reject every config.
+  expect(checkSettings(scaled, new Map()).problems).not.toEqual([]);
+  const check = measuredSettingsCheck(checkSettings, production, buildRegister);
+  const atDefaults = check(scaled, new Map());
+  expect(atDefaults.problems).toEqual([]);
+  expect(atDefaults.register.get('evidence.allocation.session.maxRequests')?.value).toBe(
+    valueAt(10, 'evidence.allocation.session.maxRequests'),
+  );
+  // A setting production refuses is still refused.
+  const id = 'evidence.allocation.transport.snapshot.maxRequests';
+  const above = new Map([[id, (REGISTER.get('github.token.requestCapMax')?.value ?? 0) + 1]]);
+  expect(check(scaled, above).problems).toEqual(checkSettings(production, above).problems);
+  expect(check(scaled, above).problems).not.toEqual([]);
 });

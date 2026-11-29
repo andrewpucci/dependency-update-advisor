@@ -69,3 +69,30 @@ export function scaledDefinitions(
     return { ...entry, value: scaled, ...(setting && { configurable: setting }) };
   });
 }
+
+type CheckSettings = (
+  definitions: readonly LimitDefinition[],
+  settings: ReadonlyMap<string, number>,
+) => Readonly<{ register: ReadonlyMap<string, Limit>; problems: readonly unknown[] }>;
+
+/**
+ * The settings check a demand run uses: the adopter's settings are held to the production bounds,
+ * and the run gets the register built from the scaled definitions at those settings. A scaled read
+ * budget exceeds the production bounds by design (the shares pass the GitHub token quota, the
+ * response cap passes the heap that holds it, the deadline passes the job window), so checking the
+ * scaled register would reject the defaults themselves; the run still refuses every config
+ * production refuses, and measures the demand the production shares cut off.
+ */
+export function measuredSettingsCheck(
+  check: CheckSettings,
+  production: readonly LimitDefinition[],
+  build: (
+    definitions: readonly LimitDefinition[],
+    settings: ReadonlyMap<string, number>,
+  ) => ReadonlyMap<string, Limit>,
+): CheckSettings {
+  return (definitions, settings) => ({
+    register: build(definitions, settings),
+    problems: check(production, settings).problems,
+  });
+}
