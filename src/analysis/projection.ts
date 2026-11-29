@@ -182,7 +182,23 @@ function runPolicy({ inventory, config, evaluatedAt, limits }: ReturnType<typeof
       inventory.packet.context.status === 'disabled',
     'configuration',
   );
-  return { inventory, config, evaluatedAt, limits, policy };
+  const run = { inventory, config, evaluatedAt, limits, policy };
+  return { ...run, runDigest: digest({ version: IDENTITY_VERSION, ...run }) };
+}
+
+/**
+ * The batch identity version. Version 2 (L11, D1(b) batch identity, approved by the maintainer on
+ * 2026-11-29, #383) hashes the run-wide inputs once, as `runDigest`, and each batch's identity
+ * holds that digest beside its own selection and projection, so preparing a batch no longer
+ * re-encodes the whole inventory. Every input that identified a batch still determines its ID.
+ */
+const IDENTITY_VERSION = 2;
+
+/** The lowercase SHA-256 of the canonical JSON of `value`. */
+function digest(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(value)))
+    .digest('hex');
 }
 
 function selectUnits(
@@ -540,9 +556,14 @@ function projected(
     };
     const requestBytes = Buffer.byteLength(JSON.stringify(request));
     requireValue(requestBytes <= input.limits.requestBytes, 'budget');
-    const identity = canonical({ version: 1, ...input, projection });
-    const batchId = 'v1:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-    return freeze({ ...input, ...maps, batchId, request, requestBytes });
+    const { runDigest, ...batch } = input;
+    const batchId = `v${IDENTITY_VERSION}:${digest({
+      version: IDENTITY_VERSION,
+      run: runDigest,
+      selected: batch.selected,
+      projection,
+    })}`;
+    return freeze({ ...batch, ...maps, batchId, request, requestBytes });
   } catch (error) {
     return analysisFailure(error);
   }

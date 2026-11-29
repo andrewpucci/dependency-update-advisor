@@ -15,6 +15,7 @@ export const PACKET_LIMITS = Object.freeze({
   floorBytes: limit('packet.floorBytes'),
   changes: limit('packet.changes'),
   changesMax: limit('packet.changesMax'),
+  changesTimeMax: limit('packet.changesTimeMax'),
   sources: limit('packet.sources'),
   minSourceBytes: limit('packet.minSourceBytes'),
   findings: limit('packet.findings'),

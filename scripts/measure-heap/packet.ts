@@ -3,7 +3,7 @@
  * scenario built through the repository's parity collectors, with its trusted expectation.
  * Usage: packet.ts <out.json> <members> [<copies>] [<shape>]. With copies k above 1, every scaled
  * record is repeated k times under fresh hex ids, so ids and references stay consistent. Shape
- * `expansion` or `dense` then applies that shape from tests/parity/heap-shapes.ts.
+ * `expansion`, `structural` or `dense` then applies that shape from tests/parity/heap-shapes.ts.
  */
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const { analysisScenario } = (await import(
   pathToFileURL(join(ROOT, 'tests/parity/analysis.ts')).href
 )) as typeof Analysis;
 
-const { denseShape, expansionShape } = (await import(
+const { denseShape, expansionShape, structuralShape } = (await import(
   pathToFileURL(join(ROOT, 'tests/parity/heap-shapes.ts')).href
 )) as typeof Shapes;
 const { limit } = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
@@ -69,6 +69,11 @@ const shapes: Record<string, () => string> = {
   plain: () => JSON.stringify(dump),
   expansion: () => {
     const { text, ...counts } = expansionShape(dump, limit('packet.idCodeUnits'));
+    expansion = counts;
+    return text;
+  },
+  structural: () => {
+    const { text, ...counts } = structuralShape(dump, limit('packet.idCodeUnits'));
     expansion = counts;
     return text;
   },

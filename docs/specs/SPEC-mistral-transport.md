@@ -823,6 +823,17 @@ internal C3 evaluation, fixed epoch time, limits, and prompt/schema version.
 The local `batchId` is the lowercase digest, with a version prefix. It never
 appears in the prompt or model document; credentials never enter the hash.
 
+Amended (L11, D1(b) batch identity; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the identity is hashed in two steps. `prepareAnalysisRun` hashes the run-wide
+inputs once: the inventory, trusted config, C3 evaluation, evaluation time and
+limits, with the identity version. Each batch then hashes that run digest with
+its own unit selection and exact aliased projection. The prefix becomes `v2:`,
+so every `batchId` changes, but each input that identified a batch before
+still determines it. Preparing a batch no longer re-encodes the whole
+inventory, which made analysis preparation grow with the batch count times
+the inventory. The request and its bytes are unchanged.
+
 Use zero-based base-36 indices with prefixes `u`, `m`, `s`, `f`, `h`, and `c`
 for unit/member/source/finding/hold/context references. Assign by deterministic
 projection order. Map every reference-bearing field, including relationship

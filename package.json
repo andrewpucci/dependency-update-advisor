@@ -7,6 +7,7 @@
     "complexity": "node scripts/complexity/report.mjs",
     "measure:demand": "vp test run --config scripts/measure-demand/vitest.config.mjs",
     "measure:heap": "node scripts/measure-heap/run.ts",
+    "measure:analysis-time": "node scripts/measure-heap/analysis-time.ts",
     "probe:batching": "vp test run --config scripts/measure-batching/vitest.config.mjs",
     "probe:comment-limit": "node scripts/probe-comment-limit/run.ts",
     "probe:json-depth": "node scripts/probe-json-depth/run.ts",
