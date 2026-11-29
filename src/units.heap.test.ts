@@ -17,8 +17,8 @@ const FLAGS = [
   '--import',
   new URL('../scripts/measure-heap/register.mjs', import.meta.url).href,
 ];
-/** The scenario members per copy the parity builders reach, as in the single expansion packet. */
-const MAX_MEMBERS = 124;
+/** The most scenario members per copy the parity builders reach (196, so 200 changes). */
+const MAX_MEMBERS = 196;
 /** The scenario's changes beside its npm members. */
 const OTHER_CHANGES = 4;
 
@@ -51,13 +51,19 @@ test(
     const dir = mkdtempSync(join(tmpdir(), 'expansion-heap-'));
     try {
       const file = join(dir, 'expansion.json');
-      const built = node([
-        join(HEAP, 'packet.ts'),
-        file,
-        String(members),
-        String(copies),
-        'expansion',
-      ]);
+      const built = node(
+        [
+          join(HEAP, 'packet.ts'),
+          file,
+          String(members),
+          String(copies),
+          'expansion',
+          // One copy above the default count needs the change cap at its size to collect.
+        ],
+        {
+          HEAP_LIMIT_OVERRIDES: `packet.changes=${Math.max(members + OTHER_CHANGES, limit('packet.changes'))}`,
+        },
+      );
       expect(built.ok, built.stderr).toBe(true);
       const shape = JSON.parse(built.stdout) as {
         bytes: number;
@@ -75,8 +81,7 @@ test(
       const reserve = value('runner.unitExpansionHeapBytes');
       const packet = shape.bytes * value('runner.heapBytesPerPacketByte');
       expect(shape.bytes).toBeLessThanOrEqual(value('packet.bytes'));
-      // The finding cap is lifted to the copies' findings, and one wave of calls is made: at the
-      // maximum the sampled peak of one wave was within 0.5% of 32 calls (2026-11-29), and a
+      // The finding cap is lifted to the copies' findings, and one wave of calls is made: at 555 changes the sampled peak of one wave was within 0.5% of 32 calls (2026-11-29), and a
       // whole run takes minutes. The warm-up is skipped: this checks completion, not a figure.
       const env = {
         WARMUP: '0',
