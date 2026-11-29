@@ -37,7 +37,7 @@ function node(args: string[], env: NodeJS.ProcessEnv = {}) {
 }
 
 test(
-  'the largest-expansion packet at the change maximum completes inside the derived expansion reserve',
+  'the structural packet at the change maximum completes inside the derived expansion reserve',
   { timeout: 600_000 },
   () => {
     // L11 exit D1(b), approved by the maintainer on 2026-11-29: at limit:packet.changesMax the
