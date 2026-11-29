@@ -1694,6 +1694,15 @@ export const SIGNAL_EXCERPT = Object.freeze({
  */
 export const SNAPSHOT_FIXED_READS = 7;
 /**
+ * The GitHub reads the session spends on workflows (src/github-read.ts). Every session makes
+ * `fixed` reads whatever it collects: the pull request, the compare page that completes it, and
+ * the dependency graph comparison, besides the file-list pages. The first workflow on a side reads
+ * the commit, the root, .github and workflows trees and the blob; the session keeps commits and
+ * trees by sha (L11 exit D6(a)), so each later workflow on that side reads only its blob. Pinned by
+ * the structural test named on limit:w2.actions.maxWorkflowsMax.
+ */
+export const WORKFLOW_SESSION_READS = Object.freeze({ fixed: 3, firstPerSide: 5, laterPerSide: 1 });
+/**
  * The change count of the largest-expansion packet limit:runner.unitExpansionHeapBytes was measured
  * on (tests/parity/expansion-packet.ts at the default limit:packet.changes, npm run measure:heap on
  * 2026-11-28). limit:packet.changesMax copies it (L11 exit D1(a)).
@@ -3584,14 +3593,43 @@ const DEFINITIONS = [
       'The workflow read returns unavailable with reason budget before decoding, so no jobs from that file are parsed.',
     test: 'src/evidence/actions-yaml.test.ts > enforces byte, node, nesting and occurrence limits with fatal UTF-8 decoding',
   },
-  unjustified('w2.actions.maxWorkflows', 20, 'count', {
-    protects:
-      'Caps workflow files read per run, so a PR touching many workflows cannot multiply session reads beyond the request and time budgets.',
-    effect:
-      'Files past the cap are not read, are recorded as skipped, and add a budget gap; changes from files already read are kept.',
-    test: 'src/evidence/actions.test.ts > workflow limits and later read failures retain earlier changes',
-    note: 'stopped (L11, Q9(a), #383): the approved basis is adopter config, coverage, with a hard maximum of the session request share over the reads per workflow. Each workflow read costs 5 GitHub reads a side (commit, the root, .github and workflows trees, and the blob, with no reuse between files, src/github-read.ts readFile), 10 for base and head, so limit:evidence.allocation.session.maxRequests (160) gives 16, below the default of 20. Value unchanged',
-  }),
+  configured(
+    'w2.actions.maxWorkflows',
+    20,
+    'count',
+    { setting: 'limits.coverage.workflows (provisional)', maximum: 'w2.actions.maxWorkflowsMax' },
+    `The adopter: a smaller setting reads fewer workflow files and records the rest as skipped with a budget gap, so the adopter bears how much of a PR's Actions changes is inventoried. Q9(a) admitted it as configuration with a hard maximum of the session request share over the reads per workflow. ${L11_EXIT_APPROVAL}: D6(a), with the session keeping commits and trees by sha so a later workflow costs its blob reads only.`,
+    {
+      protects:
+        'Caps workflow files read per run, so a PR touching many workflows cannot multiply session reads beyond the request and time budgets.',
+      effect:
+        'Files past the cap are not read, are recorded as skipped, and add a budget gap; changes from files already read are kept.',
+      test: 'src/evidence/actions.test.ts > workflow limits and later read failures retain earlier changes',
+    },
+    L11_EXIT_APPROVAL,
+  ),
+  derived(
+    'w2.actions.maxWorkflowsMax',
+    'count',
+    ['evidence.allocation.session.maxRequests', 'w2.session.maxPages'],
+    (requests, pages) =>
+      1 +
+      Math.floor(
+        (requests -
+          WORKFLOW_SESSION_READS.fixed -
+          pages -
+          2 * WORKFLOW_SESSION_READS.firstPerSide) /
+          (2 * WORKFLOW_SESSION_READS.laterPerSide),
+      ),
+    `The hard maximum of the workflow setting: the workflows, each read on base and head, that limit:evidence.allocation.session.maxRequests can pay for after the reads every session makes. The session makes ${WORKFLOW_SESSION_READS.fixed} fixed reads (the pull request, the compare page that completes it and the dependency graph comparison) and up to limit:w2.session.maxPages file-list pages; the first workflow costs ${WORKFLOW_SESSION_READS.firstPerSide} reads a side (commit, the root, .github and workflows trees, and the blob), and since the session keeps commits and trees by sha (src/github-read.ts, L11 exit D6(a)) each later workflow costs ${WORKFLOW_SESSION_READS.laterPerSide} a side (WORKFLOW_SESSION_READS in src/limits.ts). So 1 + ⌊(160 − 3 − 30 − 10) ÷ 2⌋ = 59 at the defaults, against 16 before the reuse. npm and uv reads share the session, so a run that also reads lockfiles reaches the request cap sooner and reports budget for the workflows it could not read; the maximum bounds what workflows alone can be set to spend. It follows the session request share and the page cap. ${L11_EXIT_APPROVAL}: D6(a).`,
+    {
+      protects:
+        'Keeps the workflow setting at or below what the session request share can read, so a larger setting cannot promise coverage the session cannot pay for.',
+      effect:
+        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.',
+      test: 'src/github-read.test.ts > a later workflow on the same side costs one blob read, reusing the commit and trees',
+    },
+  ),
   unjustified('w2.actions.maxYamlNodes', 100_000, 'count', {
     protects:
       'Caps YAML nodes per PR-controlled workflow, so a node-amplifying document cannot make composition unbounded (memory and CPU).',

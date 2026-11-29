@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createGithubReadSession, type GithubReadLimits } from './github-read.js';
-import { limit } from './limits.js';
+import { limit, WORKFLOW_SESSION_READS } from './limits.js';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -561,6 +561,44 @@ test('resolves nested hidden companions and literal percent names through nonrec
   expect(
     f.fetch.mock.calls.every(([url]) => !url.includes('recursive') && !url.includes('100%')),
   ).toBe(true);
+});
+
+test('a later workflow on the same side costs one blob read, reusing the commit and trees', async () => {
+  // Distinct trees on each side, so nothing carries across sides.
+  const side = (sha: string, root: string, c: string) => {
+    const [github, workflows, first, second] = [1, 2, 3, 4].map((n) => `${c}${n}`.repeat(20));
+    return [
+      json(commit(sha, root)),
+      json(tree([entry('.github', '040000', 'tree', github)], root)),
+      json(tree([entry('workflows', '040000', 'tree', workflows)], github)),
+      json(
+        tree(
+          [entry('a.yml', '100644', 'blob', first), entry('b.yml', '100644', 'blob', second)],
+          workflows,
+        ),
+      ),
+      json(blob(new TextEncoder().encode('a'), first)),
+      json(blob(new TextEncoder().encode('b'), second)),
+    ];
+  };
+  const f = fixture([json(pr()), ...side(BASE, TREE, '1'), ...side(HEAD, '5'.repeat(40), '2')]);
+  const session = await ready(f);
+  const reads = { base: [] as number[], head: [] as number[] };
+  for (const s of ['base', 'head'] as const) {
+    for (const name of ['a.yml', 'b.yml']) {
+      const before = f.fetch.mock.calls.length;
+      expect(await session.readFile({ side: s, path: `.github/workflows/${name}` })).toMatchObject({
+        kind: 'available',
+      });
+      reads[s].push(f.fetch.mock.calls.length - before);
+    }
+  }
+  const { firstPerSide, laterPerSide } = WORKFLOW_SESSION_READS;
+  expect(reads).toEqual({
+    base: [firstPerSide, laterPerSide],
+    head: [firstPerSide, laterPerSide],
+  });
+  expect([firstPerSide, laterPerSide]).toEqual([5, 1]);
 });
 
 test('keeps zero bytes, proven absence, and failed tree lookup distinct', async () => {

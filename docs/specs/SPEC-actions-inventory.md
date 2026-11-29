@@ -108,6 +108,15 @@ bounded, attributable evidence with `budget`; it never silently trims a
 complete inventory. D1's network budgets and T4's combined
 `limit:packet.changes` change ceiling remain independent and unchanged.
 
+Amended (L11, exit decision D6(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the workflow count is `limit:w2.actions.maxWorkflows`, an adopter setting
+whose hard maximum `limit:w2.actions.maxWorkflowsMax` is the workflows the
+session request share can read on base and head. D1 reuses commits and trees
+by SHA within the session, so each workflow after the first costs one blob
+read a side. A run that also reads lockfiles shares those requests and reports
+`budget` for workflows it could not read.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |

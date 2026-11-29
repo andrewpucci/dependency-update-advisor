@@ -295,6 +295,16 @@ The session exposes these operations:
   overlap only to reject the second call with `conflict`; there is no queue,
   cache, retry, alternate credential, or response-URL fallback.
 
+Amended (L11, exit decision D6(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+within one session, `readFile` keeps each commit's root tree SHA and each
+tree's validated rows, keyed by the repository path and the full commit or
+tree SHA, never by file path. Both are immutable by SHA, so a later file
+under a directory already listed costs only its blob read. File bytes, blobs
+and failed reads are never kept; a read that fails is retried in full by the
+next file. The kept rows are part of tree responses already counted in
+`maxTotalBytes`. Every other operation still has no cache.
+
 `GithubReadDependencies.fetch` is an authenticated, read-only Fetch-compatible
 transport returning a streaming `Response`. It must honor `AbortSignal` and
 body cancellation. `now` is a trusted monotonic millisecond clock aligned
