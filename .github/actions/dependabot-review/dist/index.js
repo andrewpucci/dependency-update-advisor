@@ -13342,6 +13342,13 @@ function extract$3(value, budget, limits) {
 * makes the read malformed, and a warning unsupported unless an error follows, so neither outcome
 * changes. The handler is the composer's own instance field (yaml 2.9), which is private in its
 * types; src/evidence/actions-yaml.test.ts checks that it is still called.
+*
+* Three composer paths in yaml 2.9.1 push an error directly, without the handler: a top-level
+* `error` token (both readers refuse one before composing), a `doc-end` with no document before
+* it, and a token type the composer does not know. Each makes one error object per top-level
+* token, so an orphan `...` line costs one per 4 bytes, and the read still ends malformed through
+* the document's or composer's errors. A yaml upgrade must re-check these paths
+* (dist/compose/composer.js, `next`) and any new ones.
 */
 function stopAtFirstError(composer) {
 	const warned = { value: false };

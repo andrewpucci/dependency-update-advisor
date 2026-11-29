@@ -1314,10 +1314,13 @@ test('the unit expansion heap is the measured series bound at the change setting
   expect(dependents(REGISTER, 'packet.changes')).toContain('runner.unitExpansionHeapBytes');
 });
 
+/** L11 exit D1(b): the five refused PRs have 143 to 157 npm changes, so the largest plus one. */
+const REFUSED_PR_MAX_CHANGES = 157;
+const LEAST_CHANGE_MAXIMUM = REFUSED_PR_MAX_CHANGES + 1;
+
 test('the change maximum is the largest setting at which packet.bytes holds its floor', () => {
-  // L11 exit D1(b): the five refused PRs have 143 to 157 npm changes.
   const maximum = limit('packet.changesMax');
-  expect(maximum).toBeGreaterThanOrEqual(158);
+  expect(maximum).toBeGreaterThanOrEqual(LEAST_CHANGE_MAXIMUM);
   expect(maximum).toBeLessThanOrEqual(limit('runner.unitExpansionMaxChanges'));
   expect(limit('packet.changes')).toBe(128);
   expect(limitEntry('packet.changes').configurable).toMatchObject({
