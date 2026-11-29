@@ -551,8 +551,15 @@ test('wires every W2 reader limit to its own register entry', () => {
   // w2.session.maxPages. The values are read from the register, never from a production constant.
   const wired = leaves(W2_EVIDENCE_LIMITS, 'w2');
   for (const [id, value] of wired) expect(value, id).toBe(REGISTER.get(id)?.value);
-  // Every w2 register entry is wired, so none is left to a hard-coded value.
-  expect(wired.map(([id]) => id).sort()).toEqual(
-    [...REGISTER.keys()].filter((id) => id.startsWith('w2.')).sort(),
+  // Every w2 register entry is wired, so none is left to a hard-coded value. A setting's hard
+  // maximum is not a reader limit: check:limits checks the setting's default against it.
+  const maxima = new Set(
+    [...REGISTER.values()].flatMap((entry) =>
+      entry.configurable?.maximum ? [entry.configurable.maximum] : [],
+    ),
   );
+  expect(wired.map(([id]) => id).sort()).toEqual(
+    [...REGISTER.keys()].filter((id) => id.startsWith('w2.') && !maxima.has(id)).sort(),
+  );
+  expect(maxima.has('w2.actions.maxWorkflowsMax')).toBe(true);
 });
