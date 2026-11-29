@@ -877,7 +877,8 @@ test('the uv and npm collection bounds keep their sources and formulas', () => {
   expect(limit('w2.uv.maxDeclarations')).toBe(
     Math.floor((2 * lockBytes) / limit('uv.minRecordBytes')),
   );
-  // 10,000,000 when the session file cap was 500,000 bytes (L11, area 3).
+  // 10,000,000 at a 500,000-byte file cap; the cap derived from one blob response (#467) gives
+  // 760,689 bytes, so the count follows it.
   expect(limit('w2.uv.maxPackages')).toBe(15_213_780);
   expect(limit('w2.npm.maxFileBytes')).toBe(limit('w2.session.maxFileBytes'));
   for (const id of ['w2.npm.maxRoots', 'w2.uv.maxRoots'] as const) {

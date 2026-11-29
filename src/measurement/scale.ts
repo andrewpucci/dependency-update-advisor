@@ -2,12 +2,13 @@ import type { Limit, LimitDefinition } from '../limits.js';
 
 /**
  * The derived entries a demand run keeps at their production value; see scaledDefinitions. The
- * config cap copies the blob one response carries, which a scaled response cap would lift, but it
- * is a parse bound, not a read budget, and it is held beside the packet (L11, item 9 review
- * follow-up).
+ * config cap copies the blob one response carries, and the session file cap is the blob one
+ * response carries (#467); a scaled response cap would lift both, but they are parse bounds, not
+ * read budgets, so the files a run parses stay the ones production parses (L11, item 9 review
+ * follow-up), and the uv and npm file caps that copy the session cap stay with it.
  */
-const HELD = new Set(['packet.bytes', 'config.maxBytes']);
-const SCALED_RESEARCH = new Set(['research.maxJsonEntries']);
+const HELD = new Set(['packet.bytes', 'config.maxBytes', 'w2.session.maxFileBytes']);
+const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];
 

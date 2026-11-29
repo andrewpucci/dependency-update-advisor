@@ -105,6 +105,9 @@ test('leaves limits outside the read budget unchanged', () => {
     'runner.heapBytesPerPacketByte',
     'runner.unitExpansionHeapBytes',
     'analysis.replyHeapBytes',
+    // Derived from the response cap, which scales, but held as a parse bound (#467).
+    'w2.session.maxFileBytes',
+    'w2.uv.maxFileBytes',
   ])
     expect(valueAt(10, id), id).toBe(REGISTER.get(id)?.value);
 });
@@ -131,9 +134,13 @@ test('rejects a scale that is not a positive integer', () => {
     expect(() => scaledDefinitions(REGISTER, factor), String(factor)).toThrow(/positive integer/);
 });
 
-test('the blob-derived file caps follow the scaled response cap', () => {
-  // Each is what one blob response carries (L11, areas 2 and 3), so a demand run's larger response
-  // cap also admits larger files, and their size is not censored.
-  for (const id of ['w2.session.maxFileBytes', 'w2.npm.maxFileBytes', 'snapshot.maxBlobBytes'])
-    expect(valueAt(10, id), id).toBeGreaterThan(9 * (REGISTER.get(id)?.value ?? 0));
+test('the snapshot blob cap follows the scaled response cap; the session file cap is held', () => {
+  // The snapshot cap is what one blob response carries (L11, area 2), so a demand run's larger
+  // response cap also admits larger config and excerpt blobs. The session file cap is derived the
+  // same way but held as a parse bound (#467), with the npm and uv caps that copy it.
+  expect(valueAt(10, 'snapshot.maxBlobBytes')).toBeGreaterThan(
+    9 * (REGISTER.get('snapshot.maxBlobBytes')?.value ?? 0),
+  );
+  for (const id of ['w2.session.maxFileBytes', 'w2.npm.maxFileBytes'])
+    expect(valueAt(10, id), id).toBe(REGISTER.get(id)?.value);
 });

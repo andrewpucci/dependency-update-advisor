@@ -80,19 +80,20 @@ export function reportsBudget(result: unknown): boolean {
   const pending: unknown[] = [result];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     if (typeof item !== 'object' || item === null) continue;
-    const fields = item as {
-      reason?: unknown;
-      reasons?: unknown;
-      id?: unknown;
-      memberId?: unknown;
-    };
-    if (fields.reason === 'budget') return true;
-    if (typeof fields.memberId === 'string' && fields.id === npmBudgetFindingId(fields.memberId))
-      return true;
-    if (Array.isArray(fields.reasons) && fields.reasons.includes('budget')) return true;
+    if (namesBudget(item)) return true;
     for (const child of Object.values(item)) pending.push(child);
   }
   return false;
+}
+
+/** Whether one object of a graph result gives `budget` as its reason, or is an npm budget finding. */
+function namesBudget(item: object): boolean {
+  const fields = item as { reason?: unknown; reasons?: unknown; id?: unknown; memberId?: unknown };
+  return (
+    fields.reason === 'budget' ||
+    (typeof fields.memberId === 'string' && fields.id === npmBudgetFindingId(fields.memberId)) ||
+    (Array.isArray(fields.reasons) && fields.reasons.includes('budget'))
+  );
 }
 
 /** Entries as the JSON readers count them: the properties or elements of each object or array. */
