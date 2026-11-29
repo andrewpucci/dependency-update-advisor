@@ -1145,10 +1145,19 @@ export const harmPoint = (
  * 2026-11-29, #383): the largest count whose deterministic analysis CPU, on the measured cost
  * curve time = msPerChange × count × (n ÷ count)^exponent through the largest count timed, takes
  * at most the guaranteed analysis time on a runner HARM_SLOWER_RUNNER times slower, with no share
- * of it reserved, rounded down. It is harmPoint with the whole analysis time in place of a share of
- * the evidence deadline.
+ * of it reserved, rounded down, and never above `count`: the curve is not extrapolated beyond the
+ * largest count timed (its local slope steepens there), as the expansion heap is not
+ * (analysisTimeCurve gives the uncapped figure).
  */
 export const analysisTimeMaximum = (
+  analysisMs: number,
+  msPerChange: number,
+  count: number,
+  exponent: number,
+): number => Math.min(count, analysisTimeCurve(analysisMs, msPerChange, count, exponent));
+
+/** analysisTimeMaximum before its cap at the largest count timed: harmPoint at the whole time. */
+export const analysisTimeCurve = (
   analysisMs: number,
   msPerChange: number,
   count: number,
@@ -1894,7 +1903,7 @@ const ANALYSIS_TIME_BASIS = {
 } as const;
 /** The per-shape slowest runs, which the three entries state. */
 const ANALYSIS_TIME_POINTS =
-  'the slowest of 3 runs of the assessAndRender stage: structural 1,897 ms at 128 changes, 3,286 at 196, 6,607 at 256, 10,883 at 384 and 30,476 at 576; expansion 1,816 at 128, 3,061 at 192, 6,117 at 256, 25,649 at 543 and 28,542 at 576. The structural shape is the costlier at the largest count and is fitted, under the rule of the harm fits (harmFit in scripts/probe-parse-cost/core.ts): the per-change cost at the largest count rounded up to 4 significant figures and the exponent, the least-squares slope of log time on log count over the series, rounded up to 2 decimals and to at least 1. The expansion shape fits 49.56 ms and 1.89. Before the batch identity was hashed once per run the structural shape took about 6 times as long (14,332 ms at 160 changes, 43,300 at 256)';
+  'the slowest of 3 runs of the assessAndRender stage: structural 1,897 ms at 128 changes, 3,286 at 196, 6,607 at 256, 10,883 at 384 and 30,476 at 576; expansion 1,816 at 128, 3,061 at 192, 6,117 at 256, 25,649 at 543 and 28,542 at 576. Each shape is fitted under the rule of the harm fits (harmFit in scripts/probe-parse-cost/core.ts): the per-change cost at the largest count rounded up to 4 significant figures and the exponent, the least-squares slope of log time on log count over the series, rounded up to 2 decimals and to at least 1, and the shape whose time maximum is the smaller is kept: the structural shape, 52.91 ms and 1.83, whose uncapped curve reaches 774, against the expansion shape, 49.56 ms and 1.89, 794. Before the batch identity was hashed once per run the largest-expansion shape took about 6 times as long (14,332 ms at 160 changes, 43,300 at 256)';
 /** The 2026-11-29 decision on the analysis time of the change count. */
 const L11_D1B_TIME_APPROVAL =
   'Approved by the maintainer on 2026-11-29 (L11, D1(b): speed up batches, then the full analysis time on a runner 10 times slower, #383)';
@@ -2080,7 +2089,7 @@ const DEFINITIONS = [
       'runner.analysisExponentChanges',
     ],
     analysisTimeMaximum,
-    `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774 at the defaults, 1.34 times the largest count timed. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`,
+    `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 543 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (543 ÷ 576)^1.83 = 273,571 ms, about 52% of limit:analysis.maxAnalysisMs, which leaves about 251 s for model calls. Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`,
     {
       protects:
         'Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.',
@@ -2474,7 +2483,7 @@ const DEFINITIONS = [
         packetMarginAtChanges(heap, inputs, changes),
       );
     },
-    `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 543, the smallest of the three terms: the floor rule gives 543, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 774. The evidence phase binds: at 544 changes the floor (70,955,492 bytes) passes the packet cap (70,790,558), while the analysis phase still leaves 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`,
+    `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 543, the smallest of the three terms: the floor rule gives 543, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 544 changes the floor (70,955,492 bytes) passes the packet cap (70,790,558), while the analysis phase still leaves 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`,
     {
       protects:
         'Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.',

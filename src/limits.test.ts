@@ -20,6 +20,7 @@ import {
   EXPANSION_HEAP_SERIES,
   ANALYSIS_TIME_SERIES,
   HARM_SLOWER_RUNNER,
+  analysisTimeCurve,
   analysisTimeMaximum,
   expansionHeapBytesFor,
   expansionHeapFit,
@@ -1043,37 +1044,45 @@ test('the harm fits recompute from the recorded probe timings', () => {
 
 test('the analysis time maximum recomputes from the recorded timings', () => {
   // L11, D1(b) time maximum, approved by the maintainer on 2026-11-29: the fit entries are harmFit
-  // of the costlier shape at the largest count, and the time maximum is the largest count whose
-  // fitted CPU on a runner 10 times slower fits the whole guaranteed analysis time.
-  const fits = Object.entries(ANALYSIS_TIME_SERIES).map(([shape, rows]) => ({
-    shape,
-    ...harmFit(
+  // of the shape whose time maximum is the smaller, and the time maximum is the largest count,
+  // never above the largest count timed, whose fitted CPU on a runner 10 times slower fits the
+  // whole guaranteed analysis time.
+  const fits = Object.entries(ANALYSIS_TIME_SERIES).map(([shape, rows]) => {
+    const fit = harmFit(
       rows.map((row) => row.changes),
       rows.map((row) => Math.max(...row.ms)),
       limit('evidence.envelope.totalTimeoutMs'),
-    ),
-  }));
-  const costliest = fits.reduce((a, b) => (b.msPerUnit > a.msPerUnit ? b : a));
-  expect(costliest.shape).toBe('structural');
-  expect(limit('runner.analysisMsPerChange')).toBe(costliest.msPerUnit);
-  expect(limit('runner.analysisCountChanges')).toBe(costliest.count);
-  expect(limit('runner.analysisExponentChanges')).toBe(costliest.exponent);
-  const maximum = limit('packet.changesTimeMax');
-  expect(maximum).toBe(
-    analysisTimeMaximum(
-      limit('analysis.maxAnalysisMs'),
-      costliest.msPerUnit,
-      costliest.count,
-      costliest.exponent,
-    ),
+    );
+    const time = [limit('analysis.maxAnalysisMs'), fit.msPerUnit, fit.count, fit.exponent] as const;
+    return {
+      shape,
+      ...fit,
+      maximum: analysisTimeMaximum(...time),
+      curve: analysisTimeCurve(...time),
+    };
+  });
+  const binding = fits.reduce((a, b) =>
+    b.maximum < a.maximum || (b.maximum === a.maximum && b.curve < a.curve) ? b : a,
   );
-  // Every shape's fitted time at the maximum fits the analysis time on the slower runner, and
-  // one more change passes it on the costliest.
+  expect(binding.shape).toBe('structural');
+  expect(limit('runner.analysisMsPerChange')).toBe(binding.msPerUnit);
+  expect(limit('runner.analysisCountChanges')).toBe(binding.count);
+  expect(limit('runner.analysisExponentChanges')).toBe(binding.exponent);
+  const maximum = limit('packet.changesTimeMax');
+  expect(maximum).toBe(binding.maximum);
+  // The curve reaches past the largest count timed, so the cap binds: nothing is extrapolated.
+  expect(binding.curve).toBe(774);
+  expect(maximum).toBe(limit('runner.analysisCountChanges'));
+  // Every shape's fitted time at the maximum fits the analysis time on the slower runner.
   const at = (fit: (typeof fits)[number], n: number) =>
     HARM_SLOWER_RUNNER * fit.msPerUnit * fit.count * (n / fit.count) ** fit.exponent;
   for (const fit of fits)
     expect(at(fit, maximum), fit.shape).toBeLessThanOrEqual(limit('analysis.maxAnalysisMs'));
-  expect(at(costliest, maximum + 1)).toBeGreaterThan(limit('analysis.maxAnalysisMs'));
+  // At the setting maximum the fitted CPU takes about 52% of the analysis time (no share is
+  // reserved for model calls, as approved).
+  expect(
+    Math.round((100 * at(binding, limit('packet.changesMax'))) / limit('analysis.maxAnalysisMs')),
+  ).toBe(52);
   expect(limit('packet.changesMax')).toBeLessThanOrEqual(maximum);
   for (const id of ['runner.analysisMsPerChange', 'runner.analysisCountChanges'] as const)
     expect(limitEntry(id).basis).toMatchObject({

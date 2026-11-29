@@ -646,6 +646,16 @@ expansion heap series also measures that shape, at the largest of 3
 bisections per point. So the maximum is the smallest of three terms: the
 floor rule, `limit:runner.unitExpansionMaxChanges` and the time maximum.
 
+Amended (L11, D1(b) time maximum review; approved by the maintainer on
+2026-11-29, [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the time maximum is never above `limit:runner.analysisCountChanges`, the
+largest change count timed, so the cost curve is never extrapolated, as the
+expansion heap is not. Of the measured shapes, the one whose time maximum is
+the smaller is fitted. No share of the analysis time is reserved for model
+calls, so at a large change setting the CPU takes much of it. Units the
+analysis deadline stops before are recorded unattempted, and the review fails
+closed on them.
+
 ### 6. Changing a limit
 
 A change edits one register entry: its value and its basis together. The

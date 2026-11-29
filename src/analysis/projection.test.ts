@@ -451,10 +451,31 @@ test('the batch identity hashes the run once and still binds every run-wide inpu
   expect(id({})).toBe(base);
   const limits = { ...ANALYSIS_LIMITS, maxUnits: ANALYSIS_LIMITS.maxUnits - 1 };
   const [first] = input.unitIds;
-  for (const changed of [
-    id({ evaluatedAt: input.evaluatedAt + 1 }),
-    id({ limits }),
-    id({ unitIds: [first] }),
-  ])
-    expect(changed).not.toBe(base);
+  // A policy-affecting config field, and an inventory whose packet differs only in a run-wide
+  // field the model request never carries, so only the run digest can tell them apart.
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      policy: { minimumReleaseAgeDays: 30 },
+    }),
+  );
+  const inventory = {
+    ...input.inventory,
+    packet: { ...input.inventory.packet, retryAfter: '2026-11-21T00:01:00Z' },
+  };
+  const request = (changes: Partial<typeof input>) => {
+    const result = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS, ...changes });
+    if (result.kind !== 'prepared') throw new Error('preparation');
+    return result.batch.request;
+  };
+  expect(request({ inventory })).toEqual(request({}));
+  for (const [label, changed] of [
+    ['evaluation time', id({ evaluatedAt: input.evaluatedAt + 1 })],
+    ['limits', id({ limits })],
+    ['selection', id({ unitIds: [first] })],
+    ['config', id({ config })],
+    ['inventory', id({ inventory })],
+  ] as const)
+    expect(changed, label).not.toBe(base);
 });

@@ -9,11 +9,12 @@
  * every unit is analysed. Each point runs RUNS times, one process at a time so the runs do not
  * share cores, and the slowest is kept. Two shapes (tests/parity/heap-shapes.ts): `structural`,
  * the all-npm packet whose relationship limits reach the structural maximum, and `expansion`, the
- * largest-expansion shape with the scenario's four other changes. The costlier shape at the
- * largest count is fitted as the parse-cost harm fits are (harmFit in
+ * largest-expansion shape with the scenario's four other changes. Each shape is fitted as the
+ * parse-cost harm fits are (harmFit in
  * scripts/probe-parse-cost/core.ts: the per-change cost at the largest count rounded up to 4
- * significant figures, the exponent rounded up to 2 decimals and to at least 1), and the time
- * maximum is analysisTimeMaximum in src/limits.ts at limit:analysis.maxAnalysisMs.
+ * significant figures, the exponent rounded up to 2 decimals and to at least 1), and the shape whose
+ * time maximum (analysisTimeMaximum in src/limits.ts at limit:analysis.maxAnalysisMs) is the
+ * smaller is kept.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -26,7 +27,8 @@ import type * as Limits from '../../src/limits.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
-const { analysisTimeMaximum, limit } = await load<typeof Limits>('src/limits.ts');
+const { analysisTimeCurve, analysisTimeMaximum, limit } =
+  await load<typeof Limits>('src/limits.ts');
 const { harmFit } = await load<typeof Core>('scripts/probe-parse-cost/core.ts');
 
 const HERE = join(ROOT, 'scripts/measure-heap');
@@ -98,12 +100,9 @@ try {
       rows.map((row) => row.slowestMs),
       limit('evidence.envelope.totalTimeoutMs'),
     );
-    const maximum = analysisTimeMaximum(
-      limit('analysis.maxAnalysisMs'),
-      fit.msPerUnit,
-      fit.count,
-      fit.exponent,
-    );
+    const time = [limit('analysis.maxAnalysisMs'), fit.msPerUnit, fit.count, fit.exponent] as const;
+    const maximum = analysisTimeMaximum(...time);
+    const curve = analysisTimeCurve(...time);
     return {
       shape,
       rows,
@@ -112,10 +111,15 @@ try {
       exponent: fit.exponent,
       fitted: fit.fitted,
       maximum,
+      curve,
     };
   });
-  const costliest = fits.reduce((a, b) => (b.msPerChange > a.msPerChange ? b : a));
-  console.log(JSON.stringify({ node: process.version, fits, costliest: costliest.shape }, null, 2));
+  // The shape whose time maximum is the smaller binds; at a tie (both capped at the largest
+  // count timed), the one whose uncapped curve is the smaller.
+  const binding = fits.reduce((a, b) =>
+    b.maximum < a.maximum || (b.maximum === a.maximum && b.curve < a.curve) ? b : a,
+  );
+  console.log(JSON.stringify({ node: process.version, fits, binding: binding.shape }, null, 2));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
