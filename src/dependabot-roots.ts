@@ -103,61 +103,67 @@ function extract(document: unknown): DependabotRoots {
   return Object.freeze({ kind: 'roots', npm: settle(collected.npm), uv: settle(collected.uv) });
 }
 
+type RootBudget = { nodes: number; aliases: number; occurrences: number };
+type RootLimits = ReturnType<typeof dependabotRootLimits> & { maxOccurrences: number };
+
+/**
+ * The single document's tokens, charged by preflight. Only one document is accepted, so a second
+ * stops before it is inspected or composed. A parse error is malformed, as the composer would
+ * report it, so a run of error tokens, which preflight does not charge, never reaches the
+ * composer one error object each; so is a document end with no document before it, which the
+ * composer would also report without its error handler (see stopAtFirstError).
+ */
+function documentTokens(text: string, limits: RootLimits, budget: RootBudget) {
+  const tokens = [];
+  let documents = 0;
+  for (const token of new Parser().parse(text)) {
+    if (token.type === 'error') fail('malformed');
+    if (token.type === 'doc-end' && documents !== 1) fail('malformed');
+    if (token.type === 'document' && ++documents > 1) fail('malformed');
+    preflight(token, limits, budget);
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+/** The one composed document's contents; any error, warning or second document is malformed. */
+function composedContents(tokens: ReturnType<typeof documentTokens>) {
+  const composer = new Composer({
+    version: '1.2',
+    schema: 'core',
+    strict: true,
+    stringKeys: true,
+    uniqueKeys: true,
+    merge: false,
+    resolveKnownTags: false,
+    prettyErrors: false,
+    logLevel: 'silent',
+  });
+  // The first composer error throws malformed; a warning is only recorded, and is malformed too.
+  const warned = stopAtFirstError(composer);
+  const documents = [...composer.compose(tokens)];
+  if (documents.length !== 1) fail('malformed');
+  const [document] = documents;
+  const clean = !warned.value && document.errors.length === 0 && document.warnings.length === 0;
+  const contents = document.contents;
+  if (!clean || !contents || (!isMap(contents) && !isSeq(contents))) fail('malformed');
+  return contents;
+}
+
 /** Parses bounded Dependabot configuration bytes into exact npm and uv roots; never echoes input. */
 export function parseDependabotRoots(bytes: Uint8Array): DependabotRoots {
   try {
     if (bytes.byteLength > dependabotRootLimits().maxFileBytes) fail('budget');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    const budget = { nodes: 0, aliases: 0, occurrences: 0 };
     const limits = { ...dependabotRootLimits(), maxOccurrences: 0 };
-    const tokens = [];
-    let documentTokens = 0;
-    for (const token of new Parser().parse(text)) {
-      // Only one document is accepted, so stop before inspecting or composing a second. A parse
-      // error is malformed, as the composer would report it, so a run of error tokens, which
-      // preflight does not charge, never reaches the composer one error object each.
-      if (token.type === 'error') fail('malformed');
-      // So is a document end with no document before it, which the composer would also report
-      // without its error handler (see stopAtFirstError).
-      if (token.type === 'doc-end' && documentTokens !== 1) fail('malformed');
-      if (token.type === 'document' && ++documentTokens > 1) fail('malformed');
-      preflight(token, limits, budget);
-      tokens.push(token);
-    }
-    const composer = new Composer({
-      version: '1.2',
-      schema: 'core',
-      strict: true,
-      stringKeys: true,
-      uniqueKeys: true,
-      merge: false,
-      resolveKnownTags: false,
-      prettyErrors: false,
-      logLevel: 'silent',
-    });
-    // The first composer error throws malformed; a warning is only recorded, and is malformed too.
-    const warned = stopAtFirstError(composer);
-    const documents = [...composer.compose(tokens)];
-    if (documents.length !== 1) fail('malformed');
-    const [document] = documents;
-    if (
-      warned.value ||
-      document.errors.length > 0 ||
-      document.warnings.length > 0 ||
-      !document.contents
-    )
-      fail('malformed');
-    if (!isMap(document.contents) && !isSeq(document.contents)) fail('malformed');
+    const contents = composedContents(
+      documentTokens(text, limits, { nodes: 0, aliases: 0, occurrences: 0 }),
+    );
     // Aliases expand as in workflow files. The composed nodes get a budget of their own at the
     // node cap, so the cap still bounds the source's nodes and an expansion cannot pass it.
     // Keys are read leniently, as toJS read them: extract looks up only the keys it knows.
     return extract(
-      expand(
-        document.contents,
-        limits,
-        { nodes: 0, aliases: 0, occurrences: 0 },
-        { lenientKeys: true },
-      ),
+      expand(contents, limits, { nodes: 0, aliases: 0, occurrences: 0 }, { lenientKeys: true }),
     );
   } catch (error) {
     const reason = error instanceof YamlFailure ? error.reason : 'malformed';

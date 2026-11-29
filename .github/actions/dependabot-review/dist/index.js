@@ -29747,47 +29747,62 @@ function extract$2(document) {
 		uv: settle(collected.uv)
 	});
 }
+/**
+* The single document's tokens, charged by preflight. Only one document is accepted, so a second
+* stops before it is inspected or composed. A parse error is malformed, as the composer would
+* report it, so a run of error tokens, which preflight does not charge, never reaches the
+* composer one error object each; so is a document end with no document before it, which the
+* composer would also report without its error handler (see stopAtFirstError).
+*/
+function documentTokens(text, limits, budget) {
+	const tokens = [];
+	let documents = 0;
+	for (const token of new import_dist.Parser().parse(text)) {
+		if (token.type === "error") fail("malformed");
+		if (token.type === "doc-end" && documents !== 1) fail("malformed");
+		if (token.type === "document" && ++documents > 1) fail("malformed");
+		preflight$1(token, limits, budget);
+		tokens.push(token);
+	}
+	return tokens;
+}
+/** The one composed document's contents; any error, warning or second document is malformed. */
+function composedContents(tokens) {
+	const composer = new import_dist.Composer({
+		version: "1.2",
+		schema: "core",
+		strict: true,
+		stringKeys: true,
+		uniqueKeys: true,
+		merge: false,
+		resolveKnownTags: false,
+		prettyErrors: false,
+		logLevel: "silent"
+	});
+	const warned = stopAtFirstError(composer);
+	const documents = [...composer.compose(tokens)];
+	if (documents.length !== 1) fail("malformed");
+	const [document] = documents;
+	const clean = !warned.value && document.errors.length === 0 && document.warnings.length === 0;
+	const contents = document.contents;
+	if (!clean || !contents || !(0, import_dist.isMap)(contents) && !(0, import_dist.isSeq)(contents)) fail("malformed");
+	return contents;
+}
 /** Parses bounded Dependabot configuration bytes into exact npm and uv roots; never echoes input. */
 function parseDependabotRoots(bytes) {
 	try {
 		if (bytes.byteLength > dependabotRootLimits().maxFileBytes) fail("budget");
 		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-		const budget = {
-			nodes: 0,
-			aliases: 0,
-			occurrences: 0
-		};
 		const limits = {
 			...dependabotRootLimits(),
 			maxOccurrences: 0
 		};
-		const tokens = [];
-		let documentTokens = 0;
-		for (const token of new import_dist.Parser().parse(text)) {
-			if (token.type === "error") fail("malformed");
-			if (token.type === "doc-end" && documentTokens !== 1) fail("malformed");
-			if (token.type === "document" && ++documentTokens > 1) fail("malformed");
-			preflight$1(token, limits, budget);
-			tokens.push(token);
-		}
-		const composer = new import_dist.Composer({
-			version: "1.2",
-			schema: "core",
-			strict: true,
-			stringKeys: true,
-			uniqueKeys: true,
-			merge: false,
-			resolveKnownTags: false,
-			prettyErrors: false,
-			logLevel: "silent"
-		});
-		const warned = stopAtFirstError(composer);
-		const documents = [...composer.compose(tokens)];
-		if (documents.length !== 1) fail("malformed");
-		const [document] = documents;
-		if (warned.value || document.errors.length > 0 || document.warnings.length > 0 || !document.contents) fail("malformed");
-		if (!(0, import_dist.isMap)(document.contents) && !(0, import_dist.isSeq)(document.contents)) fail("malformed");
-		return extract$2(expand$2(document.contents, limits, {
+		const contents = composedContents(documentTokens(text, limits, {
+			nodes: 0,
+			aliases: 0,
+			occurrences: 0
+		}));
+		return extract$2(expand$2(contents, limits, {
 			nodes: 0,
 			aliases: 0,
 			occurrences: 0
