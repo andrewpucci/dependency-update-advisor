@@ -181,6 +181,53 @@ export function graphqlCost(body: ArrayBuffer): number | null {
   return typeof cost === 'number' && Number.isSafeInteger(cost) && cost >= 0 ? cost : null;
 }
 
+/**
+ * The response with its body replaced by one that counts, into `sample.bytes`, only the bytes the
+ * consumer reads. A reader that cancels part way (a share that stops a stream) is charged what it
+ * read, as its share was, not the whole body: a copy read in full beside it over-counted. A body
+ * the consumer never reads counts 0. A response whose body cannot be wrapped is returned as it is,
+ * with its bytes left at 0.
+ */
+function countedResponse(response: Response, sample: Sample): Response {
+  const source = response.body;
+  if (!source) return response;
+  // Taken on the consumer's first read, so a response that cannot be wrapped keeps its body.
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        reader ??= source.getReader();
+        const part = await reader.read();
+        if (part.done) {
+          controller.close();
+          return;
+        }
+        sample.bytes += part.value.byteLength;
+        controller.enqueue(part.value);
+      },
+      cancel(reason) {
+        return (reader ?? source).cancel(reason);
+      },
+    },
+    // No read ahead: a byte is counted only once the consumer asks for it.
+    { highWaterMark: 0 },
+  );
+  let counted: Response;
+  try {
+    counted = new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  } catch {
+    return response;
+  }
+  // The copy keeps what production checks of the original: where it came from and how.
+  for (const key of ['url', 'redirected', 'type'] as const)
+    Object.defineProperty(counted, key, { value: response[key], enumerable: true });
+  return counted;
+}
+
 function githubCounts(samples: readonly Sample[]) {
   const github = samples.filter((sample) => isGithubApi(sample.url));
   const graphql = github.filter((sample) => sample.graphqlCost !== undefined);
@@ -420,22 +467,17 @@ export function createDemandRecorder(
         ignoredReadings += 1;
       }
       const status = String(response.status);
-      let body: ArrayBuffer;
-      try {
-        body = await response.clone().arrayBuffer();
-      } catch {
-        // An unreadable copy of the body leaves a GraphQL request's cost unknown (null).
-        samples.push({ ...sampleBase, status, bytes: 0, ms });
-        return response;
-      }
-      samples.push({
-        ...sampleBase,
-        ...(sampleBase.graphqlCost === undefined ? {} : { graphqlCost: graphqlCost(body) }),
-        status,
-        bytes: body.byteLength,
-        ms,
-      });
-      return response;
+      const sample: Sample = { ...sampleBase, status, bytes: 0, ms };
+      samples.push(sample);
+      // GitHub charges a GraphQL request's points whatever the consumer reads, so the cost comes
+      // from a full copy of the body. Its bytes still count only as the consumer reads them.
+      if (sample.graphqlCost !== undefined)
+        try {
+          sample.graphqlCost = graphqlCost(await response.clone().arrayBuffer());
+        } catch {
+          // An unreadable copy of the body leaves the request's cost unknown (null).
+        }
+      return countedResponse(response, sample);
     };
   };
 

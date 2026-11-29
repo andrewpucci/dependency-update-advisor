@@ -26,10 +26,11 @@ async function fakePr(rest: number, costs: readonly unknown[], pre = 1) {
   for (let sent = 0; sent < pre; sent += 1) await fetch('https://api.github.com/repos/o/r', {});
   recorder.observe({ kind: 'stage-start', stage: 'advisories' });
   const advisory = labelShare('advisory', fetch);
+  // The reader consumes each body: the recorder counts only the bytes read.
   for (let sent = 0; sent < rest; sent += 1)
-    await advisory(`https://api.github.com/advisories?n=${sent}`, {});
+    await (await advisory(`https://api.github.com/advisories?n=${sent}`, {})).arrayBuffer();
   for (let sent = 0; sent < costs.length; sent += 1)
-    await advisory(GRAPHQL, { method: 'POST', body: '{}' });
+    await (await advisory(GRAPHQL, { method: 'POST', body: '{}' })).arrayBuffer();
   recorder.observe({ kind: 'stage-end', stage: 'advisories', outcome: 'enriched', reason: null });
   return recorder.report({});
 }
