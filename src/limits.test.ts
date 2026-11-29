@@ -455,8 +455,8 @@ test('the Q10 byte shares and retained caps are settings under one joint heap ma
   const { basis } = limitEntry('runner.maxEvidenceRetainedBytes');
   if (basis.kind !== 'derived') throw new Error('derived');
   // (H − packet × rate − reads × response × parse rate) ÷ retained rate − research − config.
-  expect(basis.formula(1000, 10, 2, 1, 4, 5, 2, 100, 50, 60)).toBe(
-    Math.floor((1000 - 20 - 20 - 60) / 2) - 150,
+  expect(basis.formula(1000, 10, 2, 1, 4, 5, 2, 100, 50, 60, 40)).toBe(
+    Math.floor((1000 - 20 - 20 - 60 - 40) / 2) - 150,
   );
   // The defaults fit under it, with the packet at its value.
   const total = members.reduce((sum, id) => sum + limit(id), 0);
@@ -480,16 +480,25 @@ test('the evidence retained state is sized at the retained rate', () => {
       ...Q10_RETAINED_INPUTS,
       'runner.heapBytesPerRetainedByte',
       'runner.actionsComposedHeapBytes',
+      'runner.actionsParseHeapBytes',
     ],
   });
   if (basis.kind !== 'derived') throw new Error('derived');
-  expect(basis.formula(1, 2, 3, 2.5, 7)).toBe(22);
+  expect(basis.formula(1, 2, 3, 2.5, 7, 11)).toBe(33);
   expect(Q10_RETAINED_INPUTS).toHaveLength(15);
   const retained = Q10_RETAINED_INPUTS.reduce((sum, id) => sum + limit(id), 0);
   expect(limit('runner.evidenceRetainedHeapBytes')).toBe(
     Math.ceil(retained * limit('runner.heapBytesPerRetainedByte')) +
-      limit('runner.actionsComposedHeapBytes'),
+      limit('runner.actionsComposedHeapBytes') +
+      limit('runner.actionsParseHeapBytes'),
   );
+  // One workflow parse and the response in flight are alternative peaks: the term is the parse
+  // beyond the response term, so the larger is held once (workflow parse heap, 2026-11-29).
+  const parse = limitEntry('runner.actionsParseHeapBytes').basis;
+  if (parse.kind !== 'derived') throw new Error('derived');
+  expect(parse.formula(10, 3, 1, 4, 5)).toBe(10);
+  expect(parse.formula(2, 3, 1, 4, 5)).toBe(0);
+  expect(limit('runner.actionsParseHeapBytes')).toBe(154_719_016);
 });
 
 test('the composed workflow heap fits its allowance and the node cap stays under its harm point', () => {
@@ -1308,8 +1317,8 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
   // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
   // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
-  // takes 1,328,720.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(113_306_588);
+  // takes 1,328,720, and the workflow parse peak beyond the response in flight 5,632,290.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(107_674_298);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

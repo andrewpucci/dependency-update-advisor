@@ -155,10 +155,15 @@ export function workflowDocument(shape: WorkflowShape, bytes: number): string {
   return filled(head, unit, tail, bytes);
 }
 
-/** Flow sequences of empty maps or empty sequences, for the composed-heap probe only. */
+/**
+ * Flow sequences of empty maps or empty sequences, a block sequence of one-character scalars and a
+ * block sequence of empty flow maps, for the heap probes only.
+ */
 export const WORKFLOW_CONTAINERS = Object.freeze({
   maps: { head: 'jobs: {}\nx: [', unit: '{},', tail: '{}]\n' },
   sequences: { head: 'jobs: {}\nx: [', unit: '[],', tail: '[]]\n' },
+  'block-scalars': { head: 'jobs: {}\nx:\n', unit: '- a\n', tail: '- a\n' },
+  'block-maps': { head: 'jobs: {}\nx:\n', unit: '- {}\n', tail: '- {}\n' },
 });
 
 export function containerWorkflowDocument(
