@@ -528,7 +528,15 @@ so these facts were observed on 2026-11-12 and may change:
    `limit:analysis.maxAnalysisMs` analysis maximum, `limit:analysis.maxCalls`
    call cap, and `limit:analysis.maxConcurrentCalls` concurrency do not change.
    Request bytes, units per batch, and every input bound stay as they are.
+
+   Amended (L11, exit decision D10(a); approved by the maintainer on 2026-11-28,
+   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+   `limit:analysis.responseEnvelopeBytes` keeps its value as a `safety`
+   bound. Its largest legitimate use is the documented chat completion
+   fields at their bounds, a few kilobytes, and the rest covers fields
+   Mistral may add. No real reply is recorded.
    Output cost per call roughly doubles to triples; that is accepted.
+
 5. **No other change.** Outcomes, categories, diagnostics, redirect and
    credential rules, the single-request rule, and the inner-document validator
    are unchanged. This amendment adds no failure category and no diagnostic

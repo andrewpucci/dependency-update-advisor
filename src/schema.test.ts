@@ -1057,6 +1057,17 @@ test('rejects missing or unknown C2 dependencies and unsuccessful C2 results', (
   ).toMatchObject({ ok: false });
 });
 
+test('the excerpt hard maximum fits the text byte cap at three bytes a code unit', () => {
+  // L11 exit D2(a): an excerpt of the setting's maximum in three-byte characters is accepted, and
+  // one code unit more would pass the text byte cap T4 also applies to every excerpt.
+  const maximum = limit('packet.excerptCodeUnitsMax');
+  expect(maximum).toBe(Math.floor(PACKET_LIMITS.textBytes / 3));
+  expect(Buffer.byteLength('€'.repeat(maximum))).toBeLessThanOrEqual(PACKET_LIMITS.textBytes);
+  expect(Buffer.byteLength('€'.repeat(maximum + 1))).toBeGreaterThan(PACKET_LIMITS.textBytes);
+  expect(limit('packet.excerptCodeUnits')).toBeLessThanOrEqual(maximum);
+  expect(limit('packet.changes')).toBeLessThanOrEqual(limit('packet.changesMax'));
+});
+
 test('enforces C2 excerpt code-unit bounds without losing immutable facts', () => {
   const f = contextFixture();
   f.context.dependencies[0].facts[0].excerpt = 'é'.repeat(500);

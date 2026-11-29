@@ -223,3 +223,19 @@ test('a changelog line at the registered code-unit cap is read and one code unit
   );
   expect(skipped.corroboration).toEqual({ status: 'unavailable', reasons: ['unsupported'] });
 });
+test('the corroboration reservation charges the structural visits per entry', async () => {
+  // L11 exit D11(a): the reservation is the most fixed visits corroborateUv makes to one claim,
+  // member or source (CORROBORATION_VISITS in src/limits.ts): two candidate builds and the
+  // comparison. The reservation multiplies every entry by it.
+  const { CORROBORATION_VISITS } = await import('../limits.js');
+  expect(CORROBORATION_VISITS).toEqual({ claim: 9, member: 9, source: 4 });
+  expect(limit('uv.corroborationWorkPerEntry')).toBe(9);
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('./uv-corroboration.ts', import.meta.url), 'utf8');
+  // Two candidate builds, one comparison, and the reservation over claims, changes and sources.
+  expect(source.match(/= candidate\(|candidate\(result, source, all, compared/g)).toHaveLength(2);
+  expect(source.match(/compare\(all, result\.changes\)/g)).toHaveLength(1);
+  expect(source.replace(/\s+/g, ' ')).toContain(
+    "limit('uv.corroborationWorkPerEntry') * (all.length + result.changes.length + result.sources.length + 1)",
+  );
+});

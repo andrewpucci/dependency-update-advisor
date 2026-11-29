@@ -59,7 +59,7 @@ test('PACKET_LIMITS is a frozen view of the register with the same values and ke
   expect(Object.isFrozen(PACKET_LIMITS)).toBe(true);
   const packetIds = [...REGISTER.keys()].filter((id) => id.startsWith('packet.')).sort();
   expect(packetIds).toEqual(keys.map((key) => `packet.${key}`).sort());
-  expect(packetIds).toHaveLength(17);
+  expect(packetIds).toHaveLength(19);
 });
 
 test('checkRegister names an entry whose basis kind is not one of the six', () => {
@@ -794,7 +794,8 @@ test('the evidence deadline is an adopter setting whose hard maximum leaves one 
     limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs'),
   );
   expect(limit('analysis.publicationReserveMs')).toBe(5 * limit('github.requestTimeoutMs'));
-  expect(limit('job.maxEvidenceDeadlineMs')).toBe(471_971);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
+  expect(limit('job.maxEvidenceDeadlineMs')).toBe(524_569);
   // The window-derived research ceilings follow the setting (L11, Q1(a)).
   const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
     entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -945,6 +946,7 @@ const HARM_CAPS = [
   ['w2.registry.maxJsonEntries', 'registry', 'RegistryJsonEntry'],
   ['w2.uv.maxTomlEntries', 'toml', 'UvTomlEntry'],
   ['w2.actions.maxAliasExpansions', 'workflow-aliases', 'AliasExpansion'],
+  ['w2.graph.maxGraphWork', 'graph-npm', 'GraphWorkUnit'],
 ] as const;
 
 test('the harm fits recompute from the recorded probe timings', () => {
@@ -1098,7 +1100,8 @@ test('the analysis settings are bounded by the change limit, the calls it needs 
       limit('analysis.publicationReserveMs') -
       limit('job.freshnessAllowance'),
   );
-  expect(limit('job.maxAnalysisTimeMs')).toBe(471_971);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
+  expect(limit('job.maxAnalysisTimeMs')).toBe(524_569);
   // The analysis time cap copies it (L11, 2026-11-28), so it follows the evidence deadline down to
   // the one model call that limit:job.maxEvidenceDeadlineMs leaves.
   expect(limit('analysis.maxAnalysisMs')).toBe(limit('job.maxAnalysisTimeMs'));

@@ -444,6 +444,23 @@ export const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 3_574 });
  * code it comes from, so a new category, reason or action text fails that test until this
  * changes with it.
  */
+/**
+ * The fixed visits corroborateUv (src/evidence/uv-corroboration.ts) makes to each entry beyond the
+ * claims × changes comparison term, per kind of entry. candidate() runs twice (the capacity check
+ * and the result). In one build a claim is visited 4 times (its text mapped, the lines joined, the
+ * lines hashed for the assertion id, and the assertion list sliced), a changed member 4 times
+ * (sourceChunks, its subjects copied into the chunk, the chunk ids hashed for the source id, and
+ * the observation's member ids), and a source 2 times (the source filter and, on a conflict, the
+ * file-list status map). compare() visits each claim once more, and each matched member once more
+ * when it spreads them for the sort. The sort's comparisons and the SHA-256 hashing proportional
+ * to the claim text's bytes are not visits and are not counted. src/evidence/uv-corroboration.test.ts
+ * pins the reservation to this count.
+ */
+export const CORROBORATION_VISITS = Object.freeze({
+  claim: 2 * 4 + 1,
+  member: 2 * 4 + 1,
+  source: 2 * 2,
+});
 export const UNIT_TEXT = Object.freeze({
   /** Evidence categories one change may carry: 3 required, installScript, 4 optional signals. */
   categories: 8,
@@ -1101,6 +1118,8 @@ const L11_APPROVAL = 'approved by the maintainer on 2026-11-27 (L11, #383)';
 /** The 2026-11-28 approval of the decisions for the stopped L11 entries (#383). */
 const L11_STOPS_APPROVAL =
   'approved by the maintainer on 2026-11-28 (L11, decisions for the stopped entries, #383)';
+/** The 2026-11-28 approval of the L11 exit decisions D1 to D11 (#383), option (a) for each. */
+const L11_EXIT_APPROVAL = 'Approved by the maintainer on 2026-11-28 (L11 exit decisions, #383)';
 /** The 2026-11-28 approval that set five parse and work caps at their measured CPU harm points. */
 const L11_HARM_APPROVAL =
   'Approved by the maintainer on 2026-11-28 (L11, follow-up to Q8(a), #383): the basis is a measured platform property, which E4 admits when the measuring command is recorded';
@@ -1674,6 +1693,12 @@ export const SIGNAL_EXCERPT = Object.freeze({
  * Pinned by the structural test named on context.maxSourceCandidates.
  */
 export const SNAPSHOT_FIXED_READS = 7;
+/**
+ * The change count of the largest-expansion packet limit:runner.unitExpansionHeapBytes was measured
+ * on (tests/parity/expansion-packet.ts at the default limit:packet.changes, npm run measure:heap on
+ * 2026-11-28). limit:packet.changesMax copies it (L11 exit D1(a)).
+ */
+export const MEASURED_EXPANSION_CHANGES = 128;
 
 /**
  * The smallest source and reachability verdict records T4 accepts (src/schema.ts source and
@@ -2095,20 +2120,35 @@ const DEFINITIONS = [
     },
     test: 'src/relaunch.test.ts > sizes the heap with the register formula and the runner memory',
   },
-  {
-    id: 'packet.changes',
-    value: 128,
-    unit: 'count',
-    protects:
-      'A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.',
-    effect:
-      'The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.',
-    basis: {
-      kind: 'unjustified',
-      note: 'stopped (L11, Q27(a), #383): the approved basis is adopter config with default 128 and a hard maximum from a render test at that count and the GitHub quota, but the register measured the decision-unit expansion heap (limit:runner.unitExpansionHeapBytes) and sized limit:packet.floorBytes at this count, and the expansion grows with the relationship limits, about the square of the change count, so a setting above 128 takes limit:packet.bytes down by an amount no register term states. The hard maximum is a new value. Value unchanged',
+  configured(
+    'packet.changes',
+    128,
+    'count',
+    { setting: 'limits.coverage.packetChanges (provisional)', maximum: 'packet.changesMax' },
+    `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now.`,
+    {
+      protects:
+        'A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.',
+      effect:
+        'The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.',
+      test: 'src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet',
     },
-    test: 'src/units.test.ts > keeps the entire accepted 128-change inventory; T4 overflow has no usable packet',
-  },
+    L11_EXIT_APPROVAL,
+  ),
+  derived(
+    'packet.changesMax',
+    'count',
+    [],
+    () => MEASURED_EXPANSION_CHANGES,
+    `The hard maximum of the change setting: the change count at which limit:runner.unitExpansionHeapBytes was measured (MEASURED_EXPANSION_CHANGES in src/limits.ts, the largest-expansion packet of tests/parity/expansion-packet.ts at 128 changes). The expansion grows with the relationship limits, about the square of the change count, so above this count the measured heap no longer bounds it and limit:packet.bytes would fall by an amount no register term states; until the expansion is measured against the change count, an adopter can only lower the setting. ${L11_EXIT_APPROVAL}: D1(a).`,
+    {
+      protects:
+        'Keeps the change setting at or below the count the unit expansion heap was measured at, so the packet cap stays sized for the largest packet a setting admits.',
+      effect:
+        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.',
+      test: 'src/units.test.ts > the unit expansion of the largest-expansion packet stays inside its structural bound',
+    },
+  ),
   derived(
     'packet.sources',
     'count',
@@ -2285,20 +2325,38 @@ const DEFINITIONS = [
     },
     test: 'src/schema.test.ts > enforces exactly the serialized context byte cap across 128 dependencies',
   },
-  {
-    id: 'packet.excerptCodeUnits',
-    value: 500,
-    unit: 'code units',
-    protects:
-      'Repository excerpts are untrusted text that is passed to the analysis model; an unbounded excerpt would grow the model input and the packet.',
-    effect:
-      'An over-long excerpt rejects the context with budget on context. Policy signals mark an over-long known value as truncated and drop it.',
-    basis: {
-      kind: 'unjustified',
-      note: 'stopped (L11, Q27(a), #383): the approved basis is adopter config with default 500 and a hard maximum of (limit:packet.contextBytes − the per-fact overhead) ÷ 6, which is 19,817, but an excerpt must also fit limit:packet.textBytes (3,782 UTF-8 bytes, src/schema.ts context), so an excerpt of three-byte characters is refused past 1,260 code units, and limit:signals.reasonCodeUnits, which follows this setting, would then put finding rationales past limit:packet.textBytes. The hard maximum is a new value. Value unchanged',
+  configured(
+    'packet.excerptCodeUnits',
+    500,
+    'code units',
+    {
+      setting: 'limits.coverage.excerptCodeUnits (provisional)',
+      maximum: 'packet.excerptCodeUnitsMax',
     },
-    test: 'src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts',
-  },
+    `The adopter: a longer excerpt shows the model more of each usage and discloses more source, at more model input; the excerpt files remain the adopter's choice. Section 5 admitted it as configuration (L11, Q27(a)); limit:packet.facts, limit:signals.reasonCodeUnits and limit:signals.npmMaxMaintainers follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D2(a).`,
+    {
+      protects:
+        'Repository excerpts are untrusted text that is passed to the analysis model; an unbounded excerpt would grow the model input and the packet.',
+      effect:
+        'An over-long excerpt rejects the context with budget on context. Policy signals mark an over-long known value as truncated and drop it.',
+      test: 'src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts',
+    },
+    L11_EXIT_APPROVAL,
+  ),
+  derived(
+    'packet.excerptCodeUnitsMax',
+    'code units',
+    ['packet.textBytes'],
+    (bytes) => Math.floor(bytes / 3),
+    `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,782 ÷ 3⌋ = 1,260. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,260 − 69) ÷ 2⌋ = 595 and the cut reason's finding rationale at most 660 code units and about 1,850 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,817, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`,
+    {
+      protects:
+        'Keeps the excerpt setting within the text byte cap T4 applies to every excerpt, so a configured excerpt is never refused for its bytes.',
+      effect:
+        'Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.',
+      test: 'src/schema.test.ts > the excerpt hard maximum fits the text byte cap at three bytes a code unit',
+    },
+  ),
   derived(
     'packet.facts',
     'count',
@@ -2435,14 +2493,40 @@ const DEFINITIONS = [
       test: 'none: derived into job.window; no code compares against job.budget itself. JOB_BUDGET_MS (src/budget.ts:4) is read only by budget.test.ts, and job.window (src/budget.ts:15) is compared in src/runtime.ts:187 (now - started >= window) and used as the analysis deadline in src/pipeline.ts:500',
     },
   ),
-  unjustified('job.preStartupAllowance', 60_000, 'milliseconds', {
+  {
+    id: 'runner.startupMs',
+    value: 740.17,
+    unit: 'milliseconds',
     protects:
-      "The pipeline clock starts at runStartup, after the review step has spent time on Node load, the relaunch and the self-check; this allowance keeps the window inside the step's timeout.",
-    effect:
-      'Shortens the job window by 60,000 ms, so the analysis and freshness deadlines move earlier; it converts no outcome to success.',
-    note: "pending a hosted-runner run (L11, item 10(b), approved by the maintainer on 2026-11-28, #383): the review's timeout is now on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step no longer count against it (they count against the job timeout, limit:workflow.dependabotReview.review.timeoutMinutes). What remains is the in-step time before runStartup takes the job start: Node load, the relaunch and the self-check, a platform property. The recorded command is npm run probe:runtime-baseline, after npm run build, inside a workflow step on the smallest supported hosted runner (ubuntu-latest, 2 CPUs); it reports startupMs, the slowest of 5 runs from the parent's process start to the relaunched child's exit, which follows right after the job start. It has not been run: the proposal expects it to free about 55 s of the 60,000. The value stays the user's 2026-11-11 choice until that run gives a basis",
-    test: 'none: subtracted only inside job.window (src/budget.ts:9 and :15); the window is enforced by src/runtime.ts:187, covered by the existing test in src/runtime.test.ts:267, and the analysis deadline at src/pipeline.ts:500 is pinned by the existing deadline tests',
-  }),
+      'Records the in-step time before runStartup takes the job start: Node load, the relaunch and the startup self-check, so limit:job.preStartupAllowance can keep the job window inside the review step.',
+    basis: {
+      kind: 'measured',
+      command: 'npm run probe:runtime-baseline',
+      corpus:
+        'after npm run build, 2 invocations of 5 runs each of the built action bundle with no workflow environment, so it relaunches, runs its startup self-check and exits 78 at the missing runtime inputs; Node 24.22.3 on Linux x64, 4 CPUs, a development container, not a hosted runner',
+      statistic:
+        'startupMs, the slowest run from the parent process start to the relaunched child exit, which follows right after runStartup takes the job start: 740.165 ms in the first invocation and 657.658 ms in the second (its runs 573.9 to 657.7 ms), so 740.165, rounded up to 2 decimals',
+      headroom:
+        'none: a platform property, not a demand; limit:job.preStartupAllowance applies the allowance of #467 for a runner 10 times slower',
+      measured: '2026-11-28',
+    },
+    effect: 'Not enforced: limit:job.preStartupAllowance derives from it.',
+    test: 'tests/probe-runtime-baseline/core.test.ts > the in-step startup runs from the parent start to the child exit, the slowest run kept',
+  },
+  derived(
+    'job.preStartupAllowance',
+    'milliseconds',
+    ['runner.startupMs'],
+    (startup) => Math.ceil(HARM_SLOWER_RUNNER * startup),
+    `The in-step time before runStartup takes the job start, limit:runner.startupMs, on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, rounded up: ⌈10 × 740.17⌉ = 7,402 ms. The review's timeout is on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step count against the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes), not this window (L11, item 10(b), approved 2026-11-28). The earlier 60,000 was the user's 2026-11-11 choice. ${L11_EXIT_APPROVAL}: D3(a), measured locally rather than on a hosted runner.`,
+    {
+      protects:
+        "The pipeline clock starts at runStartup, after the review step has spent time on Node load, the relaunch and the self-check; this allowance keeps the window inside the step's timeout.",
+      effect:
+        'Shortens the job window by the allowance, so the analysis and freshness deadlines move earlier; it converts no outcome to success.',
+      test: 'none: subtracted only inside job.window (src/budget.ts:9 and :15); the window is enforced by src/runtime.ts:187, covered by the existing test in src/runtime.test.ts:267, and the analysis deadline at src/pipeline.ts:500 is pinned by the existing deadline tests',
+    },
+  ),
   derived(
     'job.window',
     'milliseconds',
@@ -3307,14 +3391,20 @@ const DEFINITIONS = [
       test: 'src/github-read.test.ts > accepts exact file entry count and rejects one beyond %s',
     },
   ),
-  unjustified('w2.session.maxJsonEntries', 200_000, 'count', {
-    protects:
-      'Caps JSON properties and array elements across examined GitHub responses, so a hostile or very large response cannot make the reader walk unbounded structure (memory and CPU).',
-    effect:
-      'Crossing the cumulative count throws budget and marks the session stopped, so the current read fails and later reads are refused.',
-    test: 'src/github-read.test.ts > accepts exact cumulative JSON-entry boundary at %s',
-    note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm. The harm is measured: as the session reads, parses and walks a response of empty arrays, the costliest of three shapes per entry, doubling around limit:w2.session.maxResponseBytes from 87,381 to 1,398,101 entries, the slowest of 5 runs takes 19.6 to 475.5 ms, each doubling multiplying it by 1.89, 2.08, 3.62 and 1.71 (npm run probe:parse-cost -- harm session, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.21 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 11.3 million entries, a quarter of limit:evidence.envelope.totalTimeoutMs. The largest legitimate use is not: the count is cumulative across every pull-request, file-list, commit, tree, blob and dependency-comparison response of the run, and their entries depend on the repository's trees and file lists, which no recorded response gives (the 20 recorded GitHub example responses, at most 498 entries each, cover none of these reads). It needs a live run over large repositories. Value unchanged",
-  }),
+  derived(
+    'w2.session.maxJsonEntries',
+    'count',
+    ['w2.session.maxTotalBytes'],
+    (bytes) => Math.floor(bytes / 2),
+    `Half the session byte cap, limit:w2.session.maxTotalBytes, rounded down: every JSON property or array element takes at least 2 bytes with its separator, and the count is cumulative across the session's responses, which that cap also bounds, so the count never binds before the bytes and refuses no response the share admits. 12,582,912 ÷ 2 = 6,291,456 at the defaults. It stays under the measured CPU harm point: as the session reads, parses and walks a response of empty arrays, the costliest shape, doubling around limit:w2.session.maxResponseBytes from 87,381 to 1,398,101 entries, the slowest of 5 runs takes 19.6 to 475.5 ms, growing as the count to the power 1.21, so with the allowance of #467 for a runner 10 times slower harm begins near 11.3 million entries, a quarter of limit:evidence.envelope.totalTimeoutMs (npm run probe:parse-cost -- harm session, on 2026-11-28 under Node 24.22.3). It follows the session byte setting (L11, Q1(a)). ${L11_EXIT_APPROVAL}: D5(a).`,
+    {
+      protects:
+        'Caps JSON properties and array elements across examined GitHub responses, so a hostile or very large response cannot make the reader walk unbounded structure (memory and CPU).',
+      effect:
+        'Crossing the cumulative count throws budget and marks the session stopped, so the current read fails and later reads are refused.',
+      test: 'src/github-read.test.ts > accepts exact cumulative JSON-entry boundary at %s',
+    },
+  ),
   derived(
     'w2.session.maxResponseBytes',
     'bytes',
@@ -3772,14 +3862,48 @@ const DEFINITIONS = [
       'The metadata is trimmed to the longest fitting root prefix with explicit budget gaps; if no prefix fits the result is unavailable with reason budget.',
     test: 'src/evidence/uv.test.ts > retention keeps a deterministic root prefix and every omitted file scope visible',
   }),
-  unjustified('w2.graph.maxGraphWork', 500_000, 'count', {
-    protects:
-      'Caps structural inspection and proof-search steps in the npm and uv graph stages, so PR-controlled dependency graphs cannot drive unbounded CPU time.',
-    effect:
-      'Exhaustion throws budget: the uv graph result is unavailable with reason budget, while the uv core inventory with budget observations is kept at the minimum passing work; npm proofs past the cut are truncated with budget reasons.',
-    test: 'src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit',
-    note: "stopped (L11, Q8(a), #383): the approved basis is safety, which merges only with its largest legitimate use and its harm, and the largest legitimate use is not established. The probe's locks are synthetic: with one member changed, a lock in uv's format needs 398,072 units at 290 packages and 1,477,888 at 582 when each package depends on the next, and 656,604 at 234 packages and 2,527,674 at 469 when the project depends on every package (npm run probe:parse-cost -- harm graph-uv, on 2026-11-28 under Node 24.22.3), so the uv work grows faster than the package count, but a real lock is a shallow graph, not a chain or a star, and these figures do not say what one needs. Of the 4 recorded public uv.lock files (up to 1,009 packages, npm run probe:parse-cost -- use, on 2026-11-28), only 1, of 97 packages, is within limit:w2.uv.maxFileBytes, and it gives no work figure: no manifest was recorded with it, and against one rebuilt from the lock the stage reports a declaration conflict and unsupported entries and reads no change. It needs a live run over real uv PRs, each lock with its pyproject.toml, base and head. The npm stage needs 71,471 and 81,389 units for the two shapes at limit:w2.npm.maxFileBytes (2,096 and 2,255 packages). Harm, for the record: the npm stage is the costlier per unit; on chain lockfiles doubling around limit:w2.npm.maxFileBytes from 18,125 to 283,087 units, the slowest of 5 runs takes 14.9 to 369.1 ms, each doubling multiplying it by 2.40, 2.00, 1.85 and 2.80 (npm run probe:parse-cost -- harm graph-npm, on 2026-11-28 under Node 24.22.3); the cost grows a little faster than the count, as the count to the power 1.13 fitted over the series, so on that curve, with the allowance of #467 for a runner 10 times slower, harm begins near 3.4 million units, a quarter of limit:evidence.envelope.totalTimeoutMs. Value unchanged",
-  }),
+  derived(
+    'w2.graph.maxGraphWork',
+    'count',
+    [
+      'evidence.envelope.totalTimeoutMs',
+      'runner.parseMsPerGraphWorkUnit',
+      'runner.parseCountGraphWorkUnit',
+      'runner.parseExponentGraphWorkUnit',
+    ],
+    harmPoint,
+    `The CPU harm point of the graph work count (harmPoint in src/limits.ts), measured on the npm stage, the costlier per unit (the uv stage charges the same budget): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountGraphWorkUnit units at limit:runner.parseMsPerGraphWorkUnit each, growing as the count to the power limit:runner.parseExponentGraphWorkUnit: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 490,061 × (6,000 ÷ 975.7)^(1/1) = 3,013,561 at the defaults, 6.15 times the largest count timed. It follows the evidence deadline setting. The probe's synthetic npm lockfiles at limit:w2.npm.maxFileBytes need 108,259 units (chain) and 123,293 (star), and the synthetic uv locks of the earlier stop note needed up to 2,527,674 units at 469 packages (npm run probe:parse-cost -- harm graph-uv, 2026-11-28); no real uv PR has been timed, and a real lock is a shallower graph than those. A higher count enlarges no structure: the graph stage's input and output are held inside limit:w2.graph.maxRetainedBytes. limit:packet.bytes does not depend on it. ${L11_EXIT_APPROVAL}: D9(a), as with the other harm-point caps (${L11_HARM_APPROVAL}).`,
+    {
+      protects:
+        'Caps structural inspection and proof-search steps in the npm and uv graph stages, so PR-controlled dependency graphs cannot drive unbounded CPU time.',
+      effect:
+        'Exhaustion throws budget: the uv graph result is unavailable with reason budget, while the uv core inventory with budget observations is kept at the minimum passing work; npm proofs past the cut are truncated with budget reasons.',
+      test: 'src/evidence/uv-paths.test.ts > optional proof-work exhaustion retains the entire usable inventory and an explicit limit',
+    },
+  ),
+  ...parseFit(
+    {
+      cost: 'runner.parseMsPerGraphWorkUnit',
+      count: 'runner.parseCountGraphWorkUnit',
+      exponent: 'runner.parseExponentGraphWorkUnit',
+    },
+    'w2.graph.maxGraphWork',
+    {
+      counter: 'graph-npm',
+      corpus:
+        'npm package-lock.json pairs of chain and star graphs filling doubling sizes around limit:w2.npm.maxFileBytes (190,172 to 3,042,756 bytes), one member changed, run through the npm graph stage (src/evidence/npm-graph.ts) with its work cap lifted; measured on 2026-11-28 for the L11 exit, after the file cap became 760,689 bytes',
+      shape: 'star',
+      series:
+        '31,313 to 490,061 units, the slowest run takes 77.6, 138.3, 207.3, 478.1 and 975.7 ms',
+      count: 490_061,
+      slowestMs: '975.7',
+      msPerUnit: 0.001991,
+      fitted: '0.9171',
+      exponent: 1,
+      spread: '4.38 times',
+      extrapolation: '6.15',
+    },
+  ),
   retainedSetting('w2.graph.maxRetainedBytes', 'limits.graphRetainedBytes', 2_000_000, 'bytes', {
     protects:
       "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
@@ -5368,14 +5492,20 @@ const DEFINITIONS = [
       'Caller limits whose responseBytes is below the reply formula fail preparation as budget (src/analysis/projection.ts). A reply over limit:analysis.responseBytes fails as response-size at runtime.',
     test: 'src/analysis/bounds.test.ts > every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle',
   },
-  unjustified('analysis.responseEnvelopeBytes', 65_536, 'bytes', {
+  {
+    id: 'analysis.responseEnvelopeBytes',
+    value: 65_536,
+    unit: 'bytes',
     protects:
       "Allowance for the reply's JSON envelope on top of the token text, so a maximal valid reply is not rejected as oversize.",
+    basis: {
+      kind: 'safety',
+      reason: `Largest legitimate use: the documented chat completion fields (https://docs.mistral.ai/api/endpoint/chat) that the transport reads or allows (src/analysis/mistral.ts document and replyText) at their bounds, written compactly: a 64-character id, the object chat.completion, created and the three usage counts at the largest safe integer, a model id of limit:config.maxModelCodeUnits code units each escaped to 6 bytes, one choice with index, finish_reason stop and null logprobs, and an assistant message whose content is limit:analysis.maxContentChunks chunks, every one a thinking chunk wrapping one empty text chunk, with null tool_calls and false prefix. That envelope is 4,961 bytes (src/analysis/bounds.test.ts); every thinking and text character is a completion token, which limit:analysis.completionTokens × limit:analysis.maxTokenCodeUnits already counts. The rest, about 13 times that envelope, covers fields Mistral may add without notice. Harm above: every envelope byte is one more limit:analysis.responseBytes byte for each call in flight, which limit:analysis.replyHeapBytes holds at the reply heap rate, so a larger allowance lowers limit:packet.bytes; at 65,536 it is 0.39% of limit:analysis.responseBytes. No real reply is recorded in the repository. ${L11_EXIT_APPROVAL}: D10(a).`,
+    },
     effect:
       'Caller limits whose responseBytes is below the formula fail preparation as budget (projection.ts:132-137). A reply over responseBytes fails as response-size at runtime (mistral.ts:350).',
-    test: 'src/analysis/bounds.test.ts > every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle',
-    note: 'stopped (L11, #383): the approved basis is safety, whose largest legitimate use is the id, model, usage and choices metadata of a real Mistral reply. No reply is recorded in the repository (the replies in src/analysis/mistral.test.ts are synthetic), and this session has no Mistral key to record one, so the largest legitimate use cannot be checked offline. The harm above is measured by the register: every envelope byte is one more limit:analysis.responseBytes byte per call, carried into limit:analysis.replyHeapBytes. Value unchanged.',
-  }),
+    test: 'src/analysis/bounds.test.ts > a maximal documented Mistral envelope fits the envelope allowance',
+  },
   derived(
     'advisories.maxLookups',
     'count',
@@ -5616,14 +5746,20 @@ const DEFINITIONS = [
     effect: 'A longer line is skipped and yields no claim; the remaining lines are still read.',
     test: 'src/evidence/uv-corroboration.test.ts > a changelog line at the registered code-unit cap is read and one code unit longer is skipped',
   },
-  unjustified('uv.corroborationWorkPerEntry', 64, 'count', {
-    protects:
-      'Each corroborated entry reserves a fixed work cost before any contradiction is learned, so corroboration cannot run past the work budget (CPU).',
-    effect:
-      'Work that exceeds the graph budget stops corroboration with reason budget, while the validated inventory is kept.',
-    note: "stopped (L11, #383): the approved basis is derived from a structural test with no inputs, and no structural count gives 64. The reservation stands in for work that the candidate and comparison steps of src/evidence/uv-corroboration.ts do without charging it. corroborateUv builds the candidate twice, and each build visits every claim, changed member and source a fixed small number of times (the claim lines, their join and the canonical form hashed for the assertion id; each member's source chunk, its chunk id and the member list; the source filter and, on a conflict, the status map); the comparison visits each claim once more, besides the claims × changes term the reservation already adds. That is fewer than ten visits per entry, plus a sort of the members and SHA-256 hashing proportional to the claim text's bytes, and the observations and gaps each build copies are not in the reserved sum at all. The approval said the row then moves to a changed value, which needs a new approval. Value unchanged",
-    test: 'none: a multiplier inside the corroboration reservation at src/evidence/uv-corroboration.ts:326; the sum is spent against the graph work budget, which graphWork enforces (src/evidence/uv-input.ts:59-61, left < 0 throws budget) with the limit w2.graph.maxGraphWork (src/collection.ts:60)',
-  }),
+  derived(
+    'uv.corroborationWorkPerEntry',
+    'count',
+    [],
+    () => Math.max(...Object.values(CORROBORATION_VISITS)),
+    `The most fixed visits corroborateUv makes to one claim, changed member or source beyond the claims × changes comparison term (CORROBORATION_VISITS in src/limits.ts): 9 for a claim or a member, 4 for a source, so the reservation covers the most-visited kind. The earlier 64 had no structural count behind it. The members' sort comparisons and the hashing proportional to the claim text's bytes are not visits and stay uncharged, as before; the work is still spent against limit:w2.graph.maxGraphWork. ${L11_EXIT_APPROVAL}: D11(a).`,
+    {
+      protects:
+        'Each corroborated entry reserves a fixed work cost before any contradiction is learned, so corroboration cannot run past the work budget (CPU).',
+      effect:
+        'Work that exceeds the graph budget stops corroboration with reason budget, while the validated inventory is kept.',
+      test: 'src/evidence/uv-corroboration.test.ts > the corroboration reservation charges the structural visits per entry',
+    },
+  ),
   {
     id: 'handoff.maxTraces',
     value: 32,

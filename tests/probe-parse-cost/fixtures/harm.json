@@ -184,6 +184,30 @@
           "most": 228310
         }
       }
+    ],
+    "graph-npm": [
+      {
+        "shape": "chain",
+        "invocations": 3,
+        "units": [27475, 54607, 108259, 215563, 430205],
+        "slowestMs": [56.926, 171.806, 222.781, 352.317, 783.513],
+        "spread": 4.85,
+        "harmPerInvocation": {
+          "least": 2503894,
+          "most": 3293084
+        }
+      },
+      {
+        "shape": "star",
+        "invocations": 3,
+        "units": [31313, 62165, 123293, 245549, 490061],
+        "slowestMs": [77.585, 138.326, 207.285, 478.116, 975.675],
+        "spread": 4.379,
+        "harmPerInvocation": {
+          "least": 3013561,
+          "most": 3506084
+        }
+      }
     ]
   }
 }

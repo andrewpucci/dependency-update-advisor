@@ -659,6 +659,17 @@ has not been made. Item 1's "`timeout-minutes` and
 `JOB_BUDGET_MS` are unchanged" is narrowed accordingly; no job-start anchor is
 read and no clock is converted.
 
+Amended (L11, exit decision D3(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`preStartupAllowanceMs` (`limit:job.preStartupAllowance`) is now derived:
+the slowest in-step startup `npm run probe:runtime-baseline` measured
+locally, after `npm run build` (`limit:runner.startupMs`), times 10, the
+allowance of #467 for a slower runner, rounded up. It was measured in a
+development container, not on a hosted runner; a hosted-runner run of the same
+command remains a check, not a gate. The item 6 literals move with it: the
+final freshness reads end by 841,805 ms and the analysis deadline is
+865,083 ms on the injected clock.
+
 ### Amendment 3 Boundaries
 
 - **Always:** keep one derived `jobWindowMs`, keep the final freshness check as

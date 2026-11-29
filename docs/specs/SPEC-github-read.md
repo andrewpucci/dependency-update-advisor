@@ -327,6 +327,13 @@ response. The npm and uv collectors copy it as their per-file caps; the
 Actions reader keeps GitHub's lower workflow file limit,
 `limit:w2.actions.maxFileBytes`.
 
+Amended (L11, exit decision D5(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxJsonEntries` is `limit:w2.session.maxJsonEntries`, half
+the session byte cap (`limit:w2.session.maxTotalBytes`): every entry takes at
+least 2 bytes, so the count never binds before the bytes. It stays below the
+measured CPU harm point of the session's parse and walk.
+
 Per-response and per-file byte limits cannot exceed the total byte limit;
 the request timeout cannot exceed the session lifetime. The transport's
 exposed decompressed chunks are counted before JSON parsing. Comparison

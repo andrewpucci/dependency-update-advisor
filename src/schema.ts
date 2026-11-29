@@ -14,6 +14,7 @@ export const PACKET_LIMITS = Object.freeze({
   bytes: limit('packet.bytes'),
   floorBytes: limit('packet.floorBytes'),
   changes: limit('packet.changes'),
+  changesMax: limit('packet.changesMax'),
   sources: limit('packet.sources'),
   minSourceBytes: limit('packet.minSourceBytes'),
   findings: limit('packet.findings'),
@@ -27,6 +28,7 @@ export const PACKET_LIMITS = Object.freeze({
   listEntries: limit('packet.listEntries'),
   contextBytes: limit('packet.contextBytes'),
   excerptCodeUnits: limit('packet.excerptCodeUnits'),
+  excerptCodeUnitsMax: limit('packet.excerptCodeUnitsMax'),
   facts: limit('packet.facts'),
 });
 const ECOSYSTEMS = ['npm', 'actions', 'uv'] as const;

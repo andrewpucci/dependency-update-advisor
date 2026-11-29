@@ -413,14 +413,17 @@ test('records a head that moved during a late model step as stale, not as a fail
   ]);
 });
 
+/** When the PR file list is read: 230,000 ms into the job, inside the evidence deadline. */
+const FILES_READ_AT = limit('job.preStartupAllowance') + 230_000;
+
 /**
- * A job that spent the whole pre-startup allowance (60,000 ms on the runner clock) before
+ * A job that spent the whole pre-startup allowance (limit:job.preStartupAllowance on the runner clock) before
  * `runStartup` took its job start. Evidence time passes first, so the publication reserve, not
- * the 600,000 ms analysis cap, sets the model's deadline; the model then runs to just before it.
+ * the analysis cap, sets the model's deadline; the model then runs to just before it.
  */
 async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
   const github = mockGithub({ changes: await upstreamScenario() });
-  const clock = { now: 60_000 };
+  const clock = { now: limit('job.preStartupAllowance') };
   const base = dependenciesFor(github, { now: () => clock.now });
   const analyze = base.model?.analyze;
   if (!analyze) throw new Error('fixture must configure a model');
@@ -442,7 +445,7 @@ async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
     },
     fetch: async (url, init) => {
       const path = new URL(url).pathname;
-      if (path.includes('/pulls/42/files')) clock.now = Math.max(clock.now, 290_000);
+      if (path.includes('/pulls/42/files')) clock.now = Math.max(clock.now, FILES_READ_AT);
       const response = await github.fetch(url, init);
       if (modelEnded) {
         // Each final read takes the full request timeout, as a slow GitHub would make it.
@@ -462,27 +465,29 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   // The reads of the final freshness check ran, and their stderr matches the control.
   expect(late.finalReadEnds.length).toBeGreaterThan(0);
   expect(late.stderr).not.toEqual(control.stderr);
-  // The call runs from the files read at 290,000 ms to the analysis deadline (job start 60,000 +
-  // window − freshness allowance) less the publication reserve, ending 1 ms before it.
+  // The call runs from the files read at FILES_READ_AT to the analysis deadline (job start at the
+  // pre-startup allowance + window − freshness allowance) less the publication reserve, ending 1 ms
+  // before it.
   const callMs =
-    60_000 +
+    limit('job.preStartupAllowance') +
     limit('job.window') -
     limit('job.freshnessAllowance') -
     limit('analysis.publicationReserveMs') -
-    290_000 -
+    FILES_READ_AT -
     1;
   expect(late.stderr[0]).toContain(`analysis 1 call (${callMs} ms), max split depth 0`);
-  // 900,000 ms runner timeout less the 60,000 ms publication reserve, as a literal.
-  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(840_000);
+  // 900,000 ms runner timeout less the 58,195 ms publication reserve, as a literal.
+  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(841_805);
 });
 
 test('hands analysis a deadline inside the job window, not the full job budget', async () => {
   vi.mocked(assessmentModule.reviewPacket).mockClear();
   await runWithPreStartupTime(false);
-  // Job start 60,000 + job window - freshness allowance.
+  // Job start at the pre-startup allowance + job window - freshness allowance.
   expect(assessmentModule.reviewPacket).toHaveBeenCalledWith(
     expect.objectContaining({
-      deadlineMs: 60_000 + limit('job.window') - limit('job.freshnessAllowance'),
+      // 7,402 + 892,598 − 34,917, as a literal.
+      deadlineMs: 865_083,
     }),
   );
 });

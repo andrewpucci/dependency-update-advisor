@@ -191,10 +191,17 @@ test('a test reference naming a missing title is a problem', () => {
 });
 
 test('an unjustified entry is a problem only while migration is closed', () => {
-  expect(migrationProblems(REGISTER, false)).toContainEqual(
-    expect.stringContaining('packet.changes'),
-  );
-  expect(migrationProblems(REGISTER, true)).toEqual([]);
+  // A synthetic entry, so the real register's progress cannot make this test vacuous.
+  const guessed: Limit = {
+    ...entryOf('handoff.maxTraces'),
+    id: 'example.guessed',
+    basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
+  };
+  const only = new Map([[guessed.id, guessed]]);
+  expect(migrationProblems(only, false)).toEqual([
+    'example.guessed: unjustified entry while migration is closed',
+  ]);
+  expect(migrationProblems(only, true)).toEqual([]);
 });
 
 test('with migration closed, a new unjustified entry fails and a justified register passes', () => {
