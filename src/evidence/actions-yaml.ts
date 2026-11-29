@@ -364,11 +364,12 @@ function extract(
  * types; src/evidence/actions-yaml.test.ts checks that it is still called.
  *
  * Three composer paths in yaml 2.9.1 push an error directly, without the handler: a top-level
- * `error` token (both readers refuse one before composing), a `doc-end` with no document before
- * it, and a token type the composer does not know. Each makes one error object per top-level
- * token, so an orphan `...` line costs one per 4 bytes, and the read still ends malformed through
- * the document's or composer's errors. A yaml upgrade must re-check these paths
- * (dist/compose/composer.js, `next`) and any new ones.
+ * `error` token, a `doc-end` with no document before it, and a token type the composer does not
+ * know. Each would make one error object per top-level token. Both readers refuse the first two
+ * before composing. yaml 2.9.1's parser emits a `document` before every `doc-end` and no other
+ * token type, so neither the orphan nor the unknown type reaches the composer today, and the read
+ * would still end malformed through the composer's errors. A yaml upgrade must re-check these
+ * paths (dist/compose/composer.js, `next`) and any new ones.
  */
 export function stopAtFirstError(composer: Composer): { value: boolean } {
   const warned = { value: false };
@@ -400,6 +401,9 @@ export function readWorkflow(
       // error is malformed, as the composer would report it; refusing it here keeps a run of error
       // tokens, which preflight does not charge, from reaching the composer one error object each.
       need(token.type !== 'error');
+      // A document end with no document before it is malformed too: the composer would push an
+      // error object for it without the handler (see stopAtFirstError).
+      need(token.type !== 'doc-end' || documentTokens === 1);
       if (token.type === 'document') need(++documentTokens === 1);
       preflight(token, limits, budget);
       tokens.push(token);

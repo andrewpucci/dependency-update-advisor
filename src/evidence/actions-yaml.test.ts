@@ -142,6 +142,39 @@ test('refuses a parse error as malformed at its first error token, before compos
   expect(read('jobs: {}\nx: [a]\n]\n')).toEqual({ kind: 'unavailable', reason: 'malformed' });
 });
 
+test('refuses a run of document ends at the file cap as malformed, before composing', () => {
+  const text = `jobs: {}\n${'...\n'.repeat((limits.maxFileBytes - 9) / 4)}`;
+  expect(text.length).toBeLessThanOrEqual(limits.maxFileBytes);
+  const compose = vi.spyOn(Composer.prototype, 'compose');
+  const next = vi.spyOn(Parser.prototype, 'next');
+  try {
+    expect(read(text)).toEqual({ kind: 'unavailable', reason: 'malformed' });
+    expect(compose).not.toHaveBeenCalled();
+    // The second `...` starts a second document, refused before the run is parsed further.
+    expect(next.mock.calls.length).toBeLessThan(limits.maxFileBytes / 4);
+  } finally {
+    compose.mockRestore();
+    next.mockRestore();
+  }
+});
+
+test('refuses a document end with no document before it, before composing', () => {
+  // yaml 2.9.1 never emits one, but the composer would report it without its error handler.
+  const orphan = { type: 'doc-end', offset: 0, source: '...' } as const;
+  const parse = vi.spyOn(Parser.prototype, 'parse').mockImplementation(function* () {
+    yield orphan as never;
+  });
+  const compose = vi.spyOn(Composer.prototype, 'compose');
+  try {
+    expect(read('...\n')).toEqual({ kind: 'unavailable', reason: 'malformed' });
+    expect(compose).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+    compose.mockRestore();
+  }
+  expect(read('jobs: {}\n...\n')).toMatchObject({ kind: 'parsed' });
+});
+
 test('stops composing at the first composer error and keeps no warning objects', () => {
   // Each comma past the first in a flow sequence is a composer error, with no error token and no
   // charged node, so composition must stop at the first one.

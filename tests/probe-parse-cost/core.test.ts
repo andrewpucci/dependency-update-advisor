@@ -182,8 +182,8 @@ test('the parse-probe workflows fill their budget exactly, and only the refused 
     expect(text.length, shape).toBe(bytes);
     expect(text.endsWith('\n'), shape).toBe(true);
     const parsed = () => parseYaml(text, { maxAliasCount: -1, uniqueKeys: false });
-    // The two malformed shapes, and the aliases ending in a colon, which name no anchor.
-    if (['brackets', 'commas', 'ambiguous-aliases'].includes(shape))
+    // The malformed shapes, and the aliases ending in a colon, which name no anchor.
+    if (['brackets', 'commas', 'doc-ends', 'ambiguous-aliases'].includes(shape))
       expect(parsed, shape).toThrow();
     else expect((parsed() as { jobs: object }).jobs, shape).toBeDefined();
   }

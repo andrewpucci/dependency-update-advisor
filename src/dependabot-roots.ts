@@ -115,6 +115,9 @@ export function parseDependabotRoots(bytes: Uint8Array): DependabotRoots {
       // error is malformed, as the composer would report it, so a run of error tokens, which
       // preflight does not charge, never reaches the composer one error object each.
       if (token.type === 'error') fail('malformed');
+      // So is a document end with no document before it, which the composer would also report
+      // without its error handler (see stopAtFirstError).
+      if (token.type === 'doc-end' && documentTokens !== 1) fail('malformed');
       if (token.type === 'document' && ++documentTokens > 1) fail('malformed');
       preflight(token, limits, budget);
       tokens.push(token);

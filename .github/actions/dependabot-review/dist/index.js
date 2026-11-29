@@ -2553,8 +2553,8 @@ const DEFINITIONS = [
 		basis: {
 			kind: "measured",
 			command: "npm run probe:parse-cost -- workflow-parse",
-			corpus: "crafted workflows, never a recorded file, each exactly limit:w2.actions.maxFileBytes (500,000 bytes; WORKFLOW_PARSE_SHAPES in scripts/probe-parse-cost/core.ts): flow sequences of one-character scalars, empty maps, empty sequences, quoted empty scalars, aliases and ambiguous aliases, flow sequences of nested one- and two-scalar sequences, one-key maps and one-entry sequences, sequences and maps nested to the file cap, one job of uses: steps, block sequences of scalars, empty flow maps and one-scalar flow sequences, comment lines, and two malformed shapes, a run of stray brackets (a parse error a byte) and a run of commas in a flow sequence (a composer error a byte), each read by the production path, scripts/probe-parse-cost/workflow-read.ts register, with the production limits, each run in its own process; on Node 24.22.3 (V8 13.6)",
-			statistic: "per shape, the bisected minimum old space on the production path: the smallest --max-old-space-size, in whole MiB, at which workflow-read.ts register completes with a 1 MiB semi space, the largest of 3 bisections, less the heap the loaded modules hold after a full collection (workflow-read.ts baseline, 14,052,288 bytes), the baseline src/evidence/actions-yaml.heap.test.ts adds the parse term to, divided by the input bytes and rounded up to 0.01; the densest shape is kept: sequences nested to the file cap, which the depth cap refuses as budget only after the parser has built the tree, 267 MiB (279,969,792 bytes; 267, 266 and 266 over the 3 bisections), less the modules, 265,917,504 bytes, 531.835008 a byte, rounded up to 531.84 (nested one-scalar sequences 487.79, aliases 473.11, empty maps 458.43, empty sequences 454.24, nested two-scalar sequences 441.66, one-entry sequences 418.59, one-character scalars 408.10, block one-scalar sequences 380.84, one-key maps 361.97, quoted 359.87, nested maps 336.80, ambiguous aliases 309.54, block maps 252.91, block scalars 227.75, uses: steps 194.19, commas 124.99, comments 122.89, stray brackets 15.94), measured on 2026-11-29",
+			corpus: "crafted workflows, never a recorded file, each exactly limit:w2.actions.maxFileBytes (500,000 bytes; WORKFLOW_PARSE_SHAPES in scripts/probe-parse-cost/core.ts): flow sequences of one-character scalars, empty maps, empty sequences, quoted empty scalars, aliases and ambiguous aliases, flow sequences of nested one- and two-scalar sequences, one-key maps and one-entry sequences, sequences and maps nested to the file cap, one job of uses: steps, block sequences of scalars, empty flow maps and one-scalar flow sequences, comment lines, and three malformed shapes, a run of stray brackets (a parse error a byte), a run of commas in a flow sequence (a composer error a byte) and a run of document ends (`...` lines, refused at the second document), each read by the production path, scripts/probe-parse-cost/workflow-read.ts register, with the production limits, each run in its own process; on Node 24.22.3 (V8 13.6)",
+			statistic: "per shape, the bisected minimum old space on the production path: the smallest --max-old-space-size, in whole MiB, at which workflow-read.ts register completes with a 1 MiB semi space, the largest of 3 bisections, less the heap the loaded modules hold after a full collection (workflow-read.ts baseline, 14,052,288 bytes), the baseline src/evidence/actions-yaml.heap.test.ts adds the parse term to, divided by the input bytes and rounded up to 0.01; the densest shape is kept: sequences nested to the file cap, which the depth cap refuses as budget only after the parser has built the tree, 267 MiB (279,969,792 bytes; 267, 266 and 266 over the 3 bisections), less the modules, 265,917,504 bytes, 531.835008 a byte, rounded up to 531.84 (nested one-scalar sequences 487.79, aliases 473.11, empty maps 458.43, empty sequences 454.24, nested two-scalar sequences 441.66, one-entry sequences 418.59, one-character scalars 408.10, block one-scalar sequences 380.84, one-key maps 361.97, quoted 359.87, nested maps 336.80, ambiguous aliases 309.54, block maps 252.91, block scalars 227.75, uses: steps 194.19, commas 124.99, comments 122.89, stray brackets 15.94, and document ends 13.84, the largest of 3 bisections at 20 MiB, added with the orphan document end check), measured on 2026-11-29",
 			headroom: "none: a platform property, not a demand; the bisection gives the smallest whole MiB that completes, an upper bound on the minimum, and the largest of 3 bisections is kept",
 			measured: "2026-11-29"
 		},
@@ -13163,11 +13163,12 @@ function extract$3(value, budget, limits) {
 * types; src/evidence/actions-yaml.test.ts checks that it is still called.
 *
 * Three composer paths in yaml 2.9.1 push an error directly, without the handler: a top-level
-* `error` token (both readers refuse one before composing), a `doc-end` with no document before
-* it, and a token type the composer does not know. Each makes one error object per top-level
-* token, so an orphan `...` line costs one per 4 bytes, and the read still ends malformed through
-* the document's or composer's errors. A yaml upgrade must re-check these paths
-* (dist/compose/composer.js, `next`) and any new ones.
+* `error` token, a `doc-end` with no document before it, and a token type the composer does not
+* know. Each would make one error object per top-level token. Both readers refuse the first two
+* before composing. yaml 2.9.1's parser emits a `document` before every `doc-end` and no other
+* token type, so neither the orphan nor the unknown type reaches the composer today, and the read
+* would still end malformed through the composer's errors. A yaml upgrade must re-check these
+* paths (dist/compose/composer.js, `next`) and any new ones.
 */
 function stopAtFirstError(composer) {
 	const warned = { value: false };
@@ -13193,6 +13194,7 @@ function readWorkflow(bytes, limits, budget = {
 		let documentTokens = 0;
 		for (const token of new import_dist.Parser().parse(text)) {
 			need$5(token.type !== "error");
+			need$5(token.type !== "doc-end" || documentTokens === 1);
 			if (token.type === "document") need$5(++documentTokens === 1);
 			preflight$1(token, limits, budget);
 			tokens.push(token);
@@ -29450,6 +29452,7 @@ function parseDependabotRoots(bytes) {
 		let documentTokens = 0;
 		for (const token of new import_dist.Parser().parse(text)) {
 			if (token.type === "error") fail("malformed");
+			if (token.type === "doc-end" && documentTokens !== 1) fail("malformed");
 			if (token.type === "document" && ++documentTokens > 1) fail("malformed");
 			preflight$1(token, limits, budget);
 			tokens.push(token);
