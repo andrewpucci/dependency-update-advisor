@@ -337,6 +337,14 @@ keep real packets far below it.
   first for those two lists, and the count is an early reject before any
   record is validated. The fact count per dependency, `limit:packet.facts`, is
   the number of largest facts `limit:packet.contextBytes` holds.
+- Amended (L11, D1(b); approved by the maintainer on 2026-11-29,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  `limit:packet.changes` is an adopter setting whose default is unchanged. Its
+  hard maximum, `limit:packet.changesMax`, is the largest change count at which
+  this cap stays at or above `limit:packet.floorBytes`, within the change
+  counts at which the decision-unit expansion was measured. The expansion term
+  `limit:runner.unitExpansionHeapBytes` follows the setting, as
+  SPEC-limit-register section 5 describes.
 
 The cap deliberately rejects PRs containing more than `limit:packet.changes`
 detected changes.

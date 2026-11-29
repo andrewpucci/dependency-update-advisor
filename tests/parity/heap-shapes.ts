@@ -67,8 +67,11 @@ export function expansionShape(dump: { packet: unknown }, idCodeUnits: number) {
   for (const change of eligible)
     bySource.set(change.to!.sourceId, [...(bySource.get(change.to!.sourceId) ?? []), change]);
   const groups = [...bySource.values()];
-  const perGroup = Math.ceil(anchors / groups.length);
-  const chosen = groups.flatMap((group) => group.slice(0, perGroup)).slice(0, anchors);
+  // Round robin over the lockfile groups, so every group that holds a transitive update also
+  // holds an anchor its relationship can start from, however many copies the packet has.
+  const chosen: Change[] = [];
+  for (let i = 0; chosen.length < anchors; i++)
+    for (const group of groups) if (group[i] && chosen.length < anchors) chosen.push(group[i]);
   const transitive = eligible.filter((change) => !chosen.includes(change));
   for (const anchor of chosen) anchor.role = 'direct';
   const lockfiles = (revision: string) =>

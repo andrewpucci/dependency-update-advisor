@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { limit } from './limits.js';
-import { Composer } from 'yaml';
+import { Composer, Parser } from 'yaml';
 import { collectorRoots, dependabotRootLimits, parseDependabotRoots } from './dependabot-roots.js';
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -429,5 +429,47 @@ test('the YAML node cap admits exactly the registered node count and refuses one
   expect(parseDependabotRoots(document(cap + 1))).toEqual({
     kind: 'unavailable',
     reason: 'budget',
+  });
+});
+
+test('refuses a parse error or a composer error as malformed at the first, before the rest', () => {
+  const cap = dependabotRootLimits().maxFileBytes;
+  const head = 'version: 2\nupdates: []\nx: [a]\n';
+  const compose = vi.spyOn(Composer.prototype, 'compose');
+  const next = vi.spyOn(Parser.prototype, 'next');
+  try {
+    // A run of stray brackets is one top-level error token a byte, which preflight does not charge.
+    expect(parseDependabotRoots(encode(`${head}${']'.repeat(cap - head.length - 1)}\n`))).toEqual({
+      kind: 'unavailable',
+      reason: 'malformed',
+    });
+    expect(compose).not.toHaveBeenCalled();
+    expect(next.mock.calls.length).toBeLessThan(cap / 4);
+  } finally {
+    compose.mockRestore();
+    next.mockRestore();
+  }
+  // Each comma past the first in a flow sequence is a composer error with no error token.
+  const commas = `version: 2\nupdates: []\nx: [a${','.repeat(cap / 2)}a]\n`;
+  const errors = vi.spyOn(Composer.prototype as unknown as { decorate: () => void }, 'decorate');
+  try {
+    expect(parseDependabotRoots(encode(commas))).toEqual({
+      kind: 'unavailable',
+      reason: 'malformed',
+    });
+    // The composer stopped at the first error, before it decorated a document with the rest.
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+  // A warning is malformed, as before, and so is a single parse error.
+  const ambiguous = `version: 2\nupdates: []\nx: &a a\ny: [*a:]\n`;
+  expect(parseDependabotRoots(encode(ambiguous))).toEqual({
+    kind: 'unavailable',
+    reason: 'malformed',
+  });
+  expect(parseDependabotRoots(encode(`${head}]\n`))).toEqual({
+    kind: 'unavailable',
+    reason: 'malformed',
   });
 });

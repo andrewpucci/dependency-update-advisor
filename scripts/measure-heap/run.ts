@@ -24,6 +24,11 @@
  * - `limit:runner.unitExpansionHeapBytes`: the largest-expansion packet (124 members in the
  *   expansion shape, tests/parity/heap-shapes.ts) less the large packet and its own bytes at the
  *   plain rate, plus 1 MiB of resolution, within the derived projection caps.
+ * - `limit:runner.unitExpansionHeapBytesPerLimit` and `limit:runner.unitExpansionHeapBytesPerChange`
+ *   (L11 exit D1(b)): the same figure for the expansion series, the expansion shape at 64 to 576
+ *   changes and the single packet above, fitted by expansionHeapFit (src/limits.ts);
+ *   `limit:runner.unitExpansionMaxChanges` is the largest count. `npm run measure:heap --
+ *   expansion` measures only the plain rate and the series, in about two hours on 4 cores.
  * - `limit:runner.evidenceHeapBytesPerPacketByte`: the same growth with PHASE=evidence, which stops
  *   after revalidation, from the large packet to it repeated 16 times, plus 1 MiB of resolution.
  * - `limit:runner.heapBytesPerEvidenceByte`: one response body of exactly
@@ -51,7 +56,8 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
 const { BINARY_BYTES } = await load<typeof Format>('src/format.ts');
-const { limit } = await load<typeof Limits>('src/limits.ts');
+const { expansionHeapFit, limit, maxRelationshipLimits } =
+  await load<typeof Limits>('src/limits.ts');
 
 const HERE = join(ROOT, 'scripts/measure-heap');
 const FLAGS = [
@@ -77,6 +83,18 @@ const PARALLEL = availableParallelism();
 const TWO_BATCH_MEMBERS = '12';
 /** 124 npm members give limit:packet.changes changes with the scenario's fixed four; checked below. */
 const EXPANSION_MEMBERS = '124';
+/** 60 npm members give 64 changes with the scenario's four others, repeated up to 9 times. */
+const SERIES_MEMBERS = '60';
+const SERIES_COPIES = ['1', '2', '3', '4', '5', '7', '9'].map(Number);
+/** The series packets bisected over the whole heap, whose fit brackets the larger ones. */
+const SERIES_FIT_COPIES = '4';
+/** A larger series packet is bisected to 1/256 of its guess, as a power of two MiB. */
+const SERIES_RESOLUTION_SHARE = '256';
+/** The bracket a guessed bisection starts from: 4% and 8 MiB either side of the guess. */
+const GUESS_SPREAD = Number('0.04');
+const GUESS_MARGIN_MIB = Number('8');
+/** `npm run measure:heap -- expansion` measures only the plain rate and the expansion series. */
+const ONLY_EXPANSION = process.argv[2] === 'expansion';
 /**
  * Room for the repeated packet's records; only written register values can be overridden. The
  * projection caps are derived from the packet counts (limit:analysis.projectionBytes), so they
@@ -134,22 +152,142 @@ function completes(
   });
 }
 
-/** The smallest --max-old-space-size, in MiB, at which the run completes. */
+/**
+ * The smallest --max-old-space-size, in MiB, at which the run completes, to within `resolution`
+ * MiB (the result is at most that much above it). With a `guess`, the bisection starts from a
+ * bracket around it, widened until its top completes and its bottom does not, so a large run needs
+ * fewer bisection steps; the result is the same.
+ */
 async function minimumOldSpace(
   file: string,
   env: NodeJS.ProcessEnv = {},
   script = 'measure.ts',
+  guess?: number,
+  resolution = 1,
 ): Promise<number> {
+  const cap = Math.floor(limit('runner.heapBytes') / BINARY_BYTES.MiB);
   let low = 0;
-  let high = Math.floor(limit('runner.heapBytes') / BINARY_BYTES.MiB);
-  if (!(await completes(file, env, high, script)))
+  let high = cap;
+  if (guess !== undefined) {
+    let margin = Math.ceil(guess * GUESS_SPREAD) + GUESS_MARGIN_MIB;
+    high = Math.min(cap, Math.ceil(guess) + margin);
+    while (high < cap && !(await completes(file, env, high, script))) {
+      low = high;
+      margin *= 2;
+      high = Math.min(cap, high + margin);
+    }
+    if (low === 0) {
+      low = Math.max(0, Math.floor(guess) - margin);
+      while (low > 0 && (await completes(file, env, low, script))) {
+        high = low;
+        margin *= 2;
+        low = Math.max(0, low - margin);
+      }
+    }
+  }
+  if (high === cap && !(await completes(file, env, high, script)))
     throw new Error(`${file} fails at the heap limit`);
-  while (high - low > 1) {
+  while (high - low > resolution) {
     const middle = Math.floor((low + high) / 2);
     if (await completes(file, env, middle, script)) high = middle;
     else low = middle;
   }
   return high;
+}
+
+type Built = {
+  bytes: number;
+  changes: number;
+  findings: number;
+  expansion: { anchors: number; transitive: number; limits: number };
+};
+
+/**
+ * The expansion series (L11 exit D1(b)): the expansion shape on the large-inventory scenario at
+ * SERIES_MEMBERS members, whose records are repeated SERIES_COPIES times under fresh ids, so the
+ * change count runs from 64 to 576, with the single largest-expansion packet (EXPANSION_MEMBERS
+ * members, 128 changes) beside them. Each packet is measured with the change cap at its own
+ * count, the finding cap at its findings and the call cap at two calls a change, so every unit
+ * reaches analysis and render; every other value is the register's. Its expansion heap is what it
+ * needs beyond the large plain packet and its own bytes at the plain rate, plus the bisection
+ * resolution, as for the single expansion packet. The packets up to SERIES_FIT_COPIES copies are
+ * bisected to 1 MiB over the whole heap; the larger ones from a bracket around the bound those
+ * give, to a resolution of 1/256 of the guess rounded down to a power of two MiB, which the
+ * figure then adds.
+ */
+async function expansionSeries(
+  dir: string,
+  base: { mib: number; packetBytes: number },
+  plainRate: number,
+) {
+  // The series, and the single largest-expansion packet at the default change count with it.
+  const shapes = [
+    ...SERIES_COPIES.map((copies) => ({ copies, members: SERIES_MEMBERS })),
+    { copies: 1, members: EXPANSION_MEMBERS },
+  ];
+  const points = shapes.map(({ copies, members }) => {
+    const file = join(dir, `series-${members}-${copies}.json`);
+    const built = JSON.parse(
+      node([join(HERE, 'packet.ts'), file, members, String(copies), 'expansion']),
+    ) as Built;
+    const env = {
+      HEAP_LIMIT_OVERRIDES: [
+        `packet.changes=${Math.max(built.changes, limit('packet.changes'))}`,
+        `packet.findings=${Math.max(built.findings, limit('packet.findings'))}`,
+        `analysis.maxCalls=${Math.max(2 * built.changes, limit('analysis.maxCalls'))}`,
+      ].join(','),
+    };
+    return { copies, file, built, env };
+  });
+  const heapOf = (built: Built, mib: number, resolution: number) =>
+    Math.ceil(
+      (mib - base.mib + resolution) * BINARY_BYTES.MiB -
+        plainRate * (built.bytes - base.packetBytes),
+    );
+  const result = (point: (typeof points)[number], mib: number, resolution: number) => {
+    const row = {
+      changes: point.built.changes,
+      limits: point.built.expansion.limits,
+      structuralLimits: maxRelationshipLimits(point.built.changes),
+      packetBytes: point.built.bytes,
+      minimumOldSpaceMiB: mib,
+      resolutionMiB: resolution,
+      heapBytes: heapOf(point.built, mib, resolution),
+    };
+    console.error(JSON.stringify(row));
+    return row;
+  };
+  const small = points.filter((point) => point.copies <= Number(SERIES_FIT_COPIES));
+  const large = points.filter((point) => point.copies > Number(SERIES_FIT_COPIES));
+  const first = await pool(
+    small.map(
+      (point) => async () => result(point, await minimumOldSpace(point.file, point.env), 1),
+    ),
+  );
+  const fit = expansionHeapFit(first);
+  const guess = (built: Built) =>
+    base.mib +
+    (fit.perLimit * built.expansion.limits +
+      fit.perChange * built.changes +
+      plainRate * (built.bytes - base.packetBytes)) /
+      BINARY_BYTES.MiB;
+  const resolutionOf = (mib: number) =>
+    Math.max(1, 2 ** Math.floor(Math.log2(mib / Number(SERIES_RESOLUTION_SHARE))));
+  // The largest run first, so it is not left alone at the end.
+  const rest = await pool(
+    [...large].reverse().map((point) => async () => {
+      const resolution = resolutionOf(guess(point.built));
+      const mib = await minimumOldSpace(
+        point.file,
+        point.env,
+        'measure.ts',
+        guess(point.built),
+        resolution,
+      );
+      return result(point, mib, resolution);
+    }),
+  );
+  return [...first, ...rest.reverse()];
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'measure-heap-'));
@@ -166,167 +304,211 @@ try {
     repeated: describe(repeated, overrides),
     twoBatch: describe(twoBatch),
   };
-  if (runs.twoBatch.calls !== limit('analysis.maxConcurrentCalls'))
-    throw new Error(`the two-batch packet made ${runs.twoBatch.calls} calls`);
-  const replies = await Promise.all(
-    SHAPES.map(async (shape) => ({
-      shape,
-      respBytes: describe(twoBatch, { RESP: shape }).respBytes ?? 0,
-      mib: await minimumOldSpace(twoBatch, { RESP: shape }),
-    })),
-  );
-  const mib = {
-    large: await minimumOldSpace(large),
-    repeated: await minimumOldSpace(repeated, overrides),
-    twoBatch: await minimumOldSpace(twoBatch),
-  };
-  const perPacketByte =
-    ((mib.repeated - mib.large) * BINARY_BYTES.MiB) /
-    (runs.repeated.packetBytes - runs.large.packetBytes);
-
-  // The densest valid shape: the same packets with every 64-hex id shortened.
-  const denseLarge = join(dir, 'dense-large.json');
-  const denseRepeated = join(dir, 'dense-repeated.json');
-  node([join(HERE, 'packet.ts'), denseLarge, LARGE_MEMBERS, '1', 'dense']);
-  node([join(HERE, 'packet.ts'), denseRepeated, LARGE_MEMBERS, REPEATS, 'dense']);
-  // The largest decision-unit expansion, at limit:packet.changes changes. The projection caps
-  // are derived from its structural bound (limit:analysis.projectionBytes), so it passes them.
-  const expansion = join(dir, 'expansion.json');
-  const built = JSON.parse(
-    node([join(HERE, 'packet.ts'), expansion, EXPANSION_MEMBERS, '1', 'expansion']),
-  ) as { changes: number };
-  if (built.changes !== limit('packet.changes'))
-    throw new Error(`the expansion packet has ${built.changes} changes`);
-  const expansionOverrides = {};
-  const shapeRuns = {
-    denseLarge: describe(denseLarge),
-    denseRepeated: describe(denseRepeated, overrides),
-    expansion: describe(expansion, expansionOverrides),
-  };
-  if (shapeRuns.expansion.calls === null)
-    throw new Error(`the expansion packet stopped before analysis: ${shapeRuns.expansion.kind}`);
-  const [denseLargeMib = 0, denseRepeatedMib = 0, expansionMib = 0] = await pool([
-    () => minimumOldSpace(denseLarge),
-    () => minimumOldSpace(denseRepeated, overrides),
-    () => minimumOldSpace(expansion, expansionOverrides),
-  ]);
-  const densePerPacketByte =
-    ((denseRepeatedMib - denseLargeMib) * BINARY_BYTES.MiB) /
-    (shapeRuns.denseRepeated.packetBytes - shapeRuns.denseLarge.packetBytes);
-  // What the expansion packet needs beyond the large packet and its own bytes at the plain rate,
-  // plus 1 MiB of bisection resolution: the decision-unit expansion.
-  const expansionHeap =
-    (expansionMib - mib.large) * BINARY_BYTES.MiB +
-    BINARY_BYTES.MiB -
-    perPacketByte * (shapeRuns.expansion.packetBytes - runs.large.packetBytes);
-
-  // The evidence phase: the packet through assembly's serialization, validation and
-  // revalidation only, and one response body at the cap through each reader's parse path.
-  const evidenceRepeated = join(dir, 'evidence-repeated.json');
-  node([join(HERE, 'packet.ts'), evidenceRepeated, LARGE_MEMBERS, EVIDENCE_REPEATS]);
-  const evidenceOverrides = {
-    PHASE: 'evidence',
-    HEAP_LIMIT_OVERRIDES: overridesFor(EVIDENCE_REPEATS),
-  };
-  const evidenceRepeatedBytes = describe(evidenceRepeated, evidenceOverrides).packetBytes;
-  const [evidenceLarge = 0, evidenceRepeatedMib = 0, ...measuredMib] = await pool([
-    () => minimumOldSpace(large, { PHASE: 'evidence' }),
-    () => minimumOldSpace(evidenceRepeated, evidenceOverrides),
-    ...READER_SHAPES.flatMap((shape) =>
-      ['1', RETAINED_COUNT].map(
-        (count) => () => minimumOldSpace(`${shape} ${count}`, {}, 'retained.ts'),
-      ),
-    ),
-    ...READERS.flatMap((reader) =>
-      ['empty', ...READER_SHAPES].map(
-        (shape) => () => minimumOldSpace(`${reader} ${shape}`, {}, 'evidence.ts'),
-      ),
-    ),
-  ]);
-  // Bisection finds each minimum to within 1 MiB, so a difference of two is low by under 1 MiB;
-  // both evidence-phase figures add that 1 MiB, an upper bound rather than a midpoint.
-  const resolution = BINARY_BYTES.MiB;
-  const evidencePerPacketByte =
-    ((evidenceRepeatedMib - evidenceLarge) * BINARY_BYTES.MiB + resolution) /
-    (evidenceRepeatedBytes - runs.large.packetBytes);
-  const retainedMib = measuredMib.slice(0, READER_SHAPES.length * 2);
-  const readerMib = measuredMib.slice(READER_SHAPES.length * 2);
-  const retained = READER_SHAPES.map((shape, i) => {
-    const one = retainedMib[2 * i] ?? 0;
-    const many = retainedMib[2 * i + 1] ?? 0;
-    return {
-      shape,
-      minimumOldSpaceMiB: { 1: one, [RETAINED_COUNT]: many },
-      perRetainedByte:
-        ((many - one) * BINARY_BYTES.MiB + resolution) /
-        ((Number(RETAINED_COUNT) - 1) * BINARY_BYTES.MiB),
-    };
-  });
-  const worstRetained = retained.reduce((a, b) => (b.perRetainedByte > a.perRetainedByte ? b : a));
-  const responseBytes = limit('evidence.envelope.maxResponseBytes');
-  const perReader = READERS.map((reader, r) => {
-    const row = readerMib.slice(
-      r * (READER_SHAPES.length + 1),
-      (r + 1) * (READER_SHAPES.length + 1),
+  if (ONLY_EXPANSION) {
+    const [largeMib = 0, repeatedMib = 0] = await pool([
+      () => minimumOldSpace(large),
+      () => minimumOldSpace(repeated, overrides),
+    ]);
+    const plainRate =
+      ((repeatedMib - largeMib) * BINARY_BYTES.MiB) /
+      (runs.repeated.packetBytes - runs.large.packetBytes);
+    const series = await expansionSeries(
+      dir,
+      { mib: largeMib, packetBytes: runs.large.packetBytes },
+      plainRate,
     );
-    const [empty = 0, ...shapes] = row;
-    const mibByShape = Object.fromEntries(READER_SHAPES.map((shape, i) => [shape, shapes[i] ?? 0]));
-    const worstMib = Math.max(...Object.values(mibByShape));
-    // A shape no heavier than the two-element body never reached the parse.
-    if (worstMib <= empty) throw new Error(`${reader}: the body at the cap was not parsed`);
-    return {
-      reader,
-      minimumOldSpaceMiB: { empty, ...mibByShape },
-      perResponseByte: ((worstMib - empty) * BINARY_BYTES.MiB + resolution) / responseBytes,
+    console.log(
+      JSON.stringify(
+        {
+          node: process.version,
+          minimumOldSpaceMiB: { large: largeMib, repeated: repeatedMib },
+          packetBytes: { large: runs.large.packetBytes, repeated: runs.repeated.packetBytes },
+          heapBytesPerPacketByte: plainRate,
+          expansionSeries: series,
+          expansionFit: expansionHeapFit(series),
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    if (runs.twoBatch.calls !== limit('analysis.maxConcurrentCalls'))
+      throw new Error(`the two-batch packet made ${runs.twoBatch.calls} calls`);
+    const replies = await Promise.all(
+      SHAPES.map(async (shape) => ({
+        shape,
+        respBytes: describe(twoBatch, { RESP: shape }).respBytes ?? 0,
+        mib: await minimumOldSpace(twoBatch, { RESP: shape }),
+      })),
+    );
+    const mib = {
+      large: await minimumOldSpace(large),
+      repeated: await minimumOldSpace(repeated, overrides),
+      twoBatch: await minimumOldSpace(twoBatch),
     };
-  });
-  const worstReader = perReader.reduce((a, b) => (b.perResponseByte > a.perResponseByte ? b : a));
-  const worst = replies.reduce((a, b) => (b.mib > a.mib ? b : a));
-  const replyHeap = worst.mib * BINARY_BYTES.MiB - perPacketByte * runs.twoBatch.packetBytes;
-  const inFlight = worst.respBytes * limit('analysis.maxConcurrentCalls');
-  console.log(
-    JSON.stringify(
-      {
-        node: process.version,
-        responseBytes: limit('analysis.responseBytes'),
-        maxConcurrentCalls: limit('analysis.maxConcurrentCalls'),
-        minimumOldSpaceMiB: { ...mib, ...Object.fromEntries(replies.map((r) => [r.shape, r.mib])) },
-        packetBytes: Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.packetBytes])),
-        heapBytesPerPacketByte: perPacketByte,
-        dense: {
-          minimumOldSpaceMiB: { large: denseLargeMib, repeated: denseRepeatedMib },
-          packetBytes: {
-            large: shapeRuns.denseLarge.packetBytes,
-            repeated: shapeRuns.denseRepeated.packetBytes,
+    const perPacketByte =
+      ((mib.repeated - mib.large) * BINARY_BYTES.MiB) /
+      (runs.repeated.packetBytes - runs.large.packetBytes);
+
+    // The densest valid shape: the same packets with every 64-hex id shortened.
+    const denseLarge = join(dir, 'dense-large.json');
+    const denseRepeated = join(dir, 'dense-repeated.json');
+    node([join(HERE, 'packet.ts'), denseLarge, LARGE_MEMBERS, '1', 'dense']);
+    node([join(HERE, 'packet.ts'), denseRepeated, LARGE_MEMBERS, REPEATS, 'dense']);
+    // The largest decision-unit expansion, at limit:packet.changes changes. The projection caps
+    // are derived from its structural bound (limit:analysis.projectionBytes), so it passes them.
+    const expansion = join(dir, 'expansion.json');
+    const built = JSON.parse(
+      node([join(HERE, 'packet.ts'), expansion, EXPANSION_MEMBERS, '1', 'expansion']),
+    ) as { changes: number };
+    if (built.changes !== limit('packet.changes'))
+      throw new Error(`the expansion packet has ${built.changes} changes`);
+    const expansionOverrides = {};
+    const shapeRuns = {
+      denseLarge: describe(denseLarge),
+      denseRepeated: describe(denseRepeated, overrides),
+      expansion: describe(expansion, expansionOverrides),
+    };
+    if (shapeRuns.expansion.calls === null)
+      throw new Error(`the expansion packet stopped before analysis: ${shapeRuns.expansion.kind}`);
+    const [denseLargeMib = 0, denseRepeatedMib = 0, expansionMib = 0] = await pool([
+      () => minimumOldSpace(denseLarge),
+      () => minimumOldSpace(denseRepeated, overrides),
+      () => minimumOldSpace(expansion, expansionOverrides),
+    ]);
+    const densePerPacketByte =
+      ((denseRepeatedMib - denseLargeMib) * BINARY_BYTES.MiB) /
+      (shapeRuns.denseRepeated.packetBytes - shapeRuns.denseLarge.packetBytes);
+    // What the expansion packet needs beyond the large packet and its own bytes at the plain rate,
+    // plus 1 MiB of bisection resolution: the decision-unit expansion.
+    const expansionHeap =
+      (expansionMib - mib.large) * BINARY_BYTES.MiB +
+      BINARY_BYTES.MiB -
+      perPacketByte * (shapeRuns.expansion.packetBytes - runs.large.packetBytes);
+    // The same expansion against the change count (L11 exit D1(b)).
+    const series = await expansionSeries(
+      dir,
+      { mib: mib.large, packetBytes: runs.large.packetBytes },
+      perPacketByte,
+    );
+
+    // The evidence phase: the packet through assembly's serialization, validation and
+    // revalidation only, and one response body at the cap through each reader's parse path.
+    const evidenceRepeated = join(dir, 'evidence-repeated.json');
+    node([join(HERE, 'packet.ts'), evidenceRepeated, LARGE_MEMBERS, EVIDENCE_REPEATS]);
+    const evidenceOverrides = {
+      PHASE: 'evidence',
+      HEAP_LIMIT_OVERRIDES: overridesFor(EVIDENCE_REPEATS),
+    };
+    const evidenceRepeatedBytes = describe(evidenceRepeated, evidenceOverrides).packetBytes;
+    const [evidenceLarge = 0, evidenceRepeatedMib = 0, ...measuredMib] = await pool([
+      () => minimumOldSpace(large, { PHASE: 'evidence' }),
+      () => minimumOldSpace(evidenceRepeated, evidenceOverrides),
+      ...READER_SHAPES.flatMap((shape) =>
+        ['1', RETAINED_COUNT].map(
+          (count) => () => minimumOldSpace(`${shape} ${count}`, {}, 'retained.ts'),
+        ),
+      ),
+      ...READERS.flatMap((reader) =>
+        ['empty', ...READER_SHAPES].map(
+          (shape) => () => minimumOldSpace(`${reader} ${shape}`, {}, 'evidence.ts'),
+        ),
+      ),
+    ]);
+    // Bisection finds each minimum to within 1 MiB, so a difference of two is low by under 1 MiB;
+    // both evidence-phase figures add that 1 MiB, an upper bound rather than a midpoint.
+    const resolution = BINARY_BYTES.MiB;
+    const evidencePerPacketByte =
+      ((evidenceRepeatedMib - evidenceLarge) * BINARY_BYTES.MiB + resolution) /
+      (evidenceRepeatedBytes - runs.large.packetBytes);
+    const retainedMib = measuredMib.slice(0, READER_SHAPES.length * 2);
+    const readerMib = measuredMib.slice(READER_SHAPES.length * 2);
+    const retained = READER_SHAPES.map((shape, i) => {
+      const one = retainedMib[2 * i] ?? 0;
+      const many = retainedMib[2 * i + 1] ?? 0;
+      return {
+        shape,
+        minimumOldSpaceMiB: { 1: one, [RETAINED_COUNT]: many },
+        perRetainedByte:
+          ((many - one) * BINARY_BYTES.MiB + resolution) /
+          ((Number(RETAINED_COUNT) - 1) * BINARY_BYTES.MiB),
+      };
+    });
+    const worstRetained = retained.reduce((a, b) =>
+      b.perRetainedByte > a.perRetainedByte ? b : a,
+    );
+    const responseBytes = limit('evidence.envelope.maxResponseBytes');
+    const perReader = READERS.map((reader, r) => {
+      const row = readerMib.slice(
+        r * (READER_SHAPES.length + 1),
+        (r + 1) * (READER_SHAPES.length + 1),
+      );
+      const [empty = 0, ...shapes] = row;
+      const mibByShape = Object.fromEntries(
+        READER_SHAPES.map((shape, i) => [shape, shapes[i] ?? 0]),
+      );
+      const worstMib = Math.max(...Object.values(mibByShape));
+      // A shape no heavier than the two-element body never reached the parse.
+      if (worstMib <= empty) throw new Error(`${reader}: the body at the cap was not parsed`);
+      return {
+        reader,
+        minimumOldSpaceMiB: { empty, ...mibByShape },
+        perResponseByte: ((worstMib - empty) * BINARY_BYTES.MiB + resolution) / responseBytes,
+      };
+    });
+    const worstReader = perReader.reduce((a, b) => (b.perResponseByte > a.perResponseByte ? b : a));
+    const worst = replies.reduce((a, b) => (b.mib > a.mib ? b : a));
+    const replyHeap = worst.mib * BINARY_BYTES.MiB - perPacketByte * runs.twoBatch.packetBytes;
+    const inFlight = worst.respBytes * limit('analysis.maxConcurrentCalls');
+    console.log(
+      JSON.stringify(
+        {
+          node: process.version,
+          responseBytes: limit('analysis.responseBytes'),
+          maxConcurrentCalls: limit('analysis.maxConcurrentCalls'),
+          minimumOldSpaceMiB: {
+            ...mib,
+            ...Object.fromEntries(replies.map((r) => [r.shape, r.mib])),
           },
-          heapBytesPerPacketByte: densePerPacketByte,
+          packetBytes: Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.packetBytes])),
+          heapBytesPerPacketByte: perPacketByte,
+          dense: {
+            minimumOldSpaceMiB: { large: denseLargeMib, repeated: denseRepeatedMib },
+            packetBytes: {
+              large: shapeRuns.denseLarge.packetBytes,
+              repeated: shapeRuns.denseRepeated.packetBytes,
+            },
+            heapBytesPerPacketByte: densePerPacketByte,
+          },
+          expansion: {
+            minimumOldSpaceMiB: expansionMib,
+            packetBytes: shapeRuns.expansion.packetBytes,
+            calls: shapeRuns.expansion.calls,
+            heapBytes: expansionHeap,
+          },
+          expansionSeries: series,
+          expansionFit: expansionHeapFit(series),
+          worstShape: worst.shape,
+          replyHeapBytes: replyHeap,
+          replyHeapBytesPerByte: replyHeap / inFlight,
+          evidence: {
+            minimumOldSpaceMiB: { large: evidenceLarge, repeated: evidenceRepeatedMib },
+            packetBytes: { large: runs.large.packetBytes, repeated: evidenceRepeatedBytes },
+            heapBytesPerPacketByte: evidencePerPacketByte,
+            responseBytes,
+            readers: perReader,
+            worstReader: worstReader.reader,
+            heapBytesPerResponseByte: worstReader.perResponseByte,
+            retained,
+            worstRetainedShape: worstRetained.shape,
+            heapBytesPerRetainedByte: worstRetained.perRetainedByte,
+          },
         },
-        expansion: {
-          minimumOldSpaceMiB: expansionMib,
-          packetBytes: shapeRuns.expansion.packetBytes,
-          calls: shapeRuns.expansion.calls,
-          heapBytes: expansionHeap,
-        },
-        worstShape: worst.shape,
-        replyHeapBytes: replyHeap,
-        replyHeapBytesPerByte: replyHeap / inFlight,
-        evidence: {
-          minimumOldSpaceMiB: { large: evidenceLarge, repeated: evidenceRepeatedMib },
-          packetBytes: { large: runs.large.packetBytes, repeated: evidenceRepeatedBytes },
-          heapBytesPerPacketByte: evidencePerPacketByte,
-          responseBytes,
-          readers: perReader,
-          worstReader: worstReader.reader,
-          heapBytesPerResponseByte: worstReader.perResponseByte,
-          retained,
-          worstRetainedShape: worstRetained.shape,
-          heapBytesPerRetainedByte: worstRetained.perRetainedByte,
-        },
-      },
-      null,
-      2,
-    ),
-  );
+        null,
+        2,
+      ),
+    );
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

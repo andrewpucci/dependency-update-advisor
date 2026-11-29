@@ -21,6 +21,9 @@ import {
   hardMaximum,
   heapBytesFor,
   maxRelationshipLimits,
+  EXPANSION_HEAP_SERIES,
+  expansionHeapBytesFor,
+  expansionHeapFit,
   unitDerivedBytes,
   UNIT_TEXT,
   Q10_RETAINED_INPUTS,
@@ -498,7 +501,7 @@ test('the evidence retained state is sized at the retained rate', () => {
   if (parse.kind !== 'derived') throw new Error('derived');
   expect(parse.formula(10, 3, 1, 4, 5)).toBe(10);
   expect(parse.formula(2, 3, 1, 4, 5)).toBe(0);
-  expect(limit('runner.actionsParseHeapBytes')).toBe(154_719_016);
+  expect(limit('runner.actionsParseHeapBytes')).toBe(204_054_017);
 });
 
 test('the composed workflow heap fits its allowance and the node cap stays under its harm point', () => {
@@ -643,8 +646,12 @@ test('packet.bytes is the packet that fits the runner heap beside the model repl
   expect(basis.formula(1_000, 100, 300, 3, 0, 0, 0, 0, 1)).toBe(200);
   expect(basis.formula(1_000, 0, 0, 1, 400, 1, 10, 10, 2)).toBe(250);
   expect(limitEntry('runner.unitExpansionHeapBytes').basis).toMatchObject({
-    kind: 'measured',
-    command: 'npm run measure:heap',
+    kind: 'derived',
+    inputs: [
+      'packet.changes',
+      'runner.unitExpansionHeapBytesPerLimit',
+      'runner.unitExpansionHeapBytesPerChange',
+    ],
   });
   for (const input of ['analysis.responseBytes', 'analysis.maxConcurrentCalls'] as const)
     expect(dependents(REGISTER, input)).toContain('packet.bytes');
@@ -1266,6 +1273,95 @@ test('the advisory discovery bounds keep their sources and formulas', () => {
   expect(Object.isFrozen(DISCOVERY_PAGE_SIZES)).toBe(true);
 });
 
+test('the unit expansion heap is the measured series bound at the change setting', () => {
+  // L11 exit D1(b), approved by the maintainer on 2026-11-29: the expansion heap was measured
+  // against the change count and follows the setting through its two measured rates.
+  for (const id of [
+    'runner.unitExpansionHeapBytesPerLimit',
+    'runner.unitExpansionHeapBytesPerChange',
+    'runner.unitExpansionMaxChanges',
+  ] as const)
+    expect(limitEntry(id).basis, id).toMatchObject({
+      kind: 'measured',
+      command: 'npm run measure:heap -- expansion',
+    });
+  const perLimit = limit('runner.unitExpansionHeapBytesPerLimit');
+  const perChange = limit('runner.unitExpansionHeapBytesPerChange');
+  // The rates recompute from the recorded series.
+  expect(expansionHeapFit(EXPANSION_HEAP_SERIES)).toEqual({ perLimit, perChange });
+  expect(limit('runner.unitExpansionMaxChanges')).toBe(
+    Math.max(...EXPANSION_HEAP_SERIES.map((point) => point.changes)),
+  );
+  // The bound is at or above every measured point, at the limits it reached and at the
+  // structural maximum the register charges.
+  for (const point of EXPANSION_HEAP_SERIES) {
+    expect(point.limits).toBeLessThanOrEqual(maxRelationshipLimits(point.changes));
+    expect(perLimit * point.limits + perChange * point.changes).toBeGreaterThanOrEqual(
+      point.heapBytes,
+    );
+    expect(expansionHeapBytesFor(point.changes, perLimit, perChange)).toBeGreaterThanOrEqual(
+      point.heapBytes,
+    );
+  }
+  expect(limit('runner.unitExpansionHeapBytes')).toBe(
+    expansionHeapBytesFor(limit('packet.changes'), perLimit, perChange),
+  );
+  const { basis } = limitEntry('runner.unitExpansionHeapBytes');
+  if (basis.kind !== 'derived') throw new Error('derived');
+  // The formula, not the current inputs, is pinned: the limits term grows with the square.
+  expect(basis.formula(128, 10, 3)).toBe(10 * 8_064 + 3 * 128);
+  expect(basis.formula(129, 10, 3)).toBe(10 * 2 * 64 * 64 + 3 * 129);
+  expect(dependents(REGISTER, 'packet.changes')).toContain('runner.unitExpansionHeapBytes');
+});
+
+test('the change maximum is the largest setting at which packet.bytes holds its floor', () => {
+  // L11 exit D1(b): the five refused PRs have 143 to 157 npm changes.
+  const maximum = limit('packet.changesMax');
+  expect(maximum).toBeGreaterThanOrEqual(158);
+  expect(maximum).toBeLessThanOrEqual(limit('runner.unitExpansionMaxChanges'));
+  expect(limit('packet.changes')).toBe(128);
+  expect(limitEntry('packet.changes').configurable).toMatchObject({
+    maximum: 'packet.changesMax',
+  });
+  expect(hardMaximum(REGISTER, 'packet.changes')).toBe(maximum);
+  const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
+    entry.basis.kind === 'derived' ? entry : { ...entry, value },
+  );
+  const at = (changes: number) =>
+    buildRegister(definitions, new Map([['packet.changes', changes]]));
+  const value = (register: ReturnType<typeof at>, id: LimitId) => register.get(id)?.value ?? NaN;
+  // At the maximum the packet cap holds the floor, and the maximum does not move with the setting.
+  const top = at(maximum);
+  expect(value(top, 'packet.bytes')).toBeGreaterThanOrEqual(value(top, 'packet.floorBytes'));
+  expect(value(top, 'packet.changesMax')).toBe(maximum);
+  // One more change takes the packet cap below the floor, or past the largest measured count.
+  const over = at(maximum + 1);
+  expect(
+    value(over, 'packet.bytes') < value(over, 'packet.floorBytes') ||
+      maximum + 1 > limit('runner.unitExpansionMaxChanges'),
+  ).toBe(true);
+  // check:limits, which L12's parser follows, accepts the setting at the maximum as a default and
+  // refuses one more with a limits problem.
+  const withDefault = (changes: number) =>
+    buildRegister(
+      definitions.map((entry) =>
+        entry.id === 'packet.changes' && entry.configurable
+          ? {
+              ...entry,
+              value: changes,
+              configurable: { ...entry.configurable, default: changes },
+            }
+          : entry,
+      ),
+    );
+  expect(settingProblems(withDefault(maximum))).toEqual([]);
+  expect(settingProblems(withDefault(maximum + 1))).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/^packet\.(changes|bytes): .* at the defaults$/),
+    ]),
+  );
+});
+
 test('no heap setting at its hard maximum takes packet.bytes below its floor', () => {
   const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
     entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -1283,8 +1379,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     ['analysis.maxConcurrentCalls', 'analysis.maxConcurrentCallsMax', 8],
     // 71,091 before the 25,000,001-byte event buffer was counted off heap (L11, item 11), 70,807
     // before its decoded text was (the item 11 review follow-up), and 70,535 beside the smallest
-    // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_974],
+    // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up),
+    // and 66,974 before the expansion was measured against the change count (L11 exit D1(b)).
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_965],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1293,9 +1390,10 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,551,449 bytes (22,496,261 while the snapshot blob cap was
-  // 1 MiB, L11 area 2); at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_551_449);
+  // At 8 calls the packet cap is 22,510,742 bytes (22,496,261 while the snapshot blob cap was
+  // 1 MiB, L11 area 2, and 22,551,449 before the expansion was measured against the change
+  // count, L11 exit D1(b)); at 9 it is negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_510_742);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1317,8 +1415,8 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // The floor at the largest required-only packet rather than the smallest valid one (the A1
   // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
   // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
-  // takes 1,328,720, and the workflow parse peak beyond the response in flight 5,632,290.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(107_674_298);
+  // takes 1,328,720, and the workflow parse peak beyond the response in flight 7,428,249.
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(105_878_339);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);
@@ -1328,7 +1426,7 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // check:limits reports a register whose packet cap falls below the floor.
   const below = buildRegister(
     definitions.map((entry) =>
-      entry.id === 'runner.unitExpansionHeapBytes'
+      entry.id === 'runner.unitExpansionHeapBytesPerChange'
         ? { ...entry, value: limit('runner.heapBytes') }
         : entry,
     ),

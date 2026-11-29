@@ -38,7 +38,7 @@ when the two differ.
 - Register entry: `limit:packet.changes`.
 - Default: 128.
 - Minimum: 1.
-- Maximum: `limit:packet.changesMax`: 128 with every other setting at its
+- Maximum: `limit:packet.changesMax`: 543 with every other setting at its
   default.
 - What happens when the review reaches it: The packet is rejected with budget on
   changes, counted before reference resolution, and no usable packet is
@@ -140,7 +140,7 @@ when the two differ.
 - Minimum: 1.
 - Maximum: `limit:job.maxEvidenceDeadlineMs`, which is 524,569 milliseconds at
   the defaults. Another bound, a joint maximum or the packet floor, is reached
-  first: 423,712 milliseconds with every other setting at its default.
+  first: 418,219 milliseconds with every other setting at its default.
 - What happens when the review reaches it: Once the time is spent, a reader's
   next request is refused with budget or cut off with timeout, and the evidence
   already collected is kept.
@@ -201,7 +201,7 @@ when the two differ.
 - Default: 9,437,184 bytes (9 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 70,362,746 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 68,566,787 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A read that would pass the share's
   remaining bytes returns budget and is not returned as available; the freshness
@@ -214,7 +214,7 @@ when the two differ.
 - Minimum: `limit:w2.session.maxResponseBytes`, which is 1,048,576 bytes (1 MiB)
   at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 73,508,474 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 71,712,515 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops; other shares are unaffected.
@@ -226,7 +226,7 @@ when the two differ.
 - Minimum: `limit:evidence.envelope.maxResponseBytes`, which is 1,048,576 bytes
   (1 MiB) at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 34,103,595 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 33,224,702 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops; other shares are unaffected.
@@ -237,7 +237,7 @@ when the two differ.
 - Default: 5,242,880 bytes (5 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 35,152,171 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 34,273,278 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes is refused with budget and the advisory reader stops.
@@ -249,7 +249,7 @@ when the two differ.
 - Default: 1,572,864 bytes (1,536 KiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 31,482,155 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 30,603,262 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
@@ -261,7 +261,7 @@ when the two differ.
 - Default: 1,572,864 bytes (1,536 KiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 31,482,155 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 30,603,262 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
@@ -273,7 +273,7 @@ when the two differ.
 - Default: 2,097,152 bytes (2 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 32,006,443 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 31,127,550 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
@@ -286,7 +286,7 @@ when the two differ.
 - Minimum: `limit:evidence.envelope.maxResponseBytes`, which is 1,048,576 bytes
   (1 MiB) at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 30,957,867 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 30,078,974 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes is refused with budget and the upstream reader stops.
@@ -297,7 +297,7 @@ when the two differ.
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 62,925,562 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 61,129,603 bytes with every other
   setting at its default.
 - What happens when the review reaches it: A single retained result that does
   not fit throws budget and marks the session stopped; a collection that
@@ -309,7 +309,7 @@ when the two differ.
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 62,925,562 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 61,129,603 bytes with every other
   setting at its default.
 - What happens when the review reaches it: The inventory is trimmed to the
   longest prefix that fits with a budget gap; if no prefix fits the result is
@@ -321,7 +321,7 @@ when the two differ.
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 62,925,562 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 61,129,603 bytes with every other
   setting at its default.
 - What happens when the review reaches it: The inventory is trimmed to the
   longest prefix that fits with a budget gap; if no prefix fits the result is
@@ -333,7 +333,7 @@ when the two differ.
 - Default: 1,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 61,925,562 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 60,129,603 bytes with every other
   setting at its default.
 - What happens when the review reaches it: The metadata is trimmed to the
   longest fitting root prefix with explicit budget gaps; if no prefix fits the
@@ -345,7 +345,7 @@ when the two differ.
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 62,925,562 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 61,129,603 bytes with every other
   setting at its default.
 - What happens when the review reaches it: Input over the cap throws budget; an
   output that cannot fit is unavailable with reason budget; optional proofs are
@@ -368,7 +368,7 @@ when the two differ.
 - Register entry: `limit:analysis.completionTokens`.
 - Default: 16,384 tokens.
 - Minimum: 1.
-- Maximum: `limit:analysis.completionTokensMax`: 66,974 tokens with every other
+- Maximum: `limit:analysis.completionTokensMax`: 66,965 tokens with every other
   setting at its default.
 - What happens when the review reaches it: A reply that reaches the cap ends
   with finish_reason length and is reported truncated. The batch splits toward
@@ -415,7 +415,7 @@ when the two differ.
 - `limits.githubRequests.upstream`
 - `limits.githubRequests.signalsUpstream`
 
-`limit:runner.maxEvidenceRetainedBytes`, 107,674,298 bytes at the defaults,
+`limit:runner.maxEvidenceRetainedBytes`, 105,878,339 bytes at the defaults,
 bounds the sum of:
 
 - `limits.evidenceBytes.snapshot`

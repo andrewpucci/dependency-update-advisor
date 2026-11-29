@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { expect, test, vi } from 'vite-plus/test';
 import { EVIDENCE_REASONS, packetLimits, validateReviewPacket } from './schema.js';
 import { atSettings } from '../tests/support/settings.js';
@@ -13,6 +15,8 @@ import {
 
 /** The allowance for tests that build or validate a packet near its caps. */
 const FILLED = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
+/** The floor packets at the change maximum are about 4.3 times those at the default (L11 exit D1(b)). */
+const FLOOR_AT_MAXIMUM = { timeout: 120_000 };
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -2167,3 +2171,48 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
     expect(floorBytes(changes, { ...caps, [key]: caps[key] + 1 }), key).toBeGreaterThan(bytes.uv);
   expect(floorBytes(changes - 1, caps)).toBeLessThan(bytes.uv);
 });
+
+test(
+  'the packet floor at the change maximum is the largest required-only packet T4 accepts there',
+  FLOOR_AT_MAXIMUM,
+  () => {
+    // L11 exit D1(b): T4 at the change setting's hard maximum accepts the floor packets of that many
+    // changes, uv binds, and the packet cap there holds it. Run in a child, so T4 and the register
+    // are evaluated at that setting.
+    const maximum = limit('packet.changesMax');
+    const run = (changes: number) => {
+      const child = spawnSync(
+        process.execPath,
+        [
+          '--experimental-transform-types',
+          '--no-warnings',
+          '--import',
+          new URL('../scripts/measure-heap/register.mjs', import.meta.url).href,
+          fileURLToPath(new URL('../scripts/measure-heap/floor.ts', import.meta.url)),
+          String(changes),
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, HEAP_LIMIT_OVERRIDES: `packet.changes=${maximum}` },
+          maxBuffer: 1024 * 1024,
+        },
+      );
+      expect(child.status, child.stderr).toBe(0);
+      return JSON.parse(child.stdout) as {
+        changes: number;
+        floorBytes: number;
+        packetBytes: number;
+        bytes: Record<string, number | null>;
+      };
+    };
+    const top = run(maximum);
+    expect(top.changes).toBe(maximum);
+    expect(top.bytes.npm).not.toBeNull();
+    expect(top.bytes.actions).not.toBeNull();
+    expect(top.bytes.uv).toBe(top.floorBytes);
+    expect(Math.max(...Object.values(top.bytes).map(Number))).toBe(top.floorBytes);
+    expect(top.packetBytes).toBeGreaterThanOrEqual(top.floorBytes);
+    // One more change is past the change cap at that setting.
+    expect(run(maximum + 1).bytes).toEqual({ npm: null, actions: null, uv: null });
+  },
+);

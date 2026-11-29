@@ -1,6 +1,6 @@
 import { Composer, Parser, isMap, isSeq } from 'yaml';
 import type { RepositoryIdentity } from './event.js';
-import { expand, preflight, YamlFailure } from './evidence/actions-yaml.js';
+import { expand, preflight, stopAtFirstError, YamlFailure } from './evidence/actions-yaml.js';
 import { limit, perRun } from './limits.js';
 import type { EvidenceReason } from './schema.js';
 
@@ -113,27 +113,36 @@ export function parseDependabotRoots(bytes: Uint8Array): DependabotRoots {
     const tokens = [];
     let documentTokens = 0;
     for (const token of new Parser().parse(text)) {
-      // Only one document is accepted, so stop before inspecting or composing a second.
+      // Only one document is accepted, so stop before inspecting or composing a second. A parse
+      // error is malformed, as the composer would report it, so a run of error tokens, which
+      // preflight does not charge, never reaches the composer one error object each.
+      if (token.type === 'error') fail('malformed');
       if (token.type === 'document' && ++documentTokens > 1) fail('malformed');
       preflight(token, limits, budget);
       tokens.push(token);
     }
-    const documents = [
-      ...new Composer({
-        version: '1.2',
-        schema: 'core',
-        strict: true,
-        stringKeys: true,
-        uniqueKeys: true,
-        merge: false,
-        resolveKnownTags: false,
-        prettyErrors: false,
-        logLevel: 'silent',
-      }).compose(tokens),
-    ];
+    const composer = new Composer({
+      version: '1.2',
+      schema: 'core',
+      strict: true,
+      stringKeys: true,
+      uniqueKeys: true,
+      merge: false,
+      resolveKnownTags: false,
+      prettyErrors: false,
+      logLevel: 'silent',
+    });
+    // The first composer error throws malformed; a warning is only recorded, and is malformed too.
+    const warned = stopAtFirstError(composer);
+    const documents = [...composer.compose(tokens)];
     if (documents.length !== 1) fail('malformed');
     const [document] = documents;
-    if (document.errors.length > 0 || document.warnings.length > 0 || !document.contents)
+    if (
+      warned.value ||
+      document.errors.length > 0 ||
+      document.warnings.length > 0 ||
+      !document.contents
+    )
       fail('malformed');
     if (!isMap(document.contents) && !isSeq(document.contents)) fail('malformed');
     // Aliases expand as in workflow files. The composed nodes get a budget of their own at the

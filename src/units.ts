@@ -348,7 +348,8 @@ function multiAnchor(rel: Relation, anchors: Change[]): Assignment {
   };
 }
 function grouping(packet: Packet, change: Change, reachability: ReachabilityIndex): Assignment {
-  // ponytail: scans stay bounded by 128 changes and 256 proofs; index only if those packet caps grow.
+  // ponytail: scans stay bounded by limit:packet.changesMax changes and twice as many proofs;
+  // at 256 they took under 3% of a largest-expansion run (L11 exit D1(b)). Index if that grows.
   const eligible = eligibility(packet, change);
   if (typeof eligible === 'string') return standalone(eligible);
   const anchors = directAnchors(packet, change, eligible.root);

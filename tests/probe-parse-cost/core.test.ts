@@ -24,6 +24,8 @@ import {
   tomlDocument,
   uvProject,
   workflowDocument,
+  WORKFLOW_PARSE_SHAPES,
+  workflowParseDocument,
 } from '../../scripts/probe-parse-cost/core.js';
 
 test('entries are counted as the JSON readers count them: each property or element', () => {
@@ -167,4 +169,24 @@ test('a harm fit rounds the cost up to 4 figures and the exponent up to 2 decima
   expect(fit.extrapolation).toBe(fit.harm / 8_000);
   // A fit below linear is taken as linear.
   expect(harmFit([1, 2, 4], [1, 1.5, 2.2], 240_000).exponent).toBe(1);
+});
+
+test('the parse-probe workflows fill their budget exactly, and only the refused forms fail', () => {
+  for (const shape of Object.keys(
+    WORKFLOW_PARSE_SHAPES,
+  ) as (keyof typeof WORKFLOW_PARSE_SHAPES)[]) {
+    // Maps nested as keys compose in time exponential in the depth, which the reader's depth cap
+    // refuses before composition, so the deep shapes are parsed small here.
+    const bytes = shape.startsWith('deep-') ? 40 : 1000;
+    const text = workflowParseDocument(shape, bytes);
+    expect(text.length, shape).toBe(bytes);
+    expect(text.endsWith('\n'), shape).toBe(true);
+    const parsed = () => parseYaml(text, { maxAliasCount: -1, uniqueKeys: false });
+    // The two malformed shapes, and the aliases ending in a colon, which name no anchor.
+    if (['brackets', 'commas', 'ambiguous-aliases'].includes(shape))
+      expect(parsed, shape).toThrow();
+    else expect((parsed() as { jobs: object }).jobs, shape).toBeDefined();
+  }
+  expect(workflowParseDocument('deep-sequences', 20)).toBe('jobs: {}\nx: [[[]]] \n');
+  expect(() => workflowParseDocument('occurrences', 30)).toThrow('the byte budget holds no unit');
 });

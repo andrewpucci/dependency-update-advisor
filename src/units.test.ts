@@ -1035,13 +1035,20 @@ test('assessed required gaps remain explicit even with relaxed advice; optional 
   expect(optional.policyProvenance.assessments.units[0].uncheckedSignals).toHaveLength(1);
 });
 
-test('keeps the entire accepted 128-change inventory; T4 overflow has no usable packet', () => {
-  const f = fixture(Array.from({ length: packetLimits().changes }, (_, i) => npm(`package-${i}`)));
+test('keeps the entire accepted inventory at the change setting; T4 overflow has no usable packet', () => {
+  // The setting's default; its hard maximum is limit:packet.changesMax (L11 exit D1(b)).
+  const changes = packetLimits().changes;
+  expect(changes).toBe(128);
+  const f = fixture(Array.from({ length: changes }, (_, i) => npm(`package-${i}`)));
   const inventory = formDecisionUnits(accepted(f));
-  expect(inventory.units).toHaveLength(128);
+  expect(inventory.units).toHaveLength(changes);
   const result = summarizeDecisionCoverage(inventory, parseReviewConfig('{"version":1}'), 0);
   if (!result.ok) throw new Error('expected coverage');
-  expect(result.counts).toMatchObject({ units: 128, changedMembers: 128, unresolvedUnits: 128 });
+  expect(result.counts).toMatchObject({
+    units: changes,
+    changedMembers: changes,
+    unresolvedUnits: changes,
+  });
   const overflow = fixture([...f.packet.changes, npm('overflow')]);
   const rejected = validateReviewPacket(overflow.packet, overflow.expected);
   expect(rejected).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
