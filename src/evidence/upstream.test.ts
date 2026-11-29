@@ -18,6 +18,9 @@ import { enrichUpstream, attachUpstreamResearch, upstreamBounds } from './upstre
 import { limit } from '../limits.js';
 import { createUpstreamReader, GITHUB_GRAPHQL_URL, type TagExistenceMap } from './upstream-read.js';
 
+/** Whether a recorded call went to the GitHub REST API host. */
+const isGitHubApi = (url: string) => new URL(url).host === 'api.github.com';
+
 const integrity = 'sha512-' + Buffer.alloc(64, 7).toString('base64');
 const limits = {
   maxRequests: 30,
@@ -616,7 +619,7 @@ describe('the batched tag existence pre-pass', () => {
     const result = await run(r, 2);
     const [first, stopped, later] = result.changes.map((change) => change.id);
     expect(result.stopped).toBe('budget');
-    expect(r.calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+    expect(r.calls.filter((url) => isGitHubApi(url))).toEqual([]);
     expect(r.sent).toEqual([]);
     expect(result.attempts.map((a) => [a.memberId, a.side, a.stage, a.outcome, a.reasons])).toEqual(
       [
@@ -743,7 +746,7 @@ describe('the batched tag existence pre-pass', () => {
     const result = await run(r);
     const graphqlAt = r.calls.indexOf(GITHUB_GRAPHQL_URL);
     expect(graphqlAt).toBeGreaterThan(-1);
-    const github = r.calls.slice(graphqlAt + 1).filter((url) => url.includes('api.github.com'));
+    const github = r.calls.slice(graphqlAt + 1).filter((url) => isGitHubApi(url));
     expect(github).toEqual([]);
     expect(result.changes.length).toBeGreaterThan(0);
     for (const change of result.changes)
