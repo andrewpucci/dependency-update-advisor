@@ -769,6 +769,54 @@ function heapOf(): void {
   }
 }
 
+/** The anchored workflow's map size and alias count (anchoredWorkflowDocument in core.ts). */
+const ANCHOR_KEYS = Number(process.env.ANCHOR_KEYS ?? '1000');
+const ANCHOR_ALIASES = Number(process.env.ANCHOR_ALIASES ?? '1555');
+
+/**
+ * The heap a composed workflow holds per composed node (L11 exit D7(a)), per shape: the actions
+ * composer (expand, src/evidence/actions-yaml.ts) with its count caps lifted runs on a parsed
+ * document already held, and the plain value it returns is kept through a full collection, so the
+ * growth in heap is the composed value alone, divided by the nodes expand charged.
+ * `scalars`, `maps` and `sequences` are flow sequences of one-character scalars, empty maps and
+ * empty sequences at limit:w2.actions.maxFileBytes, and `anchored` the anchored map of
+ * anchoredWorkflowDocument (ANCHOR_KEYS 0 anchors an empty map), which composes many nodes per byte.
+ */
+const WORKFLOW_HEAP_SHAPES = {
+  scalars: () => core.workflowDocument('nodes', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
+  maps: () => core.containerWorkflowDocument('maps', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
+  sequences: () =>
+    core.containerWorkflowDocument('sequences', W2_EVIDENCE_LIMITS.actions.maxFileBytes),
+  anchored: () => core.anchoredWorkflowDocument(ANCHOR_KEYS, ANCHOR_ALIASES),
+} as const;
+
+function workflowHeapOf(shape: keyof typeof WORKFLOW_HEAP_SHAPES): void {
+  const used = () => process.memoryUsage().heapUsed;
+  const text = WORKFLOW_HEAP_SHAPES[shape]();
+  const [document] = [...new Composer(COMPOSER_OPTIONS).compose([...new Parser().parse(text)])];
+  if (!document?.contents || document.errors.length > 0) throw new Error(`${shape}: malformed`);
+  collect();
+  collect();
+  const before = used();
+  const budget = { nodes: 0, aliases: 0, occurrences: 0 };
+  const value = expand(document.contents, LIFTED_YAML, budget);
+  collect();
+  collect();
+  const retainedBytes = used() - before;
+  console.log(
+    JSON.stringify({
+      node: process.version,
+      reader: 'actions',
+      shape,
+      bytes: encode(text).byteLength,
+      composedNodes: budget.nodes,
+      retainedBytes,
+      bytesPerNode: retainedBytes / budget.nodes,
+      kept: value !== null,
+    }),
+  );
+}
+
 /** The densest forms of a JSON event: the elements a parse makes the most heap for per byte. */
 const EVENT_SHAPES = {
   numbers: '0',
@@ -854,6 +902,14 @@ if (counter === 'event') {
 }
 if (counter === 'heap') {
   heapOf();
+  process.exit(0);
+}
+if (counter === 'workflow-heap') {
+  if (!corpus || !(corpus in WORKFLOW_HEAP_SHAPES))
+    throw new Error(
+      `usage: measure.ts workflow-heap <${Object.keys(WORKFLOW_HEAP_SHAPES).join('|')}>`,
+    );
+  workflowHeapOf(corpus as keyof typeof WORKFLOW_HEAP_SHAPES);
   process.exit(0);
 }
 if (counter === 'use') {
