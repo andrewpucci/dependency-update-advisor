@@ -41,6 +41,8 @@ function override({ source, derived }, pair) {
   for (const pattern of [
     new RegExp(`(id: '${quoted}',\\s*value: )[0-9_]+`),
     new RegExp(`(unjustified\\(\\s*'${quoted}',\\s*)[0-9_]+`),
+    // An adopter setting (configured() in src/limits.ts): its default is its value.
+    new RegExp(`(configured\\(\\s*'${quoted}',\\s*)[0-9_]+`),
   ])
     if (pattern.test(source)) return { source: source.replace(pattern, `$1${value}`), derived };
   if (isDerived(source, quoted)) return { source, derived: { ...derived, [id]: Number(value) } };

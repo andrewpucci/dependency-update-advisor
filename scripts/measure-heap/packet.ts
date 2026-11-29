@@ -64,9 +64,14 @@ const dump = {
   evaluatedAt: input.evaluatedAt,
   signalAttempts: scenario.result.attempts,
 };
+let expansion: Omit<ReturnType<typeof expansionShape>, 'text'> | null = null;
 const shapes: Record<string, () => string> = {
   plain: () => JSON.stringify(dump),
-  expansion: () => expansionShape(dump, limit('packet.idCodeUnits')).text,
+  expansion: () => {
+    const { text, ...counts } = expansionShape(dump, limit('packet.idCodeUnits'));
+    expansion = counts;
+    return text;
+  },
   dense: () => denseShape(JSON.stringify(dump)),
 };
 const text = shapes[shape]?.();
@@ -84,5 +89,6 @@ console.log(
     findings: written.packet.findings?.length,
     relationships: written.packet.relationships?.length,
     reachability: written.packet.reachability?.length,
+    expansion,
   }),
 );

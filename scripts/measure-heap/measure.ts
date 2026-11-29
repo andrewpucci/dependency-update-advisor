@@ -6,6 +6,7 @@
  * serialization, T4 validation and research's revalidation, with no analysis. With
  * RESP=flat|objects|nested, every model reply is a body of exactly `limit:analysis.responseBytes`
  * in that JSON shape instead of a valid document, which bounds what one reply can hold.
+ * PHASE=baseline prints the settled heap before the packet is read and stops.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -144,8 +145,9 @@ const file = process.argv[2];
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Dump;
 
 // Warm-up: the same path once on a separate copy, so compiled code and lazily created module
-// state are in the baseline, not in the per-packet figure.
-{
+// state are in the baseline, not in the per-packet figure. WARMUP=0 skips it, for a check that
+// a run completes rather than a measurement (src/units.heap.test.ts).
+if (process.env.WARMUP !== '0') {
   const warm = read(file);
   const { config, validated } = review(warm, stubModel);
   await assess(reconcile(validated, warm.expected).packet, config, warm, stubModel);
@@ -164,6 +166,12 @@ const craftedModel = (batch: Batch, call: Call) =>
 
 const timer = setInterval(sample, 1);
 const base = settle();
+// PHASE=baseline stops here: the heap the process holds before it reads the packet.
+if (process.env.PHASE === 'baseline') {
+  clearInterval(timer);
+  console.log(JSON.stringify({ node: process.version, baseHeap: base }));
+  process.exit(0);
+}
 let dump: Dump | null = read(file);
 const packetBytes = Buffer.byteLength(JSON.stringify(dump.packet));
 const { evaluatedAt, signalAttempts, expected } = dump;
@@ -196,6 +204,7 @@ console.log(
     node: process.version,
     packetBytes,
     kind: reviewed.kind,
+    reason: 'reason' in reviewed ? (reviewed.reason ?? null) : null,
     resp: process.env.RESP ?? null,
     respBytes: body?.byteLength ?? null,
     calls: reviewed.analysisTiming?.callsDispatched ?? null,
