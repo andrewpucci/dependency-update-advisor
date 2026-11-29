@@ -2738,7 +2738,7 @@ const DEFINITIONS = [
 			measured: "2026-11-29"
 		},
 		effect: "Not enforced. limit:runner.actionsParseHeapBytes multiplies limit:w2.actions.maxFileBytes by it; a larger value lowers limit:packet.bytes.",
-		test: "src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside"
+		test: "src/evidence/actions-yaml.heap.test.ts > the parse reserve covers the measured rate at the file cap"
 	},
 	derived("runner.actionsParseHeapBytes", "bytes", [
 		"w2.actions.maxFileBytes",
@@ -2749,7 +2749,7 @@ const DEFINITIONS = [
 	], (file, perByte, inFlight, response, perResponseByte) => Math.max(0, Math.ceil(file * perByte) - inFlight * response * perResponseByte), `The heap one workflow parse needs beyond the response in flight the evidence phase already sets aside. Workflows are read one at a time, after their blob response is parsed and released (collectFile and readSideResult in src/evidence/actions.ts await each read, and readWorkflow is synchronous), so the parse of a workflow at limit:w2.actions.maxFileBytes, at limit:runner.heapBytesPerWorkflowByte, and the response in flight, limit:evidence.readsInFlight × limit:evidence.envelope.maxResponseBytes × limit:runner.heapBytesPerEvidenceByte, are alternative peaks, never held together. The phase must hold the larger, so this term is the parse peak less the response term, never below 0: ⌈500,000 × 531.84⌉ − 1 × 1,048,576 × 59 = 265,920,001 − 61,865,984 = 204,054,017 at the defaults (the product is a hair above 265,920,000 in floating point, so the ceiling adds a byte). With the response term, nothing is counted twice. The composed values expansion builds beside the token tree are limit:runner.actionsComposedHeapBytes. limit:runner.evidenceRetainedHeapBytes adds it, so limit:packet.bytes sets it aside. ${L11_PARSE_HEAP_APPROVAL}.`, {
 		protects: "Sets aside the yaml library's token tree and document for one workflow at the file cap, which the node cap cannot bound because the tree is built before it applies.",
 		effect: "Not enforced. limit:runner.evidenceRetainedHeapBytes adds it; a larger file cap or parse rate lowers limit:packet.bytes.",
-		test: "src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside"
+		test: "src/evidence/actions-yaml.heap.test.ts > the parse reserve covers the measured rate at the file cap"
 	}),
 	{
 		id: "runner.heapBytesPerYamlNode",
