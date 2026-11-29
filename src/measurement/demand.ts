@@ -64,6 +64,19 @@ export type DemandReport = {
    * GitHub reported, read by the guard's rules over all of the run's GitHub API responses.
    */
   github: {
+    /** Every GitHub API request the run made, in every phase: REST plus GraphQL. */
+    totalRequests: number;
+    /** GitHub API requests other than GraphQL. */
+    restRequests: number;
+    /** GitHub API requests to `/graphql`, each counted once whatever its point cost. */
+    graphqlRequests: number;
+    /**
+     * GraphQL point cost, summed from each response's `data.rateLimit.cost`. `known` sums the
+     * responses that carried a valid cost (a non-negative whole number); `unknown` counts GraphQL
+     * requests whose cost is missing or invalid, or that failed with no response. An unknown cost
+     * is never counted as 0, so `known` is exact only when `unknown` is 0.
+     */
+    graphqlPoints: GraphqlPoints;
     researchRequests: number;
     ceiling: number;
     refusals: number;
@@ -95,6 +108,8 @@ export type DemandReport = {
     trace?: QuotaTraceEntry[];
   };
 };
+
+export type GraphqlPoints = { known: number; unknown: number };
 
 /** One quota counter the run saw: its reset as an ISO time and the lowest remaining it reported. */
 export type QuotaCounterReport = { reset: string; lowestRemaining: number };
@@ -132,6 +147,11 @@ type Sample = {
   status: string;
   bytes: number;
   ms: number;
+  /**
+   * For a GitHub GraphQL request only: the point cost its response reported, or null when it is
+   * missing or invalid.
+   */
+  graphqlCost?: number | null;
 };
 
 const shareStore = new AsyncLocalStorage<string>();
@@ -139,6 +159,43 @@ const UNATTRIBUTED = 'unattributed';
 const CENSORING_REASONS: readonly (string | null)[] = ['budget', 'timeout', 'rate_limit'];
 const RESEARCH_PHASES: readonly DemandPhase[] = ['upstream', 'advisories', 'signals'];
 const TRACE_VALUE = /^[a-z0-9_]+$/;
+
+function isGithubGraphql(url: string): boolean {
+  return isGithubApi(url) && new URL(url).pathname === '/graphql';
+}
+
+/**
+ * The `data.rateLimit.cost` a GraphQL response body reports, or null when the body is not JSON or
+ * the cost is absent or not a non-negative whole number. The production reader selects
+ * `rateLimit { cost }` but never reads it; the recorder parses its own copy of the body.
+ */
+export function graphqlCost(body: ArrayBuffer): number | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return null;
+  }
+  const cost = (parsed as { data?: { rateLimit?: { cost?: unknown } } } | null)?.data?.rateLimit
+    ?.cost;
+  return typeof cost === 'number' && Number.isSafeInteger(cost) && cost >= 0 ? cost : null;
+}
+
+function githubCounts(samples: readonly Sample[]) {
+  const github = samples.filter((sample) => isGithubApi(sample.url));
+  const graphql = github.filter((sample) => sample.graphqlCost !== undefined);
+  const points: GraphqlPoints = { known: 0, unknown: 0 };
+  for (const { graphqlCost: cost } of graphql)
+    if (typeof cost === 'number') points.known += cost;
+    else points.unknown += 1;
+  return {
+    totalRequests: github.length,
+    restRequests: github.length - graphql.length,
+    graphqlRequests: graphql.length,
+    graphqlPoints: points,
+    researchRequests: github.filter((sample) => RESEARCH_PHASES.includes(sample.phase)).length,
+  };
+}
 
 function traceValue(value: string | null): string | null {
   if (value === null) return null;
@@ -337,7 +394,13 @@ export function createDemandRecorder(
   const wrap = (fetch: (url: string, init: RequestInit) => Promise<Response>) => {
     return async (url: string, init: RequestInit): Promise<Response> => {
       const share = shareStore.getStore() ?? UNATTRIBUTED;
-      const sampleBase = { phase, share, host: new URL(url).host, url };
+      const sampleBase = {
+        phase,
+        share,
+        host: new URL(url).host,
+        url,
+        ...(isGithubGraphql(url) ? { graphqlCost: null } : {}),
+      };
       const startedAt = now();
       const githubOrder = isGithubApi(url) ? ++githubStarted : 0;
       let response: Response;
@@ -350,8 +413,14 @@ export function createDemandRecorder(
       const ms = now() - startedAt;
       if (githubOrder > 0)
         readQuota(url, response, { started: githubOrder, phase: sampleBase.phase });
-      const bytes = (await response.clone().arrayBuffer()).byteLength;
-      samples.push({ ...sampleBase, status: String(response.status), bytes, ms });
+      const body = await response.clone().arrayBuffer();
+      samples.push({
+        ...sampleBase,
+        ...(sampleBase.graphqlCost === undefined ? {} : { graphqlCost: graphqlCost(body) }),
+        status: String(response.status),
+        bytes: body.byteLength,
+        ms,
+      });
       return response;
     };
   };
@@ -389,9 +458,7 @@ export function createDemandRecorder(
       units,
       coverage,
       github: {
-        researchRequests: samples.filter(
-          (sample) => isGithubApi(sample.url) && RESEARCH_PHASES.includes(sample.phase),
-        ).length,
+        ...githubCounts(samples),
         ceiling: limit('research.githubQuota.researchCeiling'),
         refusals: quota?.refusals() ?? 0,
         lastRemaining: live?.remaining ?? null,

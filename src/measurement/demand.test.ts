@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import {
   coverageCounts,
   createDemandRecorder,
+  graphqlCost,
   labelReader,
   labelShare,
   newestDependabotRun,
@@ -265,6 +266,10 @@ test('reports research GitHub requests against the R1 ceiling, with refusals and
 
   const report = recorder.report({}, { refusals: () => 3 });
   expect(report.github).toEqual({
+    totalRequests: 3,
+    restRequests: 3,
+    graphqlRequests: 0,
+    graphqlPoints: { known: 0, unknown: 0 },
     researchRequests: 2,
     ceiling: limit('research.githubQuota.researchCeiling'),
     refusals: 3,
@@ -281,6 +286,10 @@ test('reports research GitHub requests against the R1 ceiling, with refusals and
 test('without a guard, the report shows no refusals and no quota until GitHub reports one', () => {
   const report = createDemandRecorder(() => 0).report({});
   expect(report.github).toEqual({
+    totalRequests: 0,
+    restRequests: 0,
+    graphqlRequests: 0,
+    graphqlPoints: { known: 0, unknown: 0 },
     researchRequests: 0,
     ceiling: limit('research.githubQuota.researchCeiling'),
     refusals: 0,
@@ -627,4 +636,84 @@ test('the newest run Dependabot started is bound, skipping people and runs with 
   expect(newestDependabotRun(runs)?.id).toBe(1);
   expect(newestDependabotRun(runs.slice(0, 4))).toBeNull();
   expect(newestDependabotRun([])).toBeNull();
+});
+
+const GRAPHQL = 'https://api.github.com/graphql';
+const post = (query = 'q') => ({ method: 'POST', body: JSON.stringify({ query }) });
+const graphqlBody = (cost: unknown) => JSON.stringify({ data: { rateLimit: { cost } } });
+
+test('sums the GraphQL point cost each response reports, apart from REST requests', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const costs = [3, 1, 7];
+  const fetch = recorder.wrap(async (url) =>
+    url === GRAPHQL ? new Response(graphqlBody(costs.shift())) : new Response('[]'),
+  );
+  recorder.observe({ kind: 'stage-start', stage: 'upstream' });
+  await fetch(GRAPHQL, post());
+  await fetch('https://api.github.com/repos/o/r/releases', {});
+  await fetch(GRAPHQL, post());
+  await fetch(GRAPHQL, post());
+  // Another host's request is neither REST nor GraphQL GitHub demand.
+  await fetch('https://registry.npmjs.org/pkg', {});
+  recorder.observe({ kind: 'stage-end', stage: 'upstream', outcome: 'enriched', reason: null });
+  await fetch('https://api.github.com/repos/o/r/pulls/1', {});
+
+  const { github, totalRequests } = recorder.report({});
+  expect(totalRequests).toBe(6);
+  expect(github).toMatchObject({
+    totalRequests: 5,
+    restRequests: 2,
+    graphqlRequests: 3,
+    graphqlPoints: { known: 11, unknown: 0 },
+    researchRequests: 4,
+  });
+});
+
+test('a GraphQL request with a missing or invalid cost counts as unknown, not 0', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const bodies = [
+    graphqlBody(5),
+    JSON.stringify({ data: { tags: [] } }),
+    graphqlBody(-1),
+    graphqlBody(1.5),
+    graphqlBody('4'),
+    'not json',
+    JSON.stringify({ errors: [{ type: 'RATE_LIMITED' }] }),
+  ];
+  const fetch = recorder.wrap(async () => new Response(bodies.shift() ?? ''));
+  for (let sent = 0; sent < 7; sent += 1) await fetch(GRAPHQL, post());
+  // A request that fails before any response also has an unknown cost.
+  const failing = recorder.wrap(async () => {
+    throw new Error('network');
+  });
+  await expect(failing(GRAPHQL, post())).rejects.toThrow('network');
+
+  expect(recorder.report({}).github).toMatchObject({
+    totalRequests: 8,
+    restRequests: 0,
+    graphqlRequests: 8,
+    graphqlPoints: { known: 5, unknown: 7 },
+  });
+});
+
+test('reads a GraphQL cost only from a whole non-negative data.rateLimit.cost', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+  expect(graphqlCost(bytes(graphqlBody(0)))).toBe(0);
+  expect(graphqlCost(bytes(graphqlBody(12)))).toBe(12);
+  expect(graphqlCost(bytes(graphqlBody(null)))).toBeNull();
+  expect(graphqlCost(bytes('null'))).toBeNull();
+  expect(graphqlCost(bytes('{"data":null}'))).toBeNull();
+  expect(graphqlCost(bytes(''))).toBeNull();
+});
+
+test('the GraphQL cost never reaches the report as a body or URL', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const fetch = recorder.wrap(
+    async () =>
+      new Response(JSON.stringify({ data: { secretTag: 'SECRET', rateLimit: { cost: 1 } } })),
+  );
+  await fetch(GRAPHQL, post('SECRET-QUERY'));
+  const text = JSON.stringify(recorder.report({}));
+  expect(text).not.toContain('SECRET');
+  expect(text).not.toContain('/graphql');
 });
