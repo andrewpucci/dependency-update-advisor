@@ -5520,7 +5520,7 @@ export const DEFINITIONS = [
     },
     effect:
       "A reporting or parity test past the allowance fails under vitest's timeout behavior, as any timed-out test does.",
-    test: 'none: a test-runner allowance for src/reporting.test.ts, tests/parity/large-inventory.test.ts and the exact packet budget test in src/schema.test.ts, which no application code reads',
+    test: 'none: a test-runner allowance for src/reporting.test.ts, tests/parity/large-inventory.test.ts, the exact packet budget test in src/schema.test.ts, the oversized-group handoff in src/pipeline.test.ts and the configurable-limit test listing in src/config.limits.test.ts, which no application code reads',
   },
   {
     id: 'tests.largeInventoryPacketHeadroomBytes',

@@ -25,6 +25,9 @@ import {
   createTestClaimStore,
 } from './review.js';
 
+/** The allowance for the pipeline tests that render a group near the comment limit. */
+const LARGE = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
+
 vi.mock('./research.js', async (original) => {
   const actual = await original<typeof import('./research.js')>();
   return { ...actual, runResearch: vi.fn(actual.runResearch) };
@@ -1852,32 +1855,40 @@ test.each([
   expect(result.body?.length).toBeLessThanOrEqual(limit('comment.maxBodyCodeUnits'));
 });
 
-test('hands a group too large for the comment off with its digest and the full review', async () => {
-  // Model follow-ups are required and never merged, so these push the body over the limit. The
-  // collection registry share scales with npm members, so a group this size keeps its
-  // install-script evidence and renders fewer gaps: it takes 110 children, not 100, to overflow.
-  const { input, sink } = await setup({ evidence: 'changes', children: 110, followupsPerUnit: 8 });
-  const result = await runReview(input);
-  // The brief never truncates a required unit: the comment carries the decision digest, and the
-  // full review is handed off for the step summary (SPEC-decision-brief, decision digest).
-  if (result.kind !== 'handed-off') throw new Error(`expected a handoff, got ${result.kind}`);
-  expect(result.handoff).toMatchObject({ comment: 'eligible', body: 'present', gaps: [] });
-  expect(result.body).toContain('## Decision digest');
-  expect(result.body!.length).toBeLessThanOrEqual(limit('comment.maxBodyCodeUnits'));
-  expect(result.summary).toContain('## Non-blocking follow-ups');
-  expect(Buffer.byteLength(result.summary!)).toBeLessThanOrEqual(
-    limit('github.stepSummary.maxBytes'),
-  );
-  // Until D4 writes the step summary, the handoff and its trace record that it exists by its
-  // size and SHA-256, never its text.
-  const stepSummary = {
-    bytes: Buffer.byteLength(result.summary!),
-    sha256: createHash('sha256').update(result.summary!).digest('hex'),
-  };
-  expect(result.handoff.stepSummary).toEqual(stepSummary);
-  expect(sink.traces()[0]).toMatchObject({ body: 'present', stepSummary });
-  expect(JSON.stringify(sink.traces())).not.toContain('## Non-blocking follow-ups');
-});
+test(
+  'hands a group too large for the comment off with its digest and the full review',
+  LARGE,
+  async () => {
+    // Model follow-ups are required and never merged, so these push the body over the limit. The
+    // collection registry share scales with npm members, so a group this size keeps its
+    // install-script evidence and renders fewer gaps: it takes 110 children, not 100, to overflow.
+    const { input, sink } = await setup({
+      evidence: 'changes',
+      children: 110,
+      followupsPerUnit: 8,
+    });
+    const result = await runReview(input);
+    // The brief never truncates a required unit: the comment carries the decision digest, and the
+    // full review is handed off for the step summary (SPEC-decision-brief, decision digest).
+    if (result.kind !== 'handed-off') throw new Error(`expected a handoff, got ${result.kind}`);
+    expect(result.handoff).toMatchObject({ comment: 'eligible', body: 'present', gaps: [] });
+    expect(result.body).toContain('## Decision digest');
+    expect(result.body!.length).toBeLessThanOrEqual(limit('comment.maxBodyCodeUnits'));
+    expect(result.summary).toContain('## Non-blocking follow-ups');
+    expect(Buffer.byteLength(result.summary!)).toBeLessThanOrEqual(
+      limit('github.stepSummary.maxBytes'),
+    );
+    // Until D4 writes the step summary, the handoff and its trace record that it exists by its
+    // size and SHA-256, never its text.
+    const stepSummary = {
+      bytes: Buffer.byteLength(result.summary!),
+      sha256: createHash('sha256').update(result.summary!).digest('hex'),
+    };
+    expect(result.handoff.stepSummary).toEqual(stepSummary);
+    expect(sink.traces()[0]).toMatchObject({ body: 'present', stepSummary });
+    expect(JSON.stringify(sink.traces())).not.toContain('## Non-blocking follow-ups');
+  },
+);
 
 test('starts no further public request once ownership is lost during a registry or research request', async () => {
   const claims = createTestClaimStore();

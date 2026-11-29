@@ -347,33 +347,42 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
   },
 );
 
+/** Twice the register's large-test allowance: the listing collects every test file once. */
+const LIST_TIMEOUT = 2 * limit('tests.largeInventoryRenderTimeoutMs');
+
 // Runtime collection expands table-driven cases and excludes skipped tests.
-test('every setting has an enabled below-default or at-minimum run test', () => {
-  const settingTest = /(?:^| > )(limits\.\S+ (?:below|at) its default):/u;
-  const vp = fileURLToPath(new URL('../node_modules/vite-plus/bin/vp', import.meta.url));
-  const listed = execFileSync(
-    process.execPath,
-    [
-      vp,
-      'test',
-      'list',
-      'src/',
-      '--no-staticParse',
-      '--json',
-      '--maxWorkers=2',
-      '-t',
-      settingTest.source,
-    ],
-    { cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 30_000 },
-  );
-  const tests = JSON.parse(listed) as { name: string }[];
-  const enabled = new Set(tests.map(({ name }) => settingTest.exec(name)?.[1]));
-  const required = SETTINGS.map((entry) => {
-    const minimum = REGISTER.get(entry.configurable!.minimum ?? '')?.value;
-    return `${field(entry)} ${minimum === entry.value ? 'at' : 'below'} its default`;
-  });
-  expect(required.filter((name) => !enabled.has(name))).toEqual([]);
-}, 35_000);
+
+test(
+  'every setting has an enabled below-default or at-minimum run test',
+  () => {
+    const settingTest = /(?:^| > )(limits\.\S+ (?:below|at) its default):/u;
+    const vp = fileURLToPath(new URL('../node_modules/vite-plus/bin/vp', import.meta.url));
+    const listed = execFileSync(
+      process.execPath,
+      [
+        vp,
+        'test',
+        'list',
+        'src/',
+        '--no-staticParse',
+        '--json',
+        '--maxWorkers=2',
+        '-t',
+        settingTest.source,
+      ],
+      // Listing every test file takes about 17 s alone on a 4-core runner, and more under suite load.
+      { cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: LIST_TIMEOUT },
+    );
+    const tests = JSON.parse(listed) as { name: string }[];
+    const enabled = new Set(tests.map(({ name }) => settingTest.exec(name)?.[1]));
+    const required = SETTINGS.map((entry) => {
+      const minimum = REGISTER.get(entry.configurable!.minimum ?? '')?.value;
+      return `${field(entry)} ${minimum === entry.value ? 'at' : 'below'} its default`;
+    });
+    expect(required.filter((name) => !enabled.has(name))).toEqual([]);
+  },
+  LIST_TIMEOUT + limit('tests.largeInventoryRenderTimeoutMs'),
+);
 
 // The session cannot open with a byte share below one response, so the share's minimum is the
 // session's response cap (L12 review, #384).
