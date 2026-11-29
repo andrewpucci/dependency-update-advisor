@@ -35,6 +35,7 @@ test('a corpus row splits REST and GraphQL and names the PR by its corpus positi
     graphqlRequests: 2,
     graphqlPoints: 7,
     graphqlUnknownCost: 0,
+    settings: {},
   });
 });
 
@@ -61,6 +62,7 @@ const row = (
   graphqlRequests: 2,
   graphqlPoints,
   graphqlUnknownCost: unknown,
+  settings: {},
 });
 
 test('summarizes rows in corpus order with max, median, sum, and the baseline comparison', () => {
@@ -169,4 +171,34 @@ test('the summary and table name the adopter settings the run measured at', () =
     'Settings: limits.analysis.maxConcurrentCalls = 1, limits.coverage.packetChanges = 160.',
   );
   expect(summarizeCorpus([row(1, 100, 2)], 1, 556).settings).toEqual({});
+});
+
+test('the table names the settings each run used, once when every PR used the same', () => {
+  const at = (entry: CorpusRow, settings: Record<string, number>): CorpusRow => ({
+    ...entry,
+    settings,
+  });
+  const requested = { 'limits.coverage.packetChanges': 160 };
+  const same = summarizeCorpus(
+    [at(row(1, 100, 2), requested), at(row(2, 200, 2), requested)],
+    2,
+    556,
+    requested,
+  );
+  expect(corpusTable(same).split('\n')).toContain(
+    'Effective settings: limits.coverage.packetChanges = 160.',
+  );
+  // A config setting in place of a requested one, or a scaled read-budget setting, shows per PR.
+  const varied = summarizeCorpus(
+    [at(row(1, 100, 2), requested), at(row(2, 200, 2), { 'limits.coverage.packetChanges': 140 })],
+    2,
+    556,
+    requested,
+  );
+  expect(corpusTable(varied).split('\n')).toContain(
+    'Effective settings: PR 1: limits.coverage.packetChanges = 160; PR 2: limits.coverage.packetChanges = 140.',
+  );
+  expect(corpusTable(summarizeCorpus([row(1, 100, 2)], 1, 556)).split('\n')).not.toContainEqual(
+    expect.stringMatching(/^Effective/u),
+  );
 });

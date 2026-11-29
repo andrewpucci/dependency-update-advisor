@@ -150,6 +150,21 @@ export function settingsByField(
 }
 
 /**
+ * The value `register` gives each of `ids`, by config field: what a run used for the settings
+ * asked for and the ones its config set, a read-budget setting at its scaled run value.
+ */
+export function effectiveSettings(
+  ids: Iterable<string>,
+  register: ReadonlyMap<string, Limit>,
+): Record<string, number> {
+  const values = [...new Set(ids)].map((id): [string, number] => [
+    id,
+    register.get(id)?.value ?? Number.NaN,
+  ]);
+  return settingsByField(new Map(values), register);
+}
+
+/**
  * The definitions and register a demand run uses at the measured settings: the production
  * register is built at the settings as if the adopter's config set them, refused when it breaks a
  * production bound, and then scaled by `factor` (`scaledDefinitions`). So a held entry keeps the

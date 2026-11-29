@@ -17,6 +17,8 @@ export type CorpusRow = {
   graphqlPoints: number;
   /** GraphQL requests whose cost was missing or invalid, left out of `graphqlPoints`. */
   graphqlUnknownCost: number;
+  /** The run register's value of each requested or config setting, by config field. */
+  settings: Record<string, number>;
 };
 
 export type Aggregate = { max: number; median: number; sum: number };
@@ -70,6 +72,7 @@ export function corpusRow(
   scale: number,
   completed: boolean,
   github: DemandReport['github'],
+  settings: Readonly<Record<string, number>> = {},
 ): CorpusRow {
   return {
     pr,
@@ -81,6 +84,7 @@ export function corpusRow(
     graphqlRequests: github.graphqlRequests,
     graphqlPoints: github.graphqlPoints.known,
     graphqlUnknownCost: github.graphqlPoints.unknown,
+    settings: { ...settings },
   };
 }
 
@@ -128,7 +132,7 @@ export function summarizeCorpus(
   return {
     prs: `PR 1..${size}`,
     settings: { ...settings },
-    rows: ordered.map((row) => ({ ...row })),
+    rows: ordered.map((row) => ({ ...row, settings: { ...row.settings } })),
     missing: Array.from({ length: size }, (_, index) => index + 1).filter((pr) => !present.has(pr)),
     incomplete: ordered.filter((row) => !row.completed).map((row) => row.pr),
     aggregates: {
@@ -179,6 +183,19 @@ function settingsText(settings: Readonly<Record<string, number>>): string {
     : set.map(([field, value]) => `${field} = ${value}`).join(', ');
 }
 
+/**
+ * The settings the rows' runs used, once when every row used the same, else per PR; nothing when
+ * no row has any (a run at the defaults with no config settings).
+ */
+function effectiveLines(rows: readonly CorpusRow[]): string[] {
+  const texts = rows.map((row) => settingsText(row.settings));
+  if (rows.every((row) => Object.keys(row.settings).length === 0)) return [];
+  if (texts.every((text) => text === texts[0])) return [`Effective settings: ${texts[0]}.`];
+  return [
+    `Effective settings: ${rows.map((row, index) => `PR ${row.pr}: ${texts[index]}`).join('; ')}.`,
+  ];
+}
+
 const prList = (prs: readonly number[]) => prs.map((pr) => `PR ${pr}`).join(', ');
 
 /**
@@ -224,6 +241,7 @@ export function corpusTable(summary: CorpusSummary): string {
       `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ` +
       `${summary.baseline.compared} completed PRs above.`,
     `Settings: ${settingsText(summary.settings)}.`,
+    ...effectiveLines(summary.rows),
     ...(summary.incomplete.length > 0
       ? [
           `${summary.incomplete.length} of ${summary.rows.length + summary.missing.length} PRs ` +

@@ -37,8 +37,11 @@
  * `{"limits.coverage.packetChanges": 160}`) measures as if the adopter's config set them: the run
  * refuses settings that break a production bound, as the config parser would, and builds the
  * register at them before MEASURE_SCALE lifts the read budget (see `measuredLimits`). A config the
- * run reads is checked together with them. Each report's `settings` field, and `summary.json` and
- * `summary.md` in corpus mode, name the settings the run used.
+ * run reads is checked together with them. Each report's `settings` field holds the settings asked
+ * for (`requested`), the measured repository config's own (`config`), and, for every id of either,
+ * the value the run register used (`effective`): a config setting in place of a requested one,
+ * and a read-budget setting at its value scaled by MEASURE_SCALE. In corpus mode `summary.json`
+ * and `summary.md` name the requested settings and each PR's effective ones.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -61,7 +64,7 @@ import {
 } from '../../src/measurement/corpus.js';
 import { createGithubQuotaGuard } from '../../src/evidence/github-quota.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
-import { limit, REGISTER } from '../../src/limits.js';
+import { limit, REGISTER, runLimits } from '../../src/limits.js';
 import {
   coverageCounts,
   createDemandRecorder,
@@ -71,7 +74,11 @@ import {
   type DemandPhase,
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
-import { parseMeasureSettings, settingsByField } from '../../src/measurement/scale.js';
+import {
+  effectiveSettings,
+  parseMeasureSettings,
+  settingsByField,
+} from '../../src/measurement/scale.js';
 import { settledTargets, tagCandidates } from '../../src/measurement/targets.js';
 import { assembleReviewPacket } from '../../src/packet.js';
 import { dependencyIdentities } from '../../src/pipeline.js';
@@ -85,6 +92,8 @@ const hooks = vi.hoisted(() => ({
   phase: (): DemandPhase => 'pre-research',
   reads: [] as import('../../src/measurement/targets.js').ReaderRead[],
   sides: new Map() as import('../../src/measurement/targets.js').TargetSides,
+  // The explicit settings of the last config the run checked, as register ids to values.
+  config: new Map<string, number>(),
 }));
 
 vi.mock('../../src/limits.js', async (importOriginal) => {
@@ -121,18 +130,25 @@ vi.mock('../../src/limits.js', async (importOriginal) => {
       return built.get(register) as T;
     };
   };
+  const checked = measuredSettingsCheck(
+    actual.checkSettings,
+    production,
+    actual.buildRegister,
+    applied,
+  );
   return {
     ...actual,
     REGISTER: measured.register,
     runLimits,
     perRun,
     // Config settings are held to the production bounds; the run uses the scaled register.
-    checkSettings: measuredSettingsCheck(
-      actual.checkSettings,
-      production,
-      actual.buildRegister,
-      applied,
-    ),
+    checkSettings: (
+      definitions: Parameters<typeof actual.checkSettings>[0],
+      settings: ReadonlyMap<string, number>,
+    ) => {
+      hooks.config = new Map(settings);
+      return checked(definitions, settings);
+    },
     limitEntry,
     limit: (id: string) => limitEntry(id).value,
   };
@@ -233,8 +249,9 @@ vi.mock('../../src/evidence/policy-signals-read.js', async (importOriginal) => {
 });
 
 const env = process.env;
-// The adopter settings the run used, by config field; the limits mock already checked them.
-const settings = settingsByField(parseMeasureSettings(env.MEASURE_SETTINGS, REGISTER), REGISTER);
+// The adopter settings MEASURE_SETTINGS asked for; the limits mock already checked them.
+const requested = parseMeasureSettings(env.MEASURE_SETTINGS, REGISTER);
+const settings = settingsByField(requested, REGISTER);
 const [owner, name] = (env.MEASURE_REPO ?? 'andrewpucci/dependency-update-advisor').split('/');
 const workflowPath = env.MEASURE_CI_WORKFLOW ?? '.github/workflows/ci.yml';
 const contextDir = fileURLToPath(new URL('../../.context/', import.meta.url));
@@ -349,6 +366,8 @@ type Measured = {
   completed: boolean;
   snapshot: unknown;
   observed: Observed[];
+  /** The run register's value of each requested or config setting, by config field. */
+  effective: Record<string, number>;
 };
 
 /** Measures one PR; `label` is what its report names it by, the number or a corpus position. */
@@ -359,6 +378,7 @@ async function measurePr(
 ): Promise<Measured> {
   hooks.reads.length = 0;
   hooks.sides.clear();
+  hooks.config = new Map();
   const now = () => performance.now();
   const recorder = createDemandRecorder(now, { trace: env.MEASURE_QUOTA_TRACE === '1' });
   hooks.phase = recorder.phase;
@@ -389,9 +409,12 @@ async function measurePr(
   let coverage: DemandCoverage = {};
   // Packet assembly turns a thrown session failure into internal-failure; keep why it failed.
   let sessionOutcome = 'not opened';
+  // The register the run evaluated: the snapshot's, at the config's settings, once it starts one.
+  let runRegister = runLimits().register;
   const snapshot = await withTrustedSnapshot(
     { repository, reads: createGithubSnapshotReads(transport) },
     async (trusted) => {
+      runRegister = runLimits().register;
       const collectors = createEvidenceCollectors({
         binding: bound,
         dependabot: await trusted.dependabotRoots(),
@@ -449,13 +472,18 @@ async function measurePr(
       return { unavailable: researched.unavailable };
     },
   );
+  const effective = effectiveSettings([...requested.keys(), ...hooks.config.keys()], runRegister);
   const report = {
     ...label,
     measuredAt: new Date().toISOString(),
     totalMs: Math.round(now() - started),
     result: snapshot,
     scale: Number(env.MEASURE_SCALE ?? '1'),
-    settings,
+    settings: {
+      requested: settings,
+      config: settingsByField(hooks.config, REGISTER),
+      effective,
+    },
     reopenedPullReads: reopened.rewrites(),
     effectiveLimits: {
       envelope: evidenceReadEnvelope(),
@@ -465,7 +493,7 @@ async function measurePr(
     },
     ...recorder.report(measured, quota, coverage),
   };
-  return { report, completed: Object.keys(measured).length > 0, snapshot, observed };
+  return { report, completed: Object.keys(measured).length > 0, snapshot, observed, effective };
 }
 
 const token = env.GITHUB_TOKEN ?? '';
@@ -491,10 +519,10 @@ if (env.MEASURE_CORPUS) {
     const prIndex = position + 1;
     test(`measure research read demand, PR ${prIndex}`, async () => {
       if (!token) throw new Error('GITHUB_TOKEN required');
-      const { report, completed } = await measurePr(token, pr, { prIndex });
+      const { report, completed, effective } = await measurePr(token, pr, { prIndex });
       mkdirSync(outDir, { recursive: true });
       writeFileSync(join(outDir, `pr-${prIndex}.json`), JSON.stringify(report, null, 2) + '\n');
-      rows.push(corpusRow(prIndex, scale, completed, report.github));
+      rows.push(corpusRow(prIndex, scale, completed, report.github, effective));
       if (!completed) throw new Error(`research did not complete for PR ${prIndex}`);
     });
   }

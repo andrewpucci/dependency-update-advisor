@@ -237,8 +237,12 @@ above `packet.changesMax`) stops the run with the bound it breaks. The register
 is built at the settings first and `MEASURE_SCALE` lifts the read budget after,
 so the packet cap stays at its production value for those settings. A config
 the measured repository sets is checked together with them, its own settings
-taking their place. Each report's `settings` field, and `summary.json` and
-`summary.md` in a corpus run, name the settings the run used, or `defaults`.
+taking their place. Each report's `settings` field holds the settings asked
+for (`requested`), the measured repository config's own (`config`), and the
+value the run's register used for each of them (`effective`): a config value
+where the config set one, and a read-budget setting at its value scaled by
+`MEASURE_SCALE`. In a corpus run, `summary.json` and `summary.md` name the
+requested settings, or `defaults`, and each PR's effective ones.
 This is for measurement only; a review reads its settings from the config
 file.
 

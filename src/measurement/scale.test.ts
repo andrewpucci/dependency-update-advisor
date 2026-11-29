@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import { buildRegister, checkSettings, definitionsOf, REGISTER } from '../limits.js';
 import {
+  effectiveSettings,
   measuredLimits,
   measuredSettingsCheck,
   parseMeasureSettings,
@@ -245,4 +246,18 @@ test('a config read at measured settings is checked together with them', () => {
     checkSettings(production, new Map([['packet.changes', 160], ...calls])).problems,
   );
   expect(problems).not.toEqual([]);
+});
+
+test('the effective settings are the run register values, read budgets at their scaled value', () => {
+  const production = definitionsOf(REGISTER);
+  const share = 'evidence.allocation.transport.snapshot.maxRequests';
+  const field = REGISTER.get(share)?.configurable?.setting ?? '';
+  const applied = new Map([['packet.changes', 160]]);
+  const { definitions } = measuredLimits(production, 10, applied, checkSettings, buildRegister);
+  // A config that sets the change limit too takes the requested value's place.
+  const run = buildRegister(definitions, new Map([['packet.changes', 140]]));
+  expect(effectiveSettings(['packet.changes', share, 'packet.changes'], run)).toEqual({
+    'limits.coverage.packetChanges': 140,
+    [field]: 10 * (REGISTER.get(share)?.value ?? 0),
+  });
 });
