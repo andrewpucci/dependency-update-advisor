@@ -136,6 +136,17 @@ heap fits the approved allowance, `limit:runner.actionsComposedHeapAllowanceByte
 count never exceeds its CPU harm point. The register sets that heap aside in
 the evidence phase as `limit:runner.actionsComposedHeapBytes`.
 
+Amended (L11, workflow parse heap; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the yaml library builds a workflow's whole token tree before the node count
+applies, so no count cap bounds that heap. The register charges the measured
+parse peak, `limit:runner.heapBytesPerWorkflowByte` (from
+`npm run probe:parse-cost -- workflow-parse`), for one workflow at
+`limit:w2.actions.maxFileBytes`. Workflows are read one at a time, after their
+blob response is released, so the parse and the response in flight are
+alternative peaks. `limit:runner.actionsParseHeapBytes` holds the parse beyond
+the response term, and the evidence phase sets it aside.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |

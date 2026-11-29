@@ -828,6 +828,8 @@ const L11_APPROVAL = "approved by the maintainer on 2026-11-27 (L11, #383)";
 const L11_STOPS_APPROVAL = "approved by the maintainer on 2026-11-28 (L11, decisions for the stopped entries, #383)";
 /** The 2026-11-28 approval of the L11 exit decisions D1 to D11 (#383), option (a) for each. */
 const L11_EXIT_APPROVAL = "Approved by the maintainer on 2026-11-28 (L11 exit decisions, #383)";
+/** The workflow parse heap decision: charge the measured parse peak. */
+const L11_PARSE_HEAP_APPROVAL = "Approved by the maintainer on 2026-11-29 (L11, workflow parse heap: charge the measured parse peak, #383)";
 /** The 2026-11-28 approval that set five parse and work caps at their measured CPU harm points. */
 const L11_HARM_APPROVAL = "Approved by the maintainer on 2026-11-28 (L11, follow-up to Q8(a), #383): the basis is a measured platform property, which E4 admits when the measuring command is recorded";
 /** The shared part of every harm fit's measured basis. */
@@ -1483,14 +1485,16 @@ const DEFINITIONS = [
 			inputs: [
 				...Q10_RETAINED_INPUTS,
 				"runner.heapBytesPerRetainedByte",
-				"runner.actionsComposedHeapBytes"
+				"runner.actionsComposedHeapBytes",
+				"runner.actionsParseHeapBytes"
 			],
 			formula: (...values) => {
-				const composed = values.at(-1) ?? 0;
-				const rate = values.at(-2) ?? 0;
-				return Math.ceil(values.slice(0, -2).reduce((sum, value) => sum + value, 0) * rate) + composed;
+				const parse = values.at(-1) ?? 0;
+				const composed = values.at(-2) ?? 0;
+				const rate = values.at(-3) ?? 0;
+				return Math.ceil(values.slice(0, -3).reduce((sum, value) => sum + value, 0) * rate) + composed + parse;
 			},
-			description: "The retained state at limit:runner.heapBytesPerRetainedByte: the thirteen Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, publish-time, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase, plus the composed workflow values at the node cap, limit:runner.actionsComposedHeapBytes (L11 exit D7, approved by the maintainer on 2026-11-29). The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383."
+			description: "The retained state at limit:runner.heapBytesPerRetainedByte: the thirteen Q10 byte shares and retained caps (the snapshot, session, registry and advisory byte shares, the malware, publish-time, registry and upstream signal-reader shares, and the session, npm, actions, uv and graph retained caps), limit:research.maxRetainedBytes, and the trusted config (limit:config.maxBytes), held through the whole phase, plus the composed workflow values at the node cap, limit:runner.actionsComposedHeapBytes (L11 exit D7, approved by the maintainer on 2026-11-29), and the workflow parse peak beyond the response in flight, limit:runner.actionsParseHeapBytes (approved by the maintainer on 2026-11-29). The byte shares stand for what their readers keep from the bytes they read; the research shares are also inside limit:research.maxRetainedBytes, so the sum is an upper bound. Q10(a) approved by the maintainer on 2026-11-27, #383."
 		},
 		test: "src/limits.test.ts > the evidence retained state is sized at the retained rate"
 	},
@@ -1511,10 +1515,11 @@ const DEFINITIONS = [
 				"runner.heapBytesPerRetainedByte",
 				"research.maxRetainedBytes",
 				"config.maxBytes",
-				"runner.actionsComposedHeapBytes"
+				"runner.actionsComposedHeapBytes",
+				"runner.actionsParseHeapBytes"
 			],
-			formula: (heap, floor, perPacketByte, inFlight, response, perResponseByte, perRetained, research, config, composed) => Math.floor((heap - floor * perPacketByte - inFlight * response * perResponseByte - composed) / perRetained) - research - config,
-			description: "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, less the composed workflow values (limit:runner.actionsComposedHeapBytes, L11 exit D7, approved by the maintainer on 2026-11-29), at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1)."
+			formula: (heap, floor, perPacketByte, inFlight, response, perResponseByte, perRetained, research, config, composed, parse) => Math.floor((heap - floor * perPacketByte - inFlight * response * perResponseByte - composed - parse) / perRetained) - research - config,
+			description: "The joint hard maximum of the thirteen Q10 byte shares and retained caps: the evidence-phase heap left beside a packet at its structural floor (limit:packet.floorBytes) at its evidence-phase rate and the responses in flight at their parse peak, less the composed workflow values (limit:runner.actionsComposedHeapBytes, L11 exit D7, approved by the maintainer on 2026-11-29) and the workflow parse peak beyond the response in flight (limit:runner.actionsParseHeapBytes, approved by the maintainer on 2026-11-29), at limit:runner.heapBytesPerRetainedByte, less limit:research.maxRetainedBytes and limit:config.maxBytes, which are held beside them, rounded down. limit:packet.bytes takes the evidence-phase heap the settings leave, so a setting raised above its default lowers the packet cap, and at this maximum the packet cap is the floor (the floor rule, SPEC-limit-register section 5). Q10(a) approved by the maintainer on 2026-11-27, #383; the floor in place of today's packet cap, which left the maximum equal to the sum of the defaults, on 2026-11-28 (L11, A1)."
 		},
 		test: "none: the joint hard maximum of adopter settings the parser does not read yet (L12, #384); src/limits.test.ts pins its formula"
 	},
@@ -2397,6 +2402,33 @@ const DEFINITIONS = [
 		effect: "Not enforced. limit:w2.actions.maxYamlNodes divides it by limit:runner.heapBytesPerYamlNode.",
 		test: "src/limits.test.ts > the composed workflow heap fits its allowance and the node cap stays under its harm point"
 	},
+	{
+		id: "runner.heapBytesPerWorkflowByte",
+		value: 433.17,
+		unit: "bytes",
+		protects: "States the heap one workflow parse takes per input byte before expansion: the decoded text, the yaml library's whole token tree, which it builds before the node cap applies, and the composed document, so the evidence phase can set the parse of one workflow at limit:w2.actions.maxFileBytes aside.",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:parse-cost -- workflow-parse",
+			corpus: "crafted workflows, never a recorded file, at limit:w2.actions.maxFileBytes (500,000 bytes): flow sequences of empty maps, empty sequences and one-character scalars, a flow sequence of aliases, one job of uses: steps, and block sequences of scalars and of empty flow maps, each run through readWorkflow's steps up to composition (src/evidence/actions-yaml.ts) with the count caps lifted, each in its own process; on Node 24.22.3 (V8 13.6)",
+			statistic: "per shape, the larger of two figures per input byte: the smallest --max-old-space-size at which the parse completes with a 1 MiB semi space, less that of the empty workflow (19 MiB), plus 1 MiB of bisection resolution, and the heap still held after a full collection with the text, token tree and document kept; the densest shape is kept: one-character scalars, a peak of 212,860,928 bytes (221 MiB) and 216,583,440 held, 433.17 a byte, the held figure, stable to 0.01 over 3 runs (empty maps 392.17 and 390.42, empty sequences 394.26, aliases 398.46, block maps 206.44, block scalars 188.62, uses: steps 170.79), measured on 2026-11-29",
+			headroom: "none: a platform property, not a demand; the larger of the bisected peak and the held heap is kept, and the bisection adds 1 MiB",
+			measured: "2026-11-29"
+		},
+		effect: "Not enforced. limit:runner.actionsParseHeapBytes multiplies limit:w2.actions.maxFileBytes by it; a larger value lowers limit:packet.bytes.",
+		test: "src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside"
+	},
+	derived("runner.actionsParseHeapBytes", "bytes", [
+		"w2.actions.maxFileBytes",
+		"runner.heapBytesPerWorkflowByte",
+		"evidence.readsInFlight",
+		"evidence.envelope.maxResponseBytes",
+		"runner.heapBytesPerEvidenceByte"
+	], (file, perByte, inFlight, response, perResponseByte) => Math.max(0, Math.ceil(file * perByte) - inFlight * response * perResponseByte), `The heap one workflow parse needs beyond the response in flight the evidence phase already sets aside. Workflows are read one at a time, after their blob response is parsed and released (collectFile and readSideResult in src/evidence/actions.ts await each read, and readWorkflow is synchronous), so the parse of a workflow at limit:w2.actions.maxFileBytes, at limit:runner.heapBytesPerWorkflowByte, and the response in flight, limit:evidence.readsInFlight × limit:evidence.envelope.maxResponseBytes × limit:runner.heapBytesPerEvidenceByte, are alternative peaks, never held together. The phase must hold the larger, so this term is the parse peak less the response term, never below 0: ⌈500,000 × 433.17⌉ − 1 × 1,048,576 × 59 = 216,585,000 − 61,865,984 = 154,719,016 at the defaults. With the response term, nothing is counted twice. The composed values expansion builds beside the token tree are limit:runner.actionsComposedHeapBytes. limit:runner.evidenceRetainedHeapBytes adds it, so limit:packet.bytes sets it aside. ${L11_PARSE_HEAP_APPROVAL}.`, {
+		protects: "Sets aside the yaml library's token tree and document for one workflow at the file cap, which the node cap cannot bound because the tree is built before it applies.",
+		effect: "Not enforced. limit:runner.evidenceRetainedHeapBytes adds it; a larger file cap or parse rate lowers limit:packet.bytes.",
+		test: "src/evidence/actions-yaml.heap.test.ts > a worst-case workflow at the file cap parses inside the heap the register sets aside"
+	}),
 	{
 		id: "runner.heapBytesPerYamlNode",
 		value: 192.43,
