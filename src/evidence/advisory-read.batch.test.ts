@@ -301,25 +301,38 @@ test.each([
     npmTargets.map((t) => singletonUrl(t, 'reviewed')).sort(),
   );
 });
-test('a continuation URL over the batch URL cap is budget, and the batch falls back', async () => {
-  // Enough long names to fill one batch's first URL close to the cap less the cursor headroom.
+test('a continuation URL over the batch URL cap resplits the batch, and every target settles', async () => {
+  // Enough long names to fill a batch's first URL close to the cap, with no cursor headroom.
   const count = Math.ceil(BATCH_URL_BYTES / 80);
   const targets = Array.from({ length: count }, (_, i) => npm(`p${i}-${'x'.repeat(80)}`));
   const cursor = 'c'.repeat(PACKET_LIMITS.identityBytes);
+  const hit = record('reviewed', ['npm', targets[0].name, '< 2.0.0']);
   const fake = server((u) => {
     if (!isBatch(u) || u.searchParams.has('after')) return Response.json([]);
-    return Response.json([], { headers: { link: `<${page2(u, cursor)}>; rel="next"` } });
+    const first = affectsOf(u.href).includes(`${targets[0].name}@${targets[0].version}`);
+    return Response.json(first ? [hit] : [], {
+      headers: { link: `<${page2(u, cursor)}>; rel="next"` },
+    });
   });
   const reader = ready('reviewed', fake.fetch, { maxRequests: 100, maxPages: 100 });
-  const settled = await reader.settle(targets);
+  expect(await reader.settle(targets)).toBe(targets.length);
+  // Every request stays within the cap, and some first URLs could not carry the cursor.
+  for (const u of fake.requests) expect(u.length).toBeLessThanOrEqual(BATCH_URL_BYTES);
   const firsts = fake.batches().filter((u) => !new URL(u).searchParams.has('after'));
   const overCap = firsts.filter((u) => page2(new URL(u), cursor).length > BATCH_URL_BYTES);
   expect(overCap.length).toBeGreaterThan(0);
-  const fellBack = targets.filter((t) =>
-    overCap.some((u) => affectsOf(u).includes(`${t.name}@${t.version}`)),
-  );
-  expect(settled).toBe(targets.length - fellBack.length);
-  for (const t of fellBack) expect(await reader.read(t)).not.toHaveProperty('batched');
+  // Each overflowed batch was read again as two halves that together list its targets.
+  for (const u of overCap) {
+    const halves = firsts.filter(
+      (h) => h !== u && affectsOf(h).every((a) => affectsOf(u).includes(a)),
+    );
+    expect(halves.flatMap(affectsOf).sort()).toEqual(affectsOf(u).sort());
+  }
+  // The dropped first page does not attribute its record twice.
+  const first = await reader.read(targets[0]);
+  expect(first).toMatchObject({ batched: true });
+  expect(first.records.map((r) => r.id)).toEqual([hit.ghsa_id]);
+  for (const t of targets.slice(1)) expect(await reader.read(t)).toMatchObject({ batched: true });
   reader.close();
 });
 test('an attributed record past the findings bound leaves its target to its singleton', async () => {
@@ -693,15 +706,23 @@ test('packages share a discovery batch only while their spellings fit one reques
       expect.arrayContaining(discoverySpellings('pip', t.name)),
     ]);
 });
-test('a continuation URL over the discovery cap is budget, and the batch falls back', async () => {
+test('a continuation URL over the discovery cap resplits the query, and the batch settles', async () => {
   const fake = server((u) => {
     if (!isDiscovery(u) || u.searchParams.has('after')) return Response.json([]);
     return Response.json([], {
       headers: { link: `<${page2(u, 'c'.repeat(600))}>; rel="next"` },
     });
   });
-  const reader = ready('malware', fake.fetch);
-  expect(await reader.settle([long])).toBe(0);
+  const reader = ready('malware', fake.fetch, { maxRequests: 100, maxPages: 100 });
+  expect(await reader.settle([long])).toBe(1);
+  const cap = limit('advisory.discovery.urlBytes');
+  for (const u of fake.requests) expect(u.length).toBeLessThanOrEqual(cap);
+  // Every spelling was read to the end of some query that carried the cursor.
+  const followed = fake.requests.filter((u) => new URL(u).searchParams.has('after'));
+  expect(new Set(followed.flatMap(affectsOf))).toEqual(
+    new Set(discoverySpellings(long.ecosystem, long.name)),
+  );
+  expect(await reader.read(long)).toMatchObject({ batched: true });
   reader.close();
 });
 test('a discovery plan that rewrites a request settles nothing', async () => {

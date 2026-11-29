@@ -3074,7 +3074,7 @@ const DEFINITIONS = [
       checked: '2026-11-26',
       platformValue: 5_694,
       margin:
-        'none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. A first URL leaves limit:advisory.discovery.cursorHeadroomBytes under it, so every continuation stays within it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383).',
+        'none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383). A first URL is filled to the cap with no room reserved for a cursor, and a query whose continuation URL overflows it is resplit (L11 exit D4(a), approved by the maintainer on 2026-11-28, #383).',
       probe: {
         command: 'npm run probe:batching',
         repositoryType:
@@ -3082,16 +3082,9 @@ const DEFINITIONS = [
       },
     },
     effect:
-      'Spellings split across as many discovery requests as the cap requires; a continuation URL over it is budget.',
-    test: 'src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is budget',
+      'Spellings split across as many discovery requests as the cap requires, each first URL filled to the cap. A continuation URL over it is never sent: the query is split in half and each half read again from its first page (L11 exit D4(a)); a query of one value cannot overflow, since its value and cursor are each at most limit:packet.identityBytes, and would be budget.',
+    test: 'src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is resplit, never sent',
   },
-  unjustified('advisory.discovery.cursorHeadroomBytes', 256, 'bytes', {
-    protects:
-      "Each discovery request's first URL leaves room under the URL cap for GitHub's `after` cursor.",
-    effect: 'A first discovery URL is filled to at most the URL cap minus this headroom.',
-    note: 'stopped (L11, Q12(a), #383): the approved basis is external, the most bytes an `after` cursor GitHub returned adds to a query URL, from npm run probe:batching, which now reports it as longest.cursorHeadroomBytes. The C3 run of 2026-11-26 predates that field, and the probe needs a GitHub token and the corpus targets file, neither of which this session has, so the probed value is unknown and 256 stays. Run the probe and set the value it reports, with no margin',
-    test: 'src/evidence/advisory-read.name-forms.test.ts > discovery fills a request up to exactly the cursor headroom under the cap',
-  }),
   configured(
     'advisory.discovery.spellingCeiling',
     243,
@@ -3110,18 +3103,14 @@ const DEFINITIONS = [
   derived(
     'advisory.discovery.spellingCeilingMax',
     'count',
-    [
-      'advisory.discovery.urlBytes',
-      'advisory.discovery.cursorHeadroomBytes',
-      'evidence.allocation.advisory.maxRequests',
-    ],
-    (urlBytes, headroom, requests) => {
-      const room = urlBytes - headroom - DISCOVERY_URL_TEXT.fixedBytes;
+    ['advisory.discovery.urlBytes', 'evidence.allocation.advisory.maxRequests'],
+    (urlBytes, requests) => {
+      const room = urlBytes - DISCOVERY_URL_TEXT.fixedBytes;
       let separators = 0;
       while (spellingRequests(separators + 1, room) <= requests) separators += 1;
       return PIP_SEPARATOR_COUNT ** separators;
     },
-    'The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less limit:advisory.discovery.cursorHeadroomBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,355 bytes at the defaults, and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 162 requests and n = 10 needs 530, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).',
+    'The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,611 bytes at the defaults, with no cursor headroom since L11 exit D4(a), and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 156 requests and n = 10 needs 508, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).',
     {
       protects:
         'Keeps an adopter setting of the spelling ceiling from fanning one name out past the advisory request share.',
@@ -3159,21 +3148,8 @@ const DEFINITIONS = [
       protects:
         'Batch URLs stay within the longest URL GitHub accepted on the advisory endpoint, below the shortest it rejected as too long (8,259 bytes, on discovery; npm batches from 8,893).',
       effect:
-        "A batch's first URL is filled to at most this cap less limit:advisory.batch.cursorHeadroomBytes, and the next target starts another batch; a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the cursor headroom; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
-      test: 'src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not',
-    },
-  ),
-  derived(
-    'advisory.batch.cursorHeadroomBytes',
-    'bytes',
-    ['advisory.discovery.cursorHeadroomBytes'],
-    copy,
-    "Batches reuse discovery's first-URL cursor headroom (user-approved 2026-11-26).",
-    {
-      protects:
-        "Each batch's first URL leaves room under the URL cap for GitHub's `after` cursor on later pages.",
-      effect: "A batch's first URL is at most limit:advisory.batch.urlBytes less this headroom.",
-      test: 'src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not',
+        "A batch's first URL is filled to at most this cap, with no room reserved for a cursor, and the next target starts another batch; a batch whose continuation URL overflows the cap is split in half and each half is read again (L11 exit D4(a)); a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the probe cursor room; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
+      test: 'src/evidence/batches.test.ts > a batch first URL of exactly the cap fits; one byte longer does not',
     },
   ),
   derived(
@@ -6005,10 +5981,10 @@ const DEFINITIONS = [
       checked: '2026-11-26',
       platformValue: 1_000,
       margin:
-        "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes less limit:advisory.batch.cursorHeadroomBytes; the URL cap, not this value, sets it on real targets",
+        "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes; the URL cap, not this value, sets it on real targets",
     },
     effect:
-      'Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap less the cursor headroom; the proposed-maximum batch must complete for the verdict to.',
+      'Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap; the proposed-maximum batch must complete for the verdict to.',
     test: 'tests/measure-batching/probe.test.ts > npm batches reach the register maximum and one more, and the sweep splits a larger group at the maximum',
   },
   {
@@ -6026,6 +6002,20 @@ const DEFINITIONS = [
       'Agreement queries carry at most this many candidates each, and the cost sweep halves down from this value to one.',
     test: 'tests/measure-batching/probe.test.ts > tag queries carry at most the register maximum, and one more candidate starts a second query',
   },
+  derived(
+    'probe.batching.cursorRoomBytes',
+    'bytes',
+    ['packet.identityBytes'],
+    (identity) => '&after='.length + 3 * identity,
+    `The room the batching probe leaves under limit:advisory.batch.urlBytes when it fits a first URL, since the probe, unlike the reader, does not resplit a query whose continuation overflows (L11 exit D4(a)): the longest continuation the reader accepts adds the \`&after=\` key and a cursor of at most limit:packet.identityBytes bytes, each percent-encoded as at most 3, so 7 + 3 × 1,024 = 3,079 at the defaults. So every continuation the probe follows stays within the cap. It follows the identity cap. ${L11_EXIT_APPROVAL}: D4(a).`,
+    {
+      protects:
+        "Keeps every continuation URL the batching probe sends within the approved URL cap, since the probe sends GitHub's cursor as it is and never resplits.",
+      effect:
+        'The probe fills a first URL to at most the URL cap less this room; a target that cannot fit alone is not batched by the probe.',
+      test: 'tests/measure-batching/probe.test.ts > the sweep fits each first URL at the longest page size, leaving the probe cursor room',
+    },
+  ),
   ...allScaledShareEntries(),
 ] as const satisfies readonly LimitDefinition[];
 

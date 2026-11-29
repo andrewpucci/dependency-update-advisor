@@ -2121,21 +2121,15 @@ const DEFINITIONS = [
 			url: "https://github.com/andrewpucci/dependency-update-advisor/issues/390",
 			checked: "2026-11-26",
 			platformValue: 5694,
-			margin: "none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. A first URL leaves limit:advisory.discovery.cursorHeadroomBytes under it, so every continuation stays within it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383).",
+			margin: "none: GitHub documents no URL limit, so the cap is the longest URL its global advisories endpoint answered 200 in the C3 batching probe (npm run probe:batching over the L8 corpus targets, 2026-11-26): npm batch URLs up to 5,694 bytes were answered and 414 came from 8,893 bytes. The limit belongs to the host, not the query: the earlier discovery points (200 at 4,371, 414 at 8,259) agree with it. Approved by the maintainer on 2026-11-27 (L11, Q12(a), #383). A first URL is filled to the cap with no room reserved for a cursor, and a query whose continuation URL overflows it is resplit (L11 exit D4(a), approved by the maintainer on 2026-11-28, #383).",
 			probe: {
 				command: "npm run probe:batching",
 				repositoryType: "GitHub's public global advisory database (api.github.com/advisories); the targets file names the corpus targets, and the report holds lengths and counts only"
 			}
 		},
-		effect: "Spellings split across as many discovery requests as the cap requires; a continuation URL over it is budget.",
-		test: "src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is budget"
+		effect: "Spellings split across as many discovery requests as the cap requires, each first URL filled to the cap. A continuation URL over it is never sent: the query is split in half and each half read again from its first page (L11 exit D4(a)); a query of one value cannot overflow, since its value and cursor are each at most limit:packet.identityBytes, and would be budget.",
+		test: "src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly the cap is followed; one byte longer is resplit, never sent"
 	},
-	unjustified("advisory.discovery.cursorHeadroomBytes", 256, "bytes", {
-		protects: "Each discovery request's first URL leaves room under the URL cap for GitHub's `after` cursor.",
-		effect: "A first discovery URL is filled to at most the URL cap minus this headroom.",
-		note: "stopped (L11, Q12(a), #383): the approved basis is external, the most bytes an `after` cursor GitHub returned adds to a query URL, from npm run probe:batching, which now reports it as longest.cursorHeadroomBytes. The C3 run of 2026-11-26 predates that field, and the probe needs a GitHub token and the corpus targets file, neither of which this session has, so the probed value is unknown and 256 stays. Run the probe and set the value it reports, with no margin",
-		test: "src/evidence/advisory-read.name-forms.test.ts > discovery fills a request up to exactly the cursor headroom under the cap"
-	}),
 	configured("advisory.discovery.spellingCeiling", 243, "count", {
 		setting: "limits.coverage.pipSpellings",
 		maximum: "advisory.discovery.spellingCeilingMax"
@@ -2144,16 +2138,12 @@ const DEFINITIONS = [
 		effect: "A name with more spellings than the setting (more than 5 separators at the default) is unsupported before any request.",
 		test: "src/evidence/advisory-read.name-forms.test.ts > a name over the spelling ceiling sends no request"
 	}, L11_STOPS_APPROVAL),
-	derived("advisory.discovery.spellingCeilingMax", "count", [
-		"advisory.discovery.urlBytes",
-		"advisory.discovery.cursorHeadroomBytes",
-		"evidence.allocation.advisory.maxRequests"
-	], (urlBytes, headroom, requests) => {
-		const room = urlBytes - headroom - DISCOVERY_URL_TEXT.fixedBytes;
+	derived("advisory.discovery.spellingCeilingMax", "count", ["advisory.discovery.urlBytes", "evidence.allocation.advisory.maxRequests"], (urlBytes, requests) => {
+		const room = urlBytes - DISCOVERY_URL_TEXT.fixedBytes;
 		let separators = 0;
 		while (spellingRequests(separators + 1, room) <= requests) separators += 1;
 		return PIP_SEPARATOR_COUNT ** separators;
-	}, "The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less limit:advisory.discovery.cursorHeadroomBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,355 bytes at the defaults, and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 162 requests and n = 10 needs 530, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).", {
+	}, "The hard maximum of limit:advisory.discovery.spellingCeiling: the largest 3^n for which every spelling of the shortest name with n separators (one character per part), for both query kinds, fits the advisory request share, limit:evidence.allocation.advisory.maxRequests. Each first URL has limit:advisory.discovery.urlBytes less the fixed URL text (DISCOVERY_URL_TEXT, 83 bytes) of room, 5,611 bytes at the defaults, with no cursor headroom since L11 exit D4(a), and each spelling takes 2n + 1 bytes and its 3-byte encoded comma (spellingRequests). At the defaults n = 9 needs 156 requests and n = 10 needs 508, against 221, so the maximum is 3^9 = 19,683. Longer names need more requests, so the maximum covers only the shortest names in full; a setting at it can spend the whole advisory share on one target. It follows the request share and URL settings. Approved by the maintainer on 2026-11-28 (L11, item 4(a), #383).", {
 		protects: "Keeps an adopter setting of the spelling ceiling from fanning one name out past the advisory request share.",
 		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger ceiling. check:limits evaluates the register at this value.",
 		test: "src/evidence/advisory-read.name-forms.test.ts > the spelling ceiling maximum is the largest power of three whose shortest spellings fit the advisory share"
@@ -2175,13 +2165,8 @@ const DEFINITIONS = [
 	},
 	derived("advisory.batch.urlBytes", "bytes", ["advisory.discovery.urlBytes"], copy, "Batch URLs reuse the discovery URL cap (user-approved 2026-11-26), which is the longest accepted URL of the same probe (L11, Q12(a), 2026-11-27, #383). The C3 probe (`npm run probe:batching`, L8 corpus targets) saw npm batch URLs answered 200 up to 5,694 bytes and 414 from 8,893 bytes; the discovery probe saw 200 at 4,371 and 414 at 8,259.", {
 		protects: "Batch URLs stay within the longest URL GitHub accepted on the advisory endpoint, below the shortest it rejected as too long (8,259 bytes, on discovery; npm batches from 8,893).",
-		effect: "A batch's first URL is filled to at most this cap less limit:advisory.batch.cursorHeadroomBytes, and the next target starts another batch; a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the cursor headroom; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
-		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
-	}),
-	derived("advisory.batch.cursorHeadroomBytes", "bytes", ["advisory.discovery.cursorHeadroomBytes"], copy, "Batches reuse discovery's first-URL cursor headroom (user-approved 2026-11-26).", {
-		protects: "Each batch's first URL leaves room under the URL cap for GitHub's `after` cursor on later pages.",
-		effect: "A batch's first URL is at most limit:advisory.batch.urlBytes less this headroom.",
-		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
+		effect: "A batch's first URL is filled to at most this cap, with no room reserved for a cursor, and the next target starts another batch; a batch whose continuation URL overflows the cap is split in half and each half is read again (L11 exit D4(a)); a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the probe cursor room; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
+		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap fits; one byte longer does not"
 	}),
 	derived("advisory.batch.pageSize", "count", ["advisory.discovery.pageSize"], copy, "Batches reuse discovery's page size and its page-size ladder (user-approved 2026-11-26; the ladder L11, E6, 2026-11-27, #383). The C3 probe's largest npm batch page was 121,579 bytes at per_page=100; discovery's 100-record pillow page (1,009,662 bytes) shows how heavily advised record sets approach limit:evidence.envelope.maxResponseBytes, which the ladder handles by retrying smaller.", {
 		protects: "The start size of the batch page-size ladder is bounded, so a batch page of heavily advised packages that does not fit the per-response cap is retried smaller.",
@@ -3888,9 +3873,9 @@ const DEFINITIONS = [
 			url: "https://docs.github.com/en/rest/security-advisories/global-advisories",
 			checked: "2026-11-26",
 			platformValue: 1e3,
-			margin: "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes less limit:advisory.batch.cursorHeadroomBytes; the URL cap, not this value, sets it on real targets"
+			margin: "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes; the URL cap, not this value, sets it on real targets"
 		},
-		effect: "Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap less the cursor headroom; the proposed-maximum batch must complete for the verdict to.",
+		effect: "Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap; the proposed-maximum batch must complete for the verdict to.",
 		test: "tests/measure-batching/probe.test.ts > npm batches reach the register maximum and one more, and the sweep splits a larger group at the maximum"
 	},
 	{
@@ -3905,6 +3890,11 @@ const DEFINITIONS = [
 		effect: "Agreement queries carry at most this many candidates each, and the cost sweep halves down from this value to one.",
 		test: "tests/measure-batching/probe.test.ts > tag queries carry at most the register maximum, and one more candidate starts a second query"
 	},
+	derived("probe.batching.cursorRoomBytes", "bytes", ["packet.identityBytes"], (identity) => 7 + 3 * identity, `The room the batching probe leaves under limit:advisory.batch.urlBytes when it fits a first URL, since the probe, unlike the reader, does not resplit a query whose continuation overflows (L11 exit D4(a)): the longest continuation the reader accepts adds the \`&after=\` key and a cursor of at most limit:packet.identityBytes bytes, each percent-encoded as at most 3, so 7 + 3 × 1,024 = 3,079 at the defaults. So every continuation the probe follows stays within the cap. It follows the identity cap. ${L11_EXIT_APPROVAL}: D4(a).`, {
+		protects: "Keeps every continuation URL the batching probe sends within the approved URL cap, since the probe sends GitHub's cursor as it is and never resplits.",
+		effect: "The probe fills a first URL to at most the URL cap less this room; a target that cannot fit alone is not batched by the probe.",
+		test: "tests/measure-batching/probe.test.ts > the sweep fits each first URL at the longest page size, leaving the probe cursor room"
+	}),
 	...allScaledShareEntries()
 ];
 const REGISTER = buildRegister(DEFINITIONS);
@@ -15162,10 +15152,11 @@ const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
 const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
 /** A batch page over the per-response cap is retried at the next smaller size of this chain. */
 const BATCH_PAGE_SIZES = Object.freeze(divisorChain(limit("advisory.batch.pageSize")));
-/** A batch's continuation URL over this cap is `budget`. */
+/**
+* A batch's first URL is filled to at most this cap, with no room reserved for GitHub's `after`
+* cursor; a batch whose continuation URL is over it is resplit (L11 exit D4(a)).
+*/
 const BATCH_URL_BYTES = limit("advisory.batch.urlBytes");
-/** A batch's first URL leaves room under the URL cap for GitHub's `after` cursor. */
-const BATCH_FIRST_URL_BYTES = BATCH_URL_BYTES - limit("advisory.batch.cursorHeadroomBytes");
 const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQuery");
 /**
 * Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
@@ -15202,11 +15193,11 @@ function batchUrl(ecosystem, affects, kind) {
 }
 /**
 * Versioned `affects` values (`name@version`) split into advisory batches: each holds at most the
-* approved target count and has a first URL within the URL cap less the cursor headroom. A value
+* approved target count and has a first URL within the URL cap. A value
 * too long to fit alone is `unbatched`, left to its singleton query. `fits` replaces the URL check
 * only in tests, since on real targets the URL cap binds long before the target count.
 */
-function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_FIRST_URL_BYTES) {
+function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_URL_BYTES) {
 	return splitBatches(affects, BATCH_MAX_TARGETS, fits);
 }
 
@@ -15223,6 +15214,17 @@ var AdvisoryFailure = class extends Error {
 * room: the page, not the share, is too large, so a page-size ladder may retry it smaller.
 */
 var ResponseTooLarge = class extends AdvisoryFailure {
+	constructor() {
+		super("budget");
+	}
+};
+/**
+* A continuation URL, carrying GitHub's `after` cursor, over the query's URL cap. First URLs are
+* filled to the cap with no room reserved for a cursor (L11 exit D4(a)), so a query whose cursor
+* overflows is read again as two smaller queries; a query of one value cannot shrink, so it is
+* `budget`, as any continuation over the cap was before.
+*/
+var CursorOverflow = class extends AdvisoryFailure {
 	constructor() {
 		super("budget");
 	}
@@ -15321,7 +15323,6 @@ const OSV_QUERY_URL = "https://api.osv.dev/v1/query";
 /** Approved register values for stored-name discovery (S1 Package Name Form Amendment). */
 const DISCOVERY_PAGE_SIZE = String(limit("advisory.discovery.pageSize"));
 const DISCOVERY_URL_CAP = limit("advisory.discovery.urlBytes");
-const DISCOVERY_CURSOR_HEADROOM = limit("advisory.discovery.cursorHeadroomBytes");
 const SPELLING_CEILING = limit("advisory.discovery.spellingCeiling");
 /**
 * The page sizes a discovery read retries at when a page does not fit the per-response cap: a
@@ -15371,12 +15372,13 @@ function discoverySpellings(ecosystem, name) {
 	return ecosystem === "pip" ? pipSpellings(name) : [name];
 }
 /**
-* Package-only discovery URLs over these spellings, each with room left under the cap for a
-* pagination cursor, and none for no spellings. Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
+* Package-only discovery URLs over these spellings, each filled to at most the URL cap, and none
+* for no spellings. No room is left for a pagination cursor: a query whose continuation overflows
+* the cap is resplit (L11 exit D4(a)). Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
 */
 function discoveryUrls(ecosystem, spellings, kind) {
 	if (!spellings.length) return [];
-	const limit = DISCOVERY_URL_CAP - DISCOVERY_CURSOR_HEADROOM;
+	const limit = DISCOVERY_URL_CAP;
 	const urls = [];
 	let chunk = [];
 	for (const spelling of spellings) {
@@ -15796,7 +15798,10 @@ var Reader$1 = class {
 		let next = url;
 		const seen = /* @__PURE__ */ new Set();
 		while (next) {
-			advisoryCheck(cap === void 0 || next.length <= cap, "budget");
+			if (cap !== void 0 && next.length > cap) {
+				if (seen.size) throw new CursorOverflow();
+				throw new AdvisoryFailure("budget");
+			}
 			seen.add(next);
 			let page;
 			try {
@@ -15814,6 +15819,30 @@ var Reader$1 = class {
 			next = continuation(page.link, query, seen);
 		}
 	}
+	/**
+	* Every page of one query over these `affects` values, resplit on cursor overflow (L11 exit
+	* D4(a)): when a continuation URL is over `cap`, the values are split in half and each half is
+	* read again from its first page. A single value whose continuation overflows is `budget`. Only
+	* the values of queries read to the end are passed to `each`; a resplit query's requests and
+	* bytes stay charged to the share.
+	*/
+	async githubAffects(affects, build, each, cap, sizes) {
+		const values = [];
+		try {
+			await this.github(build(affects), (value) => values.push(value), cap, sizes);
+		} catch (error) {
+			if (!(error instanceof CursorOverflow) || affects.length < 2) throw error;
+			const half = Math.ceil(affects.length / 2);
+			await this.githubAffects(affects.slice(0, half), build, each, cap, sizes);
+			await this.githubAffects(affects.slice(half), build, each, cap, sizes);
+			return;
+		}
+		for (const value of values) each(value);
+	}
+	/** The `affects` values of a discovery URL, as `githubUrl` joined them. */
+	discoveryAffects(url) {
+		return new URL(url).searchParams.get("affects").split(",");
+	}
 	/** The stored spellings of the target's package, from package-only queries. */
 	async discover(t) {
 		const forms = /* @__PURE__ */ new Set();
@@ -15822,7 +15851,7 @@ var Reader$1 = class {
 			if (!found) {
 				const names = [];
 				try {
-					await this.github(url, (value) => names.push(...storedForms(value, t, this.kind)), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
+					await this.githubAffects(this.discoveryAffects(url), (affects) => githubUrl(t.ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE), (value) => names.push(...storedForms(value, t, this.kind)), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
 					found = { forms: names };
 				} catch (error) {
 					found = { failure: error instanceof AdvisoryFailure ? error.reason : "unknown" };
@@ -15989,8 +16018,7 @@ var Reader$1 = class {
 		try {
 			const values = [];
 			const affects = batch.map((t) => `${t.name}@${t.version}`);
-			const url = batchUrl("npm", affects, this.kind);
-			await this.github(url, (value) => values.push(value), BATCH_URL_BYTES, BATCH_PAGE_SIZES);
+			await this.githubAffects(affects, (part) => batchUrl("npm", part, this.kind), (value) => values.push(value), BATCH_URL_BYTES, BATCH_PAGE_SIZES);
 			for (const value of values) {
 				const named = [...batchNames(value, "npm", this.kind, (n) => byName.has(n) ? n : void 0).keys()];
 				const records = named.map((name) => normalize(value, byName.get(name), this.kind));
@@ -16039,9 +16067,9 @@ var Reader$1 = class {
 			for (const url of this.deps.discoveryPlan?.(planned) ?? planned) {
 				advisoryCheck(planned.includes(url));
 				const values = [];
-				await this.github(url, (value) => values.push(value), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
+				await this.githubAffects(this.discoveryAffects(url), (affects) => githubUrl(ecosystem, affects, this.kind, DISCOVERY_PAGE_SIZE), (value) => values.push(value), DISCOVERY_URL_CAP, DISCOVERY_PAGE_SIZES);
 				for (const value of values) for (const [key, names] of batchNames(value, ecosystem, this.kind, nameKey)) forms.set(key, /* @__PURE__ */ new Set([...forms.get(key) ?? [], ...names]));
-				for (const s of new URL(url).searchParams.get("affects").split(",")) fetched.add(s);
+				for (const s of this.discoveryAffects(url)) fetched.add(s);
 			}
 			advisoryCheck(all.every((p) => p.spellings.every((s) => fetched.has(s))));
 		} catch {
