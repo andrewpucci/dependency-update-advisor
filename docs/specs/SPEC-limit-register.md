@@ -616,9 +616,11 @@ at `limit:runner.relaunchHeapBytes`:
   and `limit:runner.maxEvidenceResponseBytes` keep their default-run values.
 - A setting that raises the off-heap buffers lowers the run heap, as before.
 - A lower evidence deadline also shrinks what research keeps
-  (`limit:research.maxRetainedBytes`). The evidence phase then holds less,
-  so the caps sized from the evidence-phase heap rise by what research no
-  longer keeps, within the held heap.
+  (`limit:research.maxRetainedBytes`) and the composed workflow heap
+  (`limit:runner.actionsComposedHeapBytes`), whose node cap follows the
+  deadline. The evidence phase then holds less, so the caps sized from the
+  evidence-phase heap rise by what those no longer keep, within the held
+  heap.
 
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,

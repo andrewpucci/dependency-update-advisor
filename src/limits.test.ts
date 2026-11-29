@@ -1362,18 +1362,28 @@ test.each([
   },
 );
 
-// A lower deadline also shrinks limit:research.maxRetainedBytes, which the evidence phase holds,
-// so the retained maximum rises by exactly that much at the held heap, and no more.
+// A lower deadline also shrinks what the evidence phase holds: limit:research.maxRetainedBytes,
+// and the composed workflow heap (limit:runner.actionsComposedHeapBytes, L11 exit D7), whose node
+// cap follows the deadline. The retained maximum rises by exactly what they free at the held heap,
+// and no more.
 test('a lowered deadline holds the run heap at the relaunch heap: limits.evidence.deadlineMs=3000', () => {
   const run = registerAt({ 'limits.evidence.deadlineMs': 3000 });
   expect(run.get('runner.offHeapBytes')!.value).toBeLessThan(limit('runner.offHeapBytes'));
   expect(run.get('runner.relaunchHeapBytes')!.value).toBe(limit('runner.relaunchHeapBytes'));
   expect(run.get('runner.heapBytes')!.value).toBe(limit('runner.relaunchHeapBytes'));
-  const freed = limit('research.maxRetainedBytes') - run.get('research.maxRetainedBytes')!.value;
-  expect(freed).toBeGreaterThan(0);
-  expect(run.get('runner.maxEvidenceRetainedBytes')!.value).toBe(
-    limit('runner.maxEvidenceRetainedBytes') + freed,
-  );
+  const freed = (id: LimitId) => limit(id) - run.get(id)!.value;
+  expect(freed('research.maxRetainedBytes')).toBeGreaterThan(0);
+  expect(freed('runner.actionsComposedHeapBytes')).toBeGreaterThan(0);
+  const rise =
+    freed('research.maxRetainedBytes') +
+    freed('runner.actionsComposedHeapBytes') / limit('runner.heapBytesPerRetainedByte');
+  // The maximum is rounded down once, at each register.
+  expect(
+    Math.abs(
+      run.get('runner.maxEvidenceRetainedBytes')!.value -
+        (limit('runner.maxEvidenceRetainedBytes') + rise),
+    ),
+  ).toBeLessThan(1);
   expect(run.get('runner.evidenceRetainedHeapBytes')!.value).toBeLessThan(
     limit('runner.evidenceRetainedHeapBytes'),
   );
