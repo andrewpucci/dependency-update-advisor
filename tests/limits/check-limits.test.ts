@@ -1309,3 +1309,26 @@ test('check:limits runs every budget guide rule', async () => {
     'docs/budget-guide.md: no section for limits.analysis.maxCalls',
   ]);
 });
+
+test('a setting whose minimum derives from the job timeout is linked to the input', async () => {
+  // Fresh-context review of L14, N5: no register entry has a minimum that derives from the input,
+  // so this fixture gives one setting such a minimum and checks the guide links it.
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  expect(derivesFrom(REGISTER, 'job.budget', INPUT_ENTRY)).toBe(true);
+  const workflows = entryOf('w2.actions.maxWorkflows');
+  const fixture = new Map(REGISTER);
+  fixture.set(workflows.id, {
+    ...workflows,
+    configurable: { ...workflows.configurable!, minimum: 'job.budget' },
+  });
+  const { bounds } = linkedLists(fixture);
+  expect(bounds).toContain('limits.coverage.workflows');
+  const guide = budgetGuide(fixture, (id) => hardMaximum(REGISTER, id)).replace(/\n\s*/g, ' ');
+  const input = sectionOf(guide, '### `job_timeout_minutes`');
+  const listed = /Settings whose bounds derive from it: (.*?)\. - /.exec(input)?.[1] ?? '';
+  expect([...listed.matchAll(/`([^`]+)`/g)].map((m) => m[1])).toEqual(bounds);
+  expect(sectionOf(guide, '### `limits.coverage.workflows`')).toContain(
+    'its bounds derive from `job_timeout_minutes`',
+  );
+});
