@@ -83,6 +83,14 @@ export type LimitSetting = {
    * the maximum is refused with category limits.
    */
   followsMaximum?: true;
+  /**
+   * Why an adopter would lower or raise the setting, in terms of what they bear: cost, quota, run
+   * time, coverage or disclosure. The budget guide prints it. It cites other entries as
+   * `limit:<id>` and states no value by hand; check:limits requires it on every adopter setting and
+   * refuses it on an internal one, and the register's load-time check does not read it
+   * (SPEC-limit-register Budget Guide Amendment G1, L14, #386).
+   */
+  tradeoff?: string;
 };
 
 export type LimitDefinition = {
@@ -1642,7 +1650,7 @@ function retainedSetting<const Id extends string>(
   setting: string,
   value: number,
   unit: LimitUnit,
-  audit: Audit,
+  audit: Audit & { tradeoff: string },
   minimum?: string,
 ) {
   return configured(
@@ -1651,6 +1659,7 @@ function retainedSetting<const Id extends string>(
     unit,
     {
       setting,
+      tradeoff: audit.tradeoff,
       maximum: 'runner.maxEvidenceRetainedBytes',
       joint: true,
       ...(minimum === undefined ? {} : { minimum }),
@@ -2760,6 +2769,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.coverage.packetChanges',
+      tradeoff:
+        'Lower it to reject large PRs with budget rather than spend run time and model calls on them; a PR over it is never reviewed in part. Raise it so larger PRs get a review, at more run time and model cost. Raising it needs limits.analysis.maxCalls raised too: a call analyses at most limit:analysis.maxUnits units, so a review with more units than its calls can carry leaves the rest without a model assessment (call_budget).',
       maximum: 'packet.changesMax',
     },
     `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now; the hard maximum derived from the expansion measured against the change count, D1(b), approved by the maintainer on 2026-11-29.`,
@@ -3005,6 +3016,8 @@ export const DEFINITIONS = [
     'code units',
     {
       setting: 'limits.coverage.excerptCodeUnits',
+      tradeoff:
+        'Lower it to disclose less of your source to the model provider and send less model input per call. Raise it when the model needs more of each usage to judge a change, at the cost of more source disclosed and more model input.',
       maximum: 'packet.excerptCodeUnitsMax',
     },
     `The adopter: a longer excerpt shows the model more of each usage and discloses more source, at more model input; the excerpt files remain the adopter's choice. Section 5 admitted it as configuration (L11, Q27(a)); limit:packet.facts, limit:signals.reasonCodeUnits and limit:signals.npmMaxMaintainers follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D2(a).`,
@@ -3059,6 +3072,8 @@ export const DEFINITIONS = [
     'minutes',
     {
       setting: 'inputs.job_timeout_minutes',
+      tradeoff:
+        'Lower it to spend fewer Actions minutes and get each review sooner; evidence and analysis then get less time. Raise it when reviews run out of evidence or analysis time, at the cost of more Actions minutes and a longer wait for each review.',
       maximum: 'github.hostedJobMaxMinutes',
       minimum: 'job.timeoutMinMinutes',
     },
@@ -3430,7 +3445,12 @@ export const DEFINITIONS = [
     'evidence.envelope.totalTimeoutMs',
     240_000,
     'milliseconds',
-    { setting: 'limits.evidence.deadlineMs', maximum: 'job.maxEvidenceDeadlineMs' },
+    {
+      setting: 'limits.evidence.deadlineMs',
+      tradeoff:
+        'Lower it to end research sooner and shorten each review; readers then stop earlier and more evidence is missing. Raise it when research stops at the deadline before readers finish, at the cost of run time. A longer deadline can need a larger job_timeout_minutes.',
+      maximum: 'job.maxEvidenceDeadlineMs',
+    },
     'The adopter: a longer deadline buys research coverage with run time, and a shorter one fails research sooner. Section 5 admitted the evidence deadline as configuration on 2026-11-17, with the job budget.',
     {
       protects:
@@ -3502,6 +3522,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.githubRequests.snapshot',
+      tradeoff:
+        'Lower it to spend less of your GITHUB_TOKEN quota reading the repository snapshot; a repository with deep paths then has snapshot reads refused with budget. Raise it when snapshot reads stop with budget, at the cost of quota. It shares limit:github.token.requestCapMax with the other limits.githubRequests fields, so raising it can mean lowering one of them.',
       maximum: 'github.token.requestCapMax',
       minimum: 'snapshot.fixedReads',
       joint: true,
@@ -3520,6 +3542,8 @@ export const DEFINITIONS = [
     9 * MiB,
     'bytes',
     {
+      tradeoff:
+        "Lower it to leave more runner heap for the packet; a large repository's snapshot reads then stop with budget sooner. Raise it when snapshot reads stop with budget on a large repository. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.",
       protects:
         'Caps snapshot response bytes so a heavy snapshot cannot use the freshness bytes or runner memory.',
       effect:
@@ -3566,6 +3590,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.githubRequests.session',
+      tradeoff:
+        "Lower it to spend less of your GITHUB_TOKEN quota reading the PR's lockfiles and workflow files; the session reader then stops with budget sooner and less of the change is inventoried. Raise it when the session reader stops with budget, at the cost of quota. It must leave room for limit:w2.session.maxPages file-list pages. It shares limit:github.token.requestCapMax with the other limits.githubRequests fields, so raising it can mean lowering one of them.",
       maximum: 'github.token.requestCapMax',
       joint: true,
     },
@@ -3584,6 +3610,8 @@ export const DEFINITIONS = [
     12 * MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; the GitHub session reader then stops with budget sooner. Raise it when the session reader stops with budget on large lockfiles or workflow files. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps response bytes of the GitHub evidence session reader against runner memory.',
       effect:
         "A response past the share's remaining bytes returns budget and the reader stops; other shares are unaffected.",
@@ -3642,6 +3670,8 @@ export const DEFINITIONS = [
     4 * MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; npm registry detail reads then stop with budget sooner. Raise it when npm registry detail reads stop with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects:
         'Caps response bytes of npm registry detail reads so they cannot exhaust runner memory or the envelope.',
       effect:
@@ -3657,6 +3687,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.githubRequests.upstream',
+      tradeoff:
+        'Lower it to spend less of your GITHUB_TOKEN quota on upstream research for large groups; the upstream reader then stops with budget sooner and fewer members get upstream evidence. Raise it when upstream research stops with budget, at the cost of quota and time. It is also the maximum of limits.coverage.tagCandidates. It shares limit:github.token.requestCapMax with the other limits.githubRequests fields, so raising it can mean lowering one of them.',
       maximum: 'github.token.requestCapMax',
       joint: true,
     },
@@ -3703,6 +3735,8 @@ export const DEFINITIONS = [
     5 * MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; advisory reads then stop with budget sooner. Raise it when advisory reads stop with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps response bytes of advisory reads so they cannot exhaust runner memory.',
       effect:
         "A response past the share's remaining bytes is refused with budget and the advisory reader stops.",
@@ -3767,6 +3801,8 @@ export const DEFINITIONS = [
     1.5 * MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; malware signal reads then stop with budget sooner. Raise it when the malware signal reader stops with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps malware-signal response bytes so they cannot exhaust runner memory.',
       effect: "A response past the share's remaining bytes returns budget and the reader stops.",
       test: 'src/evidence/advisory-read.test.ts > malware reader accepts a byte share exactly and refuses the byte past it',
@@ -3813,7 +3849,12 @@ export const DEFINITIONS = [
     'advisory.discovery.spellingCeiling',
     243,
     'count',
-    { setting: 'limits.coverage.pipSpellings', maximum: 'advisory.discovery.spellingCeilingMax' },
+    {
+      setting: 'limits.coverage.pipSpellings',
+      tradeoff:
+        "Lower it to spend less of the advisory request share (limit:evidence.allocation.advisory.maxRequests) and time on Python names with many separators; more of those names are then unsupported. Raise it when PyPI names in your PRs are unsupported for having too many spellings, at the cost of advisory requests and time. Each separator multiplies a name's spellings, so a raise covers few more separators than it suggests.",
+      maximum: 'advisory.discovery.spellingCeilingMax',
+    },
     'The adopter: a PyPI name with n separators has 3^n spellings, every one a discovery query, so a larger setting covers names with more separators at the cost of the shared advisory request share (limit:evidence.allocation.advisory.maxRequests) and the time it takes; names past it stay unsupported. npm run probe:name-separators over the PyPI simple index (951,539 names, 2026-11-28) found 6,089 (0.64%) with more than 5 separators, up to 28, so the default of 243 (3^5) leaves them unsupported. Coverage bound category (L11, Q9(a)); approved as configuration on 2026-11-28 (L11, item 4(a), #383).',
     {
       protects:
@@ -3931,6 +3972,8 @@ export const DEFINITIONS = [
     'bytes',
     {
       setting: 'limits.evidenceBytes.publishTimeSignal',
+      tradeoff:
+        'Lower it to cap the time the npm publish-time reader spends parsing packuments; fewer npm members then get a verified release age. Left unset it follows its maximum, which the evidence deadline sets through limit:research.maxWork, so to give the reader more, raise limits.evidence.deadlineMs rather than this setting.',
       maximum: 'signals.publishTimes.maxTotalBytesMax',
       followsMaximum: true,
     },
@@ -3998,6 +4041,8 @@ export const DEFINITIONS = [
     2 * MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; npm registry policy reads then stop with budget sooner. Raise it when the npm registry policy reader stops with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps npm registry policy response bytes so they cannot exhaust runner memory.',
       effect: "A response past the share's remaining bytes returns budget and the reader stops.",
       test: 'src/evidence/npm-registry.test.ts > the signals registry byte share allows exactly its total and refuses the read that exceeds it',
@@ -4041,6 +4086,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.githubRequests.signalsUpstream',
+      tradeoff:
+        'Lower it to spend less of your GITHUB_TOKEN quota on GitHub Actions upstream reads in the signals stage; that reader then stops with budget sooner on PRs that change many actions. Raise it when that reader stops with budget, at the cost of quota. It shares limit:github.token.requestCapMax with the other limits.githubRequests fields, so raising it can mean lowering one of them.',
       maximum: 'github.token.requestCapMax',
       joint: true,
     },
@@ -4060,6 +4107,8 @@ export const DEFINITIONS = [
     MiB,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; GitHub Actions upstream signal reads then stop with budget sooner. Raise it when the GitHub Actions upstream signal reader stops with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps GitHub Actions upstream response bytes so they cannot exhaust runner memory.',
       effect:
         "A response past the share's remaining bytes is refused with budget and the upstream reader stops.",
@@ -4209,6 +4258,8 @@ export const DEFINITIONS = [
     2_000_000,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; the session then stops with budget sooner when its kept results fill the setting. Raise it when the session stops with budget because its kept results fill the setting. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects:
         'Caps cumulative UTF-8 bytes of results the session keeps in memory, so repeated or large results cannot grow retained memory without bound.',
       effect:
@@ -4305,7 +4356,12 @@ export const DEFINITIONS = [
     'w2.npm.maxRoots',
     10,
     'count',
-    { setting: 'limits.coverage.npmRoots', maximum: 'dependabot.maxRoots' },
+    {
+      setting: 'limits.coverage.npmRoots',
+      tradeoff:
+        "Lower it to spend fewer session requests and less time on PRs that touch many npm package directories; roots past it are not read and the inventory records a budget gap. Raise it when PRs change more npm roots than it reads, at the cost of GITHUB_TOKEN quota and time; each root's lockfile reads come from limits.githubRequests.session.",
+      maximum: 'dependabot.maxRoots',
+    },
     "The adopter: each changed npm root costs lockfile reads on both sides from the session's GitHub requests, so a larger setting buys coverage of more package directories with quota and time. Coverage bound category (L11, Q9(a)); its hard maximum is the roots dependabot.yml may name.",
     {
       protects:
@@ -4321,6 +4377,8 @@ export const DEFINITIONS = [
     2_000_000,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; a large npm inventory is then trimmed with a budget gap sooner. Raise it when the npm inventory is trimmed with a budget gap. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects:
         'Caps the serialized npm inventory bytes kept in memory and handed to the graph stage.',
       effect:
@@ -4352,6 +4410,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.coverage.workflows',
+      tradeoff:
+        'Lower it to read fewer workflow files per PR, saving session requests and time; files past it are recorded as skipped with a budget gap. Raise it when PRs change more workflow files than it reads. Its maximum derives from limits.githubRequests.session, so a large raise can need that raised too.',
       maximum: 'w2.actions.maxWorkflowsMax',
     },
     `The adopter: a smaller setting reads fewer workflow files and records the rest as skipped with a budget gap, so the adopter bears how much of a PR's Actions changes is inventoried. Q9(a) admitted it as configuration with a hard maximum of the session request share over the reads per workflow. ${L11_EXIT_APPROVAL}: D6(a), with the session keeping commits and trees by sha so a later workflow costs its blob reads only.`,
@@ -4627,6 +4687,8 @@ export const DEFINITIONS = [
     2_000_000,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; a large Actions inventory is then trimmed with a budget gap sooner. Raise it when the Actions inventory is trimmed with a budget gap. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects: 'Caps the serialized actions inventory bytes kept in memory.',
       effect:
         'The inventory is trimmed to the longest prefix that fits with a budget gap; if no prefix fits the result is unavailable with reason budget.',
@@ -4802,7 +4864,12 @@ export const DEFINITIONS = [
     'w2.uv.maxRoots',
     20,
     'count',
-    { setting: 'limits.coverage.uvRoots', maximum: 'dependabot.maxRoots' },
+    {
+      setting: 'limits.coverage.uvRoots',
+      tradeoff:
+        "Lower it to spend fewer session requests and less time on PRs that touch many Python projects; roots past it are not read and each adds a budget gap. Raise it when PRs change more uv roots than it reads, at the cost of GITHUB_TOKEN quota and time; each root's pyproject.toml and uv.lock reads come from limits.githubRequests.session.",
+      maximum: 'dependabot.maxRoots',
+    },
     "The adopter: each selected uv root costs pyproject.toml and uv.lock reads on both sides from the session's GitHub requests, so a larger setting buys coverage of more Python projects with quota and time. Coverage bound category (L11, Q9(a)); its hard maximum is the roots dependabot.yml may name.",
     {
       protects:
@@ -4813,6 +4880,8 @@ export const DEFINITIONS = [
     },
   ),
   retainedSetting('w2.uv.maxRetainedBytes', 'limits.evidenceBytes.uvRetained', 1_000_000, 'bytes', {
+    tradeoff:
+      'Lower it to leave more runner heap for the packet; uv metadata is then trimmed with budget gaps sooner. Raise it when uv metadata is trimmed with budget gaps. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
     protects: 'Caps serialized uv metadata bytes kept in memory and handed to the graph stage.',
     effect:
       'The metadata is trimmed to the longest fitting root prefix with explicit budget gaps; if no prefix fits the result is unavailable with reason budget.',
@@ -4866,6 +4935,8 @@ export const DEFINITIONS = [
     2_000_000,
     'bytes',
     {
+      tradeoff:
+        'Lower it to leave more runner heap for the packet; the graph stage then drops optional proofs, or returns unavailable with budget, sooner. Raise it when the graph stage drops proofs or returns unavailable with budget. A larger value spends more evidence-phase heap, which lowers limit:packet.bytes, and it shares limit:runner.maxEvidenceRetainedBytes with the other byte settings listed there, so raising it can mean lowering one of them.',
       protects:
         "Caps serialized bytes of the graph stage's input and output, so inventories and proofs cannot grow retained memory without bound.",
       effect:
@@ -5381,7 +5452,12 @@ export const DEFINITIONS = [
     'context.maxSourceFileBytes',
     65_536,
     'bytes',
-    { setting: 'limits.coverage.sourceFileBytes', maximum: 'snapshot.maxBlobBytes' },
+    {
+      setting: 'limits.coverage.sourceFileBytes',
+      tradeoff:
+        'Lower it to skip large source files, saving snapshot bytes and heap per file; more files are then left unused with file-byte-limit. Raise it when files you want scanned for facts are left unused with file-byte-limit, at the cost of snapshot bytes and heap per file.',
+      maximum: 'snapshot.maxBlobBytes',
+    },
     'The adopter: a larger setting reads longer source files for facts, at the cost of snapshot bytes and heap per file; a smaller one leaves more files unused with file-byte-limit. Coverage bound category (L11, Q9(a)); its hard maximum is the largest blob the snapshot fetches, since a source file arrives as one blob.',
     {
       protects:
@@ -5397,6 +5473,8 @@ export const DEFINITIONS = [
     'bytes',
     {
       setting: 'limits.coverage.sourceReadBytes',
+      tradeoff:
+        'Lower it to read fewer source files for facts, saving snapshot bytes; collection then stops earlier with total-read-limit. Raise it when collection stops with total-read-limit before it reaches the files you want scanned, at the cost of snapshot bytes. Its maximum is limits.evidenceBytes.snapshot.',
       maximum: 'evidence.allocation.transport.snapshot.maxTotalBytes',
     },
     'The adopter: a larger setting reads more source files for facts, at the cost of snapshot bytes; a smaller one stops collection earlier with total-read-limit. Coverage bound category (L11, Q9(a)); its hard maximum is the snapshot byte share, through which every source byte is read.',
@@ -5632,7 +5710,12 @@ export const DEFINITIONS = [
     'analysis.maxUnits',
     8,
     'count',
-    { setting: 'limits.analysis.maxUnits', maximum: 'packet.changes' },
+    {
+      setting: 'limits.analysis.maxUnits',
+      tradeoff:
+        'Lower it to put fewer units in each model call, which lowers the risk that a reply is cut off at the completion budget but makes more calls, at more cost and run time under limits.analysis.maxCalls. Raise it to analyse a PR in fewer calls when your model handles larger batches without truncated replies.',
+      maximum: 'packet.changes',
+    },
     "The adopter: fewer units per call means more calls, which cost more and take longer under limit:analysis.maxCalls and the analysis deadline; more units per call risk length truncation, which the batch splitting absorbs at the cost of extra calls. Each unit is a packet change at most, so a batch never holds more than limit:packet.changes units. Section 5 admitted it as configuration on 2026-11-27 (L11, Q16(a), #383); the reply's row count is bounded by the units in the request, not by this setting.",
     {
       protects:
@@ -5735,7 +5818,12 @@ export const DEFINITIONS = [
     'analysis.completionTokens',
     16_384,
     'tokens',
-    { setting: 'limits.analysis.completionTokens', maximum: 'analysis.completionTokensMax' },
+    {
+      setting: 'limits.analysis.completionTokens',
+      tradeoff:
+        'Lower it to cap the output, and so the cost, of each model call; a reply that reaches it is reported truncated and its batch splits. Raise it when a model that reasons at length reports truncated replies, at the cost of output you pay for, a smaller request (limit:analysis.requestBytes) and more heap per reply in flight, which lowers limit:packet.bytes.',
+      maximum: 'analysis.completionTokensMax',
+    },
     'The adopter: the model is consumer configuration, so a larger budget lets a model that reasons at length finish a reply, at the cost of output per call they pay for, a smaller request (limit:analysis.requestBytes), and the heap a reply of limit:analysis.responseBytes takes in flight, which lowers limit:packet.bytes. Section 5 admitted completion tokens as configuration on 2026-11-17; its hard maximum is the floor rule (L11, Q14(a) and A1, approved 2026-11-28, #383).',
     {
       protects:
@@ -5779,7 +5867,12 @@ export const DEFINITIONS = [
     'analysis.requestTimeoutMs',
     240_000,
     'milliseconds',
-    { setting: 'limits.analysis.requestTimeoutMs', maximum: 'job.maxAnalysisTimeMs' },
+    {
+      setting: 'limits.analysis.requestTimeoutMs',
+      tradeoff:
+        "Lower it so one hung call wastes less of the analysis time; calls slower than it fail with deadline. Raise it when your model's calls fail with deadline before they reply, at the cost of more analysis time lost to a hung call. A call never outlasts limit:job.maxAnalysisTimeMs, which derives from the job timeout.",
+      maximum: 'job.maxAnalysisTimeMs',
+    },
     'The adopter: the model is consumer configuration, so its speed is not a fixed platform property; a longer timeout lets a slower model finish a call and spends more of the analysis time on one hung request. A call cannot outlast the analysis time the job leaves, limit:job.maxAnalysisTimeMs. Section 5 admitted it as configuration on 2026-11-27 (L11, Q18(a), #383).',
     {
       protects:
@@ -5941,7 +6034,12 @@ export const DEFINITIONS = [
     'analysis.maxCalls',
     32,
     'count',
-    { setting: 'limits.analysis.maxCalls', maximum: 'analysis.maxCallsMax' },
+    {
+      setting: 'limits.analysis.maxCalls',
+      tradeoff:
+        'Lower it to cap model cost per review. A large PR then leaves more units without an assessment (call_budget). Raise it when reviews report call_budget and the extra calls are worth their cost.',
+      maximum: 'analysis.maxCallsMax',
+    },
     'The adopter: each call is a paid request to their model provider, so the call count is their cost and run time. Section 5 admitted it as configuration on 2026-11-17; its hard maximum is structural, since Mistral documents no call limit (L11, Q17(a), approved 2026-11-27, #383).',
     {
       protects:
@@ -5973,7 +6071,12 @@ export const DEFINITIONS = [
     'analysis.maxConcurrentCalls',
     2,
     'count',
-    { setting: 'limits.analysis.maxConcurrentCalls', maximum: 'analysis.maxConcurrentCallsMax' },
+    {
+      setting: 'limits.analysis.maxConcurrentCalls',
+      tradeoff:
+        "Lower it to hold fewer replies in runner heap at once, which leaves more for the packet (limit:packet.bytes), or to stay within your provider's rate limits; analysis then takes longer. Raise it to finish analysis sooner on a provider that allows more calls in flight, at the cost of heap per reply in flight.",
+      maximum: 'analysis.maxConcurrentCallsMax',
+    },
     'The adopter: the model is consumer configuration, so more calls in flight finish a run sooner on a provider that allows them, at the cost of the heap each reply in flight takes, which lowers limit:packet.bytes. Section 5 admitted concurrency as configuration on 2026-11-17; its hard maximum is the floor rule (L11, A1, approved 2026-11-28, #383).',
     {
       protects:
@@ -6261,6 +6364,8 @@ export const DEFINITIONS = [
     'count',
     {
       setting: 'limits.coverage.tagCandidates',
+      tradeoff:
+        'Lower it to spend less GITHUB_TOKEN quota, CPU and time matching releases in repositories with long release histories; the upstream stage then stops with budget sooner. Raise it when upstream research stops with budget on repositories with many releases, at the cost of quota, CPU and time.',
       maximum: 'evidence.allocation.upstream.maxRequests',
     },
     'The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources.',

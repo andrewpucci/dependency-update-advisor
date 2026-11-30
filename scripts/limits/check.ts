@@ -524,17 +524,44 @@ const SOURCE_PATH = /(?<![\w./-])(?:src|scripts|tests)\//;
 /**
  * An adopter setting's register text must not state a value or source path by hand: a digit or a
  * path outside a `limit:<id>` citation is a problem. The citation names the value instead
- * (SPEC-limit-register Budget Guide Amendment G4, L14, #386).
+ * (SPEC-limit-register Budget Guide Amendment G4, L14, #386). The `tradeoff` is checked the same way.
  */
 export function valueProblems(register: ReadonlyMap<string, Limit>): string[] {
-  return adopterSettings(register).flatMap((entry) =>
-    ([['effect', entry.effect]] as const).flatMap(([label, text]) => {
+  return adopterSettings(register).flatMap((entry) => {
+    const pairs: [string, string | undefined][] = [
+      ['effect', entry.effect],
+      ['tradeoff', entry.configurable?.tradeoff],
+    ];
+    return pairs.flatMap(([label, text]) => {
+      if (text === undefined) return [];
       const bare = text.replace(CITATION, '');
       return /\d/.test(bare) || SOURCE_PATH.test(bare)
         ? [`limit:${entry.id}: ${label} states a value or source path by hand: "${text}"`]
         : [];
-    }),
-  );
+    });
+  });
+}
+
+/**
+ * An adopter setting needs a `tradeoff` saying why to lower or raise it; any other setting must
+ * not carry one, since nothing prints it (SPEC-limit-register Budget Guide Amendment G1, L14, #386).
+ * This rule sits beside `settingProblems`, not in `checkRegister`: a missing tradeoff never fails
+ * the shipped action, and test fixtures that build settings need none.
+ */
+export function tradeoffProblems(register: ReadonlyMap<string, Limit>): string[] {
+  const adopter = new Set(adopterSettings(register).map((entry) => entry.id));
+  return [...register.values()].flatMap((entry) => {
+    if (entry.configurable === undefined) return [];
+    const { tradeoff } = entry.configurable;
+    if (adopter.has(entry.id)) {
+      return tradeoff === undefined || tradeoff.trim() === ''
+        ? [`limit:${entry.id}: an adopter setting needs a tradeoff saying why to lower or raise it`]
+        : [];
+    }
+    return tradeoff === undefined
+      ? []
+      : [`limit:${entry.id}: only an adopter setting may carry a tradeoff; nothing prints it`];
+  });
 }
 
 function testReferences(entry: Limit): string[] {
@@ -695,6 +722,7 @@ async function main(): Promise<void> {
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
     ...valueProblems(REGISTER),
+    ...tradeoffProblems(REGISTER),
     ...guideProblems(await registerGuide(), readGuide()),
   ];
   if (problems.length > 0) {

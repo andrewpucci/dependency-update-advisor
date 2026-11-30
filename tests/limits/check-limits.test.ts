@@ -14,6 +14,7 @@ import {
   specProblems,
   testProblems,
   SPEC_VALUE_FLOOR,
+  tradeoffProblems,
   workflowLiteralProblems,
   workflowProblems,
 } from '../../scripts/limits/check.js';
@@ -829,4 +830,58 @@ test('a limit citation may carry digits in an effect', () => {
 test('an internal setting is not checked for hand-written values', () => {
   const effect = 'Responses above 1 MiB are refused.';
   expect(valueProblems(withEffect('evidence.envelope.maxResponseBytes', effect))).toEqual([]);
+});
+
+function withTradeoff(id: string, tradeoff: string | undefined): Map<string, Limit> {
+  return new Map(
+    [...REGISTER].map(([key, entry]): [string, Limit] => {
+      if (key !== id) return [key, entry];
+      const configurable = { ...entry.configurable! };
+      if (tradeoff === undefined) delete configurable.tradeoff;
+      else configurable.tradeoff = tradeoff;
+      return [key, { ...entry, configurable }];
+    }),
+  );
+}
+
+test('every adopter setting has a tradeoff, and none is hand-written', () => {
+  expect(tradeoffProblems(REGISTER)).toEqual([]);
+  expect(valueProblems(REGISTER)).toEqual([]);
+});
+
+test('an adopter setting without a tradeoff is a problem', () => {
+  const problems = tradeoffProblems(withTradeoff('analysis.maxCalls', undefined));
+  expect(problems).toEqual([expect.stringContaining('limit:analysis.maxCalls')]);
+  expect(problems).toHaveLength(1);
+});
+
+test('a blank tradeoff is a problem', () => {
+  const problems = tradeoffProblems(withTradeoff('analysis.maxCalls', '   '));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:analysis.maxCalls');
+});
+
+test('an internal setting may not carry a tradeoff', () => {
+  const problems = tradeoffProblems(
+    withTradeoff('evidence.envelope.maxResponseBytes', 'Lower it to save memory.'),
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:evidence.envelope.maxResponseBytes');
+});
+
+test('a tradeoff that states the default by hand is a problem', () => {
+  const original = entryOf('analysis.maxCalls').configurable!.tradeoff!;
+  const tradeoff = `${original} The default is ${entryOf('analysis.maxCalls').value}.`;
+  const problems = valueProblems(withTradeoff('analysis.maxCalls', tradeoff));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:analysis.maxCalls: tradeoff');
+});
+
+test('a tradeoff that names a source path is a problem', () => {
+  const original = entryOf('analysis.maxCalls').configurable!.tradeoff!;
+  const problems = valueProblems(
+    withTradeoff('analysis.maxCalls', `${original} See src/analysis.ts.`),
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('tradeoff');
 });
