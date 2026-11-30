@@ -856,36 +856,45 @@ function sectionLabels(guide: string): Map<string, string[]> {
   return sections;
 }
 
-type GuideBlock = Readonly<{ kind: 'heading' | 'bullet' | 'paragraph'; h2: string; text: string }>;
+type GuideBlock = Readonly<{
+  kind: 'heading' | 'bullet' | 'paragraph';
+  h2: string;
+  /** The `###` heading the block sits under, or '' outside a setting section. */
+  h3: string;
+  text: string;
+}>;
 
 /** The guide as logical blocks: a heading, a bullet with its wrapped lines, or a paragraph. */
 function guideBlocks(guide: string): GuideBlock[] {
-  type Raw = { kind: GuideBlock['kind']; h2: string; lines: string[] };
+  type Raw = { kind: GuideBlock['kind']; h2: string; h3: string; lines: string[] };
   const raw: Raw[] = [];
   let h2 = '';
+  let h3 = '';
   let open: Raw | undefined;
   for (const line of guide.split('\n')) {
     if (line === '') {
       open = undefined;
     } else if (line.startsWith('#')) {
-      if (line.startsWith('## ')) h2 = line;
-      raw.push({ kind: 'heading', h2, lines: [line] });
+      if (line.startsWith('## ')) [h2, h3] = [line, ''];
+      if (line.startsWith('### ')) h3 = line;
+      raw.push({ kind: 'heading', h2, h3, lines: [line] });
       open = undefined;
     } else if (line.startsWith('- ')) {
-      open = { kind: 'bullet', h2, lines: [line] };
+      open = { kind: 'bullet', h2, h3, lines: [line] };
       raw.push(open);
     } else if (open?.kind === 'bullet' && line.startsWith('  ')) {
       open.lines.push(line);
     } else if (open?.kind === 'paragraph') {
       open.lines.push(line);
     } else {
-      open = { kind: 'paragraph', h2, lines: [line] };
+      open = { kind: 'paragraph', h2, h3, lines: [line] };
       raw.push(open);
     }
   }
-  return raw.map(({ kind, h2: section, lines }) => ({
+  return raw.map(({ kind, h2: group, h3: section, lines }) => ({
     kind,
-    h2: section,
+    h2: group,
+    h3: section,
     text: lines.map((line) => line.replace(/^- |^\s+/, '')).join(' '),
   }));
 }
@@ -952,10 +961,44 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
     SETTING_LABELS[3],
     INPUT_LABELS[2],
   ];
+  const { hardMaximum } = await import('../../src/limits.js');
+  const value = (id: string) => entryOf(id).value;
+  // Each section's entry, by the heading the adopter reads.
+  const entries = new Map(
+    adopterSettings(REGISTER).map((entry) => {
+      const setting = entry.configurable!.setting;
+      const name = setting.startsWith('limits.') ? setting : setting.slice('inputs.'.length);
+      return [`### \`${name}\``, entry];
+    }),
+  );
+  // The numbers a computed line may print for a section: its default, bounds and floor, each with
+  // the whole binary sizes and durations the generator puts beside it (review of L14, N7).
+  const allowedIn = (h3: string): number[] => {
+    const entry = entries.get(h3)!;
+    const bound = entry.configurable!;
+    return [
+      entry.value,
+      bound.minimum === undefined ? 1 : value(bound.minimum),
+      value(bound.maximum),
+      hardMaximum(REGISTER, entry.id),
+      ...(h3 === '### `job_timeout_minutes`' ? [value('job.timeoutFloorMinutes')] : []),
+    ];
+  };
+  const forms = (numbers: readonly number[]) =>
+    new Set(
+      numbers.flatMap((n) =>
+        [1, 1024, 1024 ** 2, 1000, 60_000].map((size) => n / size).filter(Number.isInteger),
+      ),
+    );
+  // A computed line keeps only the computed numbers; any other digit is hand-written.
+  const handWritten = (text: string, allowed: ReadonlySet<number>) =>
+    text
+      .replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, '')
+      .replace(/\d[\d,]*/g, (token) => (allowed.has(Number(token.replace(/,/g, ''))) ? '' : token));
   const used = new Set<string>();
   const usedNames = new Set<string>();
   const offending: string[] = [];
-  for (const { kind, h2, text } of guideBlocks(readGuide() ?? '')) {
+  for (const { kind, h2, h3, text } of guideBlocks(readGuide() ?? '')) {
     if (kind === 'heading') {
       if (/\d/.test(text.replace(/`[^`]*`/g, ''))) offending.push(text);
       continue;
@@ -965,9 +1008,15 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
       used.add(exception.text);
       continue;
     }
-    if (kind === 'bullet' && computed.includes(text.replace(/:.*$/s, ''))) continue;
-    if (kind === 'paragraph' && h2 === '## Joint maximums' && text.endsWith('bounds the sum of:'))
+    if (kind === 'bullet' && computed.includes(text.replace(/:.*$/s, ''))) {
+      if (/\d/.test(handWritten(text, forms(allowedIn(h3))))) offending.push(text);
       continue;
+    }
+    if (kind === 'paragraph' && h2 === '## Joint maximums' && text.endsWith('bounds the sum of:')) {
+      const maximum = /`limit:([^`]+)`/.exec(text)![1]!;
+      if (/\d/.test(handWritten(text, forms([value(maximum)])))) offending.push(text);
+      continue;
+    }
     // A citation is `limit:<id>` in backticks or bare, as check.ts's CITATION matches it.
     let bare = text.replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, '');
     // The intro, before the first `## ` heading, may name the listed files.
