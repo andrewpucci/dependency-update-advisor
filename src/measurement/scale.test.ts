@@ -3,12 +3,14 @@ import { buildRegister, checkSettings, definitionsOf, REGISTER } from '../limits
 import {
   effectiveSettings,
   aboveScaledMaximum,
+  clampsByField,
   measuredLimits,
   measuredSettingsCheck,
   parseMeasureSettings,
   scaledDefinitions,
   settingsByField,
 } from './scale.js';
+import { corpusTable, summarizeCorpus } from './corpus.js';
 
 const valueAt = (factor: number, id: string) =>
   buildRegister(scaledDefinitions(REGISTER, factor, buildRegister)).get(id)?.value;
@@ -290,27 +292,99 @@ test('an unset share that follows its maximum follows its scaled maximum (#480)'
   );
 });
 
-test('a measured setting of a following share stays pinned, and one above its scaled maximum is refused', () => {
+test('a measured setting of a following share stays pinned, held at most at its scaled maximum', () => {
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const maximum = 'signals.publishTimes.maxTotalBytesMax';
   const production = definitionsOf(REGISTER);
   const run = (factor: number, value: number) =>
     measuredLimits(production, factor, new Map([[id, value]]), checkSettings, buildRegister);
-  // Pinned and scaled by the factor, as every measured read budget is.
-  expect(run(10, 1_000_000).register.get(id)?.value).toBe(10_000_000);
-  expect(
-    run(10, 1_000_000).definitions.find((entry) => entry.id === id)?.configurable,
-  ).not.toHaveProperty('followsMaximum');
-  // The production maximum, scaled by 10, passes the scaled maximum: the run is refused.
-  expect(() => run(10, REGISTER.get(id)!.value)).toThrow(
-    /MEASURE_SETTINGS passes a scaled maximum/u,
-  );
-  // A config read in the run whose own setting passes the scaled maximum is refused too.
-  const { definitions } = measuredLimits(production, 10, new Map(), checkSettings, buildRegister);
+  const scaledMaximum = run(10, 1).register.get(maximum)!.value;
+  // Pinned and scaled by the factor, as every measured read budget is, while under the maximum.
+  for (const value of [1_000_000, 12_000_000]) {
+    const at = run(10, value);
+    expect(at.register.get(id)?.value).toBe(10 * value);
+    expect(at.clamped).toEqual([]);
+    expect(at.definitions.find((entry) => entry.id === id)?.configurable).not.toHaveProperty(
+      'followsMaximum',
+    );
+  }
+  // The default, scaled by 10, passes the scaled maximum, which grows by less: the run holds the
+  // share at that maximum and records the clamp instead of refusing (measurement only).
+  const held = run(10, REGISTER.get(id)!.value);
+  expect(held.register.get(id)?.value).toBe(scaledMaximum);
+  expect(held.clamped).toEqual([
+    { id, scaled: 10 * REGISTER.get(id)!.value, value: scaledMaximum, maximum },
+  ]);
+  expect(clampsByField(held.clamped, REGISTER)).toEqual({
+    'limits.evidenceBytes.publishTimeSignal': {
+      scaled: 10 * REGISTER.get(id)!.value,
+      value: scaledMaximum,
+    },
+  });
+  // At factor 1 nothing passes its maximum, so nothing is clamped.
+  for (const value of [1_000_000, REGISTER.get(id)!.value]) {
+    expect(run(1, value).register.get(id)?.value).toBe(value);
+    expect(run(1, value).clamped).toEqual([]);
+  }
+});
+
+test('a config read in a measured run whose deadline lowers the maximum holds the pinned share there, without throwing', () => {
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const maximum = 'signals.publishTimes.maxTotalBytesMax';
+  const deadline = 'evidence.envelope.totalTimeoutMs';
+  const production = definitionsOf(REGISTER);
+  for (const applied of [
+    new Map<string, number>(),
+    new Map([[id, 1_000_000]]),
+    new Map([[id, 2_000_000]]),
+  ]) {
+    const measured = measuredLimits(production, 10, applied, checkSettings, buildRegister);
+    const clamps: unknown[] = [];
+    const check = measuredSettingsCheck(checkSettings, production, buildRegister, applied, (c) =>
+      clamps.push(...c),
+    );
+    // The config sets the production deadline, unscaled, so the run's maximum is production's.
+    const result = check(
+      measured.definitions,
+      new Map([[deadline, REGISTER.get(deadline)!.value]]),
+    );
+    const runMaximum = result.register.get(maximum)!.value;
+    expect(runMaximum).toBe(REGISTER.get(maximum)!.value);
+    expect(result.problems).toEqual([]);
+    const pinned = applied.get(id);
+    if (pinned === undefined || 10 * pinned <= runMaximum) {
+      // An unset share follows the run's maximum; a pinned one under it stays.
+      expect(result.register.get(id)!.value).toBe(pinned === undefined ? runMaximum : 10 * pinned);
+      expect(clamps).toEqual([]);
+    } else {
+      expect(result.register.get(id)!.value).toBe(runMaximum);
+      expect(clamps).toEqual([{ id, scaled: 10 * pinned, value: runMaximum, maximum }]);
+    }
+  }
+  // A config that sets the share above its maximum is reported by the production check, never
+  // clamped and never thrown.
+  const measured = measuredLimits(production, 10, new Map(), checkSettings, buildRegister);
   const check = measuredSettingsCheck(checkSettings, production, buildRegister);
-  expect(() => check(definitions, new Map([[id, Number.MAX_SAFE_INTEGER]]))).toThrow(
-    /A config read in a measured run passes a scaled maximum/u,
+  const above = check(measured.definitions, new Map([[id, Number.MAX_SAFE_INTEGER]]));
+  expect(above.problems.length).toBeGreaterThan(0);
+  expect(above.register.get(id)?.value).toBe(Number.MAX_SAFE_INTEGER);
+});
+
+test('the corpus summary names a clamped setting with its scaled and held values', () => {
+  const clamped = {
+    'limits.evidenceBytes.publishTimeSignal': { scaled: 158_510_380, value: 126_170_760 },
+  };
+  const summary = summarizeCorpus(
+    [],
+    1,
+    1,
+    { 'limits.evidenceBytes.publishTimeSignal': 15_851_038 },
+    clamped,
   );
-  expect(check(definitions, new Map([[id, 1_000]])).register.get(id)?.value).toBe(1_000);
+  expect(summary.clamped).toEqual(clamped);
+  expect(corpusTable(summary)).toContain(
+    'Settings: limits.evidenceBytes.publishTimeSignal = 15851038 (held at 126170760, its scaled maximum, not the scaled 158510380).',
+  );
 });
 
 test('at factor 1 a measured setting of a share that follows its maximum is kept, not the maximum', () => {

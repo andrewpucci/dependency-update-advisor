@@ -43,7 +43,8 @@
  * run reads is checked together with them. Each report's `settings` field holds the settings asked
  * for (`requested`), the measured repository config's own (`config`), and, for every id of either,
  * the value the run register used (`effective`): a config setting in place of a requested one,
- * and a read-budget setting at its value scaled by MEASURE_SCALE. In corpus mode `summary.json`
+ * and a read-budget setting at its value scaled by MEASURE_SCALE (`clamped` names a setting that
+ * follows its maximum held there, measurement only, when the scaled value passes it, #480). In corpus mode `summary.json`
  * and `summary.md` name the requested settings and each PR's effective ones.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -78,6 +79,7 @@ import {
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
 import {
+  clampsByField,
   effectiveSettings,
   parseMeasureSettings,
   settingsByField,
@@ -97,6 +99,10 @@ const hooks = vi.hoisted(() => ({
   sides: new Map() as import('../../src/measurement/targets.js').TargetSides,
   // The explicit settings of the last config the run checked, as register ids to values.
   config: new Map<string, number>(),
+  // Measurement-only clamps (#480): MEASURE_SETTINGS held at a scaled maximum for the whole run,
+  // and the last config check's, whose own settings lowered that maximum.
+  measuredClamps: [] as import('../../src/measurement/scale.js').MeasuredClamp[],
+  configClamps: [] as import('../../src/measurement/scale.js').MeasuredClamp[],
 }));
 
 vi.mock('../../src/limits.js', async (importOriginal) => {
@@ -114,6 +120,7 @@ vi.mock('../../src/limits.js', async (importOriginal) => {
     actual.checkSettings,
     actual.buildRegister,
   );
+  hooks.measuredClamps = measured.clamped;
   // Inside a run (`withRunLimits`, as the snapshot starts one at the config's settings) reads give
   // that run's register, as production's do; outside one, the measured register.
   const runLimits = () => {
@@ -138,6 +145,9 @@ vi.mock('../../src/limits.js', async (importOriginal) => {
     production,
     actual.buildRegister,
     applied,
+    (clamped) => {
+      hooks.configClamps = [...clamped];
+    },
   );
   return {
     ...actual,
@@ -371,6 +381,7 @@ type Measured = {
   observed: Observed[];
   /** The run register's value of each requested or config setting, by config field. */
   effective: Record<string, number>;
+  clamped: Record<string, { scaled: number; value: number }>;
 };
 
 /** Measures one PR; `label` is what its report names it by, the number or a corpus position. */
@@ -382,6 +393,7 @@ async function measurePr(
   hooks.reads.length = 0;
   hooks.sides.clear();
   hooks.config = new Map();
+  hooks.configClamps = [];
   const now = () => performance.now();
   const recorder = createDemandRecorder(now, { trace: env.MEASURE_QUOTA_TRACE === '1' });
   hooks.phase = recorder.phase;
@@ -476,6 +488,9 @@ async function measurePr(
     },
   );
   const effective = effectiveSettings([...requested.keys(), ...hooks.config.keys()], runRegister);
+  // Where the run held a setting at its scaled maximum, the effective value is that maximum; the
+  // clamp records the scaled value it replaced (measurement only, #480).
+  const clamped = clampsByField([...hooks.measuredClamps, ...hooks.configClamps], REGISTER);
   const report = {
     ...label,
     measuredAt: new Date().toISOString(),
@@ -486,6 +501,7 @@ async function measurePr(
       requested: settings,
       config: settingsByField(hooks.config, REGISTER),
       effective,
+      clamped,
     },
     reopenedPullReads: reopened.rewrites(),
     effectiveLimits: {
@@ -496,7 +512,14 @@ async function measurePr(
     },
     ...recorder.report(measured, quota, coverage),
   };
-  return { report, completed: Object.keys(measured).length > 0, snapshot, observed, effective };
+  return {
+    report,
+    completed: Object.keys(measured).length > 0,
+    snapshot,
+    observed,
+    effective,
+    clamped,
+  };
 }
 
 const token = env.GITHUB_TOKEN ?? '';
@@ -511,7 +534,13 @@ if (env.MEASURE_CORPUS) {
   const outDir = contextPath('MEASURE_OUT_DIR', env.MEASURE_OUT_DIR ?? '.context/demand-corpus');
   const rows: CorpusRow[] = [];
   afterAll(() => {
-    const summary = summarizeCorpus(rows, corpus.length, BASELINE_GITHUB_REQUESTS_PER_PR, settings);
+    const summary = summarizeCorpus(
+      rows,
+      corpus.length,
+      BASELINE_GITHUB_REQUESTS_PER_PR,
+      settings,
+      clampsByField(hooks.measuredClamps, REGISTER),
+    );
     const table = corpusTable(summary);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
@@ -522,10 +551,10 @@ if (env.MEASURE_CORPUS) {
     const prIndex = position + 1;
     test(`measure research read demand, PR ${prIndex}`, async () => {
       if (!token) throw new Error('GITHUB_TOKEN required');
-      const { report, completed, effective } = await measurePr(token, pr, { prIndex });
+      const { report, completed, effective, clamped } = await measurePr(token, pr, { prIndex });
       mkdirSync(outDir, { recursive: true });
       writeFileSync(join(outDir, `pr-${prIndex}.json`), JSON.stringify(report, null, 2) + '\n');
-      rows.push(corpusRow(prIndex, scale, completed, report, effective));
+      rows.push(corpusRow(prIndex, scale, completed, report, effective, clamped));
       if (!completed) throw new Error(`research did not complete for PR ${prIndex}`);
     });
   }

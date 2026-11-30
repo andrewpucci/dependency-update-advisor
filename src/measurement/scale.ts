@@ -55,6 +55,22 @@ export function scaledDefinitions(
   build: BuildRegister,
   explicit: ReadonlySet<string> = new Set(),
 ): LimitDefinition[] {
+  return scaledWithClamps(register, factor, build, explicit).definitions;
+}
+
+/**
+ * A measurement-only clamp (#480): a pinned setting that follows its maximum in production, set
+ * to `scaled` but held at the run's `value` of that maximum, which grew by less than the factor.
+ * Adopter config parsing never clamps; only demand-run tooling does, and it records each clamp.
+ */
+export type MeasuredClamp = { id: string; scaled: number; value: number; maximum: string };
+
+function scaledWithClamps(
+  register: ReadonlyMap<string, Limit>,
+  factor: number,
+  build: BuildRegister,
+  explicit: ReadonlySet<string>,
+): { definitions: LimitDefinition[]; clamped: MeasuredClamp[] } {
   if (!Number.isSafeInteger(factor) || factor < 1)
     throw new Error(`measurement scale must be a positive integer, got ${factor}`);
   const definitions = [...register.values()].map(({ value, ...entry }): LimitDefinition => {
@@ -70,7 +86,8 @@ export function scaledDefinitions(
     // its maximum (#480) and was left unset keeps following it, so it takes its maximum at the
     // scaled register: a share scaled by the factor could pass a maximum that grows by less (the
     // work cap grows slower than the deadline). A measured setting (`explicit`), or one below its
-    // maximum, is fixed at its value, scaled as any other.
+    // maximum, is fixed at its value, scaled as any other, and then held at most at its scaled
+    // maximum (`clampPinned`).
     const follows =
       entry.configurable?.followsMaximum === true &&
       !explicit.has(entry.id) &&
@@ -85,7 +102,32 @@ export function scaledDefinitions(
     };
     return { ...entry, value: scaled, ...(setting && { configurable: setting }) };
   });
-  return relistFollowing(definitions, build);
+  return clampPinned(relistFollowing(definitions, build), followingIds(register.values()), build);
+}
+
+/**
+ * The definitions with each pinned setting that follows its maximum in production held at that
+ * maximum in the scaled register when its scaled value passes it, and the clamps made.
+ */
+function clampPinned(
+  definitions: LimitDefinition[],
+  following: ReadonlySet<string>,
+  build: BuildRegister,
+): { definitions: LimitDefinition[]; clamped: MeasuredClamp[] } {
+  if (following.size === 0) return { definitions, clamped: [] };
+  // Setting each following id explicitly is safe for the reason relistFollowing gives.
+  const register = build(definitions, new Map([...following].map((id) => [id, 1])));
+  const clamped: MeasuredClamp[] = [];
+  const held = definitions.map((entry): LimitDefinition => {
+    const maximum = entry.configurable?.maximum;
+    if (!following.has(entry.id) || maximum === undefined || entry.value === undefined)
+      return entry;
+    const value = register.get(maximum)?.value ?? Number.NaN;
+    if (entry.configurable?.followsMaximum === true || entry.value <= value) return entry;
+    clamped.push({ id: entry.id, scaled: entry.value, value, maximum });
+    return { ...entry, value, configurable: { ...entry.configurable!, default: value } };
+  });
+  return { definitions: held, clamped };
 }
 
 /**
@@ -96,6 +138,9 @@ export function scaledDefinitions(
 function relistFollowing(definitions: LimitDefinition[], build: BuildRegister): LimitDefinition[] {
   const following = definitions.filter((entry) => entry.configurable?.followsMaximum === true);
   if (following.length === 0) return definitions;
+  // Giving each following setting an explicit value (1) only to read its maximum is safe: the
+  // register's cycle check (derivedGraph adds the setting -> maximum edge) forbids a maximum that
+  // depends on its own following setting, so the placeholder cannot reach the value read here.
   const register = build(definitions, new Map(following.map((entry) => [entry.id, 1])));
   return definitions.map((entry): LimitDefinition => {
     if (entry.configurable?.followsMaximum !== true) return entry;
@@ -108,7 +153,8 @@ function relistFollowing(definitions: LimitDefinition[], build: BuildRegister): 
  * Each setting that follows its maximum in production (#480, `following`) whose value passes that
  * maximum in a measured register. A scaled run passes the heap and quota maxima by design (see
  * measuredSettingsCheck), but this maximum is the work cap the share is sized from, scaled with
- * the run, so a value above it is a share the reader can never spend: measured runs refuse it.
+ * the run, so a value above it is a share the reader can never spend: measured runs hold it at
+ * the maximum and record the clamp (MeasuredClamp).
  */
 export function aboveScaledMaximum(
   register: ReadonlyMap<string, Limit>,
@@ -123,21 +169,15 @@ export function aboveScaledMaximum(
   });
 }
 
-/** The settings of these definitions that follow their maximum. */
-function followingIds(definitions: readonly LimitDefinition[]): Set<string> {
+/** The settings of these definitions or entries that follow their maximum. */
+function followingIds(
+  definitions: Iterable<Pick<LimitDefinition, 'id' | 'configurable'>>,
+): Set<string> {
   return new Set(
-    definitions.filter((entry) => entry.configurable?.followsMaximum === true).map((e) => e.id),
+    [...definitions]
+      .filter((entry) => entry.configurable?.followsMaximum === true)
+      .map((e) => e.id),
   );
-}
-
-function refuseAboveScaledMaximum(
-  register: ReadonlyMap<string, Limit>,
-  following: ReadonlySet<string>,
-  where: string,
-): void {
-  const above = aboveScaledMaximum(register, following);
-  if (above.length > 0)
-    throw new Error(`${where} passes a scaled maximum: ${JSON.stringify(above, null, 1)}`);
 }
 
 type CheckSettings = (
@@ -158,15 +198,33 @@ export function measuredSettingsCheck(
   production: readonly LimitDefinition[],
   build: BuildRegister,
   applied: ReadonlyMap<string, number> = new Map(),
+  onClamp: (clamped: readonly MeasuredClamp[]) => void = () => {},
 ): CheckSettings {
   // The measured settings stand in the adopter's config (see measuredLimits), so a config the run
   // reads is checked with them, and its own settings take their place where both set one.
   const following = followingIds(production);
   return (definitions, settings) => {
-    const register = build(definitions, settings);
-    // A config's own setting of a following share is checked against its scaled maximum too.
-    refuseAboveScaledMaximum(register, following, 'A config read in a measured run');
-    return { register, problems: check(production, new Map([...applied, ...settings])).problems };
+    const problems = check(production, new Map([...applied, ...settings])).problems;
+    let register = build(definitions, settings);
+    // A config whose own settings lower a following share's maximum (a shorter deadline lowers
+    // the work cap) below the run's pinned, scaled share: the run holds the share at that maximum
+    // and records it, measurement only, never throwing past the config result. A share the config
+    // sets itself is left to the production check above, which never clamps.
+    const clamped = aboveScaledMaximum(register, following)
+      .filter(({ id }) => !settings.has(id))
+      .map(({ id, value, maximum, maximumValue }) => ({
+        id,
+        scaled: value,
+        value: maximumValue,
+        maximum,
+      }));
+    if (clamped.length > 0)
+      register = build(
+        definitions,
+        new Map([...settings, ...clamped.map(({ id, value }): [string, number] => [id, value])]),
+      );
+    onClamp(clamped);
+    return { register, problems };
   };
 }
 
@@ -205,6 +263,21 @@ export function parseMeasureSettings(
     settings.set(id, value);
   }
   return settings;
+}
+
+/** Each measurement clamp by config field, as a report records them: the scaled and held values. */
+export function clampsByField(
+  clamped: readonly MeasuredClamp[],
+  register: ReadonlyMap<string, Limit>,
+): Record<string, { scaled: number; value: number }> {
+  return Object.fromEntries(
+    clamped
+      .map(({ id, scaled, value }): [string, { scaled: number; value: number }] => [
+        register.get(id)?.configurable?.setting ?? id,
+        { scaled, value },
+      ])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
 /** The settings by config field, sorted, as a report records them. */
@@ -251,14 +324,21 @@ export function measuredLimits(
   applied: ReadonlyMap<string, number>,
   check: CheckSettings,
   build: BuildRegister,
-): Readonly<{ definitions: LimitDefinition[]; register: ReadonlyMap<string, Limit> }> {
+): Readonly<{
+  definitions: LimitDefinition[];
+  register: ReadonlyMap<string, Limit>;
+  clamped: MeasuredClamp[];
+}> {
   const { register: atSettings, problems } = check(production, applied);
   if (problems.length > 0)
     throw new Error(
       `MEASURE_SETTINGS breaks a production bound: ${JSON.stringify(problems, null, 1)}`,
     );
-  const definitions = scaledDefinitions(atSettings, factor, build, new Set(applied.keys()));
-  const register = build(definitions, new Map());
-  refuseAboveScaledMaximum(register, followingIds(production), 'MEASURE_SETTINGS');
-  return { definitions, register };
+  const { definitions, clamped } = scaledWithClamps(
+    atSettings,
+    factor,
+    build,
+    new Set(applied.keys()),
+  );
+  return { definitions, register: build(definitions, new Map()), clamped };
 }

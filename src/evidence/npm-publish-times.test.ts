@@ -423,3 +423,32 @@ test('limits.evidenceBytes.publishTimeSignal below its default: the publish-time
     await expectPublishTimeShare(share);
   });
 });
+
+test('a body that sends one chunk and then stalls past the request timeout is a timeout, and its source is cancelled', async () => {
+  let cancelled = false;
+  // The per-response cap is the share (#480), so nothing but the timeout stops a stalled body.
+  const share = 50_000_000;
+  const reader = createNpmPublishTimeReader(
+    { ...limits, maxResponseBytes: share, maxTotalBytes: share, requestTimeoutMs: 200 },
+    {
+      now: () => Date.now(),
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"name":"p","versions":{"pad":"xxxx'));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+    },
+  );
+  if (reader.kind !== 'ready') throw new Error('reader');
+  const result = await reader.read({ ...target, name: 'p', versions: ['1.0.0'] });
+  reader.close();
+  expect(result).toEqual({ kind: 'unavailable', reason: 'timeout' });
+  expect(cancelled).toBe(true);
+});

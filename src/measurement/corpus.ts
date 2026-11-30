@@ -100,7 +100,15 @@ export type CorpusRow = {
   graphqlUnknownCost: number;
   /** The run register's value of each requested or config setting, by config field. */
   settings: Record<string, number>;
+  /**
+   * Settings the run held at a scaled maximum (a measurement-only clamp, #480), by config field:
+   * the scaled value asked for and the value held. Absent when none was clamped.
+   */
+  clamped?: Record<string, Clamp>;
 };
+
+/** A measurement-only clamp: the scaled value a setting asked for and the maximum it was held at. */
+export type Clamp = { scaled: number; value: number };
 
 export type Aggregate = { max: number; median: number; sum: number };
 export type ShareFit = {
@@ -119,6 +127,8 @@ export type CorpusSummary = {
   prs: string;
   /** The adopter settings the run measured at, by config field (MEASURE_SETTINGS); empty at the defaults. */
   settings: Record<string, number>;
+  /** MEASURE_SETTINGS the run held at their scaled maximum, by config field; absent when none. */
+  clamped?: Record<string, Clamp>;
   rows: CorpusRow[];
   /** Corpus positions that produced no report, such as a failed binding read. */
   missing: number[];
@@ -232,6 +242,7 @@ export function corpusRow(
   completed: boolean,
   report: CorpusReport,
   settings: Readonly<Record<string, number>> = {},
+  clamped: Readonly<Record<string, Clamp>> = {},
 ): CorpusRow {
   const { github } = report;
   const censoring = completed ? censoringOf(report) : [];
@@ -251,7 +262,18 @@ export function corpusRow(
     graphqlPoints: github.graphqlPoints.known,
     graphqlUnknownCost: github.graphqlPoints.unknown,
     settings: { ...settings },
+    ...clampField(clamped),
   };
+}
+
+/** `{ clamped }` holding copies of the clamps, or nothing when there are none. */
+function clampField(clamped: Readonly<Record<string, Clamp>> | undefined): {
+  clamped?: Record<string, Clamp>;
+} {
+  const entries = Object.entries(clamped ?? {});
+  return entries.length === 0
+    ? {}
+    : { clamped: Object.fromEntries(entries.map(([field, clamp]) => [field, { ...clamp }])) };
 }
 
 function median(sorted: readonly number[]): number {
@@ -299,6 +321,7 @@ function copyRow(row: CorpusRow): CorpusRow {
       FIT_SHARES.map((share) => [share, { ...row.shares[share] }]),
     ) as CorpusRow['shares'],
     settings: { ...row.settings },
+    ...clampField(row.clamped),
   };
 }
 
@@ -315,6 +338,7 @@ export function summarizeCorpus(
   size: number,
   baseline: number,
   settings: Readonly<Record<string, number>> = {},
+  clamped: Readonly<Record<string, Clamp>> = {},
 ): CorpusSummary {
   const ordered = [...rows].sort((a, b) => a.pr - b.pr);
   const present = new Set(ordered.map((row) => row.pr));
@@ -324,6 +348,7 @@ export function summarizeCorpus(
   return {
     prs: `PR 1..${size}`,
     settings: { ...settings },
+    ...clampField(clamped),
     rows: ordered.map(copyRow),
     missing: Array.from({ length: size }, (_, index) => index + 1).filter((pr) => !present.has(pr)),
     incomplete: ordered.filter((row) => !row.completed).map((row) => row.pr),
@@ -372,11 +397,20 @@ function points(known: number | null, unknown: number): string {
 }
 
 /** The settings a run used, or `defaults` when it set none. */
-function settingsText(settings: Readonly<Record<string, number>>): string {
+function settingsText(
+  settings: Readonly<Record<string, number>>,
+  clamped: Readonly<Record<string, Clamp>> = {},
+): string {
   const set = Object.entries(settings);
+  const held = (field: string) => {
+    const clamp = clamped[field];
+    return clamp === undefined
+      ? ''
+      : ` (held at ${clamp.value}, its scaled maximum, not the scaled ${clamp.scaled})`;
+  };
   return set.length === 0
     ? 'defaults'
-    : set.map(([field, value]) => `${field} = ${value}`).join(', ');
+    : set.map(([field, value]) => `${field} = ${value}${held(field)}`).join(', ');
 }
 
 /**
@@ -384,7 +418,7 @@ function settingsText(settings: Readonly<Record<string, number>>): string {
  * no row has any (a run at the defaults with no config settings).
  */
 function effectiveLines(rows: readonly CorpusRow[]): string[] {
-  const texts = rows.map((row) => settingsText(row.settings));
+  const texts = rows.map((row) => settingsText(row.settings, row.clamped));
   if (rows.every((row) => Object.keys(row.settings).length === 0)) return [];
   if (texts.every((text) => text === texts[0])) return [`Effective settings: ${texts[0]}.`];
   return [
@@ -493,7 +527,7 @@ export function corpusTable(summary: CorpusSummary): string {
       `(${cell(summary.baseline.medianRatio)}×), ${summary.baseline.above} of ` +
       `${summary.baseline.compared} completed PRs above (${summary.censored.length} censored).`,
     ...censoredLines(summary),
-    `Settings: ${settingsText(summary.settings)}.`,
+    `Settings: ${settingsText(summary.settings, summary.clamped)}.`,
     ...effectiveLines(summary.rows),
     ...(summary.incomplete.length > 0
       ? [
