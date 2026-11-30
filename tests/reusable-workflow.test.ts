@@ -156,6 +156,7 @@ test('R5 uses the exact privileged review job shape', () => {
               'app-token': '${{ steps.app-token.outputs.token }}',
               'llm-api-key': '${{ secrets.llm_api_key }}',
               'ci-workflow': '${{ inputs.ci_workflow }}',
+              'job-timeout-minutes': JOB_TIMEOUT_INPUT,
             },
           },
         ],
@@ -263,6 +264,7 @@ test('R9 permits only the declared expressions and no if key', () => {
     { path: 'jobs.review.steps.1.with.app-token', value: 'steps.app-token.outputs.token' },
     { path: 'jobs.review.steps.1.with.llm-api-key', value: 'secrets.llm_api_key' },
     { path: 'jobs.review.steps.1.with.ci-workflow', value: 'inputs.ci_workflow' },
+    { path: 'jobs.review.steps.1.with.job-timeout-minutes', value: 'inputs.job_timeout_minutes' },
   ]);
   expect(keysNamed(workflow, 'if')).toEqual([]);
 });

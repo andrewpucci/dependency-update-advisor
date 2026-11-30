@@ -107,8 +107,9 @@ the workflow also declares the `job_timeout_minutes` input, and the job's
 and the reviewer step's `timeout-minutes` read it. Requirements 2, 5, 9 and
 10 give the exact shape.
 
-`action.yml` declares those four inputs, each with a description and
-`required: true`, and no `default`, so the workflow passes every value
+`action.yml` declares those four inputs (five since L13, Requirement 12),
+each with a description and `required: true`, and no `default`, so the
+workflow passes every value
 explicitly and nothing is read from ambient state. `runs` is unchanged.
 
 - **Token permissions.** `contents: read` and `pull-requests: read` come from
@@ -303,9 +304,9 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    Amended (L13; approved by the user on 2026-11-30,
    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
    [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
-   the set gains `inputs.job_timeout_minutes` at the job's
-   `timeout-minutes` and the reviewer step's `timeout-minutes`, so it holds
-   eight; L13 task 5 adds `with.job-timeout-minutes`.
+   the set gains `inputs.job_timeout_minutes` at three paths: the job's
+   `timeout-minutes`, the reviewer step's `timeout-minutes`, and
+   `with.job-timeout-minutes`, so it holds nine.
 
 10. **Bounded execution.** The job sets `timeout-minutes: 15`. No
     `continue-on-error`, and no `concurrency` key, at workflow, job, or step
@@ -355,6 +356,14 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
 13. **Parse hygiene.** The workflow and `action.yml` parse without errors, and
     contain no anchor, alias, merge key, or duplicate key.
 
+    Amended (L13; approved by the user on 2026-11-30,
+    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+    [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+    `action.yml` declares exactly five inputs. The fifth,
+    `job-timeout-minutes`, is `required: true` with no `default`, and the
+    reviewer step passes it as
+    `job-timeout-minutes: ${{ inputs.job_timeout_minutes }}`.
+
 ## Testing Strategy
 
 `tests/reusable-workflow.test.ts`, run by `npm test -- --run`. Each
@@ -380,7 +389,7 @@ mutation, test name, and result on #25 before the task closes.
 | R8 token scope       | use the deprecated `app-id` in place of `client-id`; drop a `permission-*`; add `permission-contents`, `repositories`, `skip-token-revoke`, or `github-api-url`                                                                                               |
 | R9 expressions       | swap `github-token` and `app-token` values; interpolate `github.event.workflow_run.head_branch`; use `toJSON(secrets)` or `secrets['x']`; add a bare `if: github.event.workflow_run.actor.login == 'x'`; read another input at a `timeout-minutes` (L13)      |
 | R10 bounds           | remove `timeout-minutes`; add `continue-on-error: true` at job or step level; add `concurrency` at workflow or job level; write a literal job timeout, or have the two timeouts read different inputs (L13)                                                   |
-| R12 action.yml       | add a fifth input; drop one; add a `default`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                                                                           |
+| R12 action.yml       | add a sixth input (a fifth before L13); drop one; add a `default`, including to `job-timeout-minutes`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                  |
 | R13 parse            | add an anchor or alias, a merge key, or a duplicate key                                                                                                                                                                                                       |
 
 Evidence-only, not asserted in CI: Requirement 11 (publication point), the

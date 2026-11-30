@@ -35,6 +35,8 @@ export type Runtime = Readonly<{
   repository: RepositoryIdentity;
   workflowPath: string;
   workflowFile: string;
+  /** The job's timeout-minutes, from the job-timeout-minutes input (L13, #385). */
+  jobTimeoutMinutes: number;
 }>;
 export type GithubRead =
   | Readonly<{ kind: 'available'; value: unknown }>
@@ -112,12 +114,37 @@ function workflow(value: string | undefined): Readonly<{ path: string; file: str
   return Object.freeze({ path: value, file: match[1] });
 }
 
+/**
+ * The job-timeout-minutes input as a whole number of minutes, or null when it is not a plain
+ * decimal one or lies outside its config-independent bounds: above limit:github.hostedJobMaxMinutes
+ * or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout Input Amendment J3,
+ * #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
+ * run's settings are known. Nothing is clamped.
+ */
+function jobTimeoutMinutes(value: string | undefined): number | null {
+  if (value === undefined || !/^[1-9]\d*$/u.test(value)) return null;
+  const minutes = Number(value);
+  if (minutes > limit('github.hostedJobMaxMinutes') || minutes < limit('job.timeoutFloorMinutes'))
+    return null;
+  return minutes;
+}
+
 export function parseRuntime(value: RuntimeEnvironment): Runtime | null {
   const githubToken = value['INPUT_GITHUB-TOKEN'] ?? value.INPUT_GITHUB_TOKEN;
   const appToken = value['INPUT_APP-TOKEN'] ?? value.INPUT_APP_TOKEN;
   const repo = repository(value.GITHUB_REPOSITORY, value.GITHUB_REPOSITORY_ID);
   const selectedWorkflow = workflow(value['INPUT_CI-WORKFLOW'] ?? value.INPUT_CI_WORKFLOW);
-  if (!plainText(githubToken) || !plainText(appToken) || !repo || !selectedWorkflow) return null;
+  const jobTimeout = jobTimeoutMinutes(
+    value['INPUT_JOB-TIMEOUT-MINUTES'] ?? value.INPUT_JOB_TIMEOUT_MINUTES,
+  );
+  if (
+    !plainText(githubToken) ||
+    !plainText(appToken) ||
+    !repo ||
+    !selectedWorkflow ||
+    jobTimeout === null
+  )
+    return null;
   const candidateLlmApiKey = value['INPUT_LLM-API-KEY'] ?? value.INPUT_LLM_API_KEY;
   const llmApiKey = plainText(candidateLlmApiKey) ? candidateLlmApiKey : null;
   return Object.freeze({
@@ -127,6 +154,7 @@ export function parseRuntime(value: RuntimeEnvironment): Runtime | null {
     repository: repo,
     workflowPath: selectedWorkflow.path,
     workflowFile: selectedWorkflow.file,
+    jobTimeoutMinutes: jobTimeout,
   });
 }
 

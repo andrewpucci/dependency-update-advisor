@@ -116,7 +116,13 @@ so Git normalization cannot hide CRLF output.
 ## Requirements
 
 1. `action.yml` declares `runs.using: node24` and `runs.main: dist/index.js`,
-   with name, description, and the four W1 action inputs.
+   with name, description, and the W1 action inputs.
+
+   Amended (L13; approved by the user on 2026-11-30,
+   [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385)):
+   "the four W1 action inputs" became "the W1 action inputs". W1
+   Requirement 12 adds a fifth, `job-timeout-minutes`.
+
 2. The bundle inlines every runtime dependency. It has no bare-specifier
    imports other than `node:` built-ins and needs no `node_modules`.
 3. The build is reproducible: no timestamps, absolute paths, or environment

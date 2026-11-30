@@ -46,3 +46,4 @@ jobs:
           app-token: ${{ steps.app-token.outputs.token }}
           llm-api-key: ${{ secrets.llm_api_key }}
           ci-workflow: ${{ inputs.ci_workflow }}
+          job-timeout-minutes: ${{ inputs.job_timeout_minutes }}

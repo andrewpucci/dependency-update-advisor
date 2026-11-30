@@ -67,6 +67,7 @@ function noWriteEnvironment(eventPath: string, llmApiKey = sentinel) {
     INPUT_APP_TOKEN: 'app-token',
     INPUT_LLM_API_KEY: llmApiKey,
     INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+    INPUT_JOB_TIMEOUT_MINUTES: '18',
     GITHUB_REPOSITORY: 'example/consumer',
     GITHUB_REPOSITORY_ID: '101',
     GITHUB_EVENT_NAME: 'workflow_run',

@@ -47,6 +47,7 @@ const environment = {
   INPUT_APP_TOKEN: 'app-token',
   INPUT_LLM_API_KEY: '',
   INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+  INPUT_JOB_TIMEOUT_MINUTES: '18',
   GITHUB_REPOSITORY: 'example/consumer',
   GITHUB_REPOSITORY_ID: '101',
 };
@@ -166,6 +167,7 @@ test('accepts the hyphenated input environment names supplied by GitHub Actions'
     INPUT_APP_TOKEN: _appToken,
     INPUT_LLM_API_KEY: _llmApiKey,
     INPUT_CI_WORKFLOW: _workflow,
+    INPUT_JOB_TIMEOUT_MINUTES: _jobTimeout,
     ...runnerEnvironment
   } = environment;
   const stderr: string[] = [];
@@ -178,6 +180,7 @@ test('accepts the hyphenated input environment names supplied by GitHub Actions'
       'INPUT_APP-TOKEN': 'app-token',
       'INPUT_LLM-API-KEY': sentinel,
       'INPUT_CI-WORKFLOW': '.github/workflows/ci.yml',
+      'INPUT_JOB-TIMEOUT-MINUTES': '18',
     },
     dependenciesFor(github),
   );
