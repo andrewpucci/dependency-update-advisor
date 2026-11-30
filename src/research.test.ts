@@ -1980,7 +1980,7 @@ test('orders research by priority, handing advisory lookup that order and return
     roots: [
       {
         root: '.',
-        // An install script only on the base side still ranks its change with install scripts.
+        // An install script only on the base side, here a removal, still ranks with install scripts.
         base: { packages: { 'node_modules/base-scripts': { hasInstallScript: true } } },
         head: { packages: { 'node_modules/scripts': { hasInstallScript: true } } },
       },
@@ -1988,10 +1988,7 @@ test('orders research by priority, handing advisory lookup that order and return
   } as never;
   const synthetic = [
     change('plain-a', { from: side('node_modules/plain-a'), to: side('node_modules/plain-a') }),
-    change('base-scripts', {
-      from: side('node_modules/base-scripts'),
-      to: side('node_modules/base-scripts'),
-    }),
+    change('base-scripts', { kind: 'removal', from: side('node_modules/base-scripts'), to: null }),
     change('direct', {
       role: 'direct',
       from: side('node_modules/direct'),

@@ -145,11 +145,14 @@ describe('forEachRelease', () => {
     expect(sizes).toEqual([100, 50, 25]);
   });
 
-  test('a page refused for a reason other than budget is not retried at a smaller size', async () => {
-    const { reader, sizes } = fakeReader({ total: 150, fits: 100, refuse: 'rate_limit' });
-    expect(await rejectionReason(visitAll(reader))).toBe('rate_limit');
-    expect(sizes).toEqual([100]);
-  });
+  test.each(['rate_limit', 'timeout', 'permission', 'truncated', 'malformed'] as const)(
+    'a page refused for %s, not budget, is not retried at a smaller size',
+    async (refuse) => {
+      const { reader, sizes } = fakeReader({ total: 150, fits: 100, refuse });
+      expect(await rejectionReason(visitAll(reader))).toBe(refuse);
+      expect(sizes).toEqual([100]);
+    },
+  );
 
   test('a short page that claims more is a conflict', async () => {
     const { reader } = fakeReader({ total: 150, fits: 100, short: true });

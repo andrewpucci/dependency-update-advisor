@@ -101,6 +101,9 @@ test('re-storing a key replaces its bytes in the total rather than adding to the
 
   expect(await cache.lookup(keyA)?.text()).toBe('wxyz');
   expect(cache.lookup(keyB)).toBeDefined();
+  // At the total cap, re-storing a key still fits, since it gives back its own bytes first.
+  await cache.store(keyB, new Response('ijkl', { status: 200 }));
+  expect(await cache.lookup(keyB)?.text()).toBe('ijkl');
 });
 
 test('separate caches share nothing', async () => {
