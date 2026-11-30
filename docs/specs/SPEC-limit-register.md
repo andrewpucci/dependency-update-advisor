@@ -1251,10 +1251,12 @@ None.
 
 ## Job Timeout Input Amendment
 
-**Status: approved for planning by the user on 2026-11-30.** The user
+**Status: approved for planning by the user on 2026-11-30; plan approved for
+execution the same day; implemented for #385 on branch
+`claude/next-open-issue-a7b5cf`, pending review and merge.** The user
 invoked `as-plan` on the reviewed draft after a fresh-context review whose
-three blocking and seven non-blocking findings were all fixed. Plan and
-execution approval are separate gates. It specifies L13
+three blocking and seven non-blocking findings were all fixed. Its tasks
+are #487 to #493. It specifies L13
 ([#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
 task L13 under #372): the reusable-workflow input that section 5 requires
 for the job budget. Effort tier: L. It changes the reusable workflow's and
