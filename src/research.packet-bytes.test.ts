@@ -13,11 +13,15 @@ import type { SignalEnrichment } from './evidence/policy-signals.js';
 vi.mock('./limits.js', async (original) => {
   const actual = await original<typeof import('./limits.js')>();
   const { scaledDefinitions } = await import('./measurement/scale.js');
-  const definitions = scaledDefinitions(actual.REGISTER, 10).map((entry) =>
-    entry.id === 'research.maxRetainedBytes'
-      ? { ...entry, value: actual.limit('research.maxRetainedBytes') }
-      : entry,
-  );
+  // The retained-byte cap is derived (it copies the research cache total, #467), so it is held as
+  // demand runs hold derived values: its formula returns the register value.
+  const held = actual.limit('research.maxRetainedBytes');
+  const definitions = scaledDefinitions(actual.REGISTER, 10).map((entry) => {
+    if (entry.id !== 'research.maxRetainedBytes') return entry;
+    return entry.basis.kind === 'derived'
+      ? { ...entry, basis: { ...entry.basis, inputs: [], formula: () => held } }
+      : { ...entry, value: held };
+  });
   const register = actual.buildRegister(definitions);
   const limitEntry = (id: string) => {
     const entry = register.get(id);
