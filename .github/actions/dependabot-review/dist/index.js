@@ -1207,7 +1207,7 @@ const FITTED_REQUESTS = {
 	},
 	"signals.publishTimes": {
 		base: 2,
-		rates: { eligible: 1.2 }
+		rates: { eligible: 1.25 }
 	}
 };
 const COSTS_TEST = "npx vp test run src/evidence/advisory-read.costs.test.ts";
@@ -1339,6 +1339,17 @@ function fitted(id, value, unit, basis, audit) {
 		test: audit.test
 	};
 }
+/**
+* The publish-time eligible rate's refit, approved by the maintainer on 2026-11-30 (#480). It
+* replaces the B12 fit's 1.2 for this one rate; the share's base and ceiling keep their B12 basis.
+*/
+const PUBLISH_TIMES_ELIGIBLE_FIT = {
+	command: "npm run measure:demand (MEASURE_SCALE=10)",
+	corpus: "this repository's Dependabot PRs, the #397 sixth demand run at candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, 14 uncensored PRs",
+	statistic: "the smallest rate giving every uncensored PR 1.25 × its measured demand: demand was about one publish-time request per eligible member, at most 152 requests; the B12 rate of 1.2 gave 9 of the 14 PRs only 1.22 to 1.24 × their demand, and 1.25 gives all 14 at least 1.25 ×. Approved by the maintainer on 2026-11-30 (#480)",
+	headroom: B12_FIT.headroom,
+	measured: "2026-11-30"
+};
 /** Why a fitted share's rate has its value: its request cost, the measured rate, or why it is 0. */
 function rateBasis(share, unit, rate) {
 	const cost = COST_SIZED[share]?.[unit];
@@ -1346,6 +1357,7 @@ function rateBasis(share, unit, rate) {
 		...cost,
 		measured: B12_FIT.measured
 	};
+	if (share === "signals.publishTimes" && unit === "eligible") return PUBLISH_TIMES_ELIGIBLE_FIT;
 	if (rate > 0) return FIT_RATE_STATISTIC;
 	return share.startsWith("signals.") ? FIT_ZERO_STATISTIC.signals : FIT_ZERO_STATISTIC.role;
 }
@@ -2704,7 +2716,7 @@ const DEFINITIONS = [
 		setting: "limits.evidenceBytes.publishTimeSignal",
 		maximum: "signals.publishTimes.maxTotalBytesMax",
 		followsMaximum: true
-	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults.", {
+	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30, #480): in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.", {
 		protects: "Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it"

@@ -295,14 +295,14 @@ test('the fitted values give a one-member change a smaller share than R1 #276', 
   const { upstream, advisory, signals } = evidenceReadAllocation();
   const small = researchShares(ONE_UNITS);
   const large = researchShares(R276_UNITS);
-  // One direct member: 9 + 5.9 = 14.9, 3 + 3 = 6, 2 + 2 + 1 = 5, and 2 + 1.2 = 3.2, rounded up.
+  // One direct member: 9 + 5.9 = 14.9, 3 + 3 = 6, 2 + 2 + 1 = 5, and 2 + 1.25 = 3.25, rounded up.
   expect(fittedRequests(small)).toEqual({ upstream: 15, advisory: 6, malware: 5, publishTimes: 4 });
   // One transitive npm member: advisory 3 + 2 = 5 and malware 2 + 1 = 3.
   const transitive = researchShares({ ...ONE_UNITS, direct: 0, transitive: 1 });
   expect(fittedRequests(transitive)).toMatchObject({ advisory: 5, malware: 3 });
   // 105 members, 2 direct: upstream passes its ceiling. Advisory is 3 + 3 × 2 + 2 × 103 = 215,
   // under its ceiling of 221, malware 2 + 2 × 2 + 1 × 105 = 111, under its ceiling of 256 (#467),
-  // and publish times 2 + 1.2 × 105 = 128, under its ceiling of 256 (L11, #383).
+  // and publish times 2 + 1.25 × 105 = 133.25, rounded up to 134, under its ceiling of 256 (L11, #383).
   expect(advisory.maxRequests).toBe(221);
   expect(signals.readers.malware.maxRequests).toBe(256);
   expect(signals.readers.publishTimes.maxRequests).toBe(256);
@@ -310,7 +310,7 @@ test('the fitted values give a one-member change a smaller share than R1 #276', 
     upstream: upstream.maxRequests,
     advisory: 215,
     malware: 111,
-    publishTimes: 128,
+    publishTimes: 134,
   });
   const largeRequests = fittedRequests(large);
   for (const [share, count] of Object.entries(fittedRequests(small)))

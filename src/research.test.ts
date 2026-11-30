@@ -526,7 +526,7 @@ test('caps every reader at its share, so the readers together stay inside the en
       expect(share.maxTotalBytes, name).toBe(ceiling.maxTotalBytes);
   // Three direct members (npm, Action, uv) and one transitive npm member: upstream
   // 9 + 5.9 × 4 = 32.6, advisory 3 + 3 × 3 + 2 = 14, malware 2 + 2 × 3 + 1 × 4 = 12, and
-  // publish times 2 + 1.2 × 2 = 4.4, each rounded up and under its ceiling.
+  // publish times 2 + 1.25 × 2 = 4.5, each rounded up and under its ceiling.
   expect(researchShareUnits(packet.changes)).toMatchObject({ direct: 3, transitive: 1 });
   expect([
     shares.upstream.maxRequests,
@@ -1425,6 +1425,71 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
   expect(uv).toHaveLength(1);
   // The PyPI metadata categories share the vulnerability rule.
   expectStopReason(result, uv, 'budget', { uv: ['publishTime', 'deprecation'] });
+});
+
+test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // Every packument is padded to 300,000 bytes over its own, and the share holds two of them, so
+  // the reader reaches its cap part way through the npm members (#480: partial publish-time
+  // coverage on a large npm change is accepted at the cap).
+  const pad = 300_000;
+  const share = 2 * pad + 50_000;
+  const packuments: string[] = [];
+  const isPackument = (url: URL) =>
+    url.origin === 'https://registry.npmjs.org' && url.pathname.split('/').length === 2;
+  const fetch = async (url: string, init: RequestInit) => {
+    const response = await fixture.fetch(url, init);
+    if (!isPackument(new URL(url)) || response.status !== 200) return response;
+    packuments.push(decodeURIComponent(new URL(url).pathname.slice(1)));
+    const body = { ...((await response.json()) as object), pad: 'x'.repeat(pad) };
+    return Response.json(body);
+  };
+  const parameters = researchShareParameters();
+  const shareParameters = {
+    ...parameters,
+    signals: {
+      ...parameters.signals,
+      publishTimes: {
+        ...parameters.signals.publishTimes,
+        bytes: { base: share, ceiling: share, rates: {} },
+      },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), fetch, shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  const ordered = researchOrder(
+    result.packet.changes.filter((change) => change.ecosystem === 'npm' && !('basis' in change)),
+    fixture.npm,
+  );
+  const publishTime = (change: (typeof ordered)[number]) =>
+    (change.evidence as Readonly<Record<string, { status: string; reasons: readonly string[] }>>)
+      .publishTime;
+  const cut = ordered.filter((change) => publishTime(change)?.reasons.includes('budget'));
+  const kept = ordered.filter((change) => !publishTime(change)?.reasons.includes('budget'));
+  expect(kept.length).toBeGreaterThan(0);
+  expect(cut.length).toBeGreaterThan(0);
+  // The cut is by priority: every member that kept its publish time comes before every one cut.
+  expect(ordered.slice(0, kept.length)).toEqual(kept);
+  // Each member past the cap carries budget coverage with sources, never a silent gap.
+  for (const change of cut) {
+    expect(publishTime(change), change.id).toMatchObject({
+      status: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(
+      (change.evidence as Record<string, { sourceIds: readonly string[] }>).publishTime?.sourceIds
+        .length,
+    ).toBeGreaterThan(0);
+  }
+  // The two members the share holds were read: the fixture's packuments carry no times, so their
+  // reason is the registry's answer (missing), not budget.
+  expect(kept).toHaveLength(2);
+  for (const change of kept)
+    expect(publishTime(change), change.id).toMatchObject({ reasons: ['missing'] });
+  // The packuments were requested in research order: the first two are the kept members'.
+  const name = (change: (typeof ordered)[number]) =>
+    (change.to as { name?: string } | null)?.name ?? (change.from as { name?: string }).name;
+  expect(packuments.slice(0, 2)).toEqual(kept.map(name));
 });
 
 test('a member whose identity proof a rate-limited upstream read cut reports rate_limit (#439)', async () => {
