@@ -3151,7 +3151,7 @@ export const DEFINITIONS = [
         "The time the review step has before the job timeout, assuming the job setup and the app-token step fit the app-token step's timeout; every pipeline deadline is measured against it.",
       effect:
         "Not reached directly; it is the input to job.window, which sets the pipeline's deadlines.",
-      test: 'none: derived into job.window; no code compares against job.budget itself. JOB_BUDGET_MS (src/budget.ts:4) is read only by budget.test.ts, and job.window (src/budget.ts:15) is compared in src/runtime.ts:187 (now - started >= window) and used as the analysis deadline in src/pipeline.ts:500',
+      test: 'src/budget.test.ts > reads the job budget and window per run, at the job timeout input',
     },
   ),
   {
@@ -3277,7 +3277,7 @@ export const DEFINITIONS = [
       protects:
         "Reserves time at the end of the job window for the three sequential freshness reads, so the final re-verification finishes before the runner's timeout.",
       effect:
-        'Analysis must end this long before the window end, since the analysis deadline is started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS.',
+        'Analysis must end this long before the window end, since the analysis deadline is started + jobWindowMs() - freshnessAllowanceMs() (src/pipeline.ts).',
       test: 'src/pipeline.test.ts > ends analysis job.freshnessAllowance before the job window closes',
     },
   ),

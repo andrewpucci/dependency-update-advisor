@@ -1,5 +1,5 @@
 import { CHAR_CODE, HTTP_STATUS } from './format.js';
-import { JOB_WINDOW_MS } from './budget.js';
+import { jobWindowMs } from './budget.js';
 import { positiveId, record, type RepositoryIdentity, type WorkflowIdentity } from './event.js';
 import { httpReason } from './github-read.js';
 import { limit, perRun } from './limits.js';
@@ -215,7 +215,7 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
   const read = async (share: Share, url: string, signal?: AbortSignal): Promise<GithubRead> => {
     const limits = w2GithubLimits()[share];
     const spent = used[share];
-    const window = share === 'freshness' ? JOB_WINDOW_MS : w2GithubLimits().totalTimeoutMs;
+    const window = share === 'freshness' ? jobWindowMs() : w2GithubLimits().totalTimeoutMs;
     if (
       signal?.aborted ||
       ++spent.requests > limits.maxRequests ||

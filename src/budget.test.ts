@@ -4,25 +4,76 @@ import {
   collectionRegistryShareParameters,
   evidenceReadAllocation,
   evidenceReadEnvelope,
-  FRESHNESS_ALLOWANCE_MS,
-  JOB_BUDGET_MS,
-  JOB_WINDOW_MS,
-  PRE_STARTUP_ALLOWANCE_MS,
+  freshnessAllowanceMs,
+  JOB_TIMEOUT_ID,
+  jobBudgetMs,
+  jobWindowMs,
+  preStartupAllowanceMs,
+  runAtJobTimeout,
   researchCacheLimits,
   researchShareParameters,
   researchShareUnits,
   researchShares,
 } from './budget.js';
-import { REGISTER } from './limits.js';
+import {
+  REGISTER,
+  buildRegister as buildRegisterAt,
+  definitionsOf,
+  limit,
+  withRunLimits,
+  type LimitDefinition,
+} from './limits.js';
+import { parseRuntime } from './runtime.js';
 import { leaves, registered, registerShareParameters } from '../tests/parity/shares.js';
 
 const MiB = 1024 * 1024;
 
 test('records the job window as the budget less the pre-startup allowance', () => {
-  expect(JOB_BUDGET_MS).toBe(900_000);
+  expect(jobBudgetMs()).toBe(900_000);
   // ⌈10 × the measured in-step startup⌉ (L11 exit D3(a)); 60,000 before.
-  expect(PRE_STARTUP_ALLOWANCE_MS).toBe(3_870);
-  expect(JOB_WINDOW_MS).toBe(896_130);
+  expect(preStartupAllowanceMs()).toBe(3_870);
+  expect(jobWindowMs()).toBe(896_130);
+});
+
+test('reads the job budget and window per run, at the job timeout input', () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): a value read once at load would
+  // keep the default.
+  const minutes = limit('job.timeoutMinMinutes');
+  const appToken = limit('workflow.dependabotReview.review.steps.0.timeoutMinutes');
+  const run = runAtJobTimeout(minutes);
+  expect(withRunLimits(run, jobBudgetMs)).toBe((minutes - appToken) * 60_000);
+  expect(withRunLimits(run, jobWindowMs)).toBe(
+    (minutes - appToken) * 60_000 - preStartupAllowanceMs(),
+  );
+  expect(jobBudgetMs()).toBe(900_000);
+});
+
+test('a job timeout input equal to an old default keeps it after the default changes', () => {
+  // Criterion 3: GitHub fills in the workflow default, so the action always receives an explicit
+  // value; with the register default changed, that value still sets the run's job budget.
+  const old = limit(JOB_TIMEOUT_ID);
+  const changed = old + 2;
+  const definitions = definitionsOf(REGISTER).map((entry): LimitDefinition =>
+    entry.id === JOB_TIMEOUT_ID && entry.configurable
+      ? { ...entry, value: changed, configurable: { ...entry.configurable, default: changed } }
+      : entry,
+  );
+  const runtime = parseRuntime({
+    INPUT_GITHUB_TOKEN: 'read-token',
+    INPUT_APP_TOKEN: 'app-token',
+    INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+    INPUT_JOB_TIMEOUT_MINUTES: String(old),
+    GITHUB_REPOSITORY: 'example/consumer',
+    GITHUB_REPOSITORY_ID: '101',
+  });
+  if (!runtime) throw new Error('runtime');
+  const appToken = limit('workflow.dependabotReview.review.steps.0.timeoutMinutes');
+  expect(withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes, definitions), jobBudgetMs)).toBe(
+    (old - appToken) * 60_000,
+  );
+  expect(withRunLimits({ definitions, register: buildRegisterAt(definitions) }, jobBudgetMs)).toBe(
+    (changed - appToken) * 60_000,
+  );
 });
 
 test('records the evidence-read envelope', () => {
@@ -591,7 +642,7 @@ test('wires every budget constant, share ceiling, and computed share to its regi
   expect(wired.map(([id]) => id).sort()).toEqual(
     [...REGISTER.keys()].filter((id) => prefixes.some((prefix) => id.startsWith(prefix))).sort(),
   );
-  expect([JOB_BUDGET_MS, PRE_STARTUP_ALLOWANCE_MS, JOB_WINDOW_MS, FRESHNESS_ALLOWANCE_MS]).toEqual(
+  expect([jobBudgetMs(), preStartupAllowanceMs(), jobWindowMs(), freshnessAllowanceMs()]).toEqual(
     ['job.budget', 'job.preStartupAllowance', 'job.window', 'job.freshnessAllowance'].map(
       registered,
     ),

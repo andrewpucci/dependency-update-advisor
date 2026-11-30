@@ -1,24 +1,53 @@
 import { DECIMAL_RADIX } from './format.js';
-import { limit, perRun, runLimits } from './limits.js';
+import {
+  buildRegister,
+  limit,
+  perRun,
+  runLimits,
+  type LimitDefinition,
+  type RunLimits,
+} from './limits.js';
 
-/** The runner's wall-clock limit for the job, mirroring the workflow's `timeout-minutes`. */
-export const JOB_BUDGET_MS = limit('job.budget');
+/** The register entry the reusable workflow's job_timeout_minutes input sets (L13, #385). */
+export const JOB_TIMEOUT_ID = 'workflow.dependabotReview.review.timeoutMinutes';
+
+/**
+ * The register a run uses from startup on: the definitions evaluated at the job timeout input,
+ * so the job budget, the job window and every deadline derived from them follow it
+ * (SPEC-limit-register, Job Timeout Input Amendment J3, #385). The config's settings join it once
+ * the config is parsed.
+ */
+export function runAtJobTimeout(
+  minutes: number,
+  definitions: readonly LimitDefinition[] = runLimits().definitions,
+): RunLimits {
+  return Object.freeze({
+    definitions,
+    register: buildRegister(definitions, new Map([[JOB_TIMEOUT_ID, minutes]])),
+  });
+}
+
+/**
+ * The review's wall-clock budget at the run's job timeout: the job timeout less the app-token
+ * step's. Read per run, never once at load, so a job timeout input moves it.
+ */
+export const jobBudgetMs = (): number => limit('job.budget');
 /**
  * Time the review step spends before `runStartup` takes its job start: Node load, the relaunch,
  * and the self-check. It is an allowance, not a measurement.
  */
-export const PRE_STARTUP_ALLOWANCE_MS = limit('job.preStartupAllowance');
+export const preStartupAllowanceMs = (): number => limit('job.preStartupAllowance');
 /**
- * The job window measured from the startup job start. The freshness reads and the analysis
- * deadline read this, never `JOB_BUDGET_MS` directly; analysis and publication reserve their own
- * time inside it.
+ * The job window measured from the startup job start, at the run's job timeout. The freshness reads
+ * and the analysis deadline read this, never the job budget directly; analysis and publication
+ * reserve their own time inside it.
  */
-export const JOB_WINDOW_MS = limit('job.window');
+export const jobWindowMs = (): number => limit('job.window');
 /**
  * Reserved at the end of the job window for the final freshness re-verification: three sequential
  * reads (run, pull request, comparison) at the request timeout. Analysis must end before it.
  */
-export const FRESHNESS_ALLOWANCE_MS = limit('job.freshnessAllowance');
+export const freshnessAllowanceMs = (): number => limit('job.freshnessAllowance');
 
 /** Bounds for all pre-analysis evidence reads. Time is shared; every reader gets what remains. */
 export const evidenceReadEnvelope = perRun(() =>

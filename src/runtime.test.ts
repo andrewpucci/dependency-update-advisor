@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test';
-import { JOB_WINDOW_MS } from './budget.js';
+import { jobWindowMs } from './budget.js';
 import {
   createGithubTransport,
   parseRuntime,
@@ -378,7 +378,7 @@ describe('freshness reads and the shared evidence deadline', () => {
         return new Response('{}');
       },
     });
-    clock = JOB_WINDOW_MS;
+    clock = jobWindowMs();
     await expect(transport.readRun(repo, 401)).resolves.toEqual({
       kind: 'unavailable',
       reason: 'budget',
@@ -404,7 +404,7 @@ describe('freshness reads and the shared evidence deadline', () => {
       kind: 'unavailable',
       reason: 'budget',
     });
-    clock = JOB_WINDOW_MS;
+    clock = jobWindowMs();
     await expect(transport.readRun(repo, 401)).resolves.toEqual({
       kind: 'unavailable',
       reason: 'budget',
@@ -425,7 +425,7 @@ describe('freshness reads and the shared evidence deadline', () => {
     await expect(transport.readBlob(repo, 'a'.repeat(40))).resolves.toMatchObject({
       kind: 'available',
     });
-    clock = started + JOB_WINDOW_MS - 1_000;
+    clock = started + jobWindowMs() - 1_000;
     await expect(transport.readRun(repo, 401)).resolves.toMatchObject({
       kind: 'available',
     });
@@ -433,7 +433,7 @@ describe('freshness reads and the shared evidence deadline', () => {
 
   test.each([
     ['after the shared deadline', pastEvidenceDeadline, w2GithubLimits().requestTimeoutMs],
-    ['near the job end', JOB_WINDOW_MS - 1_000, 1_000],
+    ['near the job end', jobWindowMs() - 1_000, 1_000],
   ])(
     'times a freshness read made %s out at the smaller of the request timeout and the time left',
     async (_name, at, timeout) => {

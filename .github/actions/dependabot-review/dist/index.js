@@ -2393,7 +2393,7 @@ const DEFINITIONS = [
 	derived("job.budget", "milliseconds", ["workflow.dependabotReview.review.timeoutMinutes", "workflow.dependabotReview.review.steps.0.timeoutMinutes"], (job, appToken) => (job - appToken) * 6e4, "The review's wall-clock budget: the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes) less the app-token step's (limit:workflow.dependabotReview.review.steps.0.timeoutMinutes), in milliseconds, timed from the review step's start. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), in place of L11 item 10(b)'s review step timeout.", {
 		protects: "The time the review step has before the job timeout, assuming the job setup and the app-token step fit the app-token step's timeout; every pipeline deadline is measured against it.",
 		effect: "Not reached directly; it is the input to job.window, which sets the pipeline's deadlines.",
-		test: "none: derived into job.window; no code compares against job.budget itself. JOB_BUDGET_MS (src/budget.ts:4) is read only by budget.test.ts, and job.window (src/budget.ts:15) is compared in src/runtime.ts:187 (now - started >= window) and used as the analysis deadline in src/pipeline.ts:500"
+		test: "src/budget.test.ts > reads the job budget and window per run, at the job timeout input"
 	}),
 	{
 		id: "runner.startupMs",
@@ -2450,7 +2450,7 @@ const DEFINITIONS = [
 	}),
 	derived("job.freshnessAllowance", "milliseconds", ["freshness.readsPerCheck", "github.requestTimeoutMs"], (reads, requestMs) => reads * requestMs, "The final freshness check's sequential reads, each allowed the GitHub request timeout: limit:freshness.readsPerCheck × limit:github.requestTimeoutMs. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Reserves time at the end of the job window for the three sequential freshness reads, so the final re-verification finishes before the runner's timeout.",
-		effect: "Analysis must end this long before the window end, since the analysis deadline is started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS.",
+		effect: "Analysis must end this long before the window end, since the analysis deadline is started + jobWindowMs() - freshnessAllowanceMs() (src/pipeline.ts).",
 		test: "src/pipeline.test.ts > ends analysis job.freshnessAllowance before the job window closes"
 	}),
 	derived("freshness.readsPerCheck", "count", [], () => 3, "A freshness recheck reads the workflow run, the pull request and the base-to-head comparison, one after another, from fixed call sites (reverifyReviewBinding, src/event.ts). Approved by the maintainer on 2026-11-27 (L11, #383).", {
@@ -29731,24 +29731,31 @@ async function reviewPacket(input) {
 }
 
 // src/budget.ts
-/** The runner's wall-clock limit for the job, mirroring the workflow's `timeout-minutes`. */
-const JOB_BUDGET_MS = limit("job.budget");
+/** The register entry the reusable workflow's job_timeout_minutes input sets (L13, #385). */
+const JOB_TIMEOUT_ID = "workflow.dependabotReview.review.timeoutMinutes";
 /**
-* Time the review step spends before `runStartup` takes its job start: Node load, the relaunch,
-* and the self-check. It is an allowance, not a measurement.
+* The register a run uses from startup on: the definitions evaluated at the job timeout input,
+* so the job budget, the job window and every deadline derived from them follow it
+* (SPEC-limit-register, Job Timeout Input Amendment J3, #385). The config's settings join it once
+* the config is parsed.
 */
-const PRE_STARTUP_ALLOWANCE_MS = limit("job.preStartupAllowance");
+function runAtJobTimeout(minutes, definitions = runLimits().definitions) {
+	return Object.freeze({
+		definitions,
+		register: buildRegister(definitions, /* @__PURE__ */ new Map([[JOB_TIMEOUT_ID, minutes]]))
+	});
+}
 /**
-* The job window measured from the startup job start. The freshness reads and the analysis
-* deadline read this, never `JOB_BUDGET_MS` directly; analysis and publication reserve their own
-* time inside it.
+* The job window measured from the startup job start, at the run's job timeout. The freshness reads
+* and the analysis deadline read this, never the job budget directly; analysis and publication
+* reserve their own time inside it.
 */
-const JOB_WINDOW_MS = limit("job.window");
+const jobWindowMs = () => limit("job.window");
 /**
 * Reserved at the end of the job window for the final freshness re-verification: three sequential
 * reads (run, pull request, comparison) at the request timeout. Analysis must end before it.
 */
-const FRESHNESS_ALLOWANCE_MS = limit("job.freshnessAllowance");
+const freshnessAllowanceMs = () => limit("job.freshnessAllowance");
 /** Bounds for all pre-analysis evidence reads. Time is shared; every reader gets what remains. */
 const evidenceReadEnvelope = perRun(() => Object.freeze({
 	maxRequests: limit("evidence.envelope.maxRequests"),
@@ -38660,7 +38667,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 				config: trusted.config,
 				apiKey: input.llmApiKey,
 				evaluatedAt: input.evaluationTime,
-				deadlineMs: started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS,
+				deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
 				signalAttempts: researched.signalAttempts,
 				researchIncomplete: researched.unavailable.length > 0,
 				signal,
@@ -38839,7 +38846,7 @@ function createGithubTransport(dependencies) {
 	const read = async (share, url, signal) => {
 		const limits = w2GithubLimits()[share];
 		const spent = used[share];
-		const window = share === "freshness" ? JOB_WINDOW_MS : w2GithubLimits().totalTimeoutMs;
+		const window = share === "freshness" ? jobWindowMs() : w2GithubLimits().totalTimeoutMs;
 		if (signal?.aborted || ++spent.requests > limits.maxRequests || dependencies.now() - started >= window) return {
 			kind: "unavailable",
 			reason: "budget"
@@ -39025,6 +39032,10 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 		writeError("dependabot-review: runtime configuration invalid; no review ran.");
 		return NOT_WIRED_EXIT_CODE;
 	}
+	return withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes), () => review(writeError, environment, dependencies, runtime, jobStartedAt));
+}
+/** The review after startup has parsed its runtime, inside the run register at its job timeout. */
+async function review(writeError, environment, dependencies, runtime, jobStartedAt) {
 	try {
 		const eventPath = environment.GITHUB_EVENT_PATH;
 		const eventName = environment.GITHUB_EVENT_NAME;
