@@ -561,16 +561,26 @@ test('a share that runs out during GitHub research keeps completed members and t
   expect(result.stopped).toBe('budget');
   const identities = (from: typeof normal, id: string) =>
     from.publicIdentities.filter((p) => p.memberId === id);
+  const attempts = (from: typeof normal, id: string) =>
+    from.attempts.filter((a) => a.memberId === id);
   for (const change of input.changes.slice(0, stopAt)) {
     const index = input.changes.indexOf(change);
     expect(result.changes[index]).toEqual(normal.changes[index]);
+    expect(identities(normal, change.id).length).toBeGreaterThan(0);
     expect(identities(result, change.id)).toEqual(identities(normal, change.id));
+    // Identity gaps are derived from these attempts, so a stop must keep them too.
+    expect(attempts(normal, change.id).length).toBeGreaterThan(0);
+    expect(attempts(result, change.id)).toEqual(attempts(normal, change.id));
   }
-  // The member whose read was refused keeps the metadata and identity read for it ahead.
-  const stopped = result.changes[stopAt].evidence.upstream;
-  expect(stopped.status).toBe('partial');
-  expect(stopped.reasons).toContain('budget');
-  expect(stopped.sourceIds.length).toBeGreaterThan(0);
+  // The member whose read was refused keeps the metadata and identity read for it ahead. As in
+  // the attempt overflow test, a member with metadata alone carries `unsupported`, then the stop.
+  const unbounded = normal.changes[stopAt].evidence.upstream;
+  expect(unbounded.sourceIds.length).toBeGreaterThan(0);
+  expect(result.changes[stopAt].evidence.upstream).toEqual({
+    status: 'partial',
+    sourceIds: unbounded.sourceIds,
+    reasons: ['unsupported', 'budget'],
+  });
   expect(identities(result, member.id)).toEqual(identities(normal, member.id));
   const later = result.changes.slice(stopAt + 1);
   expect(later.length).toBeGreaterThan(0);
