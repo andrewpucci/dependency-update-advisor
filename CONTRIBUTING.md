@@ -51,7 +51,9 @@ not run. Development history and temporary probe results belong there too.
 ### Repository quality checks
 
 With Node.js 24 (`>=24.11.0 <25`), run the commands used by the
-`Repository quality` CI job:
+`Repository quality` CI job. [`.tool-versions`](.tool-versions) pins a local
+patch release for asdf and compatible version managers; CI selects the latest
+Node.js 24 instead.
 
 ```sh
 npm ci
