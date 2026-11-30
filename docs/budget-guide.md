@@ -262,10 +262,10 @@ when the two differ.
 
 - Register entry:
   `limit:evidence.allocation.signals.readers.publishTimes.maxTotalBytes`.
-- Default: 15,851,038 bytes at the defaults. Left out, it follows its maximum at
+- Default: 24,310,282 bytes at the defaults. Left out, it follows its maximum at
   your settings, so a setting that lowers the maximum lowers it too.
 - Minimum: 1.
-- Maximum: `limit:signals.publishTimes.maxTotalBytesMax`: 15,851,038 bytes with
+- Maximum: `limit:signals.publishTimes.maxTotalBytesMax`: 24,310,282 bytes with
   every other setting at its default.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.

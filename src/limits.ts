@@ -3805,58 +3805,58 @@ export const DEFINITIONS = [
   ),
   configured(
     'evidence.allocation.signals.readers.publishTimes.maxTotalBytes',
-    // The hard maximum at the defaults, floor(3,357,250 / 0.2118); src/limits.test.ts pins it.
-    15_851_038,
+    // The hard maximum at the defaults, floor(3,357,250 / 0.1381); src/limits.test.ts pins it.
+    24_310_282,
     'bytes',
     {
       setting: 'limits.evidenceBytes.publishTimeSignal',
       maximum: 'signals.publishTimes.maxTotalBytesMax',
       followsMaximum: true,
     },
-    "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum; approved by the maintainer on 2026-11-30 at 01:06Z, choosing 'Follow the maximum when unset', #480), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; an explicit setting is kept, and one above the maximum is refused. The value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30, #480): in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.",
+    "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age. At the default the work cap, limit:research.maxWork, binds first on any packument at or above the lowest probed rate, limit:npm.packumentMinTokensPerByte; a packument below that rate can still stop on this byte cap. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum; approved by the maintainer on 2026-11-30 at 01:06Z, choosing 'Follow the maximum when unset', #480), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; an explicit setting is kept, and one above the maximum is refused. The value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30 at 00:44Z, #480); that acceptance covers work-cap stops: in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.",
     {
       protects:
         'Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).',
       effect: "A response past the share's remaining bytes returns budget and the reader stops.",
       test: 'src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it',
     },
-    'Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum; the unset setting follows that maximum, approved by the maintainer on 2026-11-30 at 01:06Z (#480, "Follow the maximum when unset")',
+    'Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum; the rate is the lowest probed one since 2026-11-30, approved by the maintainer on 2026-11-30 at 01:06Z (#480), so the work cap binds first; the unset setting follows that maximum, approved by the maintainer on 2026-11-30 at 01:06Z (#480, "Follow the maximum when unset")',
   ),
   derived(
     'signals.publishTimes.maxTotalBytesMax',
     'bytes',
-    ['research.maxWork', 'npm.packumentTokensPerByte'],
+    ['research.maxWork', 'npm.packumentMinTokensPerByte'],
     (work, tokensPerByte) => Math.floor(work / tokensPerByte),
-    'The decoded packument bytes the publish-time reader can parse before its work cap stops it: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the largest measured parser tokens per decoded packument byte, limit:npm.packumentTokensPerByte, rounded down: 3,357,250 ÷ 0.2118 = 15,851,038 bytes at the defaults. The reader spends one work unit per parser token over its whole life (src/evidence/npm-publish-times.ts), so a byte share above this never binds before the work cap, and one below it stops members the CPU budget could afford. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1).',
+    'The decoded packument bytes at which the work cap stops the publish-time reader on the cheapest packument probed: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the lowest measured parser tokens per decoded packument byte, limit:npm.packumentMinTokensPerByte, rounded down: 3,357,250 ÷ 0.1381 = 24,310,282 bytes at the defaults. The reader spends one work unit per parser token over its whole life (src/evidence/npm-publish-times.ts), so at a share of this value the work cap binds first on any packument at or above the lowest probed rate; a packument below that rate can still stop on the byte cap. Decided by the maintainer on 2026-11-30 at 01:06Z (#480): the cap from the lowest probe rate, not the 15,851,038 bytes the largest rate (0.2118) gave, because a probed packument of 15,993,077 bytes and 3,011,092 tokens was over that cap and under the work cap. The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the work-cap stops this leaves. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1).',
     {
       protects:
-        'Keeps an adopter setting of the publish-time byte share within what the work cap lets the reader parse, so a larger share cannot be set that the work cap would stop anyway.',
+        'Keeps an adopter setting of the publish-time byte share within the bytes the work cap lets the reader parse on the cheapest packument probed, so a larger share, which the work cap would stop first on every probed packument, cannot be set.',
       effect:
         "The config parser rejects a larger setting, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
-      test: 'src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the measured packument rate',
+      test: 'src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate',
     },
   ),
   {
-    id: 'npm.packumentTokensPerByte',
-    value: 0.2118,
+    id: 'npm.packumentMinTokensPerByte',
+    value: 0.1381,
     // The register has no ratio unit: the value is parser tokens per decoded byte.
     unit: 'count',
     protects:
-      'Records how many work units the publish-time reader spends per decoded packument byte, so its byte share can be sized from the work cap.',
+      'Records the fewest work units the publish-time reader spends per decoded packument byte, so its byte share can be sized from the work cap and the work cap binds first on every packument probed.',
     basis: {
       kind: 'measured',
       command: 'npm run probe:parse-cost -- packument',
       corpus:
         "the 30 public npm packuments listed in PACKUMENTS (scripts/probe-parse-cost/packument.ts): widely used packages, packages with long release histories and small ones, 12,925 to 31,623,399 decoded bytes, read from registry.npmjs.org as the publish-time reader reads them (accept: application/json, the body sliced at limit:packet.textBytes, the stream-json parser with the reader's options), on Node 24.22.3. Fixture: tests/probe-parse-cost/fixtures/packument.json holds the bytes and tokens per packument, by position",
       statistic:
-        'max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. The probe reads live registry documents, which grow with every release and which nothing pins, so the rate is re-measured, not reproduced: a re-run reads other bytes and may give another rate. The probe measures whole documents. When the rate was adopted the reader parsed at most min(limit:evidence.envelope.maxResponseBytes, the share) of each one, 1 MiB at the defaults; on the 12 packuments over 1 MiB, the rate over their first 1 MiB was at most 0.2053 in a spot check on 2026-11-29 (not a recorded probe run), under the adopted 0.2118, which is kept. Since its per-response cap became the share (approved by the maintainer on 2026-11-29, #480), the reader parses whole documents up to the share, as the probe measures them',
+        'min: the lowest tokens per decoded byte of any packument, 0.13819, rounded down to 4 significant figures (0.1381); the others ran up to 0.21179. A lower rate gives a larger share, so rounding down keeps the work cap binding first at the lowest rate. Chosen by the maintainer on 2026-11-30 at 01:06Z (#480) in place of the largest rate (0.2118, recorded as npm.packumentTokensPerByte until then, now retired), which set a byte cap below what the work cap lets the reader parse. The probe reads live registry documents, which grow with every release and which nothing pins, so the rate is re-measured, not reproduced: a re-run reads other bytes and may give another rate. The probe measures whole documents, as the reader parses them since its per-response cap became the share (approved by the maintainer on 2026-11-29, #480)',
       headroom:
-        'none: a platform property of npm registry documents, not a demand; the rounding up makes it an upper bound for the packuments read',
+        'none: a platform property of npm registry documents, not a demand; the rounding down makes it a lower bound for the packuments read',
       measured: '2026-11-29',
     },
     effect:
-      'Not enforced. limit:signals.publishTimes.maxTotalBytesMax divides the work cap by it; a larger rate lowers the share.',
-    test: 'src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the measured packument rate',
+      'Not enforced. limit:signals.publishTimes.maxTotalBytesMax divides the work cap by it; a lower rate raises the share.',
+    test: 'src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate',
   },
   derived(
     'evidence.allocation.signals.readers.registry.maxRequests',

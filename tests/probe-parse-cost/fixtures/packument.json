@@ -1,8 +1,8 @@
 {
-  "about": "Output of npm run probe:parse-cost -- packument on 2026-11-29 under Node 24.22.3 (#480): per packument of PACKUMENTS in scripts/probe-parse-cost/packument.ts, in list order, its decoded bytes and the parser tokens the publish-time reader spends on it. Aggregates only: no name or URL. tokensPerByte is the largest ratio rounded up to 4 significant figures, the value of limit:npm.packumentTokensPerByte.",
+  "about": "Output of npm run probe:parse-cost -- packument on 2026-11-29 under Node 24.22.3 (#480): per packument of PACKUMENTS in scripts/probe-parse-cost/packument.ts, in list order, its decoded bytes and the parser tokens the publish-time reader spends on it. Aggregates only: no name or URL. minTokensPerByte is the lowest ratio rounded down to 4 significant figures, the value of limit:npm.packumentMinTokensPerByte. The probe printed the largest ratio rounded up (tokensPerByte, 0.2118) when it ran; on 2026-11-30 the register switched to the lowest rate (#480, approved by the maintainer at 01:06Z), and this summary field was recomputed from the recorded points, which are unchanged.",
   "node": "v24.22.3",
   "measured": "2026-11-29",
-  "tokensPerByte": 0.2118,
+  "minTokensPerByte": 0.1381,
   "points": [
     {
       "bytes": 7170415,

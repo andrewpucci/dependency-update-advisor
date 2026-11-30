@@ -442,6 +442,16 @@ export function combineInvocations(
 /** The digits a rounding first trims to, so binary noise cannot add a step. */
 const NOISE_DIGITS = 6;
 
+/** `value` rounded down to `figures` significant figures. */
+export function roundDownSignificant(value: number, figures: number): number {
+  if (!(value > 0)) throw new Error('only a positive value rounds');
+  const scale = DECIMAL_RADIX ** (Math.floor(Math.log10(value)) - figures + 1);
+  // Rounded to a few more digits first, so binary noise cannot drop a step.
+  return Number(
+    (Math.floor(Number((value / scale).toFixed(NOISE_DIGITS))) * scale).toPrecision(figures),
+  );
+}
+
 /** `value` rounded up to `figures` significant figures. */
 export function roundUpSignificant(value: number, figures: number): number {
   if (!(value > 0)) throw new Error('only a positive value rounds');
@@ -516,18 +526,20 @@ export function harmFit(
 /** One packument as `npm run probe:parse-cost -- packument` read it: decoded bytes and tokens. */
 export type PackumentPoint = { bytes: number; tokens: number };
 
-/** Significant figures the packument rate is rounded up to, as the harm fits' per-unit cost is. */
+/** Significant figures the packument rate is rounded to, as the harm fits' per-unit cost is. */
 export const PACKUMENT_RATE_FIGURES = HARM_FIT_ROUNDING.costFigures;
 
 /**
- * The rate limit:npm.packumentTokensPerByte records: the largest tokens per decoded byte of any
- * packument read, rounded up, so the byte share it sets stays within the work cap on every one.
+ * The rate limit:npm.packumentMinTokensPerByte records: the lowest tokens per decoded byte of any
+ * packument read, rounded down, since a lower rate gives a larger byte share. The share it sets
+ * lets the work cap bind first on every packument at or above that rate (#480, approved by the
+ * maintainer on 2026-11-30 at 01:06Z).
  */
-export function packumentTokensPerByte(points: readonly PackumentPoint[]): number {
+export function packumentMinTokensPerByte(points: readonly PackumentPoint[]): number {
   if (points.length === 0 || points.some((point) => point.bytes <= 0))
     throw new Error('packument points need decoded bytes');
-  return roundUpSignificant(
-    Math.max(...points.map((point) => point.tokens / point.bytes)),
+  return roundDownSignificant(
+    Math.min(...points.map((point) => point.tokens / point.bytes)),
     PACKUMENT_RATE_FIGURES,
   );
 }

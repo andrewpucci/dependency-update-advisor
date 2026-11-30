@@ -34,7 +34,7 @@ import {
   type LimitDefinition,
   type LimitId,
 } from './limits.js';
-import { COUNTERS, harmFit, packumentTokensPerByte } from '../scripts/probe-parse-cost/core.js';
+import { COUNTERS, harmFit, packumentMinTokensPerByte } from '../scripts/probe-parse-cost/core.js';
 import { configRegister, parseReviewConfig } from './config.js';
 import { settingsDocument } from '../tests/support/settings.js';
 
@@ -1607,27 +1607,28 @@ const PACKUMENT_FIXTURE = JSON.parse(
     fileURLToPath(new URL('../tests/probe-parse-cost/fixtures/packument.json', import.meta.url)),
     'utf8',
   ),
-) as { measured: string; tokensPerByte: number; points: { bytes: number; tokens: number }[] };
+) as { measured: string; minTokensPerByte: number; points: { bytes: number; tokens: number }[] };
 
-test('the publish-time byte share is what the work cap lets the reader parse at the measured packument rate', () => {
-  // D1, approved by the maintainer on 2026-11-29 (#480): the share is floor(work cap / rate), at
-  // the largest measured tokens per decoded byte. Its setting follows that maximum when unset,
-  // approved on 2026-11-30 at 01:06Z (#480).
+test('the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate', () => {
+  // D1, approved by the maintainer on 2026-11-29 (#480): the share is floor(work cap / rate). The
+  // rate is the lowest measured tokens per decoded byte, rounded down, decided on 2026-11-30 at
+  // 01:06Z (#480). Its setting follows that maximum when unset, approved at the same time.
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
-  const rate = limitEntry('npm.packumentTokensPerByte');
+  const rate = limitEntry('npm.packumentMinTokensPerByte');
   expect(rate.basis).toMatchObject({
     kind: 'measured',
     command: 'npm run probe:parse-cost -- packument',
     measured: PACKUMENT_FIXTURE.measured,
   });
   expect(PACKUMENT_FIXTURE.points.length).toBeGreaterThanOrEqual(20);
-  expect(packumentTokensPerByte(PACKUMENT_FIXTURE.points)).toBe(rate.value);
-  expect(PACKUMENT_FIXTURE.tokensPerByte).toBe(rate.value);
+  expect(packumentMinTokensPerByte(PACKUMENT_FIXTURE.points)).toBe(rate.value);
+  expect(PACKUMENT_FIXTURE.minTokensPerByte).toBe(rate.value);
   for (const point of PACKUMENT_FIXTURE.points)
-    expect(point.tokens / point.bytes).toBeLessThanOrEqual(rate.value);
+    expect(point.tokens / point.bytes).toBeGreaterThanOrEqual(rate.value);
   const maximum = limit('signals.publishTimes.maxTotalBytesMax');
   expect(maximum).toBe(Math.floor(limit('research.maxWork') / rate.value));
-  expect(maximum).toBe(15_851_038);
+  expect(maximum).toBe(24_310_282);
+  expect(REGISTER.has('npm.packumentTokensPerByte')).toBe(false);
   // The default is the maximum at the defaults, and the setting follows it.
   expect(limitEntry(id).configurable).toMatchObject({
     setting: 'limits.evidenceBytes.publishTimeSignal',
@@ -1637,8 +1638,15 @@ test('the publish-time byte share is what the work cap lets the reader parse at 
   });
   expect(limit(id)).toBe(maximum);
   expect(hardMaximum(REGISTER, id)).toBe(maximum);
-  // A share of the maximum never parses past the work cap on any packument measured.
-  expect(Math.ceil(maximum * rate.value)).toBeLessThanOrEqual(limit('research.maxWork'));
+  // The work cap binds first on every packument probed: at its rate, the bytes the work cap lets
+  // the reader parse are within the share.
+  for (const point of PACKUMENT_FIXTURE.points)
+    expect(limit('research.maxWork') / (point.tokens / point.bytes)).toBeLessThanOrEqual(maximum);
+  // The document that showed the largest rate's cap binding first: over 15,851,038 bytes and
+  // under the work cap, it now fits the share.
+  expect(PACKUMENT_FIXTURE.points).toContainEqual({ bytes: 15_993_077, tokens: 3_011_092 });
+  expect(15_993_077).toBeLessThanOrEqual(maximum);
+  expect(3_011_092).toBeLessThan(limit('research.maxWork'));
   // The reader keeps no packument, so the share is neither retained state nor cache.
   expect(Q10_RETAINED_INPUTS).not.toContain(id);
   const cache = limitEntry('research.cache.maxTotalBytes').basis;
@@ -1662,7 +1670,7 @@ test('the publish-time share, unset, follows its maximum when a shorter deadline
   const maximum = run.get('signals.publishTimes.maxTotalBytesMax')!.value;
   expect(maximum).toBeLessThan(limit('signals.publishTimes.maxTotalBytesMax'));
   expect(maximum).toBe(
-    Math.floor(run.get('research.maxWork')!.value / limit('npm.packumentTokensPerByte')),
+    Math.floor(run.get('research.maxWork')!.value / limit('npm.packumentMinTokensPerByte')),
   );
   expect(run.get(id)!.value).toBe(maximum);
   // An explicit setting is kept, and one above the maximum is refused with category limits.

@@ -53,8 +53,9 @@
  * held after a full collection with the result kept, and the parse time.
  *
  * `packument` (#480) reads a fixed list of public npm packuments the way the publish-time reader
- * does and prints, per packument by position, its decoded bytes and parser tokens, then the largest
- * tokens per byte: the rate limit:npm.packumentTokensPerByte records (see packument.ts). It is the
+ * does and prints, per packument by position, its decoded bytes and parser tokens, then the lowest
+ * tokens per byte, rounded down: the rate limit:npm.packumentMinTokensPerByte records (see
+ * packument.ts). It is the
  * one mode that reads the network.
  */
 import { execFile, execFileSync } from 'node:child_process';

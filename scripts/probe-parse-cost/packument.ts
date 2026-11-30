@@ -1,13 +1,15 @@
 /**
  * `npm run probe:parse-cost -- packument` (#480): the parser tokens the npm publish-time reader
- * spends per decoded byte of a full packument, the rate limit:npm.packumentTokensPerByte records.
+ * spends per decoded byte of a full packument; the lowest is the rate
+ * limit:npm.packumentMinTokensPerByte records.
  *
  * It reads each packument in PACKUMENTS from the public npm registry as the reader does
  * (src/evidence/npm-publish-times.ts): a GET of `https://registry.npmjs.org/<name>` with
  * `accept: application/json`, the decoded body sliced at `packetLimits().textBytes` (limit:packet.textBytes) and streamed
  * through the stream-json parser with the reader's options, one work unit per token. It prints one
  * line per packument, by its position in the list, with its decoded bytes and tokens, and then the
- * fixture line (tests/probe-parse-cost/fixtures/packument.json) with the largest rate. It prints
+ * fixture line (tests/probe-parse-cost/fixtures/packument.json) with the lowest rate,
+ * rounded down. It prints
  * no name or URL. It reads live registry documents, which grow with every release and which
  * nothing pins, so each run re-measures the rate against the documents as they are then rather
  * than reproducing an earlier one. It measures whole documents, as the reader parses them: its
@@ -121,7 +123,7 @@ export async function packumentProbe(): Promise<void> {
     JSON.stringify({
       node: process.version,
       measured: new Date().toISOString().slice(ISO_DATE_TIME.year[0], ISO_DATE_TIME.day[1]),
-      tokensPerByte: core.packumentTokensPerByte(points),
+      minTokensPerByte: core.packumentMinTokensPerByte(points),
       points,
     }),
   );

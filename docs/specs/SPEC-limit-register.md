@@ -633,11 +633,11 @@ through its token parser, keeps only the times it asked for (inside
 research cache, so the share holds no heap or cache memory:
 
 - The share is time, not memory. Its hard maximum,
-  `limit:signals.publishTimes.maxTotalBytesMax`, is the decoded packument
-  bytes the work cap lets the reader parse:
-  `limit:research.maxWork` divided by the largest measured parser tokens per
-  decoded packument byte, `limit:npm.packumentTokensPerByte`
-  (`npm run probe:parse-cost -- packument`), rounded down.
+  `limit:signals.publishTimes.maxTotalBytesMax`, is
+  `limit:research.maxWork` divided by a measured parser tokens per decoded
+  packument byte (`npm run probe:parse-cost -- packument`), rounded down.
+  The rate is the lowest probed one, `limit:npm.packumentMinTokensPerByte`,
+  as amended below (2026-11-30 at 01:06Z).
 - It stays an adopter setting
   (`limits.evidenceBytes.publishTimeSignal`). Left unset it follows its hard
   maximum at the run's settings (`followsMaximum` in `configurable`), so a
@@ -663,6 +663,22 @@ keeps the envelope's response cap.
 - `limit:research.maxWork` still bounds its parse work, one unit per parser
   token, so a packument larger than the envelope cap is read only while the
   work cap allows.
+
+Amended (#480, lowest probe rate; decided by the maintainer on 2026-11-30 at
+01:06Z,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the publish-time byte cap's hard maximum is `limit:research.maxWork`
+divided by the lowest probed tokens per decoded packument byte,
+`limit:npm.packumentMinTokensPerByte`, rounded down to 4 significant figures,
+in place of the largest rate. The largest rate's cap was below what the work
+cap lets the reader parse: a probed packument was over that byte cap and
+under the work cap.
+
+- The work cap binds first on any packument at or above the lowest probed
+  rate. A packument below that rate can still stop on the byte cap.
+- The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the
+  work-cap stops: members past the cap, in research priority order, get
+  publish-time coverage `unavailable` with reason `budget`.
 
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,

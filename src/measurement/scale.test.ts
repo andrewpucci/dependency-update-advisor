@@ -373,18 +373,18 @@ test('a config read in a measured run whose deadline lowers the maximum holds th
 
 test('the corpus summary names a clamped setting with its scaled and held values', () => {
   const clamped = {
-    'limits.evidenceBytes.publishTimeSignal': { scaled: 158_510_380, value: 126_170_760 },
+    'limits.evidenceBytes.publishTimeSignal': { scaled: 243_102_820, value: 126_170_760 },
   };
   const summary = summarizeCorpus(
     [],
     1,
     1,
-    { 'limits.evidenceBytes.publishTimeSignal': 15_851_038 },
+    { 'limits.evidenceBytes.publishTimeSignal': 24_310_282 },
     clamped,
   );
   expect(summary.clamped).toEqual(clamped);
   expect(corpusTable(summary)).toContain(
-    'Settings: limits.evidenceBytes.publishTimeSignal = 15851038 (held at 126170760, its scaled maximum, not the scaled 158510380).',
+    'Settings: limits.evidenceBytes.publishTimeSignal = 24310282 (held at 126170760, its scaled maximum, not the scaled 243102820).',
   );
 });
 

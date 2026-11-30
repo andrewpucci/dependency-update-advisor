@@ -34,10 +34,10 @@ test('records the evidence-read envelope', () => {
     // share's floor of one response (L11, Q11(a)) by 0.5 MiB. The npm publish-time and registry
     // policy ceilings of two reads per change (L11, #383) add (256 − 40) + (256 − 64) requests,
     // and the PyPI metadata byte base of two responses (L11, #383) adds 1.5 MiB. The publish-time
-    // byte share derived from the work cap (#480) adds 15,851,038 − 1.5 MiB.
+    // byte share derived from the work cap at the lowest probed rate (#480) adds 24,310,282 − 1.5 MiB.
     maxRequests: 2518,
     maxResponseBytes: MiB,
-    maxTotalBytes: 157_709_854,
+    maxTotalBytes: 166_169_098,
     requestTimeoutMs: 11_639,
     totalTimeoutMs: 240_000,
   });
@@ -57,10 +57,10 @@ test('splits the envelope with nothing unallocated or over-allocated', () => {
     advisory: { maxRequests: 221, maxTotalBytes: 5 * MiB },
     signals: {
       maxRequests: 1_040,
-      maxTotalBytes: 31_626_782,
+      maxTotalBytes: 40_086_026,
       readers: {
         malware: { maxRequests: 256, maxTotalBytes: 1.5 * MiB },
-        publishTimes: { maxRequests: 256, maxTotalBytes: 15_851_038 },
+        publishTimes: { maxRequests: 256, maxTotalBytes: 24_310_282 },
         registry: { maxRequests: 256, maxTotalBytes: 2 * MiB },
         metadata: { maxRequests: 256, maxTotalBytes: 11_057_152 },
         upstream: { maxRequests: 16, maxTotalBytes: MiB },
