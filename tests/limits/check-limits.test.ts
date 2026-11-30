@@ -6,6 +6,7 @@ import {
   type AllowedSpecLine,
   PENDING_AMENDMENT,
   adopterSettings,
+  coverageProblems,
   valueProblems,
   citationProblems,
   MIGRATION_OPEN,
@@ -960,6 +961,33 @@ test('the workflow input quotes the log lines startup writes, as the action writ
   const guide = (readGuide() ?? '').replace(/\s+/g, ' ');
   for (const line of [...onlyJobTimeout, ...runtime])
     expect(guide).toContain(line.replace(/\s+/g, ' '));
+});
+
+test('the guide has a section for every adopter setting and no other', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  expect(coverageProblems(REGISTER, guide)).toEqual([]);
+  // A missing guide is reported by guideProblems, not here.
+  expect(coverageProblems(REGISTER, null)).toEqual([]);
+  // A generator that drops the input's section.
+  const dropped = guide.replace(/### `job_timeout_minutes`[\s\S]*?(?=\n#{2,3} )/, '');
+  expect(dropped).not.toBe(guide);
+  expect(coverageProblems(REGISTER, dropped)).toEqual([
+    'docs/budget-guide.md: no section for inputs.job_timeout_minutes',
+  ]);
+  // A section for a field that is not an adopter setting.
+  const extra = guide.replace(
+    '## Joint maximums',
+    '### `limits.evidence.maxResponseBytes`\n\n## Joint maximums',
+  );
+  expect(coverageProblems(REGISTER, extra)).toEqual([
+    'docs/budget-guide.md: section limits.evidence.maxResponseBytes is not an adopter setting',
+  ]);
+  // A heading that is not one code span.
+  const notes = guide.replace('## Joint maximums', '### Notes\n\n## Joint maximums');
+  expect(coverageProblems(REGISTER, notes)).toEqual([
+    'docs/budget-guide.md: heading "Notes" is not one code span',
+  ]);
 });
 
 function withEffect(id: string, effect: string): Map<string, Limit> {

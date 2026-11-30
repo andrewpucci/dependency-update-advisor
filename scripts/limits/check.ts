@@ -692,6 +692,43 @@ function readRepoFile(path: string): string | null {
   }
 }
 
+/** The prefix of a guide section heading, which the generator writes for every setting. */
+const GUIDE_HEADING = '### ';
+
+/**
+ * Every adopter setting has a section in the budget guide, and the guide has no other section
+ * (SPEC-limit-register Budget Guide Amendment G4, L14, #386). The drift check only compares the
+ * guide with the generator's own output, so a generator that drops a setting writes a matching
+ * guide without it. This reads the guide text, not the generator, and compares its `###` headings
+ * with the register. A heading must be one code span naming the setting as the adopter writes it.
+ */
+export function coverageProblems(
+  register: ReadonlyMap<string, Limit>,
+  guide: string | null,
+): string[] {
+  if (guide === null) return [];
+  const expected = new Set(adopterSettings(register).map((entry) => entry.configurable!.setting));
+  const problems: string[] = [];
+  const found = new Set<string>();
+  for (const line of guide.split('\n')) {
+    if (!line.startsWith(GUIDE_HEADING)) continue;
+    const span = /^### `([^`]+)`$/.exec(line);
+    if (span === null) {
+      const text = line.slice(GUIDE_HEADING.length);
+      problems.push(`docs/budget-guide.md: heading "${text}" is not one code span`);
+      continue;
+    }
+    const name = span[1]!;
+    const setting = name.startsWith('limits.') ? name : `inputs.${name}`;
+    found.add(setting);
+    if (!expected.has(setting))
+      problems.push(`docs/budget-guide.md: section ${name} is not an adopter setting`);
+  }
+  for (const setting of expected)
+    if (!found.has(setting)) problems.push(`docs/budget-guide.md: no section for ${setting}`);
+  return problems;
+}
+
 async function main(): Promise<void> {
   const floor = SPEC_VALUE_FLOOR;
   const specs = readdirSync(join(ROOT, 'docs/specs'))
@@ -724,6 +761,7 @@ async function main(): Promise<void> {
     ...valueProblems(REGISTER),
     ...tradeoffProblems(REGISTER),
     ...guideProblems(await registerGuide(), readGuide()),
+    ...coverageProblems(REGISTER, readGuide()),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
