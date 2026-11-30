@@ -339,23 +339,42 @@ test('the job timeout floor holds every read before the config and the time befo
   );
 });
 
-test('the job timeout floor counts every read before the config, one minute each at a minute per read', () => {
-  // At the defaults the rounding can hide a dropped term, so the formula is evaluated with each
-  // read taking exactly a minute and nothing else in it.
-  const definition = runLimits().definitions.find(
-    (entry) => entry.id === 'job.timeoutFloorMinutes',
-  );
-  if (definition?.basis.kind !== 'derived') throw new Error('job.timeoutFloorMinutes');
-  const inputs: Record<string, number> = {
-    'freshness.startupReads': 1,
-    'freshness.entryReads': 10,
-    'freshness.readsPerCheck': 100,
-    'snapshot.preConfigReads': 1_000,
-    'github.requestTimeoutMs': MINUTE_MS,
-    'job.preStartupAllowance': 0,
-    'workflow.dependabotReview.review.steps.0.timeoutMinutes': 10_000,
-  };
-  expect(definition.basis.formula(...definition.basis.inputs.map((id) => inputs[id]))).toBe(11_111);
+/** Evaluates a derived entry's formula at the given inputs, by input id. */
+function formulaAt(id: string, inputs: Readonly<Record<string, number>>): number {
+  const definition = runLimits().definitions.find((entry) => entry.id === id);
+  if (definition?.basis.kind !== 'derived') throw new Error(id);
+  return definition.basis.formula(...definition.basis.inputs.map((input) => inputs[input]));
+}
+
+test('the job timeout floor counts every term once, each on its own digit', () => {
+  // At the defaults the rounding can hide a dropped term, so each term is a whole number of
+  // minutes on its own decimal digit.
+  expect(
+    formulaAt('job.timeoutFloorMinutes', {
+      'freshness.startupReads': 1,
+      'freshness.entryReads': 10,
+      'freshness.readsPerCheck': 100,
+      'snapshot.preConfigReads': 1_000,
+      'github.requestTimeoutMs': MINUTE_MS,
+      'job.preStartupAllowance': 10_000 * MINUTE_MS,
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 100_000,
+    }),
+  ).toBe(111_111);
+});
+
+test('the job timeout minimum counts every term once, each on its own digit', () => {
+  expect(
+    formulaAt('job.timeoutMinMinutes', {
+      'evidence.envelope.totalTimeoutMs': MINUTE_MS,
+      'freshness.readsPerCheck': 10,
+      'github.requestTimeoutMs': MINUTE_MS,
+      'analysis.requestTimeoutMs': 100 * MINUTE_MS,
+      'analysis.publicationReserveMs': 1_000 * MINUTE_MS,
+      'job.freshnessAllowance': 10_000 * MINUTE_MS,
+      'job.preStartupAllowance': 100_000 * MINUTE_MS,
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 1_000_000,
+    }),
+  ).toBe(1_111_111);
 });
 
 test('the job timeout minimum holds the evidence deadline, one model call and what follows', () => {

@@ -609,13 +609,22 @@ test('a job timeout input at the floor passes with the settings low enough to me
   expect(result.ok, JSON.stringify(result)).toBe(true);
 });
 
-test('the run register at a job timeout input survives the config register and a reparse', () => {
-  const config = parsed(document({ 'limits.analysis.maxCalls': 5 })).config;
-  const run = runAtJobTimeout(minimum);
-  const register = withRunLimits(run, () => configRegister(config));
-  expect(register.get(JOB_TIMEOUT)?.value).toBe(minimum);
-  expect(register.get('analysis.maxCalls')?.value).toBe(5);
-  expect(withRunLimits({ definitions: run.definitions, register }, () => runsWith(config))).toBe(
-    true,
-  );
-});
+test.each([
+  ['lowered', minimum],
+  ['raised', limit(JOB_TIMEOUT) + 12],
+])(
+  'the run register at a %s job timeout input survives the config register and a reparse',
+  (_name, minutes) => {
+    const config = parsed(document({ 'limits.analysis.maxCalls': 5 })).config;
+    const run = runAtJobTimeout(minutes);
+    const register = withRunLimits(run, () => configRegister(config));
+    expect(register.get(JOB_TIMEOUT)?.value).toBe(minutes);
+    expect(register.get('job.window')?.value).toBe(run.register.get('job.window')?.value);
+    expect(register.get('job.window')?.value).not.toBe(limit('job.window'));
+    expect(register.get('analysis.maxCalls')?.value).toBe(5);
+    // A reparse in analysis runs at the config register, which holds the input and the file.
+    expect(withRunLimits({ definitions: run.definitions, register }, () => runsWith(config))).toBe(
+      true,
+    );
+  },
+);

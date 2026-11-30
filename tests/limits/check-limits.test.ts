@@ -358,12 +358,22 @@ test('a job timeout input default that differs from its register entry is a prob
 });
 
 test('a review step that reads another input than the job is a problem', () => {
+  // The other input declares the same default, so only the input's name can tell them apart.
+  const workflow = inputWorkflow({ step: '${{ inputs.other_minutes }}' });
+  const declared = workflow.text.replace(
+    'jobs:',
+    `      other_minutes:\n        type: number\n        default: ${limit(JOB_TIMEOUT)}\njobs:`,
+  );
   const problems = workflowProblems(inputRegister(), [
-    inputWorkflow({ step: '${{ inputs.other_minutes }}' }),
+    { ...workflow, text: declared },
     CLEAN_WORKFLOWS[1],
     CLEAN_WORKFLOWS[2],
   ]);
-  expect(problems).toEqual([expect.stringContaining('job review step 1')]);
+  expect(problems).toEqual([
+    expect.stringMatching(
+      /job review step 1 .*inputs\.other_minutes, which sets no register entry/,
+    ),
+  ]);
 });
 
 test('an input expression on an entry no input sets is a problem', () => {
@@ -375,26 +385,28 @@ test('an input expression on an entry no input sets is a problem', () => {
   expect(problems).toEqual([expect.stringContaining('job review step 0')]);
 });
 
-test('a derived review step timeout that is not a copy of the job timeout is a problem', () => {
-  // Equal at the default, not at the minimum or the maximum: a copy must match at all three.
-  const register = inputRegister((definition) =>
-    definition.id === REVIEW_STEP && definition.basis.kind === 'derived'
-      ? {
-          ...definition,
-          basis: {
-            ...definition.basis,
-            formula: (minutes: number) => Math.min(minutes, limit(JOB_TIMEOUT)),
-          },
-        }
-      : definition,
-  );
-  const problems = workflowProblems(register, [
-    inputWorkflow(),
-    CLEAN_WORKFLOWS[1],
-    CLEAN_WORKFLOWS[2],
-  ]);
-  expect(problems).toEqual([expect.stringContaining('job review step 1')]);
-});
+test.each([
+  // Equal at the default and the minimum, not at the maximum.
+  ['the maximum', (minutes: number) => Math.min(minutes, limit(JOB_TIMEOUT))],
+  // Equal at the default and the maximum, not at the minimum.
+  ['the minimum', (minutes: number) => Math.max(minutes, limit(JOB_TIMEOUT))],
+])(
+  'a derived review step timeout that differs from the job timeout at %s is a problem',
+  (_where, formula) => {
+    // A copy must match at the default, the minimum and the maximum.
+    const register = inputRegister((definition) =>
+      definition.id === REVIEW_STEP && definition.basis.kind === 'derived'
+        ? { ...definition, basis: { ...definition.basis, formula } }
+        : definition,
+    );
+    const problems = workflowProblems(register, [
+      inputWorkflow(),
+      CLEAN_WORKFLOWS[1],
+      CLEAN_WORKFLOWS[2],
+    ]);
+    expect(problems).toEqual([expect.stringContaining('job review step 1')]);
+  },
+);
 
 test('the register is evaluated with the job timeout input at its minimum', () => {
   expect(settingProblems(inputRegister())).toEqual([]);
