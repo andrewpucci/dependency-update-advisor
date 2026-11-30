@@ -375,6 +375,7 @@ test('a member that lost a category to a share censors the shares that feed the 
   );
   expect(row.status).toBe('censored');
   expect(row.censoring).toEqual([
+    { source: 'coverage', name: 'upstream', detail: 'rate_limit', shares: ['upstream'] },
     { source: 'coverage', name: 'publishTime', detail: 'budget', shares: ['signals.publishTimes'] },
     {
       source: 'coverage',
@@ -384,6 +385,7 @@ test('a member that lost a category to a share censors the shares that feed the 
     },
   ]);
   expect(row.censoredShares).toEqual([
+    'upstream',
     'signals.publishTimes',
     'signals.registry',
     'signals.metadata',
@@ -396,14 +398,61 @@ test('a member that lost a category to a share censors the shares that feed the 
     censorable({}, { coverage: { other: coverage({ budget: 1 }) } }),
   );
   expect(unknown.censoredShares).toEqual([...FIT_SHARES]);
-  // Other reasons, without `budget`, leave the row uncensored.
+  // Reasons that are not a cut read, `truncated` among them, leave the row uncensored.
   const other = corpusRow(
     3,
     10,
     true,
-    censorable({}, { coverage: { upstream: coverage({ 'not-found': 3 }) } }),
+    censorable(
+      {},
+      {
+        coverage: {
+          upstream: coverage({ 'not-found': 3, truncated: 2, unsupported: 1, conflict: 1 }),
+        },
+      },
+    ),
   );
   expect(other.status).toBe('uncensored');
+});
+
+test('a timeout or rate_limit coverage reason censors its shares even when every stage enriched', () => {
+  const enriched = [
+    { stage: 'upstream' as const, outcome: 'enriched' as const, reason: null, ms: 1 },
+    { stage: 'signals' as const, outcome: 'enriched' as const, reason: null, ms: 1 },
+  ];
+  const row = corpusRow(
+    1,
+    10,
+    true,
+    censorable(
+      {},
+      {
+        stages: enriched,
+        coverage: {
+          upstream: coverage({ timeout: 1, truncated: 4 }),
+          publishTime: coverage({ budget: 1, timeout: 2, rate_limit: 1 }),
+        },
+      },
+    ),
+  );
+  expect(row.status).toBe('censored');
+  expect(row.censoring).toEqual([
+    { source: 'coverage', name: 'upstream', detail: 'timeout', shares: ['upstream'] },
+    {
+      source: 'coverage',
+      name: 'publishTime',
+      detail: 'budget, timeout, rate_limit',
+      shares: ['signals.publishTimes'],
+    },
+  ]);
+  expect(row.censoredShares).toEqual(['upstream', 'signals.publishTimes']);
+  const lines = corpusTable(summarizeCorpus([row], 1, 556)).split('\n');
+  expect(lines).toContain(
+    '| PR 1 (lower bound: upstream, signals.publishTimes) | ×10 | 10 | 9 | 10 | 0 | 0 |',
+  );
+  expect(lines.find((line) => line.startsWith('Censored:'))).toContain(
+    'PR 1 (upstream coverage: timeout; publishTime coverage: budget, timeout, rate_limit)',
+  );
 });
 
 test('quota guard refusals censor every share, and an incomplete row is never censored', () => {

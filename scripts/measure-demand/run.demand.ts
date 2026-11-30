@@ -32,7 +32,8 @@
  * `pr-<index>.json`, and `summary.json` and `summary.md` there hold per-PR rows (scale, total,
  * research, REST, and GraphQL GitHub requests, and GraphQL points), their max, median, and sum,
  * and the comparison with the baseline below. A completed PR whose shares were cut (a stage stop,
- * a `budget` coverage reason, or a quota refusal) is marked as a lower bound on those shares, and
+ * a member's `budget`, `timeout` or `rate_limit` coverage
+ * reason, or a quota refusal) is marked as a lower bound on those shares, and
  * the per-share fit rows split each share's uncensored PRs from its lower bounds (see
  * `summarizeCorpus`). MEASURE_TARGETS_OUT is refused in corpus mode.
  *

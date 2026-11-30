@@ -29,7 +29,8 @@ const STAGE_SHARES: Record<DemandReport['stages'][number]['stage'], readonly Fit
 
 /**
  * The shares whose reads feed an evidence category (src/schema.ts EVIDENCE_CATEGORIES), so a
- * member that lost the category to a `budget` share leaves those shares' demand a floor. The npm
+ * member whose read in the category was cut short (`CUT_REASONS`) leaves those shares' demand a
+ * floor. The npm
  * registry reader serves npm's deprecation, trust, and publisher signals, and the metadata reader
  * Actions' and PyPI's. A category not named here cuts every share.
  */
@@ -45,6 +46,19 @@ const CATEGORY_SHARES: Readonly<Record<string, readonly FitShare[]>> = {
 };
 
 /**
+ * The coverage reasons that mean a member's read was cut short, so a larger allowance could have
+ * read more: its share ran out (`budget`), its time ran out (`timeout`), or the upstream refused
+ * it for rate (`rate_limit`). A stage can still return `enriched` when only single members were
+ * cut, so these count from the members' coverage, not the stage outcome. `truncated` is left out:
+ * in research it marks a source the platform itself cut (GitHub's 300-file compare list, a compare
+ * that lists fewer commits than its total, a file without a patch), an excerpt cut at the packet
+ * text cap after a full read, or a body that failed mid-stream; none is a read a larger allowance
+ * would extend. A limit that stops a read mid-body reports `budget` or `timeout` instead
+ * (src/evidence/upstream-read.ts body).
+ */
+export const CUT_REASONS = ['budget', 'timeout', 'rate_limit'] as const;
+
+/**
  * One reason a completed row's demand is a lower bound: a stage stop (`stage`), a member's
  * category lost to a share (`coverage`), or the quota guard refusing GitHub requests (`quota`),
  * with the shares it leaves short. The guard's refusals are not attributed to a share, so they
@@ -54,7 +68,10 @@ export type Censoring = {
   source: 'stage' | 'coverage' | 'quota';
   /** The stage, the evidence category, or `github`. */
   name: string;
-  /** The stop reason, `budget` for coverage, or the refusal count for quota. */
+  /**
+   * The stop reason; for coverage, the cut reasons present (`CUT_REASONS` order, comma-separated);
+   * for quota, the refusal count.
+   */
   detail: string;
   shares: FitShare[];
 };
@@ -196,16 +213,21 @@ function stageCensoring(report: CorpusReport): Censoring[] {
   return [...stops.values()];
 }
 
-/** The categories in which some member lost coverage to a `budget` share. */
+/** The categories in which some member's read was cut short, with the cut reasons named. */
 function coverageCensoring(report: CorpusReport): Censoring[] {
-  return Object.entries(report.coverage ?? {})
-    .filter(([, category]) => (category.reasons.budget ?? 0) > 0)
-    .map(([name]) => ({
-      source: 'coverage',
-      name,
-      detail: 'budget',
-      shares: [...(CATEGORY_SHARES[name] ?? FIT_SHARES)],
-    }));
+  return Object.entries(report.coverage ?? {}).flatMap(([name, category]) => {
+    const cut = CUT_REASONS.filter((reason) => (category.reasons[reason] ?? 0) > 0);
+    return cut.length === 0
+      ? []
+      : [
+          {
+            source: 'coverage' as const,
+            name,
+            detail: cut.join(', '),
+            shares: [...(CATEGORY_SHARES[name] ?? FIT_SHARES)],
+          },
+        ];
+  });
 }
 
 /** Every reason a completed run's demand is a lower bound, in stage, coverage, quota order. */
