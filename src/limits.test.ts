@@ -303,23 +303,23 @@ test('derived limits are wired to the entries they sum or copy', () => {
   ]);
 });
 
-test('the job budget is derived from the dependabot review workflow timeout', () => {
-  // Since L11 item 10(b) the budget is the review step's timeout; the job's follows from it.
-  expect(dependents(REGISTER, 'workflow.dependabotReview.review.steps.1.timeoutMinutes')).toEqual(
+test('the job budget is derived from the job timeout less the app-token step', () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J2 (#385): the job timeout input sets the
+  // job's timeout; the review step's copies it, and the review gets the job less the app-token step.
+  expect(dependents(REGISTER, 'workflow.dependabotReview.review.timeoutMinutes')).toEqual(
     expect.arrayContaining([
       'job.budget',
       'job.window',
-      'workflow.dependabotReview.review.timeoutMinutes',
+      'workflow.dependabotReview.review.steps.1.timeoutMinutes',
     ]),
   );
   expect(dependents(REGISTER, 'workflow.dependabotReview.review.steps.0.timeoutMinutes')).toEqual(
-    expect.arrayContaining([
-      'job.reviewStepMaxMinutes',
-      'workflow.dependabotReview.review.timeoutMinutes',
-    ]),
+    expect.arrayContaining(['job.budget', 'job.timeoutMinMinutes', 'job.timeoutFloorMinutes']),
   );
+  expect(REGISTER.has('job.reviewStepMaxMinutes')).toBe(false);
   expect(limit('job.budget')).toBe(900_000);
   expect(limit('workflow.dependabotReview.review.timeoutMinutes')).toBe(18);
+  expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(18);
 });
 
 const MINUTE_MS = 60_000;
@@ -1520,7 +1520,14 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
           : entry,
       ),
     );
-  expect(settingProblems(withDefault(maximum))).toEqual([]);
+  // At the job timeout input's minimum (SPEC-limit-register, Job Timeout Input Amendment J4) the
+  // analysis time is one model call, so the time maximum falls below a change default at the
+  // maximum: an adopter must leave the job longer to raise changes that far. The register's own
+  // default is checked there by check:limits; this test checks the change maximum at the defaults.
+  const atJobMinimum = 'with workflow.dependabotReview.review.timeoutMinutes at its hard minimum';
+  expect(
+    settingProblems(withDefault(maximum)).filter((problem) => !problem.endsWith(atJobMinimum)),
+  ).toEqual([]);
   expect(settingProblems(withDefault(maximum + 1))).toEqual(
     expect.arrayContaining([
       expect.stringMatching(/^packet\.(changes|bytes): .* at the defaults$/),

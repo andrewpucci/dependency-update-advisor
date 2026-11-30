@@ -91,12 +91,15 @@ test('the schema lists exactly the register settings, each an integer of at leas
         'writing it explicitly pins the value',
       );
   }
-  // The response cap and the job timeout are configurable entries but never fields.
+  // The response cap and the job timeout are configurable entries but never fields: the job
+  // timeout is a reusable-workflow input (SPEC-limit-register, Job Timeout Input Amendment J2).
   for (const id of [
     'evidence.envelope.maxResponseBytes',
-    'workflow.dependabotReview.review.steps.1.timeoutMinutes',
-  ])
+    'workflow.dependabotReview.review.timeoutMinutes',
+  ]) {
+    expect(REGISTER.get(id)?.configurable, id).toBeDefined();
     expect(SETTINGS.map((entry) => entry.id)).not.toContain(id);
+  }
   expect(schema.properties.context.properties.excerptFiles).not.toHaveProperty('maxItems');
 });
 
