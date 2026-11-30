@@ -543,11 +543,15 @@ test('a share that runs out during GitHub research keeps completed members and t
   const input = await fixture(3, overrides);
   const stopAt = 2;
   const member = input.changes[stopAt] as { id: string; to: Instance };
+  // A whole path segment, so `child-1` never matches `child-10`'s repository.
   const repoReads = (name: string) =>
-    probe.calls.filter((url) => url.startsWith('https://api.github.com/repos/fixture/' + name));
-  // Each earlier member's research reads GitHub, so a stop here discards real work if mishandled.
-  for (const change of input.changes.slice(0, stopAt))
-    expect(repoReads((change as { to: Instance }).to.name).length).toBeGreaterThan(0);
+    probe.calls.filter((url) => {
+      const { hostname, pathname } = new URL(url);
+      return hostname === 'api.github.com' && pathname.split('/')[3] === name;
+    });
+  // Each member up to the stop reads GitHub, so a stop here discards real work if mishandled.
+  for (const change of input.changes.slice(0, stopAt + 1))
+    expect(repoReads((change as { to: Instance }).to.name), change.id).not.toEqual([]);
   const maxRequests = probe.calls.indexOf(repoReads(member.to.name)[0]);
   const npmReads = probe.calls.filter((url) => url.startsWith('https://registry.npmjs.org/'));
   expect(maxRequests).toBeGreaterThan(probe.calls.indexOf(npmReads.at(-1)!));
