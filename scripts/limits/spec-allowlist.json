@@ -30,6 +30,12 @@
     "reason": "measurement: the 100-record pillow page from the 2026-11-20 probe, an observed page, not a register value"
   },
   {
+    "file": "docs/specs/SPEC-advisory-lookup.md",
+    "line": "#276's 556 GitHub requests, and malware queries made another 102. Every one",
+    "values": [556],
+    "reason": "measurement: PR #276's GitHub request count measured on 2026-11-19, not a register value"
+  },
+  {
     "file": "docs/specs/SPEC-event-verification.md",
     "line": "- 3 of 92 open `nodejs/node` PRs and 5 of 100 open `home-assistant/core` PRs",
     "values": [100, 92],
@@ -274,5 +280,11 @@
     "line": "[scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)",
     "values": [115],
     "reason": "name: a link anchor naming the scenario's pull request numbers (115 to 118 and 120), not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-policy-signals.md",
+    "line": "Measured on 2026-11-19, exact malware queries made 102 of PR #276's 556 GitHub",
+    "values": [556],
+    "reason": "measurement: PR #276's GitHub request count measured on 2026-11-19, not a register value"
   }
 ]

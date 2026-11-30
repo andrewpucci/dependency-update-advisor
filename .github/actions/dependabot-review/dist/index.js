@@ -738,7 +738,7 @@ function padded(prefix, bytes) {
 * finding, relationship or reachability verdict. src/schema.test.ts validates it and pins its
 * bytes.
 */
-function floorPacket(changes, caps, shape = "uv") {
+function floorParts(changes, caps, shape) {
 	const { listEntries, idCodeUnits, identityBytes } = caps;
 	const repository = {
 		id: FLOOR_NUMBER,
@@ -790,8 +790,7 @@ function floorPacket(changes, caps, shape = "uv") {
 		kind: "registry",
 		identity: padded(FLOOR_REGISTRY, identityBytes)
 	};
-	const files = [];
-	const side = (index, salt, changeId) => {
+	const side = (files, index, salt, changeId) => {
 		const sourceId = id(index * FLOOR_ID_STRIDE + 1 + salt);
 		const version = `${quoted(identityBytes - 1)}${salt}`;
 		let path;
@@ -850,24 +849,29 @@ function floorPacket(changes, caps, shape = "uv") {
 			sourceId
 		};
 	};
-	const packetChanges = Array.from({ length: changes }, (_, index) => {
+	/** Change `index` and its base and head file sources. */
+	const change = (index) => {
 		const changeId = id(index * FLOOR_ID_STRIDE);
+		const files = [];
 		return {
-			id: changeId,
-			ecosystem: shape,
-			kind: "update",
-			role: "direct",
-			...shape === "npm" ? { directRoles: [
-				"production",
-				"development",
-				"peer",
-				"optional"
-			] } : {},
-			evidence,
-			from: side(index, 0, changeId),
-			to: side(index, 1, changeId)
+			change: {
+				id: changeId,
+				ecosystem: shape,
+				kind: "update",
+				role: "direct",
+				...shape === "npm" ? { directRoles: [
+					"production",
+					"development",
+					"peer",
+					"optional"
+				] } : {},
+				evidence,
+				from: side(files, index, 0, changeId),
+				to: side(files, index, 1, changeId)
+			},
+			files
 		};
-	});
+	};
 	const coverage = Object.fromEntries(FLOOR_SHAPES.map((ecosystem) => [ecosystem, {
 		status: ecosystem === shape ? "complete" : "not_applicable",
 		reasons: [],
@@ -890,7 +894,7 @@ function floorPacket(changes, caps, shape = "uv") {
 			baseSha: FLOOR_SHA,
 			contextRevision,
 			coverage,
-			changes: packetChanges,
+			changes: [],
 			sources: [{
 				id: inventoryId,
 				kind: "file-list",
@@ -905,7 +909,7 @@ function floorPacket(changes, caps, shape = "uv") {
 					headSha: FLOOR_SHA,
 					absentEcosystems: FLOOR_SHAPES.filter((ecosystem) => ecosystem !== shape)
 				}
-			}, ...files],
+			}],
 			findings: [],
 			relationships: [],
 			reachability: [],
@@ -917,8 +921,26 @@ function floorPacket(changes, caps, shape = "uv") {
 			baseSha: FLOOR_SHA,
 			contextRevision,
 			context
-		}
+		},
+		change
 	};
+}
+/**
+* The serialized bytes of floorPacket, summed one change at a time so the register never holds
+* the whole floor packet: the packet with no changes, plus each change and its two file sources,
+* plus the comma before each array entry after the first (JSON.stringify writes no whitespace).
+* Building the packet at the change cap and its successor took about 100 MB of resident memory
+* in every process that loads the register, which limit:runner.baselineBytes then counted.
+*/
+function floorShapeBytes(changes, caps, shape) {
+	const { packet, change } = floorParts(changes, caps, shape);
+	let bytes = Buffer.byteLength(JSON.stringify(packet));
+	for (let index = 0; index < changes; index += 1) {
+		const part = change(index);
+		bytes += Buffer.byteLength(JSON.stringify(part.change)) + (index === 0 ? 0 : 1);
+		for (const file of part.files) bytes += Buffer.byteLength(JSON.stringify(file)) + 1;
+	}
+	return bytes;
 }
 const floorCache = /* @__PURE__ */ new Map();
 /** The serialized bytes of the largest floor packet over FLOOR_SHAPES (limit:packet.floorBytes). */
@@ -931,7 +953,7 @@ function floorBytes(changes, caps) {
 	]);
 	let bytes = floorCache.get(key);
 	if (bytes === void 0) {
-		bytes = Math.max(...FLOOR_SHAPES.map((shape) => Buffer.byteLength(JSON.stringify(floorPacket(changes, caps, shape).packet))));
+		bytes = Math.max(...FLOOR_SHAPES.map((shape) => floorShapeBytes(changes, caps, shape)));
 		floorCache.set(key, bytes);
 	}
 	return bytes;
@@ -1851,7 +1873,7 @@ const DEFINITIONS = [
 		"runner.analysisMsPerChange",
 		"runner.analysisCountChanges",
 		"runner.analysisExponentChanges"
-	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 565 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (565 ÷ 576)^1.83 = 294,195 ms, about 56% of limit:analysis.maxAnalysisMs, which leaves about 230 s for model calls (543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
+	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (524,569 ÷ 10 ÷ 30,476.16)^(1/1.83) = 774, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 556 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (556 ÷ 576)^1.83 = 285,677 ms, about 54% of limit:analysis.maxAnalysisMs, which leaves about 239 s for model calls (565 changes, 56% and 230 s before limit:runner.baselineBytes was re-measured on 2026-11-30; 543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
 		protects: "Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.",
 		effect: "Not enforced. limit:packet.changesMax is at most this count.",
 		test: "src/limits.test.ts > the analysis time maximum recomputes from the recorded timings"
@@ -2051,16 +2073,16 @@ const DEFINITIONS = [
 	},
 	{
 		id: "runner.baselineBytes",
-		value: 178040832,
+		value: 216612864,
 		unit: "bytes",
 		protects: "Records the memory the reviewer's two Node processes take beyond their heaps: the relaunching parent and the action's code, isolate and native runtime.",
 		basis: {
 			kind: "measured",
 			command: "npm run probe:runtime-baseline",
-			corpus: "5 runs of the built action bundle with no workflow environment, so it relaunches, runs its startup self-check and fetch, and exits 78 at the missing runtime inputs; Node 24.22.3 on Linux x64",
-			statistic: "the largest parent plus child peak resident set (process.resourceUsage().maxRSS) over the runs: 89,210,880 + 88,829,952 = 178,040,832 bytes (the 5 runs span 177.0 to 178.0 MB). Each process counts its whole resident set, including the few MB of heap the self-check uses",
+			corpus: "after npm run build, 2 invocations of 5 runs each of the built action bundle with no workflow environment, so it relaunches, runs its startup self-check and fetch, and exits 78 at the missing runtime inputs; Node 24.22.3 on Linux x64, 4 CPUs, a development container",
+			statistic: "the largest parent plus child peak resident set (process.resourceUsage().maxRSS) over the runs: 108,081,152 + 108,531,712 = 216,612,864 bytes (the 10 runs span 216.0 to 216.6 MB). Each process counts its whole resident set, including the few MB of heap the self-check uses. Re-measured on 2026-11-30 after the register stopped building the whole floor packet at load (floorShapeBytes): on main before that change each process peaked near 187 MB and the probe gave 377,466,880. The 2026-11-28 value, 178,040,832, predates the floor packet and the code since added to the bundle",
 			headroom: "none: a platform property, not a demand; counting each whole resident set overstates what lies outside the heap",
-			measured: "2026-11-28"
+			measured: "2026-11-30"
 		},
 		effect: "Not enforced: limit:runner.heapBytes subtracts it.",
 		test: "tests/probe-runtime-baseline/core.test.ts > the baseline is the largest parent plus child peak resident set"
@@ -2156,7 +2178,7 @@ const DEFINITIONS = [
 			perChange
 		};
 		return largestAtFloor(Math.min(measured, timeMax), 0, (changes) => packetMarginAtChanges(heap, inputs, changes));
-	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 565, the smallest of the three terms: the floor rule gives 565, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 566 changes the floor (73,824,314 bytes) passes the packet cap (73,791,194 bytes). The floor rule gave 543 before the npm publish-time byte share left the retained evidence state and the research cache total (#480, 2026-11-29): at 544 changes the floor (70,955,492 bytes) passed the packet cap (70,790,558), while the analysis phase still left 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
+	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 556, the smallest of the three terms: the floor rule gives 556, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 557 changes the floor (72,650,705 bytes) passes the packet cap (72,400,538 bytes). The floor rule gave 565 before limit:runner.baselineBytes was re-measured (2026-11-30): at 566 changes the floor (73,824,314 bytes) passed the packet cap (73,791,194 bytes). The floor rule gave 543 before the npm publish-time byte share left the retained evidence state and the research cache total (#480, 2026-11-29): at 544 changes the floor (70,955,492 bytes) passed the packet cap (70,790,558), while the analysis phase still left 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
 		protects: "Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.",
 		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits evaluates the register at this value.",
 		test: "src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor"
@@ -2370,21 +2392,21 @@ const DEFINITIONS = [
 	}),
 	{
 		id: "runner.startupMs",
-		value: 740.17,
+		value: 752.91,
 		unit: "milliseconds",
 		protects: "Records the in-step time before runStartup takes the job start: Node load, the relaunch and the startup self-check, so limit:job.preStartupAllowance can keep the job window inside the review step.",
 		basis: {
 			kind: "measured",
 			command: "npm run probe:runtime-baseline",
 			corpus: "after npm run build, 2 invocations of 5 runs each of the built action bundle with no workflow environment, so it relaunches, runs its startup self-check and exits 78 at the missing runtime inputs; Node 24.22.3 on Linux x64, 4 CPUs, a development container, not a hosted runner",
-			statistic: "startupMs, the slowest run from the parent process start to the relaunched child exit, which follows right after runStartup takes the job start: 740.165 ms in the first invocation and 657.658 ms in the second (its runs 573.9 to 657.7 ms), so 740.165, rounded up to 2 decimals",
+			statistic: "startupMs, the slowest run from the parent process start to the relaunched child exit, which follows right after runStartup takes the job start: 752.901 ms in the first invocation (its runs 604.0 to 752.9 ms) and 617.094 ms in the second (its runs 517.4 to 617.1 ms), so 752.901, rounded up to 2 decimals. Re-measured on 2026-11-30 with limit:runner.baselineBytes; the 2026-11-28 value was 740.17",
 			headroom: "none: a platform property, not a demand; limit:job.preStartupAllowance applies the allowance of #467 for a runner 10 times slower",
-			measured: "2026-11-28"
+			measured: "2026-11-30"
 		},
 		effect: "Not enforced: limit:job.preStartupAllowance derives from it.",
 		test: "tests/probe-runtime-baseline/core.test.ts > the in-step startup runs from the parent start to the child exit, the slowest run kept"
 	},
-	derived("job.preStartupAllowance", "milliseconds", ["runner.startupMs"], (startup) => Math.ceil(10 * startup), `The in-step time before runStartup takes the job start, limit:runner.startupMs, on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, rounded up: ⌈10 × 740.17⌉ = 7,402 ms. The review's timeout is on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step count against the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes), not this window (L11, item 10(b), approved 2026-11-28). The earlier 60,000 was the user's 2026-11-11 choice. ${L11_EXIT_APPROVAL}: D3(a), measured locally rather than on a hosted runner.`, {
+	derived("job.preStartupAllowance", "milliseconds", ["runner.startupMs"], (startup) => Math.ceil(10 * startup), `The in-step time before runStartup takes the job start, limit:runner.startupMs, on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, rounded up: ⌈10 × 752.91⌉ = 7,530 ms. The review's timeout is on its step (limit:workflow.dependabotReview.review.steps.1.timeoutMinutes), which the runner times from the step's own start, so the action download and the app-token step count against the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes), not this window (L11, item 10(b), approved 2026-11-28). The earlier 60,000 was the user's 2026-11-11 choice. ${L11_EXIT_APPROVAL}: D3(a), measured locally rather than on a hosted runner.`, {
 		protects: "The pipeline clock starts at runStartup, after the review step has spent time on Node load, the relaunch and the self-check; this allowance keeps the window inside the step's timeout.",
 		effect: "Shortens the job window by the allowance, so the analysis and freshness deadlines move earlier; it converts no outcome to success.",
 		test: "none: subtracted only inside job.window (src/budget.ts:9 and :15); the window is enforced by src/runtime.ts:187, covered by the existing test in src/runtime.test.ts:267, and the analysis deadline at src/pipeline.ts:500 is pinned by the existing deadline tests"

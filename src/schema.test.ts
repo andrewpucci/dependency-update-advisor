@@ -2170,6 +2170,17 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
   for (const key of Object.keys(caps) as (keyof typeof caps)[])
     expect(floorBytes(changes, { ...caps, [key]: caps[key] + 1 }), key).toBeGreaterThan(bytes.uv);
   expect(floorBytes(changes - 1, caps)).toBeLessThan(bytes.uv);
+  // floorBytes sums the packet one change at a time; it is the built packet's serialized size.
+  const built = (count: number, at: typeof caps) =>
+    Math.max(
+      ...FLOOR_SHAPES.map((shape) =>
+        Buffer.byteLength(JSON.stringify(floorPacket(count, at, shape).packet)),
+      ),
+    );
+  for (const count of [0, 1, 2, 10, changes + 1])
+    expect(floorBytes(count, caps), `${count} changes`).toBe(built(count, caps));
+  const grown = { ...caps, listEntries: caps.listEntries + 1, idCodeUnits: caps.idCodeUnits + 1 };
+  expect(floorBytes(3, grown)).toBe(built(3, grown));
 });
 
 test(

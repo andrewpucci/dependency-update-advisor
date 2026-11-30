@@ -486,7 +486,7 @@ test('hands analysis a deadline inside the job window, not the full job budget',
   // Job start at the pre-startup allowance + job window - freshness allowance.
   expect(assessmentModule.reviewPacket).toHaveBeenCalledWith(
     expect.objectContaining({
-      // 7,402 + 892,598 − 34,917, as a literal.
+      // 7,530 + 892,470 − 34,917, as a literal.
       deadlineMs: 865_083,
     }),
   );
