@@ -8,6 +8,7 @@ import {
   PENDING_AMENDMENT,
   adopterSettings,
   budgetGuideProblems,
+  settingNameProblems,
   coverageProblems,
   valueProblems,
   citationProblems,
@@ -1365,6 +1366,10 @@ test('check:limits runs every budget guide rule', async () => {
   expect(budgetGuideProblems(handValue, as, guide)).toEqual([
     expect.stringContaining('limit:analysis.maxCalls: effect states a value'),
   ]);
+  const renamed = withEffect('analysis.maxCalls', 'Raise limits.analysis.calls too.');
+  expect(budgetGuideProblems(renamed, as, guide)).toEqual([
+    'limit:analysis.maxCalls: effect names limits.analysis.calls, which is not an adopter setting',
+  ]);
   const edited = guide.replace('### `limits.analysis.maxCalls`', '### `limits.analysis.calls`');
   expect(budgetGuideProblems(REGISTER, as, edited)).toEqual([
     'docs/budget-guide.md: differs from the register; run npm run limits:guide',
@@ -1415,4 +1420,26 @@ test('a workflow input the guide has no rules for is a problem, not a borrowed j
   expect(problems).toContain(
     'docs/budget-guide.md: the register cannot be generated into a guide: inputs.max_calls: the guide has rules only for the job timeout input; give it rules for this input first',
   );
+});
+
+test('adopter text names only settings that exist (code review of #506)', () => {
+  expect(settingNameProblems(REGISTER)).toEqual([]);
+  const original = entryOf('packet.changes').configurable!.tradeoff!;
+  const named = (tradeoff: string) => settingNameProblems(withTradeoff('packet.changes', tradeoff));
+  // A renamed field, a group with no setting, and an input that does not exist.
+  expect(named(original.replace('limits.analysis.maxCalls', 'limits.analysis.calls'))).toEqual([
+    'limit:packet.changes: tradeoff names limits.analysis.calls, which is not an adopter setting',
+  ]);
+  expect(named(`${original} See limits.budgets.`)).toEqual([
+    'limit:packet.changes: tradeoff names limits.budgets, which is not an adopter setting',
+  ]);
+  expect(named(`${original} Raise max_reviews too.`)).toEqual([
+    'limit:packet.changes: tradeoff names max_reviews, which is not an adopter setting',
+  ]);
+  // A real group, a real input, a listed term, and a citation are all fine.
+  expect(
+    named(
+      `${original} See limits.githubRequests, job_timeout_minutes, call_budget and limit:w2.session.maxPages.`,
+    ),
+  ).toEqual([]);
 });

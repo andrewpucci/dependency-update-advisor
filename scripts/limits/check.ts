@@ -547,6 +547,53 @@ export function valueProblems(register: ReadonlyMap<string, Limit>): string[] {
 }
 
 /**
+ * Snake-case words adopter text may use that are not settings, each with its reason. Any other
+ * snake-case word must be a workflow input an adopter can set.
+ */
+export const NOT_SETTING_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  call_budget: 'the category a review records for units left unattempted at the call cap',
+  finish_reason: 'the field of a model reply that reports why it stopped',
+});
+
+/**
+ * Setting names in an adopter setting's `effect` or `tradeoff` must exist, so advice never points at
+ * a renamed or removed field: each `limits.<group>.<name>` is an adopter setting, each
+ * `limits.<group>` a group that has one, and each snake-case word a workflow input or a listed
+ * non-setting term (code review of #506).
+ */
+export function settingNameProblems(register: ReadonlyMap<string, Limit>): string[] {
+  const settings = adopterSettings(register).map((entry) => entry.configurable!.setting);
+  const fields = new Set(settings.filter((setting) => setting.startsWith('limits.')));
+  const groups = new Set([...fields].map((field) => field.split('.').slice(0, 2).join('.')));
+  const inputs = new Set(
+    settings
+      .filter((setting) => setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX))
+      .map((setting) => setting.slice(WORKFLOW_INPUT_SETTING_PREFIX.length)),
+  );
+  return adopterSettings(register).flatMap((entry) =>
+    (
+      [
+        ['effect', entry.effect],
+        ['tradeoff', entry.configurable?.tradeoff ?? ''],
+      ] as const
+    ).flatMap(([label, text]) => {
+      const bare = text.replace(CITATION, '');
+      const unknown = [
+        ...[...bare.matchAll(/(?<![\w.])limits\.\w+(?:\.\w+)*/g)]
+          .map((match) => match[0])
+          .filter((name) => !fields.has(name) && !groups.has(name)),
+        ...[...bare.matchAll(/(?<![\w.-])[a-z]+(?:_[a-z]+)+(?![\w-])/g)]
+          .map((match) => match[0])
+          .filter((name) => !inputs.has(name) && !Object.hasOwn(NOT_SETTING_NAMES, name)),
+      ];
+      return unknown.map(
+        (name) => `limit:${entry.id}: ${label} names ${name}, which is not an adopter setting`,
+      );
+    }),
+  );
+}
+
+/**
  * An adopter setting needs a `tradeoff` saying why to lower or raise it; any other setting must
  * not carry one, since nothing prints it (SPEC-limit-register Budget Guide Amendment G1, L14, #386).
  * This rule sits beside `settingProblems`, not in `checkRegister`: a missing tradeoff never fails
@@ -737,7 +784,8 @@ export function coverageProblems(
 
 /**
  * The budget guide's rules as check:limits runs them: no hand-written value in an adopter setting's
- * text, a tradeoff on exactly the adopter settings, the guide on disk as generated, and a section
+ * text, a tradeoff on exactly the adopter settings, setting names that exist, the guide on disk as
+ * generated, and a section
  * for every adopter setting. One function, so a test can see that each rule is wired in
  * (SPEC-limit-register Budget Guide Amendment G1 and G4, L14, #386). A register the generator
  * cannot render, such as one missing a tradeoff, is a problem beside the others, not a crash that
@@ -756,6 +804,7 @@ export function budgetGuideProblems(
     return [
       ...valueProblems(register),
       ...tradeoffProblems(register),
+      ...settingNameProblems(register),
       `docs/budget-guide.md: the register cannot be generated into a guide: ${reason}`,
       ...coverageProblems(register, guide),
     ];
@@ -763,6 +812,7 @@ export function budgetGuideProblems(
   return [
     ...valueProblems(register),
     ...tradeoffProblems(register),
+    ...settingNameProblems(register),
     ...guideProblems(generated, guide),
     ...coverageProblems(register, guide),
   ];
