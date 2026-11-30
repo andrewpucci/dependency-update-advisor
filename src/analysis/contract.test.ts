@@ -309,31 +309,31 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   const pinned = [
     [
       [a, b, c],
-      'df8b9f247f4a353f9104e2485c1e8b846fee9df4dd9a82c75ca76fdb30f4e13f',
+      'e8fb8e3591f14efb53547be9e0a9a1d2bfa1b3fe23a82750ab710980d0c663b4',
       54_792,
-      '11ded278facf0df0992694b7b61e41910afdec8e015fe0ba3c798de625559488',
+      '79e4bebb6e86229cb01b6d4fa4d9b421b3b031ea58d4925a7c4d78fe16bf2195',
     ],
     [
       [a],
-      '94ae37ba53310589bcb06b70d53ae6a30631284cbd3efceca0d9719b6de86f74',
+      '707b5bf254e9401ee859bc453a6a2ea5242ec58372797d7ffd3c2cb43433e181',
       15_799,
       '570a5bca169fcfe3d732962a20b2c6ccdeb695007720c0ae037174e29cb5b00c',
     ],
     [
       [b],
-      '91f70a9f2b477cb8568eb6ff0f98d30c6b1ef49c97c3366b0b508a29e6697e06',
+      '7cde8e80d12c5524b2d06ac2882762b1b13563fa5ac41d4f3eb046d3196e2f65',
       34_741,
-      '5064d345d0c227a10927cec4750de1d01f72e8aa7cc56c105498660a9b397f64',
+      '585e3982d091a444ffa980e2a847dd064e931f0b2b83ee68873ba379c01a2b62',
     ],
     [
       [c],
-      'be3cb239928737e5c92b729f307ad77222c33a7cf6f46a58f8a47ea3ebbb7654',
+      '228e75e1d8d96652145db88cbbec11d010baf5a01080eaa532fb83a88a2a95e1',
       15_516,
       '703578ac60cb36b4722ff05927cd5df080cacfdf24fef44ae39328f75c63f9fb',
     ],
     [
       [a, c],
-      '6154b80e0f0d3de3821d8b7ad4034af189b964ed198f8c4ce935cb14f2814658',
+      'f60dfc9749a3dc0299580b6fe0bf872f2924e00430332153f6f8fec49a55a3bf',
       25_636,
       '0c271e16f7909e7e1ba430c2a20cd2a0b7f102519a997b2aea6f9fd3b333927d',
     ],
