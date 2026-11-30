@@ -1326,8 +1326,9 @@ Platform facts checked on 2026-11-29:
 - A hung review then uses the job's last minutes. Today the app-token post
   step, which revokes the token, runs in the minutes the app-token step
   left unspent (the job timeout's register entry). A review that runs to
-  the job timeout leaves it no minutes inside the job. Whether GitHub still
-  runs a post step after a job timeout is not documented (open question 3).
+  the job timeout leaves it no minutes inside the job. The runner still runs
+  the post step after a job timeout, inside its cancel deadline (resolved
+  open question 3), so the token is still revoked.
 
 ### J2. Register entries
 
@@ -1623,8 +1624,27 @@ before planning.
    says `post` runs by default, with `post-if` defaulting to `always()`.
    The [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
    says only that GitHub cancels the job at its timeout. Neither page says
-   what happens to post steps on a timeout. Planning settles it from the
-   `actions/runner` source, or with an Ask-first run in a test repository.
-   If post steps don't run, a hung review leaves the token unrevoked until
-   it expires. Best guess: they run, since `always()` covers a cancelled
-   job.
+   what happens to post steps on a timeout.
+
+   **Resolved, 2026-11-30 (L13 task 1,
+   [#487](https://github.com/andrewpucci/dependency-update-advisor/issues/487)),
+   from the `actions/runner` source at commit
+   `4812b901a6bfdbca2366376b798a6c1d28c4371f`:** they run.
+   - A job timeout reaches the runner as a cancel request
+     (`src/Runner.Listener/JobDispatcher.cs`). The steps loop cancels the
+     step that is running, marks the job cancelled, and then runs the post
+     steps (`src/Runner.Worker/StepsRunner.cs`).
+   - A node action's post step with no `post-if` has the condition
+     `always()` (`src/Runner.Worker/ActionManifestManager.cs`), which holds
+     for a cancelled job. The post step runs on a fresh cancellation token
+     (`src/Runner.Worker/ExecutionContext.cs`).
+   - The listener kills the worker a fixed time after the cancel, set by
+     the cancel message's timeout and never under a minute
+     (`JobDispatcher.cs`). The post step must finish inside that time. The
+     app-token action's single revocation request does.
+   - A step that reaches its own timeout fails only that step. The job then
+     goes on to its `always()` post steps.
+
+   The service side (that a job timeout is sent as a cancel request, and
+   the cancel timeout hosted runners get) is inferred from the runner
+   source, not documented. Nothing in J1 changes.
