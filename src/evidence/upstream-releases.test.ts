@@ -34,9 +34,18 @@ type FakeOptions = {
   stopped?: EvidenceReason | null;
   /** Serves one item fewer than asked for, while still claiming another page. */
   short?: boolean;
+  /** Refuses every read with this reason, whatever its size. */
+  refuse?: EvidenceReason;
 };
 
-function fakeReader({ total, fits, maxPages = 100, stopped = null, short = false }: FakeOptions) {
+function fakeReader({
+  total,
+  fits,
+  maxPages = 100,
+  stopped = null,
+  short = false,
+  refuse,
+}: FakeOptions) {
   const sizes: number[] = [];
   const reader: UpstreamReader = {
     limits: { ...limits, maxPages },
@@ -46,6 +55,8 @@ function fakeReader({ total, fits, maxPages = 100, stopped = null, short = false
       const start = (page - 1) * perPage;
       const count = Math.max(0, Math.min(perPage, total - start));
       const cap = typeof fits === 'number' ? fits : fits(start);
+      if (refuse)
+        return { status: 'unavailable', fetched: true, url: null, data: null, reasons: [refuse] };
       if (count > cap)
         return { status: 'unavailable', fetched: true, url: null, data: null, reasons: ['budget'] };
       const served = short ? count - 1 : count;
@@ -126,6 +137,18 @@ describe('forEachRelease', () => {
     const { reader, sizes } = fakeReader({ total: 1000, fits: 100, maxPages: 3 });
     expect(await rejectionReason(visitAll(reader))).toBe('budget');
     expect(sizes).toEqual([100, 100, 100]);
+  });
+
+  test('smaller-size retries count against the page limit', async () => {
+    const { reader, sizes } = fakeReader({ total: 150, fits: 20, maxPages: 3 });
+    expect(await rejectionReason(visitAll(reader))).toBe('budget');
+    expect(sizes).toEqual([100, 50, 25]);
+  });
+
+  test('a page refused for a reason other than budget is not retried at a smaller size', async () => {
+    const { reader, sizes } = fakeReader({ total: 150, fits: 100, refuse: 'rate_limit' });
+    expect(await rejectionReason(visitAll(reader))).toBe('rate_limit');
+    expect(sizes).toEqual([100]);
   });
 
   test('a short page that claims more is a conflict', async () => {

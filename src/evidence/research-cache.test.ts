@@ -90,6 +90,19 @@ test('respects the total byte limit', async () => {
   expect(cache.lookup(key2)).toBeUndefined();
 });
 
+test('re-storing a key replaces its bytes in the total rather than adding to them', async () => {
+  const cache = createResearchCache({ maxEntryBytes: 4, maxTotalBytes: 8 });
+  const keyA = cache.key('GET', 'https://registry.npmjs.org/a');
+  const keyB = cache.key('GET', 'https://registry.npmjs.org/b');
+
+  await cache.store(keyA, new Response('abcd', { status: 200 }));
+  await cache.store(keyA, new Response('wxyz', { status: 200 }));
+  await cache.store(keyB, new Response('efgh', { status: 200 }));
+
+  expect(await cache.lookup(keyA)?.text()).toBe('wxyz');
+  expect(cache.lookup(keyB)).toBeDefined();
+});
+
 test('separate caches share nothing', async () => {
   const cacheA = createResearchCache(LIMITS);
   const cacheB = createResearchCache(LIMITS);

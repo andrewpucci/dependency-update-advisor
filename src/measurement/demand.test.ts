@@ -74,6 +74,37 @@ test('records stage outcomes, reasons, and durations', () => {
   ]);
 });
 
+test('a stage duration runs from its own start, not the recorder start', () => {
+  let t = 10;
+  const recorder = createDemandRecorder(() => t);
+
+  recorder.observe({ kind: 'stage-start', stage: 'upstream' });
+  t = 35;
+  recorder.observe({ kind: 'stage-end', stage: 'upstream', outcome: 'enriched', reason: null });
+
+  expect(recorder.report({}).stages[0]?.ms).toBe(25);
+});
+
+test('reports the unit counts it is given', () => {
+  const units = { packets: 3, members: 7 };
+  expect(createDemandRecorder(() => 0).report(units).units).toEqual(units);
+});
+
+test('a row reports its slowest request, not its last', async () => {
+  let t = 0;
+  const recorder = createDemandRecorder(() => t);
+  const durations = [40, 15];
+  const fetch = recorder.wrap(async () => {
+    t += durations.shift() ?? 0;
+    return new Response('abc');
+  });
+
+  await fetch('https://registry.npmjs.org/a', {});
+  await fetch('https://registry.npmjs.org/b', {});
+
+  expect(recorder.report({}).byPhaseHost['pre-research registry.npmjs.org']?.maxMs).toBe(40);
+});
+
 test('never records headers, bodies, or URLs', async () => {
   const recorder = createDemandRecorder(() => 0);
   const fetch = recorder.wrap(fakeFetch('SECRET-BODY'));
