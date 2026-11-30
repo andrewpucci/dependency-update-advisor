@@ -511,6 +511,76 @@ test('identities established before a stop in the middle of a member survive', a
     sourceIds: [],
   });
 });
+/** A registry reader where each package names its own public GitHub repository, which has no tags. */
+function ownRepositoryReader(overrides: Partial<typeof limits>) {
+  return registryReader(overrides, (url) => {
+    const u = new URL(url);
+    if (u.hostname === 'registry.npmjs.org') {
+      const [, name, version] = u.pathname.split('/').map(decodeURIComponent);
+      return Response.json({
+        _id: name + '@' + version,
+        name,
+        version,
+        dist: { integrity },
+        description: 'Exact version description.',
+        repository: { url: 'https://github.com/fixture/' + name },
+      });
+    }
+    const [, , owner, repo, ...rest] = u.pathname.split('/');
+    if (rest.length === 0) return Response.json({ private: false, full_name: owner + '/' + repo });
+    return Response.json({}, { status: 404 });
+  });
+}
+test('a share that runs out during GitHub research keeps completed members and their identities', async () => {
+  // #441: every other stop test runs out while reading metadata ahead. Here every member's
+  // metadata is read, and the share runs out on a later member's first GitHub read.
+  const overrides = { maxRequests: 500, maxAttempts: 1000 };
+  const probe = ownRepositoryReader(overrides);
+  const normal = await enrichUpstream(await fixture(3, overrides), { reader: probe.reader });
+  probe.reader.close();
+  if (normal.kind !== 'enriched') throw new Error('enrichment');
+  expect(normal).not.toHaveProperty('stopped');
+  const input = await fixture(3, overrides);
+  const stopAt = 2;
+  const member = input.changes[stopAt] as { id: string; to: Instance };
+  const repoReads = (name: string) =>
+    probe.calls.filter((url) => url.startsWith('https://api.github.com/repos/fixture/' + name));
+  // Each earlier member's research reads GitHub, so a stop here discards real work if mishandled.
+  for (const change of input.changes.slice(0, stopAt))
+    expect(repoReads((change as { to: Instance }).to.name).length).toBeGreaterThan(0);
+  const maxRequests = probe.calls.indexOf(repoReads(member.to.name)[0]);
+  const npmReads = probe.calls.filter((url) => url.startsWith('https://registry.npmjs.org/'));
+  expect(maxRequests).toBeGreaterThan(probe.calls.indexOf(npmReads.at(-1)!));
+
+  const bounded = { ...overrides, maxRequests };
+  const r = ownRepositoryReader(bounded);
+  const result = await enrichUpstream(await fixture(3, bounded), { reader: r.reader });
+  r.reader.close();
+  expect(result.kind).toBe('enriched');
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  expect(result.stopped).toBe('budget');
+  const identities = (from: typeof normal, id: string) =>
+    from.publicIdentities.filter((p) => p.memberId === id);
+  for (const change of input.changes.slice(0, stopAt)) {
+    const index = input.changes.indexOf(change);
+    expect(result.changes[index]).toEqual(normal.changes[index]);
+    expect(identities(result, change.id)).toEqual(identities(normal, change.id));
+  }
+  // The member whose read was refused keeps the metadata and identity read for it ahead.
+  const stopped = result.changes[stopAt].evidence.upstream;
+  expect(stopped.status).toBe('partial');
+  expect(stopped.reasons).toContain('budget');
+  expect(stopped.sourceIds.length).toBeGreaterThan(0);
+  expect(identities(result, member.id)).toEqual(identities(normal, member.id));
+  const later = result.changes.slice(stopAt + 1);
+  expect(later.length).toBeGreaterThan(0);
+  for (const change of later)
+    expect(change.evidence.upstream).toEqual({
+      status: 'unavailable',
+      reasons: ['budget'],
+      sourceIds: [],
+    });
+});
 
 test('upstream bounds keep exactly research.maxAttempts attempts and refuse one more', async () => {
   const input = await fixture(3);

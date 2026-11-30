@@ -1349,6 +1349,34 @@ test('runs advisory lookups for members with retained identities after an upstre
   expect(reviewed.some((query) => query.includes('ecosystem=npm&affects=orbit@2.0.0'))).toBe(true);
 });
 
+/** Makes the next advisory run stop after completing every member, as a reader stop would. */
+async function stopAdvisoriesOnce(reason: 'rate_limit') {
+  const actual = await vi.importActual<typeof import('./evidence/advisories.js')>(
+    './evidence/advisories.js',
+  );
+  vi.mocked(advisoryModule.enrichAdvisories).mockImplementationOnce(async (...args) => {
+    const result = await actual.enrichAdvisories(...args);
+    return result.kind === 'enriched' ? { ...result, stopped: reason } : result;
+  });
+}
+
+test("applies a stopped advisory stage's retained members and findings (#441)", async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const complete = await runResearch(base(fixture, packet));
+  await stopAdvisoriesOnce('rate_limit');
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready' || complete.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toEqual([{ stage: 'advisories', reason: 'rate_limit' }]);
+  const vulnerability = evidenceOf(complete.packet, 'vulnerability');
+  // The complete run found something, so dropping the stopped stage's members would show here.
+  expect(
+    vulnerability.some(([, evidence]) => (evidence as { status: string }).status === 'available'),
+  ).toBe(true);
+  expect(complete.packet.findings.length).toBeGreaterThan(0);
+  expect(evidenceOf(result.packet, 'vulnerability')).toEqual(vulnerability);
+  expect(result.packet.findings).toEqual(complete.packet.findings);
+});
+
 type ReadyResearch = Extract<Awaited<ReturnType<typeof runResearch>>, { kind: 'ready' }>;
 type ResearchedChange = ReadyResearch['packet']['changes'][number];
 
