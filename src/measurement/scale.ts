@@ -7,7 +7,11 @@ import type { Limit, LimitDefinition } from '../limits.js';
  * read budgets, so the files a run parses stay the ones production parses (L11, item 9 review
  * follow-up), and the uv and npm file caps that copy the session cap stay with it.
  */
-const HELD = new Set(['packet.bytes', 'config.maxBytes', 'w2.session.maxFileBytes']);
+// The job budget is held too: it is the job timeout less the app-token step's timeout, and that
+// step's timeout is derived from the GitHub request timeout, which a scaled response cap lengthens;
+// a demand run measures reads, not the job's time (SPEC-limit-register, Job Timeout Input
+// Amendment J2, #385).
+const HELD = new Set(['packet.bytes', 'config.maxBytes', 'w2.session.maxFileBytes', 'job.budget']);
 const SCALED_RESEARCH = new Set(['research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];

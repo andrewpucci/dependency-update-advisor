@@ -2,6 +2,7 @@ import { CHAR_CODE } from './format.js';
 import fs from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
+  WORKFLOW_INPUT_SETTING_PREFIX,
   buildRegister,
   checkSettings,
   limit,
@@ -260,6 +261,47 @@ function explicitSettings(
 }
 
 /**
+ * The settings a reusable-workflow input sets, at the current run's values: startup builds the
+ * run register at the job timeout input, and the config joins it there (SPEC-limit-register, Job
+ * Timeout Input Amendment J3, #385). GitHub fills in an input's default, so the action always
+ * receives an explicit value and an input at its default is set like any other.
+ */
+function inputSettings(definitions: readonly LimitDefinition[]): Map<string, number> {
+  const { register } = runLimits();
+  const settings = new Map<string, number>();
+  for (const entry of definitions) {
+    const setting = entry.configurable;
+    if (setting?.setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX) !== true) continue;
+    const value = register.get(entry.id)?.value;
+    if (value !== undefined) settings.set(entry.id, value);
+  }
+  return settings;
+}
+
+/** Where a workflow input is set, which a `limits` error naming one reports as its file. */
+const INPUT_SOURCE = 'the calling workflow';
+
+/** One settings map: the run's workflow inputs and the file's explicit settings. */
+function runSettings(
+  explicit: ReadonlyMap<string, number>,
+  definitions: readonly LimitDefinition[],
+): Map<string, number> {
+  return new Map([...inputSettings(definitions), ...explicit]);
+}
+
+/** The name an error gives each setting: its config field, or the workflow input that sets it. */
+function settingNames(
+  definitions: readonly LimitDefinition[],
+  settings: ReadonlyMap<string, number>,
+): Map<string, string> {
+  const names = settingFields(definitions);
+  for (const entry of definitions)
+    if (settings.has(entry.id) && entry.configurable && !names.has(entry.id))
+      names.set(entry.id, entry.configurable.setting);
+  return names;
+}
+
+/**
  * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
  * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
  * explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
@@ -270,6 +312,7 @@ function limitsFailure(
   register: ReadonlyMap<string, Limit>,
   explicit: ReadonlyMap<string, number>,
   fields: ReadonlyMap<string, string>,
+  inputs: ReadonlyMap<string, number> = new Map(),
 ): Extract<ConfigResult, { ok: false }> {
   const named = (ids: readonly string[]) => ids.filter((id) => fields.has(id));
   const set = named(problem.shares).filter((id) => explicit.has(id));
@@ -290,7 +333,9 @@ function limitsFailure(
   return {
     ok: false,
     error: {
-      file: CONFIG_FILE,
+      // A workflow input is set in the caller's workflow, not the config file, which may not
+      // exist (code review of #494).
+      file: first !== undefined && inputs.has(first) ? INPUT_SOURCE : CONFIG_FILE,
       category: 'limits',
       field: first === undefined ? LIMITS_FIELD : fields.get(first)!,
       bound: problem.bound,
@@ -307,14 +352,20 @@ function limitsFailure(
  * packet floor, then an unset default an explicit setting moved, then a derived value that follows
  * from those.
  */
-const PROBLEM_ORDER = ['own', 'shared', 'moved default', 'derived'] as const;
+const PROBLEM_ORDER = ['input', 'own', 'shared', 'moved default', 'derived'] as const;
 
-function problemRank(problem: BoundProblem, explicit: ReadonlyMap<string, number>): number {
+function problemRank(
+  problem: BoundProblem,
+  explicit: ReadonlyMap<string, number>,
+  inputs: ReadonlyMap<string, number>,
+): number {
   const rank =
     problem.setting !== undefined
-      ? explicit.has(problem.setting)
-        ? 'own'
-        : 'moved default'
+      ? inputs.has(problem.setting)
+        ? 'input'
+        : explicit.has(problem.setting)
+          ? 'own'
+          : 'moved default'
       : problem.kind === 'joint-maximum' || problem.kind === 'packet-floor'
         ? 'shared'
         : 'derived';
@@ -326,14 +377,18 @@ function problemRank(problem: BoundProblem, explicit: ReadonlyMap<string, number
  * must hold every bound, and the excerpt files must fit the snapshot request share there.
  */
 function invalidSettings(
-  explicit: ReadonlyMap<string, number>,
+  fileSettings: ReadonlyMap<string, number>,
   excerptFiles: number,
   definitions: readonly LimitDefinition[],
-  fields: ReadonlyMap<string, string>,
 ): Extract<ConfigResult, { ok: false }> | undefined {
+  // The job timeout input joins the file's settings, and its own bounds rank first (J3).
+  const inputs = inputSettings(definitions);
+  const explicit = runSettings(fileSettings, definitions);
+  const fields = settingNames(definitions, explicit);
   const { register, problems } = checkSettings(definitions, explicit);
-  const [first] = [...problems].sort((a, b) => problemRank(a, explicit) - problemRank(b, explicit));
-  if (first) return limitsFailure(first, register, explicit, fields);
+  const rank = (problem: BoundProblem) => problemRank(problem, explicit, inputs);
+  const [first] = [...problems].sort((a, b) => rank(a) - rank(b));
+  if (first) return limitsFailure(first, register, explicit, fields, inputs);
   const bound = 'context.maxSourceCandidates';
   if (excerptFiles <= (register.get(bound)?.value ?? 0)) return undefined;
   const shares = sharedSettings(register, bound).filter((id) => fields.has(id));
@@ -357,13 +412,17 @@ function copyLimits(limits: LimitSettings): LimitSettings {
 
 /**
  * The register a run with this config uses: the register definitions at the file's explicit
- * settings, every other setting at its default (SPEC-limit-register section 5).
+ * settings and the run's workflow inputs, every other setting at its default (SPEC-limit-register
+ * section 5; Job Timeout Input Amendment J3, #385).
  */
 export function configRegister(
   config: ReviewConfig,
   definitions: readonly LimitDefinition[] = runLimits().definitions,
 ): ReadonlyMap<string, Limit> {
-  return buildRegister(definitions, explicitSettings(config.limits, settingFields(definitions)));
+  return buildRegister(
+    definitions,
+    runSettings(explicitSettings(config.limits, settingFields(definitions)), definitions),
+  );
 }
 
 /**
@@ -411,7 +470,6 @@ export function parseReviewConfig(
     explicitSettings(limits, fields),
     context?.excerptFiles?.length ?? 0,
     definitions,
-    fields,
   );
   if (invalid) return invalid;
   const overrides = { ...policy?.verdicts };
@@ -470,6 +528,9 @@ export async function loadTrustedReviewConfig(checkoutRoot: string): Promise<Con
       const resolved = await resolveConfigEntry(root, path, index === 0);
       if (!resolved.ok) return resolved;
       if (resolved.path === null) {
+        // A run with no config file still checks the job timeout input's bounds (J3).
+        const invalid = invalidSettings(new Map(), 0, runLimits().definitions);
+        if (invalid) return invalid;
         return {
           ok: true,
           config: defaultConfig(),

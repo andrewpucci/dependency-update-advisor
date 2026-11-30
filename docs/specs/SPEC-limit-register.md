@@ -361,6 +361,11 @@ phase 3:
     publication reserve, and the final freshness allowance. The hosted-job
     limit bounds it only through the job budget. So an adopter's deadline
     always leaves analysis time for one full model call.
+  - Amended (L13, 2026-11-30,
+    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385)):
+    the input is `job_timeout_minutes`, and it sets the job's timeout, not
+    the review step's. See the
+    [Job Timeout Input Amendment](#job-timeout-input-amendment).
 
 These were approved as adopter configuration on 2026-11-27 (L11,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)),
@@ -1243,3 +1248,410 @@ publication, parity, and cutover stay separate.
 ### Amendment open questions
 
 None.
+
+## Job Timeout Input Amendment
+
+**Status: approved for planning by the user on 2026-11-30; plan approved for
+execution the same day; implemented for #385 on branch
+`claude/next-open-issue-a7b5cf`, pending review and merge.** The user
+invoked `as-plan` on the reviewed draft after a fresh-context review whose
+three blocking and seven non-blocking findings were all fixed. Its tasks
+are #487 to #493. It specifies L13
+([#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+task L13 under #372): the reusable-workflow input that section 5 requires
+for the job budget. Effort tier: L. It changes the reusable workflow's and
+the action's declared inputs, amends two approved specs
+([W1](SPEC-reusable-workflow.md) and the
+[action package](SPEC-action-package.md)), deletes one register entry,
+and changes `npm run check:limits`.
+
+Decisions confirmed by the user in an interview on 2026-11-29:
+
+- **Add the input.** This keeps the Resolved entry of 2026-11-17: the job
+  budget comes from a new reusable-workflow input.
+- **The input sets the job's timeout, not the review step's.** Workflow
+  expressions have no arithmetic, so the job's `timeout-minutes` can't be
+  written as the review step's timeout plus the app-token step's. Instead,
+  the register finds the review time by subtracting the app-token step's
+  timeout from the job's. This reverses which way L11 item 10(b) derived
+  it. A separate job that computes the sum, and moving the job timeout to
+  the hosted maximum, were both rejected.
+- **The hard minimum is derived at the run's settings** (J2). A run that
+  leaves the evidence deadline and the model timeout unset can't fail on
+  them because the job timeout is low. It fails on the input instead.
+- **Names:** `job_timeout_minutes` on `workflow_call` and
+  `job-timeout-minutes` on `action.yml`. This follows the `ci_workflow` and
+  `ci-workflow` pair.
+
+Platform facts checked on 2026-11-29:
+
+- **No arithmetic in expressions.** The
+  [expressions reference](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)
+  lists grouping, index, property, `!`, the comparisons, `==`, `!=`, `&&`
+  and `||`. No built-in function adds or subtracts numbers.
+- **`inputs` works in both timeouts.** The
+  [context availability table](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)
+  lists `inputs` for both `jobs.<job_id>.timeout-minutes` and
+  `jobs.<job_id>.steps.timeout-minutes`.
+- **Number inputs exist.** In
+  [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax),
+  a `workflow_call` input's `type` must be `boolean`, `number` or `string`.
+
+### Current behavior
+
+- The job's timeout is fixed at
+  `limit:workflow.dependabotReview.review.timeoutMinutes`. That is derived
+  as the app-token step's timeout plus the review step's.
+- The review step's timeout,
+  `limit:workflow.dependabotReview.review.steps.1.timeoutMinutes`, is a
+  `configured` entry. Its setting is marked provisional for L13, and its
+  hard maximum is `job.reviewStepMaxMinutes`.
+- `limit:job.budget` is the review step's timeout in milliseconds.
+- `src/budget.ts` reads `limit:job.budget` and `limit:job.window` once, when
+  the module loads, so they always hold their default values.
+- `npm run check:limits` requires each `timeout-minutes` to be a literal
+  that equals its entry.
+
+### J1. The workflow input
+
+- `on.workflow_call.inputs.job_timeout_minutes` has `type: number` and
+  `required: false`. Its `default` is the default of
+  `limit:workflow.dependabotReview.review.timeoutMinutes`, which is today's
+  job timeout.
+- The job's `timeout-minutes` is `${{ inputs.job_timeout_minutes }}`, and so
+  is the review step's. The app-token step keeps its literal
+  `limit:workflow.dependabotReview.review.steps.0.timeoutMinutes`.
+- The review step passes `job-timeout-minutes: ${{ inputs.job_timeout_minutes }}`.
+- A caller that leaves the input unset gets the default of the workflow
+  commit it pins. A caller that sets it keeps that value across re-pins,
+  even when it equals an old default (section 5).
+- The review step's own timeout now never ends the review before the job
+  timeout does. Its budget is unchanged: the pipeline still derives every
+  deadline from `limit:job.budget`. So at the default, only a hung review
+  gets more time before the runner stops it: until the job timeout instead
+  of the old step timeout.
+- A hung review then uses the job's last minutes. Today the app-token post
+  step, which revokes the token, runs in the minutes the app-token step
+  left unspent (the job timeout's register entry). A review that runs to
+  the job timeout leaves it no minutes inside the job. The runner still runs
+  the post step after a job timeout, inside its cancel deadline (resolved
+  open question 3), so the token is still revoked.
+
+### J2. Register entries
+
+- `workflow.dependabotReview.review.timeoutMinutes` becomes `configured`:
+  - **Setting:** the `job_timeout_minutes` input.
+  - **Default:** today's value.
+  - **Hard maximum:** `limit:github.hostedJobMaxMinutes`.
+  - **Hard minimum:** `job.timeoutMinMinutes`.
+  - **Basis:** `config`. The adopter bears the trade-off. A longer job
+    spends more Actions minutes and keeps a PR waiting longer. A shorter one
+    leaves less time for evidence and analysis. Its `approved` field cites
+    the user's admission of the job budget as adopter configuration on
+    2026-11-17 (section 5 and Resolved) and this amendment's approval.
+- `workflow.dependabotReview.review.steps.1.timeoutMinutes` becomes derived.
+  It equals the job timeout, because both read the same input. At the
+  default it rises from the old step value to the job timeout. That is a
+  change to a workflow `timeout-minutes`, which is Ask-first, so approving
+  this amendment approves it.
+- `job.budget` becomes the job timeout less
+  `limit:workflow.dependabotReview.review.steps.0.timeoutMinutes`, in
+  milliseconds. It is unchanged at the default.
+- New `job.timeoutMinMinutes`, derived. Sum these in milliseconds, round
+  the sum up to whole minutes once, and add
+  `limit:workflow.dependabotReview.review.steps.0.timeoutMinutes`. No term is
+  rounded on its own: rounding each term up would put the minimum above the
+  default when the evidence deadline is at its hard maximum.
+  - the evidence deadline at its setting
+    (`limit:evidence.envelope.totalTimeoutMs`);
+  - the recheck before the model call (`limit:freshness.readsPerCheck` reads
+    at `limit:github.requestTimeoutMs`);
+  - one model call at its setting (`limit:analysis.requestTimeoutMs`);
+  - `limit:analysis.publicationReserveMs`;
+  - `limit:job.freshnessAllowance`;
+  - `limit:job.preStartupAllowance`.
+
+  The minimum mirrors `limit:job.maxEvidenceDeadlineMs`. At the minimum,
+  the evidence deadline at its setting is at or below its own maximum, and
+  `limit:job.maxAnalysisTimeMs` holds at least one model call. Two bounds
+  depend on each other here: the minimum depends on the evidence deadline,
+  and the deadline's maximum depends on the job timeout. The register
+  already has such a pair: the evidence deadline and the model timeout.
+
+  The input's effective lower bound is the larger of this minimum and the
+  floor in J3. So a value at the minimum never fails at the floor, even
+  when the evidence deadline and the model timeout are set very low.
+
+- `job.reviewStepMaxMinutes` is deleted, because no setting names it any
+  more. Its test in `tests/reusable-workflow.test.ts` becomes a test of the
+  new maximum, and `src/limits.test.ts` stops listing it. Any approved spec
+  line that cites it goes into
+  `scripts/limits/superseded-citations.json` (section 4).
+- `github.hostedJobMaxMinutes` gets a new `effect` and `test`, because it
+  is now the input's hard maximum. Its `margin` says that L12 and L13 state
+  the headroom below it. It changes to `none`, with this reason: the input
+  is the job timeout itself, and GitHub ends the job at this figure either
+  way. The pipeline's own window ends earlier, by the app-token step's
+  timeout and `limit:job.preStartupAllowance`. Changing an `external` entry
+  is Ask-first (section 6), so approving this amendment approves it.
+- Tests that pin the old direction change with it:
+  - `src/config.limits.test.ts` asserts that the job timeout is
+    configurable but never a config field. It names the review step's
+    entry, which J2 makes derived, so the assertion would pass whatever the
+    code did. It must name
+    `workflow.dependabotReview.review.timeoutMinutes`.
+  - `src/limits.test.ts` checks that `job.budget` and `job.window` derive
+    from the review step's timeout. It changes to derive them from the job
+    timeout less the app-token step's.
+  - `tests/reusable-workflow.test.ts` pins literal step and job timeouts.
+    It changes to the input expressions and the register's defaults.
+
+### J3. The action reads the input
+
+- `action.yml` declares a required `job-timeout-minutes` input with no
+  `default`, which W1 Requirement 12 requires of every action input.
+- `parseRuntime` (`src/runtime.ts`) reads the input. A value that isn't a
+  plain decimal whole number with no sign, leading zero or spaces, or that
+  is above `limit:github.hostedJobMaxMinutes`, makes `parseRuntime` return
+  `null`, as a malformed `ci-workflow` does. The run then fails closed.
+- `parseRuntime` also rejects a value below a new derived floor,
+  `job.timeoutFloorMinutes`, which does not depend on the config. The config
+  is parsed inside the snapshot (`src/startup.ts`, `src/pipeline.ts`), after
+  three groups of reads:
+  - the workflow is resolved;
+  - the event is verified, and the entry recheck runs;
+  - the snapshot reads up to the config blob.
+
+  Two deadlines apply to them:
+  - **Freshness reads** are measured against `limit:job.window`. A small
+    input, such as one at or below the app-token step's timeout, makes
+    `limit:job.budget` zero or negative. Those reads are then refused, and
+    the run stops as "workflow could not be verified" at startup or as a
+    verification failure at entry. It never reaches the minimum check.
+  - **Snapshot reads** are measured against the evidence deadline at its
+    default, not the job window. A short job can end under them, and then
+    the runner stops the step.
+
+  The floor holds the app-token step's timeout,
+  `limit:job.preStartupAllowance`, and each of these reads at
+  `limit:github.requestTimeoutMs`. The sum is rounded up to whole minutes
+  once. The read counts come from register entries pinned by tests, not a
+  count made during planning:
+  - `limit:freshness.startupReads`;
+  - `limit:freshness.entryReads`;
+  - `limit:freshness.readsPerCheck` for the entry recheck;
+  - a new structural entry, `snapshot.preConfigReads`, for the snapshot
+    reads up to and including the config blob. These are a prefix of the
+    reads that `limit:snapshot.fixedReads` counts.
+
+- From startup on, the run uses the register evaluated at the input, so
+  `limit:job.budget`, `limit:job.window` and every entry derived from them
+  follow it. `src/budget.ts` reads these per run, not once when the module
+  loads.
+- **One settings map.** Today the config parser builds the run register
+  only from `limits.` fields (`settingFields` and `configRegister` in
+  `src/config.ts`), and the snapshot replaces the run register with that
+  one (`src/snapshot.ts`). That would drop the input, and every deadline
+  after the config would go back to the default. So the input and the
+  config's explicit settings form one settings map. Every caller that
+  checks bounds, builds the config register or compares a reparse with the
+  run register (`checkSettings`, `configRegister`, `runsWith`) receives
+  that map, on the first parse and on every reparse.
+- **The minimum is checked on every run.** When the run's settings are
+  known, the reviewer checks the input against `job.timeoutMinMinutes` at
+  those settings, before any other bound. This includes a run with no
+  config file: `loadTrustedReviewConfig` returns the defaults without
+  parsing when the file is missing, and the check must still run there. A
+  value below the minimum fails with category `limits`, as a setting
+  outside its bounds does. The message names the input, not the evidence
+  deadline. The failure path takes the input's name from the settings map,
+  since it is not a config field. The value is never clamped.
+
+### J4. `npm run check:limits`
+
+- A `timeout-minutes` may be the expression
+  `${{ inputs.job_timeout_minutes }}` only in two places:
+  - where its entry is the configured job timeout;
+  - where its entry is derived with the job timeout as its only input, and
+    its formula returns that input unchanged.
+
+  The check confirms the second case by evaluating the entry at the
+  default, the minimum and the maximum and comparing it with the job
+  timeout. In both cases the input's `default` must equal the job timeout's
+  default. Any other expression, or an alias, still fails, and a literal
+  must still equal its entry.
+
+- The check evaluates the register at the input's minimum, in addition to
+  the defaults and each hard maximum. It fails when:
+  - a setting leaves its bounds;
+  - a derived value is not finite;
+  - the minimum is above the maximum at the defaults;
+  - `job.timeoutFloorMinutes` is above `job.timeoutMinMinutes` at the
+    defaults. That would mean the floor, not the minimum, rejects a value
+    at the default settings.
+
+### J5. Companion amendments
+
+These land in L13's implementation PR. Each needs its own approval, which
+may come with this amendment's.
+
+- **W1 Workflow contract:** the expected YAML gains the input, the two
+  timeout expressions and the new `with` key. "those four inputs" becomes
+  "those five inputs".
+- **W1 Requirement 2:** `on.workflow_call.inputs` declares exactly
+  `ci_workflow` (string, required) and `job_timeout_minutes` (number, not
+  required, with the default in J1). The heading "Named secrets and one
+  input" changes to match.
+- **W1 Requirement 5:** the expected workflow object gains the input and
+  the review step's new `with` key. Its job and step keys are unchanged.
+- **W1 Requirement 9:** the expression set gains `inputs.job_timeout_minutes`
+  at three paths: the job's `timeout-minutes`, the review step's
+  `timeout-minutes`, and `with.job-timeout-minutes`. "Exactly these six"
+  becomes "exactly these nine".
+- **W1 Requirement 10:** the job's and the review step's timeouts read the
+  input (J1). The app-token step's timeout stays a literal.
+- **W1 Requirement 12:** `action.yml` declares exactly five inputs. The new
+  one is `job-timeout-minutes`, required, with no default. The review step
+  gains the matching `with` key.
+- **W1 testing table:** new mutations for R2 (drop the default; make the
+  input required; make it a string), R9 (read another input at one of the
+  three paths), R10 (a literal job timeout; the two timeouts read different
+  inputs) and R12 (add a default to `job-timeout-minutes`). The existing
+  mutations change: "add a second input" (R2) becomes "add a third input",
+  and "add a fifth input" (R12) becomes "add a sixth input".
+- **Action package Requirement 1:** "the four W1 action inputs" becomes
+  "the W1 action inputs".
+- **W2 item 10(b)** (`SPEC-review-orchestration.md`): `JOB_BUDGET_MS` is
+  the job timeout less the app-token step's, no longer the step timeout.
+  The job timeout is the input, no longer the step timeout plus the
+  app-token step's.
+- **Config parser, second validation pass** (`SPEC-config-parser.md`):
+  - the register is built at the explicit settings and the job timeout
+    input (J3's one settings map);
+  - a failure names the field, or the input when the input breaks a bound;
+  - the reads that load the file use the register at the input, not the
+    default register.
+- **Review config, L12 amendment** (`SPEC-review-config.md`): the rest of
+  the run uses the register at the file's settings and the input, not the
+  file's settings alone.
+- **This spec, section 5:** the job budget bullet cites this amendment for
+  the input.
+
+### Job timeout input success criteria
+
+These are the acceptance criteria for L13. The user must approve them
+before planning.
+
+1. **A lower input moves the deadlines.** A run with `job-timeout-minutes`
+   below the default and at or above the minimum gets its `limit:job.window`,
+   analysis deadline and freshness window from the input. The evidence
+   deadline's hard maximum moves with it. The test reads the analysis
+   deadline and a freshness window inside the snapshot callback, with a
+   config file that sets some other `limits` field, so a run register that
+   drops the input fails it. A reparse during analysis is accepted.
+2. **Values out of bounds fail, and nothing is clamped.**
+   - These fail closed at `parseRuntime`: a value above
+     `limit:github.hostedJobMaxMinutes`, zero, a negative number, a
+     fraction, an empty value, a value with spaces or a leading zero, and
+     a value below `job.timeoutFloorMinutes`. The hard maximum and the floor
+     themselves pass.
+   - A value at the minimum passes at the settings' lowest values, where
+     the floor is the larger bound (J2).
+   - A value below `job.timeoutMinMinutes` at the run's settings fails
+     with category `limits` and names the input. The minimum itself passes.
+     The same holds when the repository has no config file.
+   - Two-setting case: a lower evidence deadline lowers the minimum, and an
+     input that failed at the default deadline then passes.
+3. **An explicit value survives a default change.** GitHub fills in the
+   workflow's `default`, so the action always receives an explicit value,
+   and no test here can watch GitHub do it. The code proves two things
+   instead. Criterion 4 ties the workflow `default` to the register
+   default. And in a copy of the definitions with the register default
+   changed, a runtime environment whose `job-timeout-minutes` equals the old
+   default still yields the old `limit:job.budget` inside the run. The test
+   goes through `parseRuntime` and the startup run register, so code that
+   drops an input equal to the default fails it.
+4. **`npm run check:limits`** fails on each of these and passes on the
+   tree:
+   - an input default that differs from its entry;
+   - a `timeout-minutes` expression other than the input, including a
+     review step that reads a different input from the job;
+   - a derived review-step entry whose value differs from the job timeout
+     at the default, the minimum or the maximum;
+   - a floor above the minimum at the defaults.
+
+   It also evaluates the register at the minimum.
+
+5. **The W1 tests fail on their new mutations:** each J5 mutation makes its
+   named R2, R9, R10 or R12 test fail.
+6. **No other value changes at the defaults.** Evaluated at the defaults,
+   the register's values differ from `main` only in the review step's
+   timeout (J2), the deleted `job.reviewStepMaxMinutes`, and the new
+   `job.timeoutMinMinutes`, `job.timeoutFloorMinutes` and
+   `snapshot.preConfigReads`. Bases, effects, margins and tests change as
+   J2 and J3 say.
+7. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`,
+   `npm run check:limits`, `npm run format:check` and `git diff --check`.
+
+### Job timeout input boundaries
+
+- **Ask first:** the input's default value; any other new input; changing
+  the app-token step's timeout; making the input required.
+- **Never:** clamp the input; let `limit:job.window` run past the job
+  timeout less the app-token step's timeout; take the job budget from
+  anything other than the input.
+
+### Job timeout input out of scope
+
+- `docs/budget-guide.md`, which is L14
+  ([#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386)).
+- Self-hosted runners. The workflow's `runs-on` is fixed.
+- Bounding the job setup and the app-token post step. They still run in
+  the app-token step's unspent minutes, as the job timeout's register entry
+  says. If they need more, the review ends early and fails closed.
+- Changing the caller in this repository, which leaves the input unset.
+
+### Job timeout input open questions
+
+1. Should a malformed input fail closed silently at `parseRuntime`, as a
+   malformed `ci-workflow` does (J3), or publish a `limits` status the way
+   a value below the minimum does? Best guess: silently, as `ci-workflow`
+   does. A value that GitHub's `number` type accepted but the action
+   rejects means the workflow and the action disagree, and that is not a
+   config error.
+2. Should the floor (J3) hold every read before the config is parsed, or
+   only keep `limit:job.window` positive? Best guess: hold the reads. A
+   positive window alone lets an input just above the app-token step's
+   timeout starve the event checks. The run then fails verification rather
+   than naming the input.
+3. Does GitHub run an action's post step, such as the app-token
+   revocation, after the job reaches its timeout (J1)? Checked on
+   2026-11-30, the
+   [metadata syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax)
+   says `post` runs by default, with `post-if` defaulting to `always()`.
+   The [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+   says only that GitHub cancels the job at its timeout. Neither page says
+   what happens to post steps on a timeout.
+
+   **Resolved, 2026-11-30 (L13 task 1,
+   [#487](https://github.com/andrewpucci/dependency-update-advisor/issues/487)),
+   from the `actions/runner` source at commit
+   `4812b901a6bfdbca2366376b798a6c1d28c4371f`:** they run.
+   - A job timeout reaches the runner as a cancel request
+     (`src/Runner.Listener/JobDispatcher.cs`). The steps loop cancels the
+     step that is running, marks the job cancelled, and then runs the post
+     steps (`src/Runner.Worker/StepsRunner.cs`).
+   - A node action's post step with no `post-if` has the condition
+     `always()` (`src/Runner.Worker/ActionManifestManager.cs`), which holds
+     for a cancelled job. The post step runs on a fresh cancellation token
+     (`src/Runner.Worker/ExecutionContext.cs`).
+   - The listener kills the worker a fixed time after the cancel, set by
+     the cancel message's timeout and never under a minute
+     (`JobDispatcher.cs`). The post step must finish inside that time. The
+     app-token action's single revocation request does.
+   - A step that reaches its own timeout fails only that step. The job then
+     goes on to its `always()` post steps.
+
+   The service side (that a job timeout is sent as a cancel request, and
+   the cancel timeout hosted runners get) is inferred from the runner
+   source, not documented. Nothing in J1 changes.

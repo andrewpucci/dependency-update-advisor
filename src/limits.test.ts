@@ -303,23 +303,119 @@ test('derived limits are wired to the entries they sum or copy', () => {
   ]);
 });
 
-test('the job budget is derived from the dependabot review workflow timeout', () => {
-  // Since L11 item 10(b) the budget is the review step's timeout; the job's follows from it.
-  expect(dependents(REGISTER, 'workflow.dependabotReview.review.steps.1.timeoutMinutes')).toEqual(
+test('the job budget is derived from the job timeout less the app-token step', () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J2 (#385): the job timeout input sets the
+  // job's timeout; the review step's copies it, and the review gets the job less the app-token step.
+  expect(dependents(REGISTER, 'workflow.dependabotReview.review.timeoutMinutes')).toEqual(
     expect.arrayContaining([
       'job.budget',
       'job.window',
-      'workflow.dependabotReview.review.timeoutMinutes',
+      'workflow.dependabotReview.review.steps.1.timeoutMinutes',
     ]),
   );
   expect(dependents(REGISTER, 'workflow.dependabotReview.review.steps.0.timeoutMinutes')).toEqual(
-    expect.arrayContaining([
-      'job.reviewStepMaxMinutes',
-      'workflow.dependabotReview.review.timeoutMinutes',
-    ]),
+    expect.arrayContaining(['job.budget', 'job.timeoutMinMinutes', 'job.timeoutFloorMinutes']),
   );
+  expect(REGISTER.has('job.reviewStepMaxMinutes')).toBe(false);
   expect(limit('job.budget')).toBe(900_000);
   expect(limit('workflow.dependabotReview.review.timeoutMinutes')).toBe(18);
+  expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(18);
+});
+
+const MINUTE_MS = 60_000;
+
+test('the job timeout floor holds every read before the config and the time before startup', () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J3: the freshness reads at startup and entry,
+  // the entry recheck and the snapshot reads up to the config blob, each at the request timeout.
+  const reads =
+    limit('freshness.startupReads') +
+    limit('freshness.entryReads') +
+    limit('freshness.readsPerCheck') +
+    limit('snapshot.preConfigReads');
+  const milliseconds = reads * limit('github.requestTimeoutMs') + limit('job.preStartupAllowance');
+  expect(limit('job.timeoutFloorMinutes')).toBe(
+    Math.ceil(milliseconds / MINUTE_MS) +
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes'),
+  );
+});
+
+/** Evaluates a derived entry's formula at the given inputs, by input id. */
+function formulaAt(id: string, inputs: Readonly<Record<string, number>>): number {
+  const definition = runLimits().definitions.find((entry) => entry.id === id);
+  if (definition?.basis.kind !== 'derived') throw new Error(id);
+  return definition.basis.formula(...definition.basis.inputs.map((input) => inputs[input]));
+}
+
+test('the job timeout floor counts every term once, each on its own digit', () => {
+  // At the defaults the rounding can hide a dropped term, so each term is a whole number of
+  // minutes on its own decimal digit.
+  expect(
+    formulaAt('job.timeoutFloorMinutes', {
+      'freshness.startupReads': 1,
+      'freshness.entryReads': 10,
+      'freshness.readsPerCheck': 100,
+      'snapshot.preConfigReads': 1_000,
+      'github.requestTimeoutMs': MINUTE_MS,
+      'job.preStartupAllowance': 10_000 * MINUTE_MS,
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 100_000,
+    }),
+  ).toBe(111_111);
+});
+
+test('the job timeout minimum counts every term once, each on its own digit', () => {
+  expect(
+    formulaAt('job.timeoutMinMinutes', {
+      'evidence.envelope.totalTimeoutMs': MINUTE_MS,
+      'freshness.readsPerCheck': 10,
+      'github.requestTimeoutMs': MINUTE_MS,
+      'analysis.requestTimeoutMs': 100 * MINUTE_MS,
+      'analysis.publicationReserveMs': 1_000 * MINUTE_MS,
+      'job.freshnessAllowance': 10_000 * MINUTE_MS,
+      'job.preStartupAllowance': 100_000 * MINUTE_MS,
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 1_000_000,
+    }),
+  ).toBe(1_111_111);
+});
+
+test('the job timeout minimum holds the evidence deadline, one model call and what follows', () => {
+  // J2: summed in milliseconds and rounded up once, plus the app-token step's minutes.
+  const milliseconds =
+    limit('evidence.envelope.totalTimeoutMs') +
+    limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs') +
+    limit('analysis.requestTimeoutMs') +
+    limit('analysis.publicationReserveMs') +
+    limit('job.freshnessAllowance') +
+    limit('job.preStartupAllowance');
+  expect(limit('job.timeoutMinMinutes')).toBe(
+    Math.ceil(milliseconds / MINUTE_MS) +
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes'),
+  );
+  expect(limit('job.timeoutFloorMinutes')).toBeLessThanOrEqual(limit('job.timeoutMinMinutes'));
+});
+
+test('the job timeout minimum rounds once, so the evidence deadline maximum fits the default job', () => {
+  // With the deadline at its hard maximum the terms fill the job window exactly; rounding each
+  // term up on its own would put the minimum above the default job timeout.
+  // Other bounds (the packet heap) fail at this deadline; only the minimum's value is checked here.
+  const register = buildRegister(
+    runLimits().definitions,
+    new Map([['evidence.envelope.totalTimeoutMs', limit('job.maxEvidenceDeadlineMs')]]),
+  );
+  expect(register.get('job.timeoutMinMinutes')?.value).toBe(
+    limit('workflow.dependabotReview.review.timeoutMinutes'),
+  );
+});
+
+test('the job timeout minimum follows the evidence deadline and model timeout settings', () => {
+  const lower = checkSettings(
+    runLimits().definitions,
+    new Map([
+      ['evidence.envelope.totalTimeoutMs', limit('evidence.envelope.totalTimeoutMs') / 4],
+      ['analysis.requestTimeoutMs', limit('analysis.requestTimeoutMs') / 4],
+    ]),
+  ).register;
+  expect(lower.get('job.timeoutMinMinutes')?.value).toBeLessThan(limit('job.timeoutMinMinutes'));
+  expect(lower.get('job.timeoutFloorMinutes')?.value).toBe(limit('job.timeoutFloorMinutes'));
 });
 
 /** Each copy of a packet limit, paired with the packet entry whose value it mirrors. */
@@ -1443,7 +1539,14 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
           : entry,
       ),
     );
-  expect(settingProblems(withDefault(maximum))).toEqual([]);
+  // At the job timeout input's minimum (SPEC-limit-register, Job Timeout Input Amendment J4) the
+  // analysis time is one model call, so the time maximum falls below a change default at the
+  // maximum: an adopter must leave the job longer to raise changes that far. The register's own
+  // default is checked there by check:limits; this test checks the change maximum at the defaults.
+  // Exactly that one problem is expected there; any other at the job minimum still fails here.
+  const expected =
+    'packet.changes: above its hard maximum with workflow.dependabotReview.review.timeoutMinutes at its hard minimum';
+  expect(settingProblems(withDefault(maximum))).toEqual([expected]);
   expect(settingProblems(withDefault(maximum + 1))).toEqual(
     expect.arrayContaining([
       expect.stringMatching(/^packet\.(changes|bytes): .* at the defaults$/),

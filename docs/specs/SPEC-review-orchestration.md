@@ -659,6 +659,18 @@ has not been made. Item 1's "`timeout-minutes` and
 `JOB_BUDGET_MS` are unchanged" is narrowed accordingly; no job-start anchor is
 read and no clock is converted.
 
+Amended (L13; approved by the user on 2026-11-30,
+[#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+[Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+`JOB_BUDGET_MS` (`limit:job.budget`) is now the job timeout less the
+app-token step's timeout, not the review step's timeout. The job's
+`timeout-minutes` is the reusable workflow's `job_timeout_minutes` input,
+not the step timeout plus the app-token step's, and the review step's
+timeout copies it. `src/budget.ts` reads the budget, the window and both
+allowances per run (`jobBudgetMs()`, `jobWindowMs()`,
+`preStartupAllowanceMs()`, `freshnessAllowanceMs()`), and startup builds the
+run register at the input before its first read.
+
 Amended (L11, exit decision D3(a); approved by the maintainer on 2026-11-28,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
 `preStartupAllowanceMs` (`limit:job.preStartupAllowance`) is now derived:

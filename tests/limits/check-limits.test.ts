@@ -15,7 +15,16 @@ import {
   workflowLiteralProblems,
   workflowProblems,
 } from '../../scripts/limits/check.js';
-import { PENDING_AUDIT, REGISTER, limit, type Limit } from '../../src/limits.js';
+import {
+  PENDING_AUDIT,
+  REGISTER,
+  buildRegister,
+  definitionsOf,
+  limit,
+  settingProblems,
+  type Limit,
+  type LimitDefinition,
+} from '../../src/limits.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const FLOOR = SPEC_VALUE_FLOOR;
@@ -34,7 +43,7 @@ function reading(files: Record<string, string>): (path: string) => string | null
 const CLEAN_WORKFLOWS = [
   {
     file: '.github/workflows/dependabot-review.yml',
-    text: 'jobs:\n  review:\n    timeout-minutes: 18\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 15\n',
+    text: 'jobs:\n  review:\n    timeout-minutes: 18\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 18\n',
   },
   { file: '.github/workflows/ci.yml', text: 'jobs:\n  quality:\n    timeout-minutes: 10\n' },
   {
@@ -51,7 +60,7 @@ test('a workflow job timeout that differs from its register entry is a problem',
   const workflows = [
     {
       file: '.github/workflows/dependabot-review.yml',
-      text: 'jobs:\n  review:\n    timeout-minutes: 17\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 15\n',
+      text: 'jobs:\n  review:\n    timeout-minutes: 17\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 18\n',
     },
     CLEAN_WORKFLOWS[1],
     CLEAN_WORKFLOWS[2],
@@ -252,8 +261,240 @@ test('a timeout written through an alias or expression is a problem', () => {
     expect(
       workflowProblems(REGISTER, [CLEAN_WORKFLOWS[0], aliased, CLEAN_WORKFLOWS[2]]),
       value,
-    ).toContainEqual(expect.stringContaining('must be a literal number'));
+    ).toContainEqual(
+      // An input expression is accepted only where an input sets the entry (J4); this one does not.
+      expect.stringMatching(/must be a literal number|sets no register entry/),
+    );
   }
+});
+
+// SPEC-limit-register, Job Timeout Input Amendment J4: a sample register in which a workflow input
+// sets the job timeout, and the review step's timeout is a derived copy of it.
+const JOB_TIMEOUT = 'workflow.dependabotReview.review.timeoutMinutes';
+const REVIEW_STEP = 'workflow.dependabotReview.review.steps.1.timeoutMinutes';
+
+function inputRegister(
+  edit: (definition: LimitDefinition) => LimitDefinition = (definition) => definition,
+): ReadonlyMap<string, Limit> {
+  const value = limit(JOB_TIMEOUT);
+  const definitions = definitionsOf(REGISTER).map((definition): LimitDefinition => {
+    if (definition.id === JOB_TIMEOUT)
+      return edit({
+        ...definition,
+        value,
+        basis: { kind: 'config', bears: 'the adopter', approved: 'a sample approval' },
+        configurable: {
+          setting: 'inputs.job_timeout_minutes',
+          default: value,
+          maximum: 'github.hostedJobMaxMinutes',
+          minimum: 'job.timeoutMinMinutes',
+        },
+      });
+    if (definition.id === REVIEW_STEP) {
+      const { configurable: _setting, value: _value, ...rest } = definition;
+      return edit({
+        ...rest,
+        basis: {
+          kind: 'derived',
+          inputs: [JOB_TIMEOUT],
+          formula: (minutes: number) => minutes,
+          description: 'a copy',
+        },
+      });
+    }
+    if (definition.id === 'job.budget' && definition.basis.kind === 'derived')
+      return edit({
+        ...definition,
+        basis: {
+          ...definition.basis,
+          inputs: [JOB_TIMEOUT, 'workflow.dependabotReview.review.steps.0.timeoutMinutes'],
+          formula: (job: number, appToken: number) => (job - appToken) * 60_000,
+        },
+      });
+    return edit(definition);
+  });
+  return buildRegister(definitions);
+}
+
+const inputWorkflow = (
+  options: {
+    default?: number;
+    job?: string;
+    step?: string;
+    appToken?: string;
+    passes?: string | null;
+  } = {},
+) => ({
+  file: '.github/workflows/dependabot-review.yml',
+  text: [
+    'on:',
+    '  workflow_call:',
+    '    inputs:',
+    '      job_timeout_minutes:',
+    '        type: number',
+    `        default: ${options.default ?? limit(JOB_TIMEOUT)}`,
+    'jobs:',
+    '  review:',
+    `    timeout-minutes: ${options.job ?? '${{ inputs.job_timeout_minutes }}'}`,
+    '    steps:',
+    '      - id: app-token',
+    `        timeout-minutes: ${options.appToken ?? '3'}`,
+    '      - uses: review',
+    `        timeout-minutes: ${options.step ?? '${{ inputs.job_timeout_minutes }}'}`,
+    ...(options.passes === null
+      ? []
+      : [
+          '        with:',
+          `          job-timeout-minutes: ${options.passes ?? '${{ inputs.job_timeout_minutes }}'}`,
+        ]),
+    '',
+  ].join('\n'),
+});
+
+test('a job and review step timeout that read the job timeout input pass', () => {
+  expect(
+    workflowProblems(inputRegister(), [inputWorkflow(), CLEAN_WORKFLOWS[1], CLEAN_WORKFLOWS[2]]),
+  ).toEqual([]);
+});
+
+// Code review of #494: the action derives its job budget from the value the review step passes,
+// so that value must be the same input the job's timeout reads.
+test.each([
+  ['a literal', '30', 'passes job-timeout-minutes 30, not ${{ inputs.job_timeout_minutes }}'],
+  [
+    'another input',
+    '${{ inputs.other_minutes }}',
+    'passes job-timeout-minutes ${{ inputs.other_minutes }}, not ${{ inputs.job_timeout_minutes }}',
+  ],
+])('a step that passes %s as job-timeout-minutes is a problem', (_name, passes, message) => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ passes }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([expect.stringContaining(message)]);
+});
+
+test('a workflow whose timeout reads an input no step passes on is a problem', () => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ passes: null }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([
+    expect.stringContaining('no step passes inputs.job_timeout_minutes as job-timeout-minutes'),
+  ]);
+});
+
+test('a job timeout input default that differs from its register entry is a problem', () => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ default: limit(JOB_TIMEOUT) - 1 }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([
+    expect.stringContaining('job_timeout_minutes default'),
+    expect.stringContaining('job_timeout_minutes default'),
+  ]);
+});
+
+test('a review step that reads another input than the job is a problem', () => {
+  // The other input declares the same default, so only the input's name can tell them apart.
+  const workflow = inputWorkflow({ step: '${{ inputs.other_minutes }}' });
+  const declared = workflow.text.replace(
+    'jobs:',
+    `      other_minutes:\n        type: number\n        default: ${limit(JOB_TIMEOUT)}\njobs:`,
+  );
+  const problems = workflowProblems(inputRegister(), [
+    { ...workflow, text: declared },
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  // It also passes no such input to the action, which the with check reports.
+  expect(problems).toEqual([
+    expect.stringMatching(
+      /job review step 1 .*inputs\.other_minutes, which sets no register entry/,
+    ),
+    expect.stringContaining('no step passes inputs.other_minutes as other-minutes'),
+  ]);
+});
+
+test('an input expression on an entry no input sets is a problem', () => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ appToken: '${{ inputs.job_timeout_minutes }}' }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([expect.stringContaining('job review step 0')]);
+});
+
+test.each([
+  // Equal at the default and the minimum, not at the maximum.
+  ['the maximum', (minutes: number) => Math.min(minutes, limit(JOB_TIMEOUT))],
+  // Equal at the default and the maximum, not at the minimum.
+  ['the minimum', (minutes: number) => Math.max(minutes, limit(JOB_TIMEOUT))],
+])(
+  'a derived review step timeout that differs from the job timeout at %s is a problem',
+  (_where, formula) => {
+    // A copy must match at the default, the minimum and the maximum.
+    const register = inputRegister((definition) =>
+      definition.id === REVIEW_STEP && definition.basis.kind === 'derived'
+        ? { ...definition, basis: { ...definition.basis, formula } }
+        : definition,
+    );
+    const problems = workflowProblems(register, [
+      inputWorkflow(),
+      CLEAN_WORKFLOWS[1],
+      CLEAN_WORKFLOWS[2],
+    ]);
+    expect(problems).toEqual([expect.stringContaining('job review step 1')]);
+  },
+);
+
+test('the register is evaluated with the job timeout input at its minimum', () => {
+  expect(settingProblems(inputRegister())).toEqual([]);
+  // A minimum that leaves no time for the evidence deadline breaks bounds there.
+  const register = inputRegister((definition) =>
+    definition.id === 'job.timeoutMinMinutes' && definition.basis.kind === 'derived'
+      ? {
+          ...definition,
+          basis: { ...definition.basis, formula: () => limit('job.timeoutFloorMinutes') },
+        }
+      : definition,
+  );
+  expect(settingProblems(register)).toContainEqual(
+    expect.stringContaining(`with ${JOB_TIMEOUT} at its hard minimum`),
+  );
+});
+
+test('a job timeout floor equal to the minimum at the defaults is not a problem', () => {
+  // The two may meet (the minimum is then the floor); only a floor above it rejects a valid input.
+  const register = inputRegister((definition) =>
+    definition.id === 'job.timeoutFloorMinutes' && definition.basis.kind === 'derived'
+      ? {
+          ...definition,
+          basis: { ...definition.basis, formula: () => limit('job.timeoutMinMinutes') },
+        }
+      : definition,
+  );
+  expect(register.get('job.timeoutFloorMinutes')?.value).toBe(limit('job.timeoutMinMinutes'));
+  expect(settingProblems(register)).not.toContainEqual(
+    expect.stringContaining('job.timeoutFloorMinutes is above job.timeoutMinMinutes'),
+  );
+});
+
+test('a job timeout floor above the minimum at the defaults is a problem', () => {
+  const register = inputRegister((definition) =>
+    definition.id === 'job.timeoutFloorMinutes' && definition.basis.kind === 'derived'
+      ? {
+          ...definition,
+          basis: { ...definition.basis, formula: () => limit('job.timeoutMinMinutes') + 1 },
+        }
+      : definition,
+  );
+  expect(settingProblems(register)).toContainEqual(
+    expect.stringContaining('job.timeoutFloorMinutes is above job.timeoutMinMinutes'),
+  );
 });
 
 test('only the unlisted line in a file with an allowlisted one is a problem', () => {

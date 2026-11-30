@@ -109,6 +109,7 @@ test('keeps the npm and uv collector results for a mixed-case GITHUB_REPOSITORY'
     INPUT_GITHUB_TOKEN: 'read-token',
     INPUT_APP_TOKEN: 'app-token',
     INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+    INPUT_JOB_TIMEOUT_MINUTES: '18',
     GITHUB_REPOSITORY: 'Example/Consumer',
     GITHUB_REPOSITORY_ID: '101',
   });

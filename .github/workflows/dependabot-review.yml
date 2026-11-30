@@ -7,6 +7,11 @@ on:
         description: Repository-relative file path of the intended CI workflow.
         type: string
         required: true
+      job_timeout_minutes:
+        description: Minutes before GitHub cancels the review job; the review gets this less the app-token step.
+        type: number
+        required: false
+        default: 18
     secrets:
       llm_api_key:
         required: true
@@ -24,7 +29,7 @@ jobs:
   review:
     name: Dependabot review
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: ${{ inputs.job_timeout_minutes }}
     steps:
       - id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -35,9 +40,10 @@ jobs:
           permission-issues: write
           permission-statuses: write
       - uses: $/.github/actions/dependabot-review
-        timeout-minutes: 15
+        timeout-minutes: ${{ inputs.job_timeout_minutes }}
         with:
           github-token: ${{ github.token }}
           app-token: ${{ steps.app-token.outputs.token }}
           llm-api-key: ${{ secrets.llm_api_key }}
           ci-workflow: ${{ inputs.ci_workflow }}
+          job-timeout-minutes: ${{ inputs.job_timeout_minutes }}

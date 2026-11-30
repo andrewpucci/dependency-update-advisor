@@ -50,6 +50,12 @@ test('declares the complete reviewer action interface and committed node24 bundl
         description: 'Repository-relative file path of the intended CI workflow.',
         required: true,
       },
+      // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): required with no default, so
+      // the workflow passes the value its job timeout reads.
+      'job-timeout-minutes': {
+        description: "The job's timeout-minutes, from which the review derives its job budget.",
+        required: true,
+      },
     },
     runs: {
       using: 'node24',
@@ -66,6 +72,7 @@ test('declares the complete reviewer action interface and committed node24 bundl
     'app-token': '${{ steps.app-token.outputs.token }}',
     'llm-api-key': '${{ secrets.llm_api_key }}',
     'ci-workflow': '${{ inputs.ci_workflow }}',
+    'job-timeout-minutes': '${{ inputs.job_timeout_minutes }}',
   });
 });
 

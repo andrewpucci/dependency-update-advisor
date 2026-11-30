@@ -322,7 +322,13 @@ By convention, specs are value-free: they cite a register entry as
   dated platform citations, a committed comment-limit probe that
   measured GitHub's comment limit in bytes
   (`limit:github.comment.maxBodyBytes`), and a comment cap derived from
-  it.
+  it. A
+  [job timeout input amendment](SPEC-limit-register.md#job-timeout-input-amendment)
+  for L13 ([#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385))
+  is approved for planning, 2026-11-30, and implemented on
+  `claude/next-open-issue-a7b5cf`, pending review and merge: a
+  reusable-workflow input for the job timeout, from which the register
+  derives the job budget, with a hard minimum derived at the run's settings.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution
   for O1 #23; renderer implementation is pending overall review and merge.
   No desktop or narrow preview yet includes the policy guide link.

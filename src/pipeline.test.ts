@@ -18,7 +18,8 @@ import type { EventReads, RepositoryIdentity, ReviewIdentity } from './event.js'
 import { createEventReads } from './adapters.js';
 import { createRehearsalSink } from './handoff.js';
 import { OWNERSHIP_WATCH_MS, runReview, type PipelineInput } from './pipeline.js';
-import { limit } from './limits.js';
+import { limit, withRunLimits } from './limits.js';
+import { runAtJobTimeout } from './budget.js';
 import {
   ASSESSMENT_FAILURE_REASONS,
   MODEL_FAILURE_CATEGORIES,
@@ -1433,6 +1434,19 @@ test('ends analysis job.freshnessAllowance before the job window closes', async 
   await runReview(input);
   const [call] = vi.mocked(assessmentModule.reviewPacket).mock.calls;
   const deadline = limit('job.window') - limit('job.freshnessAllowance');
+  expect(call?.[0].deadlineMs).toBe(deadline);
+});
+
+test('ends analysis at the lowered job window of a job timeout input', async () => {
+  // SPEC-limit-register, Job Timeout Input Amendment criterion 1 (#385): the analysis deadline
+  // follows the run's job timeout, so a deadline computed once at load, at the default, fails.
+  vi.mocked(assessmentModule.reviewPacket).mockClear();
+  const run = runAtJobTimeout(limit('job.timeoutMinMinutes'));
+  const { input } = await setup({ evidence: 'changes' });
+  await withRunLimits(run, () => runReview(input));
+  const [call] = vi.mocked(assessmentModule.reviewPacket).mock.calls;
+  const deadline = withRunLimits(run, () => limit('job.window') - limit('job.freshnessAllowance'));
+  expect(deadline).toBeLessThan(limit('job.window') - limit('job.freshnessAllowance'));
   expect(call?.[0].deadlineMs).toBe(deadline);
 });
 

@@ -101,8 +101,15 @@ jobs:
           ci-workflow: ${{ inputs.ci_workflow }}
 ```
 
-`action.yml` declares those four inputs, each with a description and
-`required: true`, and no `default`, so the workflow passes every value
+Amended (L13; approved by the user on 2026-11-30,
+[#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385)):
+the workflow also declares the `job_timeout_minutes` input, and the job's
+and the reviewer step's `timeout-minutes` read it. Requirements 2, 5, 9 and
+10 give the exact shape.
+
+`action.yml` declares those four inputs (five since L13, Requirement 12),
+each with a description and `required: true`, and no `default`, so the
+workflow passes every value
 explicitly and nothing is read from ambient state. `runs` is unchanged.
 
 - **Token permissions.** `contents: read` and `pull-requests: read` come from
@@ -228,6 +235,17 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    passed, not for having a value, so an unset caller secret can arrive
    empty. The action must fail closed on an empty key (W2); planning
    confirms the doc.
+
+   Amended (L13; approved by the user on 2026-11-30,
+   [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+   [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+   `on.workflow_call.inputs` declares exactly `ci_workflow` and
+   `job_timeout_minutes`. The second is `type: number`, `required: false`,
+   and its `default` is the default of
+   `limit:workflow.dependabotReview.review.timeoutMinutes`, so a caller
+   that leaves it unset gets the register default and one that sets it
+   keeps its value across re-pins.
+
 3. **Minimum permissions.** Workflow-level `permissions` is exactly
    `actions: read`, `contents: read`, and `pull-requests: read`. No `permissions`
    key exists at job or step level, including `permissions: {}`.
@@ -243,6 +261,13 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    `services`, `defaults`, `concurrency`, or `outputs` key exists at any
    level. This closes pinned actions the denylist missed, such as
    `actions/github-script`, and any `run:` step, cache input, or `setup-*`.
+
+   Amended (L13; approved by the user on 2026-11-30,
+   [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+   [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+   the expected workflow object gains the `job_timeout_minutes` input and
+   reads it at the two timeouts; the job and step keys are unchanged.
+
 6. **Pinned third-party code.** The one third-party `uses` is a full 40-hex SHA
    followed by a `# v<version>` comment, checked on the line. A static test
    cannot show that the SHA belongs to the official
@@ -275,6 +300,14 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    `with.github-token`; `inputs.ci_workflow` in `with.ci-workflow`. A swap of
    two values, `toJSON(secrets)`, `secrets['x']`, or any `github.event.*`
    fails.
+
+   Amended (L13; approved by the user on 2026-11-30,
+   [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+   [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+   the set gains `inputs.job_timeout_minutes` at three paths: the job's
+   `timeout-minutes`, the reviewer step's `timeout-minutes`, and
+   `with.job-timeout-minutes`, so it holds nine.
+
 10. **Bounded execution.** The job sets `timeout-minutes: 15`. No
     `continue-on-error`, and no `concurrency` key, at workflow, job, or step
     level; W2's claim design owns serialization.
@@ -296,6 +329,16 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
     `timeout-minutes`, and `with`; item 5 and the expected workflow above are
     narrowed accordingly.
 
+    Amended (L13; approved by the user on 2026-11-30,
+    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+    [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+    the job's and the reviewer step's `timeout-minutes` are both
+    `${{ inputs.job_timeout_minutes }}`, which sets
+    `limit:workflow.dependabotReview.review.timeoutMinutes`; the reviewer
+    step's entry is a copy of it. Workflow expressions have no arithmetic, so
+    the review's budget, `limit:job.budget`, is the job timeout less the
+    app-token step's. The app-token step's timeout stays a literal.
+
 11. **Publication point.** The SHA callers pin is a commit whose push-to-`main`
     CI run passed (A1 requirement 5). The exact SHA, commands, and outcomes
     are recorded on #25. The workflow cannot contain its own SHA.
@@ -313,6 +356,14 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
 13. **Parse hygiene.** The workflow and `action.yml` parse without errors, and
     contain no anchor, alias, merge key, or duplicate key.
 
+    Amended (L13; approved by the user on 2026-11-30,
+    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+    [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+    `action.yml` declares exactly five inputs. The fifth,
+    `job-timeout-minutes`, is `required: true` with no `default`, and the
+    reviewer step passes it as
+    `job-timeout-minutes: ${{ inputs.job_timeout_minutes }}`.
+
 ## Testing Strategy
 
 `tests/reusable-workflow.test.ts`, run by `npm test -- --run`. Each
@@ -329,16 +380,16 @@ mutation, test name, and result on #25 before the task closes.
 | Test                 | Mutations that must fail it                                                                                                                                                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R1 trigger           | add `workflow_run`, `pull_request_target`, `workflow_dispatch`, `push`, or `schedule`                                                                                                                                                                         |
-| R2 secrets and input | rename a secret (including back to `review_app_id`), add a fourth, make one optional, add a second input, drop or optionalize `ci_workflow`                                                                                                                   |
+| R2 secrets and input | rename a secret (including back to `review_app_id`), add a fourth, make one optional, add a third input, drop or optionalize `ci_workflow`; drop the `job_timeout_minutes` default, make it required, or make it a string (L13)                               |
 | R3 permissions       | add `contents: write`; add job-level `permissions` or `permissions: {}`                                                                                                                                                                                       |
 | R4 resolution        | use `./.github/actions/dependabot-review` or append `@main`                                                                                                                                                                                                   |
 | R5 shape             | add `actions/checkout`, `download-artifact`, `cache`, `setup-node`, or a pinned `actions/github-script`; add a `run:` step, a second job, `strategy`, `environment`, `runs-on: self-hosted`, a step or job `if` (including `if: false`), or reorder the steps |
 | R6 pinning           | pin to `@v3`; delete the comment; replace it with `# x`                                                                                                                                                                                                       |
 | R7 placement         | put the App key or id in the reviewer `with`; pass `llm_api_key` to the token step; add a non-secret `env` block at any level; alias the private key into a step `name`                                                                                       |
 | R8 token scope       | use the deprecated `app-id` in place of `client-id`; drop a `permission-*`; add `permission-contents`, `repositories`, `skip-token-revoke`, or `github-api-url`                                                                                               |
-| R9 expressions       | swap `github-token` and `app-token` values; interpolate `github.event.workflow_run.head_branch`; use `toJSON(secrets)` or `secrets['x']`; add a bare `if: github.event.workflow_run.actor.login == 'x'`                                                       |
-| R10 bounds           | remove `timeout-minutes`; add `continue-on-error: true` at job or step level; add `concurrency` at workflow or job level                                                                                                                                      |
-| R12 action.yml       | add a fifth input; drop one; add a `default`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                                                                           |
+| R9 expressions       | swap `github-token` and `app-token` values; interpolate `github.event.workflow_run.head_branch`; use `toJSON(secrets)` or `secrets['x']`; add a bare `if: github.event.workflow_run.actor.login == 'x'`; read another input at a `timeout-minutes` (L13)      |
+| R10 bounds           | remove `timeout-minutes`; add `continue-on-error: true` at job or step level; add `concurrency` at workflow or job level; write a literal job timeout, or have the two timeouts read different inputs (L13)                                                   |
+| R12 action.yml       | add a sixth input (a fifth before L13); drop one; add a `default`, including to `job-timeout-minutes`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                  |
 | R13 parse            | add an anchor or alias, a merge key, or a duplicate key                                                                                                                                                                                                       |
 
 Evidence-only, not asserted in CI: Requirement 11 (publication point), the

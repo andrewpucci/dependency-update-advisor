@@ -1,8 +1,8 @@
 import { reviewPacket, type AssessmentInput } from './assessment.js';
 import {
   evidenceReadEnvelope,
-  FRESHNESS_ALLOWANCE_MS,
-  JOB_WINDOW_MS,
+  freshnessAllowanceMs,
+  jobWindowMs,
   researchCacheLimits,
 } from './budget.js';
 import { createResearchCache } from './evidence/research-cache.js';
@@ -570,7 +570,7 @@ async function evaluateEvidence(
             apiKey: input.llmApiKey,
             evaluatedAt: input.evaluationTime,
             // The final freshness check needs its allowance inside the job window.
-            deadlineMs: started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS,
+            deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
             signalAttempts: researched.signalAttempts,
             researchIncomplete: researched.unavailable.length > 0,
             signal,

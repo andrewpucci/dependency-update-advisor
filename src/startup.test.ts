@@ -47,6 +47,7 @@ const environment = {
   INPUT_APP_TOKEN: 'app-token',
   INPUT_LLM_API_KEY: '',
   INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+  INPUT_JOB_TIMEOUT_MINUTES: '18',
   GITHUB_REPOSITORY: 'example/consumer',
   GITHUB_REPOSITORY_ID: '101',
 };
@@ -79,6 +80,20 @@ test('rejects malformed action configuration without echoing input values', asyn
   ).resolves.toBe(NOT_WIRED_EXIT_CODE);
   expect(stderr).toEqual(['dependabot-review: runtime configuration invalid; no review ran.']);
   expect(stderr.join('\n')).not.toContain('sentinel-token');
+});
+
+test.each([
+  ['malformed', '20.5'],
+  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['below the floor', String(limit('job.timeoutFloorMinutes') - 1)],
+])('names a job-timeout-minutes input that is %s, without echoing it', async (_name, value) => {
+  // Code review of #494: the generic message did not point at the new input.
+  const stderr: string[] = [];
+  await expect(
+    runStartup((line) => stderr.push(line), { ...environment, INPUT_JOB_TIMEOUT_MINUTES: value }),
+  ).resolves.toBe(NOT_WIRED_EXIT_CODE);
+  expect(stderr).toEqual(['dependabot-review: job-timeout-minutes input invalid; no review ran.']);
+  expect(stderr.join('\n')).not.toContain(value);
 });
 
 test('uses exit codes that differ from a Node load failure', () => {
@@ -166,6 +181,7 @@ test('accepts the hyphenated input environment names supplied by GitHub Actions'
     INPUT_APP_TOKEN: _appToken,
     INPUT_LLM_API_KEY: _llmApiKey,
     INPUT_CI_WORKFLOW: _workflow,
+    INPUT_JOB_TIMEOUT_MINUTES: _jobTimeout,
     ...runnerEnvironment
   } = environment;
   const stderr: string[] = [];
@@ -178,6 +194,7 @@ test('accepts the hyphenated input environment names supplied by GitHub Actions'
       'INPUT_APP-TOKEN': 'app-token',
       'INPUT_LLM-API-KEY': sentinel,
       'INPUT_CI-WORKFLOW': '.github/workflows/ci.yml',
+      'INPUT_JOB-TIMEOUT-MINUTES': '18',
     },
     dependenciesFor(github),
   );
@@ -864,4 +881,52 @@ test('the raw event is unreachable once verification is done, before the first t
   }
   expect(parsed).toBeDefined();
   expect(reachable).toBe(false);
+});
+
+// SPEC-limit-register, Job Timeout Input Amendment J3 (#385): from startup on the run uses the
+// register at the job timeout input, so a lowered input moves every deadline.
+const LOWERED_JOB_TIMEOUT = limit('job.timeoutMinMinutes');
+const loweredWindow =
+  (LOWERED_JOB_TIMEOUT - limit('workflow.dependabotReview.review.steps.0.timeoutMinutes')) *
+    60_000 -
+  limit('job.preStartupAllowance');
+
+test('the review runs with the job window of a lowered job timeout input', async () => {
+  vi.mocked(pipelineModule.runReview).mockClear();
+  const seen: number[] = [];
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async () => {
+    seen.push(limit('job.window'), limit('job.budget'));
+    throw new Error('stop after reading the run register');
+  });
+  await start(mockGithub(), { INPUT_JOB_TIMEOUT_MINUTES: String(LOWERED_JOB_TIMEOUT) });
+  expect(seen).toEqual([loweredWindow, loweredWindow + limit('job.preStartupAllowance')]);
+  expect(loweredWindow).toBeLessThan(limit('job.window'));
+});
+
+test('startup refuses its workflow read past the window of a lowered job timeout input', async () => {
+  // The event read takes longer than the lowered window but less than the default one.
+  const late = (loweredWindow + limit('job.window')) / 2;
+  const at = (minutes: string) => {
+    const clock = { now: 0 };
+    const github = mockGithub();
+    return start(
+      github,
+      { INPUT_JOB_TIMEOUT_MINUTES: minutes },
+      {
+        now: () => clock.now,
+        readEvent: async () => {
+          clock.now = late;
+          return eventFile;
+        },
+      },
+    );
+  };
+  const lowered = await at(String(LOWERED_JOB_TIMEOUT));
+  expect(lowered.stderr).toEqual([
+    'dependabot-review: workflow could not be verified; no review ran.',
+  ]);
+  const unchanged = await at(String(limit('workflow.dependabotReview.review.timeoutMinutes')));
+  expect(unchanged.stderr).not.toContain(
+    'dependabot-review: workflow could not be verified; no review ran.',
+  );
 });

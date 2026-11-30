@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test';
-import { JOB_WINDOW_MS } from './budget.js';
+import { jobWindowMs } from './budget.js';
 import {
   createGithubTransport,
   parseRuntime,
@@ -17,6 +17,7 @@ const env = {
   INPUT_APP_TOKEN: 'app-token',
   INPUT_LLM_API_KEY: '',
   INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+  INPUT_JOB_TIMEOUT_MINUTES: '18',
   GITHUB_REPOSITORY: 'example/consumer',
   GITHUB_REPOSITORY_ID: '101',
 };
@@ -29,6 +30,7 @@ test('accepts trusted caller context and preserves an empty LLM key for failure 
     repository: { id: 101, owner: 'example', name: 'consumer' },
     workflowFile: 'ci.yml',
     workflowPath: '.github/workflows/ci.yml',
+    jobTimeoutMinutes: 18,
   });
 });
 
@@ -69,6 +71,7 @@ test('accepts the hyphenated input names the GitHub runner supplies', () => {
     'INPUT_APP-TOKEN': 'app-token',
     'INPUT_LLM-API-KEY': '',
     'INPUT_CI-WORKFLOW': '.github/workflows/ci.yml',
+    'INPUT_JOB-TIMEOUT-MINUTES': '18',
     GITHUB_REPOSITORY: 'example/consumer',
     GITHUB_REPOSITORY_ID: '101',
   };
@@ -78,6 +81,35 @@ test('accepts the hyphenated input names the GitHub runner supplies', () => {
     appToken: 'app-token',
     llmApiKey: null,
     workflowPath: '.github/workflows/ci.yml',
+    jobTimeoutMinutes: 18,
+  });
+});
+
+// SPEC-limit-register, Job Timeout Input Amendment J3 (#385): a malformed value, one above the
+// hosted-job limit, or one below the floor fails closed before any read; nothing is clamped.
+const JOB_TIMEOUT_INPUT = 'INPUT_JOB_TIMEOUT_MINUTES';
+
+test.each([
+  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['zero', '0'],
+  ['negative', '-18'],
+  ['a fraction', '18.5'],
+  ['empty', ''],
+  ['missing', undefined],
+  ['padded with spaces', ' 18'],
+  ['written with a leading zero', '018'],
+  ['written with a sign', '+18'],
+  ['below the floor', String(limit('job.timeoutFloorMinutes') - 1)],
+])('rejects a job timeout input %s', (_name, value) => {
+  expect(parseRuntime({ ...env, [JOB_TIMEOUT_INPUT]: value })).toBeNull();
+});
+
+test.each([
+  ['the floor', limit('job.timeoutFloorMinutes')],
+  ['the hosted-job limit', limit('github.hostedJobMaxMinutes')],
+])('accepts a job timeout input at %s', (_name, minutes) => {
+  expect(parseRuntime({ ...env, [JOB_TIMEOUT_INPUT]: String(minutes) })).toMatchObject({
+    jobTimeoutMinutes: minutes,
   });
 });
 
@@ -346,7 +378,7 @@ describe('freshness reads and the shared evidence deadline', () => {
         return new Response('{}');
       },
     });
-    clock = JOB_WINDOW_MS;
+    clock = jobWindowMs();
     await expect(transport.readRun(repo, 401)).resolves.toEqual({
       kind: 'unavailable',
       reason: 'budget',
@@ -372,7 +404,7 @@ describe('freshness reads and the shared evidence deadline', () => {
       kind: 'unavailable',
       reason: 'budget',
     });
-    clock = JOB_WINDOW_MS;
+    clock = jobWindowMs();
     await expect(transport.readRun(repo, 401)).resolves.toEqual({
       kind: 'unavailable',
       reason: 'budget',
@@ -393,7 +425,7 @@ describe('freshness reads and the shared evidence deadline', () => {
     await expect(transport.readBlob(repo, 'a'.repeat(40))).resolves.toMatchObject({
       kind: 'available',
     });
-    clock = started + JOB_WINDOW_MS - 1_000;
+    clock = started + jobWindowMs() - 1_000;
     await expect(transport.readRun(repo, 401)).resolves.toMatchObject({
       kind: 'available',
     });
@@ -401,7 +433,7 @@ describe('freshness reads and the shared evidence deadline', () => {
 
   test.each([
     ['after the shared deadline', pastEvidenceDeadline, w2GithubLimits().requestTimeoutMs],
-    ['near the job end', JOB_WINDOW_MS - 1_000, 1_000],
+    ['near the job end', jobWindowMs() - 1_000, 1_000],
   ])(
     'times a freshness read made %s out at the smaller of the request timeout and the time left',
     async (_name, at, timeout) => {

@@ -200,6 +200,19 @@ load the file use the default register. Register-evaluated bounds are
 outside JSON Schema document validation, like the raw byte cap, and the
 agreement fixtures cover only the document contract.
 
+Amended (L13; approved by the user on 2026-11-30,
+[#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+[Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+the second pass builds the register at one settings map: the explicit
+settings and the job timeout input, `inputs.job_timeout_minutes`. GitHub
+fills in the input's default, so the input is always set, even at its
+default. The input's own bounds are checked before any other, and a failure
+there names the input, with the calling workflow as its file, instead of a
+field. The reads
+that load the file use the register at the input, not the default register.
+A missing file runs the same second pass on the input alone, so the input's
+minimum holds with or without a file.
+
 Amended (L11, area 2; approved by the maintainer on 2026-11-27,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
 `limit:snapshot.maxBlobBytes` is now itself the decoded bytes one GitHub blob

@@ -13,6 +13,9 @@ inputs:
   ci-workflow:
     description: Repository-relative file path of the intended CI workflow.
     required: true
+  job-timeout-minutes:
+    description: The job's timeout-minutes, from which the review derives its job budget.
+    required: true
 runs:
   using: node24
   main: dist/index.js

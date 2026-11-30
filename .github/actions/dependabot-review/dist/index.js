@@ -450,6 +450,8 @@ function aboveFloor(register) {
 	const floor = register.get("packet.floorBytes")?.value;
 	return packet === void 0 || floor === void 0 || packet >= floor;
 }
+/** The `setting` of an entry that a reusable-workflow input sets, not the config file. */
+const WORKFLOW_INPUT_SETTING_PREFIX = "inputs.";
 const MiB = 1048576;
 /**
 * Tags a package's target-release stage tries: `v<version>` and `<version>`, or one
@@ -2337,14 +2339,20 @@ const DEFINITIONS = [
 		effect: "More than limit:packet.facts facts for one dependency rejects the context with budget on context.",
 		test: "src/schema.test.ts > enforces the context fact count independently of excerpt and packet bounds"
 	}),
-	configured("workflow.dependabotReview.review.steps.1.timeoutMinutes", 15, "minutes", {
-		setting: "reusable-workflow input timeout-minutes (L13, provisional)",
-		maximum: "job.reviewStepMaxMinutes"
-	}, "The adopter: a longer review spends more of their Actions minutes and leaves a PR waiting longer for its review, and a shorter one leaves less time for evidence and analysis. Section 5 admitted the job budget as configuration on 2026-11-17 through a reusable-workflow input (L13). Since L11 item 10 the timeout is on the review step, which the runner times from the step's own start, after the action download and the app-token step; its hard maximum is GitHub's hosted-job limit less the time before the step.", {
-		protects: "The runner kills the review step at its timeout-minutes, timed from the step's start, so the pipeline's deadlines must finish inside that wall-clock limit.",
-		effect: "The runner cancels the step when the timeout passes; the pipeline derives its job budget from this value, so its deadlines are set to end before it.",
+	configured("workflow.dependabotReview.review.timeoutMinutes", 18, "minutes", {
+		setting: "inputs.job_timeout_minutes",
+		maximum: "github.hostedJobMaxMinutes",
+		minimum: "job.timeoutMinMinutes"
+	}, "The adopter: a longer job spends more of their Actions minutes and leaves a PR waiting longer for its review, and a shorter one leaves less time for evidence and analysis. The reusable workflow's job_timeout_minutes input sets the job's timeout-minutes, and the review step's copies it; workflow expressions have no arithmetic, so the review's budget is this less the app-token step's timeout (limit:job.budget). The job setup (the action download) and the app-token post step's one revocation request are bounded by no register value; they run in the app-token step's minutes that step does not spend, and if they pass them the job timeout ends the review early, which fails closed. The runner still runs the post step after a job timeout, inside its cancel deadline (#487).", {
+		protects: "The runner kills the job at its timeout-minutes, timed from the job's start, so the pipeline's deadlines must finish inside that wall-clock limit less the time before the review step.",
+		effect: "The runner cancels the job when the timeout passes; the pipeline derives its job budget from this value less the app-token step, so its deadlines are set to end before it.",
 		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
-	}, L11_STOPS_APPROVAL),
+	}, "approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), which made the reusable-workflow input the user admitted as configuration on 2026-11-17 (section 5, Resolved) the job's timeout"),
+	derived("workflow.dependabotReview.review.steps.1.timeoutMinutes", "minutes", ["workflow.dependabotReview.review.timeoutMinutes"], (job) => job, "The review step's timeout-minutes reads the same job_timeout_minutes input as the job's, so it is a copy of limit:workflow.dependabotReview.review.timeoutMinutes and never ends the review before the job timeout does; the review's own budget is limit:job.budget. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), in place of L11 item 10(b)'s step timeout, from which the job timeout was derived.", {
+		protects: "Keeps the review step's timeout from cutting the review short of the job timeout the adopter set.",
+		effect: "The runner cancels the step when the timeout passes; the job timeout, timed from an earlier start, passes first.",
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+	}),
 	{
 		id: "appToken.maxRequests",
 		value: 12,
@@ -2384,20 +2392,10 @@ const DEFINITIONS = [
 		effect: "The runner cancels the step when the timeout passes; the job fails before the review starts, which fails closed.",
 		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
 	}),
-	derived("job.reviewStepMaxMinutes", "minutes", ["github.hostedJobMaxMinutes", "workflow.dependabotReview.review.steps.0.timeoutMinutes"], (hosted, appToken) => hosted - appToken, "The longest review step a hosted job can hold: GitHub's hosted-job limit less the app-token step's timeout (limit:workflow.dependabotReview.review.steps.0.timeoutMinutes). Approved by the maintainer on 2026-11-28 (L11, item 10(b), #383). Since the item 10 review follow-up (2026-11-28) the app-token step's timeout stands in place of job.preStepAllowance, which is deleted.", {
-		protects: "Keeps the adopter's review-step timeout, with the app-token step's, inside GitHub's hosted-job limit.",
-		effect: "Not enforced: check:limits evaluates the register with the step timeout at this value; the workflow input that sets it lands with L13.",
-		test: "none: the hard maximum of a setting the workflow does not read yet (L13); check:limits evaluates it"
-	}),
-	derived("workflow.dependabotReview.review.timeoutMinutes", "minutes", ["workflow.dependabotReview.review.steps.0.timeoutMinutes", "workflow.dependabotReview.review.steps.1.timeoutMinutes"], (appToken, review) => appToken + review, "The job's timeout: the app-token step's timeout and the review step's, so the runner ends the job no earlier than either step's own timeout. The job setup (the action download) and the app-token post step's one revocation request are bounded by no register value; they run in the app-token step's minutes that step does not spend, and if they pass them the job timeout ends the review step early, which fails closed. Approved by the maintainer on 2026-11-28 (L11, item 10(b), #383). Since the item 10 review follow-up (2026-11-28) the app-token step's timeout stands in place of job.preStepAllowance, which is deleted.", {
-		protects: "The runner kills the job at its timeout-minutes, timed from the job's start, so the job must outlast both steps' own timeouts.",
-		effect: "The runner cancels the job when the timeout passes; the review step ends first at its own timeout unless the job setup, the app-token step and its post step together pass the app-token step's timeout.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
-	}),
-	derived("job.budget", "milliseconds", ["workflow.dependabotReview.review.steps.1.timeoutMinutes"], (minutes) => minutes * 6e4, "The runner's wall-clock limit for the review is the review step's timeout-minutes, in milliseconds, timed from the step's start (L11, item 10(b)).", {
-		protects: "The runner's wall-clock limit for the review step; every pipeline deadline is measured against it.",
+	derived("job.budget", "milliseconds", ["workflow.dependabotReview.review.timeoutMinutes", "workflow.dependabotReview.review.steps.0.timeoutMinutes"], (job, appToken) => (job - appToken) * 6e4, "The review's wall-clock budget: the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes) less the app-token step's (limit:workflow.dependabotReview.review.steps.0.timeoutMinutes), in milliseconds, timed from the review step's start. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), in place of L11 item 10(b)'s review step timeout.", {
+		protects: "The time the review step has before the job timeout, assuming the job setup and the app-token step fit the app-token step's timeout; every pipeline deadline is measured against it.",
 		effect: "Not reached directly; it is the input to job.window, which sets the pipeline's deadlines.",
-		test: "none: derived into job.window; no code compares against job.budget itself. JOB_BUDGET_MS (src/budget.ts:4) is read only by budget.test.ts, and job.window (src/budget.ts:15) is compared in src/runtime.ts:187 (now - started >= window) and used as the analysis deadline in src/pipeline.ts:500"
+		test: "src/budget.test.ts > reads the job budget and window per run, at the job timeout input"
 	}),
 	{
 		id: "runner.startupMs",
@@ -2425,9 +2423,36 @@ const DEFINITIONS = [
 		effect: "A freshness read started at or after the window is refused with budget and no request is sent; one still in flight is cut off with timeout.",
 		test: "src/runtime.test.ts > refuses a freshness read after the job window without a request"
 	}),
+	derived("job.timeoutFloorMinutes", "minutes", [
+		"freshness.startupReads",
+		"freshness.entryReads",
+		"freshness.readsPerCheck",
+		"snapshot.preConfigReads",
+		"github.requestTimeoutMs",
+		"job.preStartupAllowance",
+		"workflow.dependabotReview.review.steps.0.timeoutMinutes"
+	], (startup, entry, recheck, snapshot, requestMs, preStartup, appToken) => Math.ceil(((startup + entry + recheck + snapshot) * requestMs + preStartup) / 6e4) + appToken, "The least job timeout that holds every GitHub read before the config is parsed, which no adopter setting can shorten: startup's workflow resolve (limit:freshness.startupReads), event verification (limit:freshness.entryReads), the entry recheck (limit:freshness.readsPerCheck) and the snapshot reads up to the config blob (limit:snapshot.preConfigReads), each at limit:github.requestTimeoutMs, with limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385).", {
+		protects: "Keeps a job timeout input from ending the job, or refusing its freshness reads, before the config is read, so a run with too small a value is rejected at the input instead of failing verification.",
+		effect: "parseRuntime rejects a job-timeout-minutes input below it and the run fails closed before any read (L13, #385).",
+		test: "src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup"
+	}),
+	derived("job.timeoutMinMinutes", "minutes", [
+		"evidence.envelope.totalTimeoutMs",
+		"freshness.readsPerCheck",
+		"github.requestTimeoutMs",
+		"analysis.requestTimeoutMs",
+		"analysis.publicationReserveMs",
+		"job.freshnessAllowance",
+		"job.preStartupAllowance",
+		"workflow.dependabotReview.review.steps.0.timeoutMinutes"
+	], (evidenceMs, recheckReads, requestMs, modelCallMs, publicationMs, freshnessMs, preStartup, appToken) => Math.ceil((evidenceMs + recheckReads * requestMs + modelCallMs + publicationMs + freshnessMs + preStartup) / 6e4) + appToken, "The least job timeout at the run's settings that holds the evidence deadline (limit:evidence.envelope.totalTimeoutMs), the before-model recheck (limit:freshness.readsPerCheck reads of limit:github.requestTimeoutMs), one model call (limit:analysis.requestTimeoutMs), the publication reserve (limit:analysis.publicationReserveMs), the final freshness allowance (limit:job.freshnessAllowance) and limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout. It mirrors limit:job.maxEvidenceDeadlineMs: at it, the evidence deadline is at or below its maximum and limit:job.maxAnalysisTimeMs holds one model call. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385).", {
+		protects: "Keeps a job timeout input from leaving less than one model call after the evidence deadline, so a run whose adopter left the deadline and the model timeout unset fails on the input it set instead of on them.",
+		effect: "A job-timeout-minutes input below it, at the run settings, fails the review config with category limits naming the input (L13, #385).",
+		test: "src/limits.test.ts > the job timeout minimum holds the evidence deadline, one model call and what follows"
+	}),
 	derived("job.freshnessAllowance", "milliseconds", ["freshness.readsPerCheck", "github.requestTimeoutMs"], (reads, requestMs) => reads * requestMs, "The final freshness check's sequential reads, each allowed the GitHub request timeout: limit:freshness.readsPerCheck × limit:github.requestTimeoutMs. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Reserves time at the end of the job window for the three sequential freshness reads, so the final re-verification finishes before the runner's timeout.",
-		effect: "Analysis must end this long before the window end, since the analysis deadline is started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS.",
+		effect: "Analysis must end this long before the window end, since the analysis deadline is started + jobWindowMs() - freshnessAllowanceMs() (src/pipeline.ts).",
 		test: "src/pipeline.test.ts > ends analysis job.freshnessAllowance before the job window closes"
 	}),
 	derived("freshness.readsPerCheck", "count", [], () => 3, "A freshness recheck reads the workflow run, the pull request and the base-to-head comparison, one after another, from fixed call sites (reverifyReviewBinding, src/event.ts). Approved by the maintainer on 2026-11-27 (L11, #383).", {
@@ -3494,6 +3519,11 @@ const DEFINITIONS = [
 		effect: "The config parser rejects a snapshot request share below it with category limits; a share that leaves no excerpt file read is rejected through limit:context.maxSourceCandidates.",
 		test: "src/snapshot.test.ts > a single-directory layout reads exactly the snapshot share for the excerpt file cap"
 	}),
+	derived("snapshot.preConfigReads", "count", [], () => 5, "The snapshot reads before the config is parsed: the repository, the commit, the root listing, the .github listing and the config blob (src/snapshot.ts), fixed call sites and a prefix of limit:snapshot.fixedReads. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385).", {
+		protects: "Counts the snapshot reads made before the config is parsed, so the job timeout floor holds them before any adopter setting is known.",
+		effect: "Not enforced: it sizes limit:job.timeoutFloorMinutes.",
+		test: "src/snapshot.test.ts > the config is parsed after exactly snapshot.preConfigReads snapshot reads"
+	}),
 	{
 		id: "context.maxSourceCandidates",
 		unit: "count",
@@ -4372,10 +4402,10 @@ const DEFINITIONS = [
 			url: "https://docs.github.com/en/actions/reference/limits#existing-system-limits",
 			checked: "2026-11-22",
 			platformValue: 360,
-			margin: "none: this is the platform figure itself (6 hours); a job that reaches it is terminated and fails. L12 and L13 state the headroom below it."
+			margin: "none: the job timeout input is the job's timeout itself, and GitHub ends the job at this figure either way; the pipeline's own window ends earlier, by the app-token step's timeout and limit:job.preStartupAllowance (approved by the user on 2026-11-30, SPEC-limit-register, Job Timeout Input Amendment J2, #385)."
 		},
-		effect: "Not enforced yet; L13 makes it the hard maximum of the job budget input. Each workflow sets its own timeout-minutes far below it.",
-		test: "none: platform figure; L12 and L13 make it the hard maximum of the job budget"
+		effect: "The hard maximum of the job timeout input: parseRuntime rejects a job-timeout-minutes input above it and the run fails closed (L13, #385).",
+		test: "src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup"
 	},
 	derived("upstream.releasePageSize", "count", ["github.pageSize"], copy, "The release ladder starts at GitHub's per_page maximum for listing releases, limit:github.pageSize (https://docs.github.com/en/rest/releases/releases#list-releases, \"max 100\"), as the compare ladder does (#471), so releases that fit read in the fewest pages. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "The start size of the release page-size ladder is bounded, so a release page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).",
@@ -26676,12 +26706,40 @@ function explicitSettings(limits, fields) {
 	return settings;
 }
 /**
+* The settings a reusable-workflow input sets, at the current run's values: startup builds the
+* run register at the job timeout input, and the config joins it there (SPEC-limit-register, Job
+* Timeout Input Amendment J3, #385). GitHub fills in an input's default, so the action always
+* receives an explicit value and an input at its default is set like any other.
+*/
+function inputSettings(definitions) {
+	const { register } = runLimits();
+	const settings = /* @__PURE__ */ new Map();
+	for (const entry of definitions) {
+		if (entry.configurable?.setting.startsWith("inputs.") !== true) continue;
+		const value = register.get(entry.id)?.value;
+		if (value !== void 0) settings.set(entry.id, value);
+	}
+	return settings;
+}
+/** Where a workflow input is set, which a `limits` error naming one reports as its file. */
+const INPUT_SOURCE = "the calling workflow";
+/** One settings map: the run's workflow inputs and the file's explicit settings. */
+function runSettings(explicit, definitions) {
+	return new Map([...inputSettings(definitions), ...explicit]);
+}
+/** The name an error gives each setting: its config field, or the workflow input that sets it. */
+function settingNames(definitions, settings) {
+	const names = settingFields(definitions);
+	for (const entry of definitions) if (settings.has(entry.id) && entry.configurable && !names.has(entry.id)) names.set(entry.id, entry.configurable.setting);
+	return names;
+}
+/**
 * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
 * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
 * explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
 * for a joint maximum each unset member, marked `(default)`.
 */
-function limitsFailure(problem, register, explicit, fields) {
+function limitsFailure(problem, register, explicit, fields, inputs = /* @__PURE__ */ new Map()) {
 	const named = (ids) => ids.filter((id) => fields.has(id));
 	const set = named(problem.shares).filter((id) => explicit.has(id));
 	const own = problem.setting !== void 0 && explicit.has(problem.setting);
@@ -26691,7 +26749,7 @@ function limitsFailure(problem, register, explicit, fields) {
 	return {
 		ok: false,
 		error: {
-			file: CONFIG_FILE,
+			file: first !== void 0 && inputs.has(first) ? INPUT_SOURCE : CONFIG_FILE,
 			category: "limits",
 			field: first === void 0 ? LIMITS_FIELD : fields.get(first),
 			bound: problem.bound,
@@ -26705,23 +26763,28 @@ function limitsFailure(problem, register, explicit, fields) {
 * from those.
 */
 const PROBLEM_ORDER = [
+	"input",
 	"own",
 	"shared",
 	"moved default",
 	"derived"
 ];
-function problemRank(problem, explicit) {
-	const rank = problem.setting !== void 0 ? explicit.has(problem.setting) ? "own" : "moved default" : problem.kind === "joint-maximum" || problem.kind === "packet-floor" ? "shared" : "derived";
+function problemRank(problem, explicit, inputs) {
+	const rank = problem.setting !== void 0 ? inputs.has(problem.setting) ? "input" : explicit.has(problem.setting) ? "own" : "moved default" : problem.kind === "joint-maximum" || problem.kind === "packet-floor" ? "shared" : "derived";
 	return PROBLEM_ORDER.indexOf(rank);
 }
 /**
 * The second pass (SPEC-config-parser, Amended L12): the register built at the explicit settings
 * must hold every bound, and the excerpt files must fit the snapshot request share there.
 */
-function invalidSettings(explicit, excerptFiles, definitions, fields) {
+function invalidSettings(fileSettings, excerptFiles, definitions) {
+	const inputs = inputSettings(definitions);
+	const explicit = runSettings(fileSettings, definitions);
+	const fields = settingNames(definitions, explicit);
 	const { register, problems } = checkSettings(definitions, explicit);
-	const [first] = [...problems].sort((a, b) => problemRank(a, explicit) - problemRank(b, explicit));
-	if (first) return limitsFailure(first, register, explicit, fields);
+	const rank = (problem) => problemRank(problem, explicit, inputs);
+	const [first] = [...problems].sort((a, b) => rank(a) - rank(b));
+	if (first) return limitsFailure(first, register, explicit, fields, inputs);
 	const bound = "context.maxSourceCandidates";
 	if (excerptFiles <= (register.get(bound)?.value ?? 0)) return void 0;
 	const shares = sharedSettings(register, bound).filter((id) => fields.has(id));
@@ -26741,10 +26804,11 @@ function copyLimits(limits) {
 }
 /**
 * The register a run with this config uses: the register definitions at the file's explicit
-* settings, every other setting at its default (SPEC-limit-register section 5).
+* settings and the run's workflow inputs, every other setting at its default (SPEC-limit-register
+* section 5; Job Timeout Input Amendment J3, #385).
 */
 function configRegister(config, definitions = runLimits().definitions) {
-	return buildRegister(definitions, explicitSettings(config.limits, settingFields(definitions)));
+	return buildRegister(definitions, runSettings(explicitSettings(config.limits, settingFields(definitions)), definitions));
 }
 /**
 * Whether the current run evaluates the register built from this config. A reparse in analysis
@@ -26782,7 +26846,7 @@ function parseReviewConfig(text, definitions = runLimits().definitions) {
 	const context = document.context;
 	const policy = document.policy;
 	const limits = document[LIMITS_FIELD];
-	const invalid = invalidSettings(explicitSettings(limits, fields), context?.excerptFiles?.length ?? 0, definitions, fields);
+	const invalid = invalidSettings(explicitSettings(limits, fields), context?.excerptFiles?.length ?? 0, definitions);
 	if (invalid) return invalid;
 	const overrides = { ...policy?.verdicts };
 	const config = defaultConfig();
@@ -26844,13 +26908,17 @@ async function loadTrustedReviewConfig(checkoutRoot) {
 			path = join(path, component);
 			const resolved = await resolveConfigEntry(root, path, index === 0);
 			if (!resolved.ok) return resolved;
-			if (resolved.path === null) return {
-				ok: true,
-				config: defaultConfig(),
-				origin: "missing",
-				overrides: {},
-				minimumReleaseAgeDaysExplicit: false
-			};
+			if (resolved.path === null) {
+				const invalid = invalidSettings(/* @__PURE__ */ new Map(), 0, runLimits().definitions);
+				if (invalid) return invalid;
+				return {
+					ok: true,
+					config: defaultConfig(),
+					origin: "missing",
+					overrides: {},
+					minimumReleaseAgeDaysExplicit: false
+				};
+			}
 			path = resolved.path;
 		}
 		return await readConfigFile(path);
@@ -29703,24 +29771,31 @@ async function reviewPacket(input) {
 }
 
 // src/budget.ts
-/** The runner's wall-clock limit for the job, mirroring the workflow's `timeout-minutes`. */
-const JOB_BUDGET_MS = limit("job.budget");
+/** The register entry the reusable workflow's job_timeout_minutes input sets (L13, #385). */
+const JOB_TIMEOUT_ID = "workflow.dependabotReview.review.timeoutMinutes";
 /**
-* Time the review step spends before `runStartup` takes its job start: Node load, the relaunch,
-* and the self-check. It is an allowance, not a measurement.
+* The register a run uses from startup on: the definitions evaluated at the job timeout input,
+* so the job budget, the job window and every deadline derived from them follow it
+* (SPEC-limit-register, Job Timeout Input Amendment J3, #385). The config's settings join it once
+* the config is parsed.
 */
-const PRE_STARTUP_ALLOWANCE_MS = limit("job.preStartupAllowance");
+function runAtJobTimeout(minutes, definitions = runLimits().definitions) {
+	return Object.freeze({
+		definitions,
+		register: buildRegister(definitions, /* @__PURE__ */ new Map([[JOB_TIMEOUT_ID, minutes]]))
+	});
+}
 /**
-* The job window measured from the startup job start. The freshness reads and the analysis
-* deadline read this, never `JOB_BUDGET_MS` directly; analysis and publication reserve their own
-* time inside it.
+* The job window measured from the startup job start, at the run's job timeout. The freshness reads
+* and the analysis deadline read this, never the job budget directly; analysis and publication
+* reserve their own time inside it.
 */
-const JOB_WINDOW_MS = limit("job.window");
+const jobWindowMs = () => limit("job.window");
 /**
 * Reserved at the end of the job window for the final freshness re-verification: three sequential
 * reads (run, pull request, comparison) at the request timeout. Analysis must end before it.
 */
-const FRESHNESS_ALLOWANCE_MS = limit("job.freshnessAllowance");
+const freshnessAllowanceMs = () => limit("job.freshnessAllowance");
 /** Bounds for all pre-analysis evidence reads. Time is shared; every reader gets what remains. */
 const evidenceReadEnvelope = perRun(() => Object.freeze({
 	maxRequests: limit("evidence.envelope.maxRequests"),
@@ -38632,7 +38707,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 				config: trusted.config,
 				apiKey: input.llmApiKey,
 				evaluatedAt: input.evaluationTime,
-				deadlineMs: started + JOB_WINDOW_MS - FRESHNESS_ALLOWANCE_MS,
+				deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
 				signalAttempts: researched.signalAttempts,
 				researchIncomplete: researched.unavailable.length > 0,
 				signal,
@@ -38718,12 +38793,26 @@ function workflow(value) {
 		file: match[1]
 	});
 }
+/**
+* The job-timeout-minutes input as a whole number of minutes, or null when it is not a plain
+* decimal one or lies outside its config-independent bounds: above limit:github.hostedJobMaxMinutes
+* or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout Input Amendment J3,
+* #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
+* run's settings are known. Nothing is clamped.
+*/
+function jobTimeoutMinutes(value) {
+	if (value === void 0 || !/^[1-9]\d*$/u.test(value)) return null;
+	const minutes = Number(value);
+	if (minutes > limit("github.hostedJobMaxMinutes") || minutes < limit("job.timeoutFloorMinutes")) return null;
+	return minutes;
+}
 function parseRuntime(value) {
 	const githubToken = value["INPUT_GITHUB-TOKEN"] ?? value.INPUT_GITHUB_TOKEN;
 	const appToken = value["INPUT_APP-TOKEN"] ?? value.INPUT_APP_TOKEN;
 	const repo = repository(value.GITHUB_REPOSITORY, value.GITHUB_REPOSITORY_ID);
 	const selectedWorkflow = workflow(value["INPUT_CI-WORKFLOW"] ?? value.INPUT_CI_WORKFLOW);
-	if (!plainText(githubToken) || !plainText(appToken) || !repo || !selectedWorkflow) return null;
+	const jobTimeout = jobTimeoutMinutes(value["INPUT_JOB-TIMEOUT-MINUTES"] ?? value.INPUT_JOB_TIMEOUT_MINUTES);
+	if (!plainText(githubToken) || !plainText(appToken) || !repo || !selectedWorkflow || jobTimeout === null) return null;
 	const candidateLlmApiKey = value["INPUT_LLM-API-KEY"] ?? value.INPUT_LLM_API_KEY;
 	const llmApiKey = plainText(candidateLlmApiKey) ? candidateLlmApiKey : null;
 	return Object.freeze({
@@ -38732,7 +38821,8 @@ function parseRuntime(value) {
 		llmApiKey,
 		repository: repo,
 		workflowPath: selectedWorkflow.path,
-		workflowFile: selectedWorkflow.file
+		workflowFile: selectedWorkflow.file,
+		jobTimeoutMinutes: jobTimeout
 	});
 }
 function route(...segments) {
@@ -38796,7 +38886,7 @@ function createGithubTransport(dependencies) {
 	const read = async (share, url, signal) => {
 		const limits = w2GithubLimits()[share];
 		const spent = used[share];
-		const window = share === "freshness" ? JOB_WINDOW_MS : w2GithubLimits().totalTimeoutMs;
+		const window = share === "freshness" ? jobWindowMs() : w2GithubLimits().totalTimeoutMs;
 		if (signal?.aborted || ++spent.requests > limits.maxRequests || dependencies.now() - started >= window) return {
 			kind: "unavailable",
 			reason: "budget"
@@ -38979,9 +39069,17 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 	const jobStartedAt = dependencies.now();
 	const runtime = parseRuntime(environment);
 	if (!runtime) {
-		writeError("dependabot-review: runtime configuration invalid; no review ran.");
+		writeError(parseRuntime({
+			...environment,
+			"INPUT_JOB-TIMEOUT-MINUTES": void 0,
+			INPUT_JOB_TIMEOUT_MINUTES: String(limit("workflow.dependabotReview.review.timeoutMinutes"))
+		}) !== null ? "dependabot-review: job-timeout-minutes input invalid; no review ran." : "dependabot-review: runtime configuration invalid; no review ran.");
 		return NOT_WIRED_EXIT_CODE;
 	}
+	return withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes), () => review(writeError, environment, dependencies, runtime, jobStartedAt));
+}
+/** The review after startup has parsed its runtime, inside the run register at its job timeout. */
+async function review(writeError, environment, dependencies, runtime, jobStartedAt) {
 	try {
 		const eventPath = environment.GITHUB_EVENT_PATH;
 		const eventName = environment.GITHUB_EVENT_NAME;
