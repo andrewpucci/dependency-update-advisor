@@ -518,8 +518,11 @@ export function adopterSettings(register: ReadonlyMap<string, Limit>): Limit[] {
   });
 }
 
-/** A source path under `src/`, `scripts/` or `tests/`, not part of a longer path. */
-const SOURCE_PATH = /(?<![\w./-])(?:src|scripts|tests)\//;
+/**
+ * A source path under `src/`, `scripts/` or `tests/`, with or without a leading `./` or `../`, but
+ * not part of a longer path such as a URL.
+ */
+const SOURCE_PATH = /(?<![\w./-])(?:\.{1,2}\/)?(?:src|scripts|tests)\//;
 
 /**
  * An adopter setting's register text must not state a value or source path by hand: a digit or a

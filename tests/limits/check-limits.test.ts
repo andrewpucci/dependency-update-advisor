@@ -1207,6 +1207,17 @@ test.each([
     'Configured roots above the cap make the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are not read and each adds a budget gap.',
   ],
   ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See src/analysis.ts.`],
+  // Fresh-context review of L14, N3: the rule's reach, pinned.
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See ./src/analysis.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See ../src/analysis.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See scripts/limits/check.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See tests/limits/x.test.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} A \`20\` call cap.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} Replies stay under 4MiB.`],
+  [
+    'analysis.maxCalls',
+    `${entryOf('analysis.maxCalls').effect} See limit:analysis.maxUnits, about 5 units.`,
+  ],
 ])('an effect that states a value or source path by hand is a problem (%s)', (id, effect) => {
   const problems = valueProblems(withEffect(id, effect));
   expect(problems).toHaveLength(1);
