@@ -2704,7 +2704,7 @@ const DEFINITIONS = [
 		setting: "limits.evidenceBytes.publishTimeSignal",
 		maximum: "signals.publishTimes.maxTotalBytesMax",
 		followsMaximum: true
-	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults.", {
+	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults.", {
 		protects: "Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it"
@@ -2723,7 +2723,7 @@ const DEFINITIONS = [
 			kind: "measured",
 			command: "npm run probe:parse-cost -- packument",
 			corpus: "the 30 public npm packuments listed in PACKUMENTS (scripts/probe-parse-cost/packument.ts): widely used packages, packages with long release histories and small ones, 12,925 to 31,623,399 decoded bytes, read from registry.npmjs.org as the publish-time reader reads them (accept: application/json, the body sliced at limit:packet.textBytes, the stream-json parser with the reader's options), on Node 24.22.3. Fixture: tests/probe-parse-cost/fixtures/packument.json holds the bytes and tokens per packument, by position",
-			statistic: "max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. The probe reads live registry documents, which grow with every release and which nothing pins, so the rate is re-measured, not reproduced: a re-run reads other bytes and may give another rate. The probe measures whole documents, while the reader parses at most min(limit:evidence.envelope.maxResponseBytes, the share) of each one, 1 MiB at the defaults; on the 12 packuments over 1 MiB, the rate over their first 1 MiB was at most 0.2053 in a spot check on 2026-11-29 (not a recorded probe run), under the adopted 0.2118, which is kept",
+			statistic: "max: the largest tokens per decoded byte of any packument, 0.21179, rounded up to 4 significant figures (0.2118); the others ran from 0.138 to 0.2077. The maximum gives the smallest share, so the work cap still binds on every packument read. The probe reads live registry documents, which grow with every release and which nothing pins, so the rate is re-measured, not reproduced: a re-run reads other bytes and may give another rate. The probe measures whole documents. When the rate was adopted the reader parsed at most min(limit:evidence.envelope.maxResponseBytes, the share) of each one, 1 MiB at the defaults; on the 12 packuments over 1 MiB, the rate over their first 1 MiB was at most 0.2053 in a spot check on 2026-11-29 (not a recorded probe run), under the adopted 0.2118, which is kept. Since its per-response cap became the share (approved by the maintainer on 2026-11-29, #480), the reader parses whole documents up to the share, as the probe measures them",
 			headroom: "none: a platform property of npm registry documents, not a demand; the rounding up makes it an upper bound for the packuments read",
 			measured: "2026-11-29"
 		},
@@ -36698,14 +36698,14 @@ const MAX_JSON_DEPTH = limit("research.maxJsonDepth");
 function remaining(input) {
 	return Math.max(1, Math.min(evidenceReadEnvelope().totalTimeoutMs, Math.floor(input.deadline - input.now())));
 }
-function limits(share, input) {
+function limits(share, input, responseCap = "envelope") {
 	const { maxRequests, maxTotalBytes } = share;
 	return {
 		maxRequests,
 		maxPages: maxRequests,
 		maxTagCandidates: limit("research.maxTagCandidates"),
 		maxTagDepth: limit("research.maxTagDepth"),
-		maxResponseBytes: Math.min(evidenceReadEnvelope().maxResponseBytes, maxTotalBytes),
+		maxResponseBytes: responseCap === "share" ? maxTotalBytes : Math.min(evidenceReadEnvelope().maxResponseBytes, maxTotalBytes),
 		maxTotalBytes,
 		maxJsonEntries: MAX_JSON_ENTRIES,
 		maxJsonDepth: MAX_JSON_DEPTH,
@@ -36821,7 +36821,7 @@ async function enrichSignalsStage(input, dependencies, readers, progress, fail, 
 	const malware = createMalwareReader(limits(shares.malware, input), shared);
 	const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
 	const { cache: _cache, ...uncached } = shared;
-	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), uncached);
+	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input, "share"), uncached);
 	const upstream = createUpstreamReader(limits(shares.upstream, input), {
 		...shared,
 		githubToken,

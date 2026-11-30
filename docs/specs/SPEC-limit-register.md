@@ -646,6 +646,22 @@ research cache, so the share holds no heap or cache memory:
   defaults. An explicit setting is kept, and one above the maximum is
   rejected as before.
 
+Amended (#480, per-response cap; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time reader's per-response cap is its byte share, not
+`min(limit:evidence.envelope.maxResponseBytes, share)`. Every other reader
+keeps the envelope's response cap.
+
+- The envelope cap guards a response that is buffered before its size is
+  checked. This reader buffers none: it streams the body through its token
+  parser, keeps only the times it asked for, and bypasses the research
+  cache.
+- It still charges every chunk, as it arrives, against both the response cap
+  (now the share) and the share's total.
+- `limit:research.maxWork` still bounds its parse work, one unit per parser
+  token, so a packument larger than the envelope cap is read only while the
+  work cap allows.
+
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):

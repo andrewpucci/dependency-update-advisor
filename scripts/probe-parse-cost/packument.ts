@@ -10,8 +10,8 @@
  * fixture line (tests/probe-parse-cost/fixtures/packument.json) with the largest rate. It prints
  * no name or URL. It reads live registry documents, which grow with every release and which
  * nothing pins, so each run re-measures the rate against the documents as they are then rather
- * than reproducing an earlier one. It measures whole documents; the reader parses at most
- * min(limit:evidence.envelope.maxResponseBytes, its share) of each.
+ * than reproducing an earlier one. It measures whole documents, as the reader parses them: its
+ * per-response cap is its byte share (#480), so it reads each document up to the share.
  */
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';

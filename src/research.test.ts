@@ -508,7 +508,9 @@ test('caps every reader at its share, so the readers together stay inside the en
     expect(actual, name).toMatchObject({
       maxRequests: share.maxRequests,
       maxTotalBytes: share.maxTotalBytes,
-      maxResponseBytes: Math.min(MiB, share.maxTotalBytes),
+      // The publish-time reader's per-response cap is its share (#480).
+      maxResponseBytes:
+        name === 'publish times' ? share.maxTotalBytes : Math.min(MiB, share.maxTotalBytes),
     });
     expect(share.maxRequests, name).toBeLessThanOrEqual(ceiling.maxRequests);
     expect(share.maxTotalBytes, name).toBeLessThanOrEqual(ceiling.maxTotalBytes);
@@ -659,10 +661,11 @@ test('opens every research reader with its register limits and the share the reg
       maxPages: share.maxRequests,
       maxTagCandidates: registered('research.maxTagCandidates'),
       maxTagDepth: registered('research.maxTagDepth'),
-      maxResponseBytes: Math.min(
-        registered('evidence.envelope.maxResponseBytes'),
-        share.maxTotalBytes,
-      ),
+      // The publish-time reader streams and keeps no body, so its cap is its share (#480).
+      maxResponseBytes:
+        name === 'publish times'
+          ? share.maxTotalBytes
+          : Math.min(registered('evidence.envelope.maxResponseBytes'), share.maxTotalBytes),
       maxTotalBytes: share.maxTotalBytes,
       maxJsonEntries: registered('research.maxJsonEntries'),
       maxJsonDepth: registered('research.maxJsonDepth'),
@@ -703,6 +706,75 @@ test('the publish-time reader is opened without the research cache; the other si
   expect(times).not.toHaveProperty('cache');
   expect(dependencies(npmRegistryModule.createNpmRegistryReader, 1)?.cache).toBe(cache);
   expect(dependencies(advisoryReadModule.createMalwareReader)?.cache).toBe(cache);
+});
+
+test('a packument over the envelope response cap but within the share is read in full; the envelope cap refuses it', async () => {
+  const { fixture, packet } = await scenario();
+  const opened = [
+    publishTimesModule.createNpmPublishTimeReader,
+    npmRegistryModule.createNpmRegistryReader,
+    advisoryReadModule.createMalwareReader,
+    upstreamReadModule.createUpstreamReader,
+    signalReadModule.createPolicySignalReader,
+    advisoryReadModule.createAdvisoryReader,
+  ];
+  for (const mock of opened) vi.mocked(mock).mockClear();
+  await runResearch(base(fixture, packet));
+  type Opened = { maxResponseBytes: number; maxTotalBytes: number };
+  const limitsOf = (mock: unknown) =>
+    vi.mocked(mock as (limits: Opened) => unknown).mock.calls.map(([value]) => value);
+  const envelope = registered('evidence.envelope.maxResponseBytes');
+  const [times] = limitsOf(publishTimesModule.createNpmPublishTimeReader);
+  if (!times) throw new Error('publish-time reader');
+  expect(times.maxResponseBytes).toBe(times.maxTotalBytes);
+  expect(times.maxResponseBytes).toBeGreaterThan(2 * envelope);
+  // Every other reader keeps the envelope's response cap.
+  for (const mock of opened.slice(1))
+    for (const other of limitsOf(mock))
+      expect(other.maxResponseBytes).toBeLessThanOrEqual(envelope);
+  // A two-response packument: the publish-time reader, at the limits research gave it, reads it
+  // to the end; at the envelope cap the other readers get, the same body is refused with budget.
+  const name = 'fixture-large';
+  const body = JSON.stringify({
+    name,
+    versions: { pad: 'x'.repeat(2 * envelope) },
+    time: { '1.0.0': '2026-01-01T00:00:00.000Z' },
+  });
+  expect(Buffer.byteLength(body)).toBeGreaterThan(2 * envelope);
+  const read = async (limits: Opened) => {
+    const reader = publishTimesModule.createNpmPublishTimeReader(limits, {
+      now: () => 0,
+      fetch: async () => new Response(body, { headers: { 'content-type': 'application/json' } }),
+    });
+    if (reader.kind !== 'ready') throw new Error('reader');
+    const result = await reader.read({
+      name,
+      versions: ['1.0.0'],
+      source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
+      evaluationTime,
+    });
+    reader.close();
+    return result;
+  };
+  expect(await read(times)).toMatchObject({
+    kind: 'times',
+    times: { '1.0.0': Date.parse('2026-01-01T00:00:00.000Z') },
+  });
+  expect(await read({ ...times, maxResponseBytes: envelope })).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // The share total and the work cap still bind: a share one byte short of the body refuses it,
+  // and so does a work cap below its tokens.
+  const short = Buffer.byteLength(body) - 1;
+  expect(await read({ ...times, maxResponseBytes: short, maxTotalBytes: short })).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  expect(await read({ ...times, maxWork: 10 } as Opened)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
 });
 
 test('stops research GitHub requests at the quota reserve, keeping other hosts and completed members', async () => {
