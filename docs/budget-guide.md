@@ -1,13 +1,18 @@
 # Budget guide
 
-This guide lists the review budget settings an adopter can change. Each one
-is a field under `limits` in `.github/dependabot-review.json`. A field you
-leave out uses the default shown here, and follows that default if a later
-release changes it. A field you set keeps your value.
+This guide lists the review budget settings an adopter can change. They live
+in two places: the fields under `limits` in `.github/dependabot-review.json`,
+and the reusable workflow input `job_timeout_minutes`, which the calling
+workflow sets (see [Workflow input](#workflow-input)).
 
-The register in `src/limits.ts` holds every default and bound, and this page
-is generated from it (`npm run limits:guide`). `npm run check:limits` fails
-when the two differ.
+The published [schemas/review-config-v1.json](../schemas/review-config-v1.json)
+gives the field names and types. The register in
+[src/limits.ts](../src/limits.ts) holds every default and bound.
+Each entry gives its basis. This page is generated from the register
+(`npm run limits:guide`). `npm run check:limits` fails when the two differ.
+
+A `limits` field you leave out uses the default shown here, and follows that
+default if a later release changes it. A field you set keeps your value.
 
 ## How the settings are checked
 

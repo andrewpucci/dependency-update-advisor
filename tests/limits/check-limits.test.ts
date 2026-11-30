@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -896,6 +897,14 @@ const DIGIT_EXCEPTIONS: readonly Readonly<{ text: string; reason: string }>[] = 
   },
 ];
 
+/** File names the intro links whose digits are part of the name, not a value; intro only. */
+const DIGIT_NAMES: readonly Readonly<{ name: string; reason: string }>[] = [
+  {
+    name: 'review-config-v1.json',
+    reason: "the published schema's file name, which the intro links (G2); its version is no limit",
+  },
+];
+
 test('each setting section prints its tradeoff as the Why change it line, before what happens', async () => {
   const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
   const { hardMaximum } = await import('../../src/limits.js');
@@ -943,6 +952,7 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
     INPUT_LABELS[2],
   ];
   const used = new Set<string>();
+  const usedNames = new Set<string>();
   const offending: string[] = [];
   for (const { kind, h2, text } of guideBlocks(readGuide() ?? '')) {
     if (kind === 'heading') {
@@ -958,10 +968,19 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
     if (kind === 'paragraph' && h2 === '## Joint maximums' && text.endsWith('bounds the sum of:'))
       continue;
     // A citation is `limit:<id>` in backticks or bare, as check.ts's CITATION matches it.
-    if (/\d/.test(text.replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, ''))) offending.push(text);
+    let bare = text.replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, '');
+    // The intro, before the first `## ` heading, may name the listed files.
+    if (h2 === '')
+      for (const { name } of DIGIT_NAMES)
+        if (bare.includes(name)) {
+          usedNames.add(name);
+          bare = bare.replaceAll(name, '');
+        }
+    if (/\d/.test(bare)) offending.push(text);
   }
   expect(offending).toEqual([]);
   expect([...used]).toEqual(DIGIT_EXCEPTIONS.map((item) => item.text));
+  expect([...usedNames]).toEqual(DIGIT_NAMES.map((item) => item.name));
 });
 
 test('the workflow input states its own rules', async () => {
@@ -1078,6 +1097,30 @@ test('the guide names the linked settings in the input section and marks only th
     expect({ heading, hasLine }).toEqual({ heading, hasLine: linked.has(setting) });
     if (hasLine) expect(section).toContain('`job_timeout_minutes`');
   }
+});
+
+test('the guide intro names both places a setting lives and links the schema and the register', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const intro = guide.slice(0, guide.indexOf('## How the settings are checked'));
+  for (const text of [
+    '](../schemas/review-config-v1.json)',
+    '](../src/limits.ts)',
+    '](#workflow-input)',
+    '.github/dependabot-review.json',
+    'job_timeout_minutes',
+  ])
+    expect(intro, text).toContain(text);
+  // Each relative link resolves from docs/, where the guide is written.
+  const targets = [...intro.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]!);
+  const relative = targets.filter((target) => !target.startsWith('#'));
+  expect(relative.sort()).toEqual(['../schemas/review-config-v1.json', '../src/limits.ts']);
+  for (const target of relative) expect(existsSync(join(ROOT, 'docs', target)), target).toBe(true);
+});
+
+test('the adoption doc links the budget guide', () => {
+  const adoption = readFileSync(join(ROOT, 'docs/adoption-setup.md'), 'utf8');
+  expect(adoption).toMatch(/\[[^\]]+\]\(budget-guide\.md\)/);
 });
 
 function withEffect(id: string, effect: string): Map<string, Limit> {
