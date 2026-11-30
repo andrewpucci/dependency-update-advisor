@@ -154,6 +154,15 @@ const EXIT_CODE = Object.freeze({
 	selfCheck: 79,
 	heap: 80
 });
+/**
+* The lines startup writes when the action runtime is invalid. The budget guide quotes them, and
+* the generator loads this file by path under plain node, so they live here rather than in
+* startup (SPEC-limit-register Budget Guide Amendment G2, L14, #386).
+*/
+const RUNTIME_INVALID_LINES = Object.freeze({
+	jobTimeout: "dependabot-review: job-timeout-minutes input invalid; no review ran.",
+	runtime: "dependabot-review: runtime configuration invalid; no review ran."
+});
 
 // src/limits.ts
 /** Marks a field the migration has not filled yet; none may remain after phase 2. */
@@ -39107,7 +39116,7 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 			...environment,
 			"INPUT_JOB-TIMEOUT-MINUTES": void 0,
 			INPUT_JOB_TIMEOUT_MINUTES: String(limit("workflow.dependabotReview.review.timeoutMinutes"))
-		}) !== null ? "dependabot-review: job-timeout-minutes input invalid; no review ran." : "dependabot-review: runtime configuration invalid; no review ran.");
+		}) !== null ? RUNTIME_INVALID_LINES.jobTimeout : RUNTIME_INVALID_LINES.runtime);
 		return NOT_WIRED_EXIT_CODE;
 	}
 	return withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes), () => review(writeError, environment, dependencies, runtime, jobStartedAt));

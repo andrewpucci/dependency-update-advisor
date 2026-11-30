@@ -111,3 +111,13 @@ export const REVIEW_IDENTITY = Object.freeze({ length: 6, shaIndex: 5 });
 
 /** Process exit codes the action reports to the runner. */
 export const EXIT_CODE = Object.freeze({ notWired: 78, selfCheck: 79, heap: 80 });
+
+/**
+ * The lines startup writes when the action runtime is invalid. The budget guide quotes them, and
+ * the generator loads this file by path under plain node, so they live here rather than in
+ * startup (SPEC-limit-register Budget Guide Amendment G2, L14, #386).
+ */
+export const RUNTIME_INVALID_LINES = Object.freeze({
+  jobTimeout: 'dependabot-review: job-timeout-minutes input invalid; no review ran.',
+  runtime: 'dependabot-review: runtime configuration invalid; no review ran.',
+});

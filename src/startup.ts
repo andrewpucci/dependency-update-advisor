@@ -3,7 +3,7 @@ import {
   SELF_CHECK_TOML_LIMITS,
   SELF_CHECK_WORKFLOW_LIMITS,
 } from './self-check-fixtures.js';
-import { EXIT_CODE } from './format.js';
+import { EXIT_CODE, RUNTIME_INVALID_LINES } from './format.js';
 import parser from 'stream-json/parser.js';
 import { readWorkflow } from './evidence/actions-yaml.js';
 import { createNpmPublishTimeReader } from './evidence/npm-publish-times.js';
@@ -198,11 +198,7 @@ export async function runStartup(
         'INPUT_JOB-TIMEOUT-MINUTES': undefined,
         INPUT_JOB_TIMEOUT_MINUTES: String(limit(JOB_TIMEOUT_ID)),
       }) !== null;
-    writeError(
-      onlyJobTimeout
-        ? 'dependabot-review: job-timeout-minutes input invalid; no review ran.'
-        : 'dependabot-review: runtime configuration invalid; no review ran.',
-    );
+    writeError(onlyJobTimeout ? RUNTIME_INVALID_LINES.jobTimeout : RUNTIME_INVALID_LINES.runtime);
     return NOT_WIRED_EXIT_CODE;
   }
   // From here on every deadline follows the job timeout input (SPEC-limit-register, Job Timeout
