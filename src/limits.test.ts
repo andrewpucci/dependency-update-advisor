@@ -1611,7 +1611,8 @@ const PACKUMENT_FIXTURE = JSON.parse(
 
 test('the publish-time byte share is what the work cap lets the reader parse at the measured packument rate', () => {
   // D1, approved by the maintainer on 2026-11-29 (#480): the share is floor(work cap / rate), at
-  // the largest measured tokens per decoded byte, and its setting follows that maximum.
+  // the largest measured tokens per decoded byte. Its setting follows that maximum when unset,
+  // approved on 2026-11-30 at 01:06Z (#480).
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
   const rate = limitEntry('npm.packumentTokensPerByte');
   expect(rate.basis).toMatchObject({
@@ -1655,6 +1656,7 @@ test('the publish-time byte share is what the work cap lets the reader parse at 
 });
 
 test('the publish-time share, unset, follows its maximum when a shorter deadline lowers the work cap', () => {
+  // Approved by the maintainer on 2026-11-30 at 01:06Z (#480, "Follow the maximum when unset").
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
   const run = registerAt({ 'limits.evidence.deadlineMs': 60_000 });
   const maximum = run.get('signals.publishTimes.maxTotalBytesMax')!.value;

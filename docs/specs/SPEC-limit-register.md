@@ -644,7 +644,9 @@ research cache, so the share holds no heap or cache memory:
   shorter evidence deadline lowers the unset share with the work cap instead
   of leaving it above its bound. Its listed default is that maximum at the
   defaults. An explicit setting is kept, and one above the maximum is
-  rejected as before.
+  rejected as before. Following the maximum when unset was approved by the
+  maintainer on 2026-11-30 at 01:06Z, choosing "Follow the maximum when
+  unset"; the rest of this note was approved on 2026-11-29.
 
 Amended (#480, per-response cap; approved by the maintainer on 2026-11-29,
 [#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):

@@ -78,8 +78,9 @@ export type LimitSetting = {
   /**
    * Set when the setting, left unset, takes its hard maximum at the run's settings rather than a
    * fixed default: the default is a derived value, and `default` is that value at the defaults
-   * (#480, approved by the maintainer on 2026-11-29). A setting that lowers the maximum then lowers
-   * the unset value with it instead of leaving it above the bound.
+   * (#480; approved by the maintainer on 2026-11-30 at 01:06Z, choosing "Follow the maximum when unset"). A setting that lowers the maximum then lowers the unset
+   * value with it instead of leaving it above the bound. An explicit setting is kept, and one above
+   * the maximum is refused with category limits.
    */
   followsMaximum?: true;
 };
@@ -3812,14 +3813,14 @@ export const DEFINITIONS = [
       maximum: 'signals.publishTimes.maxTotalBytesMax',
       followsMaximum: true,
     },
-    'The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; the value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30, #480): in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.',
+    "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age; above the default the work cap, limit:research.maxWork, stops the reader first. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum; approved by the maintainer on 2026-11-30 at 01:06Z, choosing 'Follow the maximum when unset', #480), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; an explicit setting is kept, and one above the maximum is refused. The value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30, #480): in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.",
     {
       protects:
         'Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).',
       effect: "A response past the share's remaining bytes returns budget and the reader stops.",
       test: 'src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it',
     },
-    'Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum',
+    'Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum; the unset setting follows that maximum, approved by the maintainer on 2026-11-30 at 01:06Z (#480, "Follow the maximum when unset")',
   ),
   derived(
     'signals.publishTimes.maxTotalBytesMax',
