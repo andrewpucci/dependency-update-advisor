@@ -40,12 +40,14 @@ async function publish(comments: Comment[], sha = 'current', body = `${marker}\n
   return writes;
 }
 
-test('sets up the Node.js release pinned in .tool-versions', () => {
-  expect(workflow).toContain(
-    '      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
-      '        with:\n          node-version-file: .tool-versions\n          package-manager-cache: false\n',
+test('sets up only the Node.js release pinned in .tool-versions, without a cache', () => {
+  const report = workflow.match(/^ {2}report:\n((?: {4}[^\n]*\n|\n)*)/m)?.[1] ?? '';
+  const steps = report.split(/(?=^ {6}- )/m).slice(1);
+  expect(steps[1]?.trim()).toBe(
+    '- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
+      '        with:\n          node-version-file: .tool-versions\n          package-manager-cache: false',
   );
-  expect(workflow).not.toMatch(/^\s+node-version:/m);
+  expect(workflow.match(/actions\/setup-node@/g)).toHaveLength(1);
 });
 
 test('creates its own comment rather than overwriting a user-supplied marker', async () => {
