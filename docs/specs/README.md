@@ -331,8 +331,8 @@ By convention, specs are value-free: they cite a register entry as
   derives the job budget, with a hard minimum derived at the run's settings.
   A [budget guide amendment](SPEC-limit-register.md#budget-guide-amendment)
   for L14 ([#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386))
-  is approved for planning, 2026-11-30, and implemented on
-  `claude/dependency-update-advisor-spec-bbf25d`, pending review and merge:
+  is approved for planning, 2026-11-30, and merged into `main` in
+  [PR #506](https://github.com/andrewpucci/dependency-update-advisor/pull/506):
   the generated adopter guide keeps its values, gains a reason to change
   each setting from a new register field, and covers the job timeout input.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution

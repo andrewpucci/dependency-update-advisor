@@ -1678,21 +1678,20 @@ before planning.
 ## Budget Guide Amendment
 
 **Status: approved for planning by the user on 2026-11-30; plan approved for
-execution the same day; implemented for #386 on branch
-`claude/dependency-update-advisor-spec-bbf25d`, pending review and merge**,
-after a
-fresh-context review. Its three blocking findings and nine of its eleven
-non-blocking findings were fixed in the draft; the other two became open
-questions 3 and 4, which the user resolved with the rest (see Budget guide
-resolved questions). A second fresh-context review of the approved text
-found three blocking and seven non-blocking findings; the user confirmed
-the fixes for all ten the same day, and invoked `as-plan` on the result,
-which approves it for planning. Its tasks are #496 to #505. It specifies L14
+execution the same day; implemented for #386 and merged into `main` in [PR
+#506](https://github.com/andrewpucci/dependency-update-advisor/pull/506),
+2026-11-30**, after a fresh-context review. Its three blocking findings and nine
+of its eleven non-blocking findings were fixed in the draft; the other two
+became open questions 3 and 4, which the user resolved with the rest (see Budget
+guide resolved questions). A second fresh-context review of the approved text
+found three blocking and seven non-blocking findings; the user confirmed the
+fixes for all ten the same day, and invoked `as-plan` on the result, which
+approves it for planning. Its tasks are #496 to #505. It specifies L14
 ([#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386),
-task L14 under #372): the adopter guide that section 3 requires. Effort
-tier: L. It adds a field to the exported `LimitSetting` type, changes
-`npm run check:limits` and the guide generator, and amends section 3 of
-this spec. #386 rates it S because it assumed a hand-written page.
+task L14 under #372): the adopter guide that section 3 requires. Effort tier: L.
+It adds a field to the exported `LimitSetting` type, changes `npm run
+check:limits` and the guide generator, and amends section 3 of this spec. #386
+rates it S because it assumed a hand-written page.
 
 Decisions confirmed by the user on 2026-11-30:
 
