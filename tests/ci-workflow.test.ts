@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
+import { jobSteps, SETUP_NODE_STEP } from './support/workflow.js';
 
 const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-const quality = workflow.match(/^ {2}quality:\n((?: {4}[^\n]*\n|\n)*)/m)?.[1] ?? '';
-const steps = quality.split(/(?=^ {6}- )/m).slice(1);
+const { body: quality, steps } = jobSteps(workflow, 'quality');
 const runSteps = steps.filter((step) => /^ {8}run:/m.test(step));
 
 test('runs every check in order, then builds and rejects bundle drift', () => {
@@ -56,10 +56,8 @@ test('uses pinned setup with read-only access and default event checkout', () =>
     '- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n' +
       '        with:\n          persist-credentials: false',
   );
-  expect(steps[1]?.trim()).toBe(
-    '- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
-      "        with:\n          node-version: '24'\n          package-manager-cache: false",
-  );
+  expect(steps[1]?.trim()).toBe(SETUP_NODE_STEP);
+  expect(workflow.match(/actions\/setup-node@/g)).toHaveLength(1);
   expect(steps).toHaveLength(12);
   expect(quality).not.toMatch(/\$\{\{\s*secrets(?:\.|\[)/);
 });

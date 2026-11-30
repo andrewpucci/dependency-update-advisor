@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vite-plus/test';
 import { limit } from '../src/limits.js';
+import { jobSteps, SETUP_NODE_STEP } from './support/workflow.js';
 
 const workflow = readFileSync(
   new URL('../.github/workflows/complexity.yml', import.meta.url),
@@ -39,6 +40,12 @@ async function publish(comments: Comment[], sha = 'current', body = `${marker}\n
   });
   return writes;
 }
+
+test('sets up only the Node.js release pinned in .tool-versions, without a cache', () => {
+  const { steps } = jobSteps(workflow, 'report');
+  expect(steps[1]?.trim()).toBe(SETUP_NODE_STEP);
+  expect(workflow.match(/actions\/setup-node@/g)).toHaveLength(1);
+});
 
 test('creates its own comment rather than overwriting a user-supplied marker', async () => {
   const writes = await publish([{ id: 1, user: { login: 'contributor' }, body: marker }]);
