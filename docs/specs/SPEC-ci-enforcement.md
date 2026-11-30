@@ -30,6 +30,11 @@ Update: [A1 #24](https://github.com/andrewpucci/dependency-update-advisor/issues
 [action package spec](SPEC-action-package.md). The statements below describe B3
 as approved and implemented; the CI step list now has three more steps.
 
+Update: on 2026-11-30 the maintainer approved selecting Node.js from the
+repository's `.tool-versions` in CI and local development, replacing major
+version 24
+([#484](https://github.com/andrewpucci/dependency-update-advisor/pull/484)).
+
 ## Known Inputs and Assumptions
 
 - The attachment and live issue #4 agree on scope and verification. GitHub
@@ -61,9 +66,11 @@ Vite+ supplies the Node test runner. No new runtime or test dependency is
 required by this scope.
 
 Preserve full-SHA-pinned `actions/checkout` and `actions/setup-node`,
-`persist-credentials: false`, and `package-manager-cache: false`. Record
-the actual Node.js and npm versions because selecting major version 24 does
-not identify a particular patch release.
+`persist-credentials: false`, and `package-manager-cache: false`.
+`actions/setup-node` reads `node-version-file: .tool-versions`, the same
+Node.js patch release pinned for local development. Still record the actual
+Node.js and npm versions, since npm comes with that Node.js release rather than
+from a pin of its own.
 
 ## Commands
 

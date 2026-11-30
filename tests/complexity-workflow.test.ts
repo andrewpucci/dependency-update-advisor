@@ -40,6 +40,14 @@ async function publish(comments: Comment[], sha = 'current', body = `${marker}\n
   return writes;
 }
 
+test('sets up the Node.js release pinned in .tool-versions', () => {
+  expect(workflow).toContain(
+    '      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
+      '        with:\n          node-version-file: .tool-versions\n          package-manager-cache: false\n',
+  );
+  expect(workflow).not.toMatch(/^\s+node-version:/m);
+});
+
 test('creates its own comment rather than overwriting a user-supplied marker', async () => {
   const writes = await publish([{ id: 1, user: { login: 'contributor' }, body: marker }]);
   expect(writes.map(({ operation }) => operation)).toEqual(['create']);

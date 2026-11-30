@@ -58,7 +58,7 @@ test('uses pinned setup with read-only access and default event checkout', () =>
   );
   expect(steps[1]?.trim()).toBe(
     '- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
-      "        with:\n          node-version: '24'\n          package-manager-cache: false",
+      '        with:\n          node-version-file: .tool-versions\n          package-manager-cache: false',
   );
   expect(steps).toHaveLength(12);
   expect(quality).not.toMatch(/\$\{\{\s*secrets(?:\.|\[)/);
