@@ -325,9 +325,9 @@ By convention, specs are value-free: they cite a register entry as
   it. A
   [job timeout input amendment](SPEC-limit-register.md#job-timeout-input-amendment)
   for L13 ([#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385))
-  is a draft: a reusable-workflow input for the job timeout, from which the
-  register derives the job budget, with a hard minimum derived at the run's
-  settings.
+  is approved for planning, 2026-11-30: a reusable-workflow input for the
+  job timeout, from which the register derives the job budget, with a hard
+  minimum derived at the run's settings.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution
   for O1 #23; renderer implementation is pending overall review and merge.
   No desktop or narrow preview yet includes the policy guide link.
