@@ -260,13 +260,7 @@ test('records a stage whose reader stopped early as unavailable with the stop re
     if (opened.kind !== 'ready') return opened;
     return { ...opened, reader: { ...opened.reader, stopped: () => 'timeout' as const } };
   });
-  const actualAdvisories = await vi.importActual<typeof import('./evidence/advisories.js')>(
-    './evidence/advisories.js',
-  );
-  vi.mocked(advisoryModule.enrichAdvisories).mockImplementationOnce(async (...args) => {
-    const result = await actualAdvisories.enrichAdvisories(...args);
-    return result.kind === 'enriched' ? { ...result, stopped: 'rate_limit' } : result;
-  });
+  await stopStageOnce('advisories', 'rate_limit');
   const result = await runResearch(base(fixture, packet));
   if (result.kind !== 'ready') throw new Error('research');
   expect(result.unavailable).toEqual([
@@ -1318,12 +1312,25 @@ function evidenceOf(
   ]);
 }
 
-/** Makes the next upstream run stop after completing every member, as a reader stop would. */
-async function stopUpstreamOnce(reason: 'timeout') {
-  const actual =
-    await vi.importActual<typeof import('./evidence/upstream.js')>('./evidence/upstream.js');
-  vi.mocked(upstreamModule.enrichUpstream).mockImplementationOnce(async (...args) => {
-    const result = await actual.enrichUpstream(...args);
+/**
+ * Makes the next run of `stage` return its real result marked stopped with `reason`, as a reader
+ * that stopped on the last member's last read would: every member completed, none left unresearched.
+ */
+async function stopStageOnce(stage: 'upstream' | 'advisories', reason: 'timeout' | 'rate_limit') {
+  if (stage === 'upstream') {
+    const actual =
+      await vi.importActual<typeof import('./evidence/upstream.js')>('./evidence/upstream.js');
+    vi.mocked(upstreamModule.enrichUpstream).mockImplementationOnce(async (...args) => {
+      const result = await actual.enrichUpstream(...args);
+      return result.kind === 'enriched' ? { ...result, stopped: reason } : result;
+    });
+    return;
+  }
+  const actual = await vi.importActual<typeof import('./evidence/advisories.js')>(
+    './evidence/advisories.js',
+  );
+  vi.mocked(advisoryModule.enrichAdvisories).mockImplementationOnce(async (...args) => {
+    const result = await actual.enrichAdvisories(...args);
     return result.kind === 'enriched' ? { ...result, stopped: reason } : result;
   });
 }
@@ -1331,7 +1338,7 @@ async function stopUpstreamOnce(reason: 'timeout') {
 test("applies a stopped stage's retained members and records the stop", async () => {
   const { fixture, packet } = await scenario();
   const complete = await runResearch(base(fixture, packet));
-  await stopUpstreamOnce('timeout');
+  await stopStageOnce('upstream', 'timeout');
   const result = await runResearch(base(fixture, packet));
   if (result.kind !== 'ready' || complete.kind !== 'ready') throw new Error('research');
   expect(result.unavailable).toEqual([{ stage: 'upstream', reason: 'timeout' }]);
@@ -1340,13 +1347,66 @@ test("applies a stopped stage's retained members and records the stop", async ()
 
 test('runs advisory lookups for members with retained identities after an upstream stop', async () => {
   const { fixture, packet } = await scenario({ vulnerableNpm: true });
-  await stopUpstreamOnce('timeout');
+  await stopStageOnce('upstream', 'timeout');
   const result = await runResearch(base(fixture, packet));
   expect(result.kind).toBe('ready');
   const reviewed = fixture.requests
     .filter((url) => url.includes('/advisories') && url.includes('type=reviewed'))
     .map((url) => decodeURIComponent(new URL(url).search));
   expect(reviewed.some((query) => query.includes('ecosystem=npm&affects=orbit@2.0.0'))).toBe(true);
+});
+
+test("applies a stopped advisory stage's members exactly as the stage returned them (#441)", async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const complete = await runResearch(base(fixture, packet));
+  // A real reader stop after the first member: the stage itself marks every later member, and
+  // nothing is settled ahead, so none of them is researched after the stop.
+  const actualRead = await vi.importActual<typeof import('./evidence/advisory-read.js')>(
+    './evidence/advisory-read.js',
+  );
+  vi.mocked(advisoryReadModule.createAdvisoryReader).mockImplementationOnce((...args) => {
+    const opened = actualRead.createAdvisoryReader(...args);
+    if (opened.kind !== 'ready') return opened;
+    let reads = 0;
+    return {
+      ...opened,
+      read: (value: unknown) => (reads++, opened.read(value)),
+      stopped: () => (reads > 0 ? ('rate_limit' as const) : null),
+      isSettled: () => false,
+    };
+  });
+  const actual = await vi.importActual<typeof import('./evidence/advisories.js')>(
+    './evidence/advisories.js',
+  );
+  let returned: Awaited<ReturnType<typeof actual.enrichAdvisories>> | undefined;
+  vi.mocked(advisoryModule.enrichAdvisories).mockImplementationOnce(async (...args) => {
+    returned = await actual.enrichAdvisories(...args);
+    return returned;
+  });
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready' || complete.kind !== 'ready') throw new Error('research');
+  if (returned?.kind !== 'enriched') throw new Error('advisories');
+  expect(returned.stopped).toBe('rate_limit');
+  expect(result.unavailable).toEqual([{ stage: 'advisories', reason: 'rate_limit' }]);
+  // The stage returned both completed and unresearched members, so either being lost shows here.
+  // Keyed by member: the stage returns research order, and research restores packet order.
+  const byMember = (from: Parameters<typeof evidenceOf>[0]) =>
+    Object.fromEntries(evidenceOf(from, 'vulnerability'));
+  const stage = byMember(returned);
+  const unresearched = Object.keys(stage).filter(
+    (id) => JSON.stringify((stage[id] as { reasons: string[] }).reasons) === '["rate_limit"]',
+  );
+  expect(unresearched.length).toBeGreaterThan(0);
+  expect(unresearched.length).toBeLessThan(Object.keys(stage).length);
+  const applied = byMember(result.packet);
+  expect(applied).toEqual(stage);
+  // Members completed before the stop match a run that never stopped.
+  const finished = complete.packet.changes.filter((change) => !unresearched.includes(change.id));
+  const unstopped = byMember(complete.packet);
+  for (const { id } of finished) expect(applied[id], id).toEqual(unstopped[id]);
+  // Later stages add their own findings; every advisory finding the stage returned is kept.
+  expect(returned.findings.length).toBeGreaterThan(0);
+  expect(result.packet.findings).toEqual(expect.arrayContaining(returned.findings));
 });
 
 type ReadyResearch = Extract<Awaited<ReturnType<typeof runResearch>>, { kind: 'ready' }>;
