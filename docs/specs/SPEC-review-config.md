@@ -58,6 +58,17 @@ and `limits.coverage.workflows` (`limit:w2.actions.maxWorkflows`, at most
 `limit:w2.actions.maxWorkflowsMax`, which follows the session request share).
 They follow every rule of the note above.
 
+Amended (L13; approved by the user on 2026-11-30,
+[#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
+[Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
+the job timeout is a reusable-workflow input, `job_timeout_minutes`, still
+not a field. The rest of the run uses the register at the file's settings
+and that input, not the file's settings alone. The reads that load the file
+use the register at the input. A run with no file, or one whose file sets
+nothing, still checks the input against its hard minimum,
+`job.timeoutMinMinutes` at the run's settings, and a value below it is
+invalid config under requirement 8, naming the input.
+
 The [C3 policy contract](SPEC-advisory-policy.md) defines applicability.
 
 ## Objective

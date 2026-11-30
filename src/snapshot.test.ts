@@ -9,7 +9,9 @@ import {
   type SnapshotTreeEntry,
 } from './snapshot.js';
 import { createGithubTransport } from './runtime.js';
-import { limit, SNAPSHOT_FIXED_READS } from './limits.js';
+import { limit, SNAPSHOT_FIXED_READS, withRunLimits } from './limits.js';
+import { runAtJobTimeout } from './budget.js';
+import { runsWith } from './config.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
 const revision = 'a'.repeat(40);
@@ -1289,4 +1291,33 @@ test('a config or Dependabot file one byte past one blob response gets its own s
     ),
   ).resolves.toEqual({ kind: 'ready', value: { kind: 'unavailable', reason: 'budget' } });
   expect(large.calls).not.toContain(`/git/blobs/${dependabotBlob}`);
+});
+
+test('inside the snapshot callback the run keeps a lowered job timeout input with the file settings', async () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J3 (#385), criterion 1: the config register
+  // joins the input instead of replacing it, so the deadlines after the config follow the input,
+  // and a reparse during analysis is accepted.
+  const reader = reads(
+    [
+      entry('.github', '040000', 'e'.repeat(40), 'tree'),
+      entry('.github/dependabot-review.json', '100644', configBlob),
+    ],
+    {
+      [configBlob]: JSON.stringify({ version: 1, limits: { analysis: { maxCalls: 5 } } }),
+    },
+  );
+  const minutes = limit('job.timeoutMinMinutes');
+  const result = await withRunLimits(runAtJobTimeout(minutes), () =>
+    withTrustedSnapshot(
+      { repository, reads: reader, temporaryRoot: tempRoot() },
+      async (snapshot) => [
+        limit('job.window'),
+        limit('analysis.maxCalls'),
+        snapshot.config.ok && runsWith(snapshot.config.config),
+      ],
+    ),
+  );
+  const window = withRunLimits(runAtJobTimeout(minutes), () => limit('job.window'));
+  expect(window).toBeLessThan(limit('job.window'));
+  expect(result).toEqual({ kind: 'ready', value: [window, 5, true] });
 });

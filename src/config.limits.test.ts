@@ -1,9 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { expect, test } from 'vite-plus/test';
-import { configRegister, parseReviewConfig, runsWith, type ReviewConfig } from './config.js';
+import { runAtJobTimeout } from './budget.js';
+import {
+  configRegister,
+  loadTrustedReviewConfig,
+  parseReviewConfig,
+  runsWith,
+  type ReviewConfig,
+} from './config.js';
 import {
   DEFINITIONS,
   REGISTER,
@@ -533,4 +543,79 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
   expect(
     parseReviewConfig(document({ [name]: 160, 'limits.analysis.maxConcurrentCalls': base[1] })),
   ).toEqual(limitsError(name, 'packet.changesMax', ['limits.analysis.maxConcurrentCalls']));
+});
+
+// SPEC-limit-register, Job Timeout Input Amendment J3 (#385): the job timeout input and the file's
+// settings form one settings map, and the input's minimum is checked before any other bound, on
+// every run, with or without a config file.
+const JOB_TIMEOUT = 'workflow.dependabotReview.review.timeoutMinutes';
+const INPUT = 'inputs.job_timeout_minutes';
+const minimum = limit('job.timeoutMinMinutes');
+
+test('a job timeout input below its minimum fails the config with limits, naming the input', () => {
+  const below = withRunLimits(runAtJobTimeout(minimum - 1), () =>
+    parseReviewConfig(document({ 'limits.analysis.maxCalls': 5 })),
+  );
+  expect(below).toMatchObject({
+    ok: false,
+    error: { file: FILE, category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+  });
+  const at = withRunLimits(runAtJobTimeout(minimum), () =>
+    parseReviewConfig(document({ 'limits.analysis.maxCalls': 5 })),
+  );
+  expect(at.ok).toBe(true);
+});
+
+test('a job timeout input below its minimum fails a run with no config file', async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'no-config-'));
+  try {
+    const below = await withRunLimits(runAtJobTimeout(minimum - 1), () =>
+      loadTrustedReviewConfig(root),
+    );
+    expect(below).toMatchObject({
+      ok: false,
+      error: { category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+    });
+    const at = await withRunLimits(runAtJobTimeout(minimum), () => loadTrustedReviewConfig(root));
+    expect(at).toMatchObject({ ok: true, origin: 'missing' });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a lower evidence deadline lowers the job timeout minimum, so the input then passes', () => {
+  const lower = { 'limits.evidence.deadlineMs': limit('evidence.envelope.totalTimeoutMs') / 2 };
+  const result = withRunLimits(runAtJobTimeout(minimum - 1), () =>
+    parseReviewConfig(document(lower)),
+  );
+  expect(result.ok).toBe(true);
+});
+
+test('a job timeout input at the floor passes with the settings low enough to meet it', () => {
+  // With a short evidence deadline and model timeout the minimum falls to the floor, the larger
+  // bound there (J2), and an input at it passes. The register's reserves keep the minimum at or
+  // above the floor, which check:limits also asserts at the defaults.
+  const low = { 'limits.evidence.deadlineMs': 20_000, 'limits.analysis.requestTimeoutMs': 1_000 };
+  const floor = limit('job.timeoutFloorMinutes');
+  const register = checkSettings(
+    DEFINITIONS,
+    new Map([
+      ['evidence.envelope.totalTimeoutMs', low['limits.evidence.deadlineMs']],
+      ['analysis.requestTimeoutMs', low['limits.analysis.requestTimeoutMs']],
+    ]),
+  ).register;
+  expect(register.get('job.timeoutMinMinutes')?.value).toBe(floor);
+  const result = withRunLimits(runAtJobTimeout(floor), () => parseReviewConfig(document(low)));
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+});
+
+test('the run register at a job timeout input survives the config register and a reparse', () => {
+  const config = parsed(document({ 'limits.analysis.maxCalls': 5 })).config;
+  const run = runAtJobTimeout(minimum);
+  const register = withRunLimits(run, () => configRegister(config));
+  expect(register.get(JOB_TIMEOUT)?.value).toBe(minimum);
+  expect(register.get('analysis.maxCalls')?.value).toBe(5);
+  expect(withRunLimits({ definitions: run.definitions, register }, () => runsWith(config))).toBe(
+    true,
+  );
 });

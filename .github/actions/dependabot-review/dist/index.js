@@ -450,6 +450,8 @@ function aboveFloor(register) {
 	const floor = register.get("packet.floorBytes")?.value;
 	return packet === void 0 || floor === void 0 || packet >= floor;
 }
+/** The `setting` of an entry that a reusable-workflow input sets, not the config file. */
+const WORKFLOW_INPUT_SETTING_PREFIX = "inputs.";
 const MiB = 1048576;
 /**
 * Tags a package's target-release stage tries: `v<version>` and `<version>`, or one
@@ -26704,6 +26706,33 @@ function explicitSettings(limits, fields) {
 	return settings;
 }
 /**
+* The settings a reusable-workflow input sets, at the current run's values, where they differ
+* from the default: startup builds the run register at the job timeout input, and the config
+* joins it there (SPEC-limit-register, Job Timeout Input Amendment J3, #385). An input at its
+* default adds nothing, so a run that leaves it unset checks exactly what it did before.
+*/
+function inputSettings(definitions) {
+	const { register } = runLimits();
+	const settings = /* @__PURE__ */ new Map();
+	for (const entry of definitions) {
+		const setting = entry.configurable;
+		if (setting?.setting.startsWith("inputs.") !== true) continue;
+		const value = register.get(entry.id)?.value;
+		if (value !== void 0 && value !== setting.default) settings.set(entry.id, value);
+	}
+	return settings;
+}
+/** One settings map: the run's workflow inputs and the file's explicit settings. */
+function runSettings(explicit, definitions) {
+	return new Map([...inputSettings(definitions), ...explicit]);
+}
+/** The name an error gives each setting: its config field, or the workflow input that sets it. */
+function settingNames(definitions, settings) {
+	const names = settingFields(definitions);
+	for (const entry of definitions) if (settings.has(entry.id) && entry.configurable && !names.has(entry.id)) names.set(entry.id, entry.configurable.setting);
+	return names;
+}
+/**
 * The `limits` error for a broken bound. The field is the setting whose own bound broke when the
 * file sets it, otherwise the first explicit setting that shares the bound; `with` names the other
 * explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
@@ -26733,22 +26762,27 @@ function limitsFailure(problem, register, explicit, fields) {
 * from those.
 */
 const PROBLEM_ORDER = [
+	"input",
 	"own",
 	"shared",
 	"moved default",
 	"derived"
 ];
-function problemRank(problem, explicit) {
-	const rank = problem.setting !== void 0 ? explicit.has(problem.setting) ? "own" : "moved default" : problem.kind === "joint-maximum" || problem.kind === "packet-floor" ? "shared" : "derived";
+function problemRank(problem, explicit, inputs) {
+	const rank = problem.setting !== void 0 ? inputs.has(problem.setting) ? "input" : explicit.has(problem.setting) ? "own" : "moved default" : problem.kind === "joint-maximum" || problem.kind === "packet-floor" ? "shared" : "derived";
 	return PROBLEM_ORDER.indexOf(rank);
 }
 /**
 * The second pass (SPEC-config-parser, Amended L12): the register built at the explicit settings
 * must hold every bound, and the excerpt files must fit the snapshot request share there.
 */
-function invalidSettings(explicit, excerptFiles, definitions, fields) {
+function invalidSettings(fileSettings, excerptFiles, definitions) {
+	const inputs = inputSettings(definitions);
+	const explicit = runSettings(fileSettings, definitions);
+	const fields = settingNames(definitions, explicit);
 	const { register, problems } = checkSettings(definitions, explicit);
-	const [first] = [...problems].sort((a, b) => problemRank(a, explicit) - problemRank(b, explicit));
+	const rank = (problem) => problemRank(problem, explicit, inputs);
+	const [first] = [...problems].sort((a, b) => rank(a) - rank(b));
 	if (first) return limitsFailure(first, register, explicit, fields);
 	const bound = "context.maxSourceCandidates";
 	if (excerptFiles <= (register.get(bound)?.value ?? 0)) return void 0;
@@ -26769,10 +26803,11 @@ function copyLimits(limits) {
 }
 /**
 * The register a run with this config uses: the register definitions at the file's explicit
-* settings, every other setting at its default (SPEC-limit-register section 5).
+* settings and the run's workflow inputs, every other setting at its default (SPEC-limit-register
+* section 5; Job Timeout Input Amendment J3, #385).
 */
 function configRegister(config, definitions = runLimits().definitions) {
-	return buildRegister(definitions, explicitSettings(config.limits, settingFields(definitions)));
+	return buildRegister(definitions, runSettings(explicitSettings(config.limits, settingFields(definitions)), definitions));
 }
 /**
 * Whether the current run evaluates the register built from this config. A reparse in analysis
@@ -26810,7 +26845,7 @@ function parseReviewConfig(text, definitions = runLimits().definitions) {
 	const context = document.context;
 	const policy = document.policy;
 	const limits = document[LIMITS_FIELD];
-	const invalid = invalidSettings(explicitSettings(limits, fields), context?.excerptFiles?.length ?? 0, definitions, fields);
+	const invalid = invalidSettings(explicitSettings(limits, fields), context?.excerptFiles?.length ?? 0, definitions);
 	if (invalid) return invalid;
 	const overrides = { ...policy?.verdicts };
 	const config = defaultConfig();
@@ -26872,13 +26907,17 @@ async function loadTrustedReviewConfig(checkoutRoot) {
 			path = join(path, component);
 			const resolved = await resolveConfigEntry(root, path, index === 0);
 			if (!resolved.ok) return resolved;
-			if (resolved.path === null) return {
-				ok: true,
-				config: defaultConfig(),
-				origin: "missing",
-				overrides: {},
-				minimumReleaseAgeDaysExplicit: false
-			};
+			if (resolved.path === null) {
+				const invalid = invalidSettings(/* @__PURE__ */ new Map(), 0, runLimits().definitions);
+				if (invalid) return invalid;
+				return {
+					ok: true,
+					config: defaultConfig(),
+					origin: "missing",
+					overrides: {},
+					minimumReleaseAgeDaysExplicit: false
+				};
+			}
 			path = resolved.path;
 		}
 		return await readConfigFile(path);

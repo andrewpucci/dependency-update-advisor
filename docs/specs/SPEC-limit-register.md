@@ -361,6 +361,11 @@ phase 3:
     publication reserve, and the final freshness allowance. The hosted-job
     limit bounds it only through the job budget. So an adopter's deadline
     always leaves analysis time for one full model call.
+  - Amended (L13, 2026-11-30,
+    [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385)):
+    the input is `job_timeout_minutes`, and it sets the job's timeout, not
+    the review step's. See the
+    [Job Timeout Input Amendment](#job-timeout-input-amendment).
 
 These were approved as adopter configuration on 2026-11-27 (L11,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)),
