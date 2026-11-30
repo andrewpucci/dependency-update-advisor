@@ -329,6 +329,41 @@ test("one member's oversized response leaves the others intact", async () => {
   for (const change of rest) expect(change.evidence.upstream.status).toBe('partial');
   r.reader.close();
 });
+test("a repeat run whose member's metadata changed rolls back only that member as a conflict", async () => {
+  const input = await fixture(3);
+  const first = registryReader({});
+  const known = await enrichUpstream(input, { reader: first.reader });
+  first.reader.close();
+  if (known.kind !== 'enriched') throw new Error('enrichment');
+  // The repeat run carries the first run's sources. The registry now describes one member's exact
+  // version differently, so its metadata source has the same id and different content.
+  const target = input.changes[1].to as { name: string; version: string };
+  const r = registryReader({}, (url) =>
+    url === registryUrl(target)
+      ? Response.json({
+          _id: target.name + '@' + target.version,
+          name: target.name,
+          version: target.version,
+          dist: { integrity },
+          description: 'A changed exact version description.',
+        })
+      : null,
+  );
+  const result = await enrichUpstream(
+    { ...input, changes: known.changes, sources: known.sources, findings: known.findings },
+    { reader: r.reader },
+  );
+  r.reader.close();
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  expect(result).not.toHaveProperty('stopped');
+  // The member keeps its first-run citations and records the conflict, not a budget stop.
+  expect(result.changes[1].evidence.upstream).toEqual({
+    status: 'partial',
+    sourceIds: known.changes[1].evidence.upstream.sourceIds,
+    reasons: ['unsupported', 'conflict'],
+  });
+  for (const index of [0, 2, 3]) expect(result.changes[index]).toEqual(known.changes[index]);
+});
 test("a member's attempt overflow rolls back only that member's research", async () => {
   const input = await fixture(3);
   const probe = registryReader({});

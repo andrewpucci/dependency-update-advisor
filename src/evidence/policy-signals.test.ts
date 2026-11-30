@@ -367,7 +367,10 @@ test('a tight attempt setting never stops signals: attempts are bounded by struc
       .every((c) => c.evidence.malware.status === 'available'),
   ).toBe(true);
 });
-test('a member over its attempt allowance loses only its optional signals', async () => {
+test.each([
+  ['over its attempt allowance', 'budget'],
+  ['whose registry read times out', 'timeout'],
+] as const)('a member %s loses only its optional signals', async (_case, reason) => {
   const { f, input } = await fixture(true);
   const victim = npmVictim(input);
   const victimName = nameOf(victim);
@@ -382,7 +385,7 @@ test('a member over its attempt allowance loses only its optional signals', asyn
     const npmReader = {
       read: async (target: unknown) => {
         if (throwForVictim && JSON.stringify(target).includes(victimName))
-          throw new AdvisoryFailure('budget');
+          throw new AdvisoryFailure(reason);
         return base.read(target);
       },
     };
@@ -401,49 +404,128 @@ test('a member over its attempt allowance loses only its optional signals', asyn
   const lost = overAllowance.changes.find((c) => c.id === victim.id)!;
   const before = allSuccess.changes.find((c) => c.id === victim.id)!;
   expect(lost.evidence.malware).toEqual(before.evidence.malware);
+  // Each optional category carries the failure's own reason, not a fixed one.
   for (const category of ['publishTime', 'deprecation', 'trust', 'publisher'] as const)
     expect(lost.evidence[category], category).toEqual({
       status: 'unavailable',
-      reasons: ['budget'],
+      reasons: [reason],
       sourceIds: [],
     });
   expect(overAllowance.attempts.filter((a) => a.memberId !== victim.id)).toEqual(
     allSuccess.attempts.filter((a) => a.memberId !== victim.id),
   );
 });
-test('a member whose malware read throws keeps the stage enriched', async () => {
+test.each(['malformed', 'rate_limit'] as const)(
+  'a member whose malware read throws %s keeps the stage enriched',
+  async (reason) => {
+    const { input } = await fixture(true);
+    const members = input.changes.filter((c) => !('basis' in c));
+    const victim = members[0];
+    const victimTarget = JSON.stringify(
+      resolveAdvisoryTarget(input, victim, victim.to ? 'head' : 'base'),
+    );
+    const real = createMalwareReader(input.limits, {
+      now: () => 0,
+      fetch: async () => Response.json([]),
+    });
+    if (real.kind !== 'ready') throw new Error('reader');
+    const flaky: AdvisoryReader = {
+      read: async (target) => {
+        if (JSON.stringify(target) === victimTarget) throw new AdvisoryFailure(reason);
+        return real.read(target);
+      },
+      close: () => real.close(),
+    };
+    const out = await enrichPolicySignals(input, { malwareReader: flaky });
+    flaky.close();
+    if (out.kind !== 'enriched') throw new Error(JSON.stringify(out));
+    expect(out.changes.find((c) => c.id === victim.id)!.evidence.malware).toMatchObject({
+      status: 'unavailable',
+      reasons: [reason],
+    });
+    expect(
+      out.attempts.some(
+        (a) => a.memberId === victim.id && a.category === 'malware' && a.outcome === 'unavailable',
+      ),
+    ).toBe(true);
+    for (const c of members.filter((c) => c.id !== victim.id))
+      expect(out.changes.find((o) => o.id === c.id)!.evidence.malware.status).toBe('available');
+  },
+);
+test('a member whose malware finding conflicts after its sources were added is rolled back', async () => {
   const { input } = await fixture(true);
-  const members = input.changes.filter((c) => !('basis' in c));
-  const victim = members[0];
+  const victim = input.changes.find((c) => c.id === npmVictim(input).id)!;
   const victimTarget = JSON.stringify(
     resolveAdvisoryTarget(input, victim, victim.to ? 'head' : 'base'),
   );
-  const real = createMalwareReader(input.limits, {
+  const empty = createMalwareReader(input.limits, {
     now: () => 0,
     fetch: async () => Response.json([]),
   });
-  if (real.kind !== 'ready') throw new Error('reader');
-  const flaky: AdvisoryReader = {
-    read: async (target) => {
-      if (JSON.stringify(target) === victimTarget) throw new AdvisoryFailure('malformed');
-      return real.read(target);
+  const positive = createMalwareReader(input.limits, {
+    now: () => 0,
+    fetch: async (url) => {
+      const t = new URL(url).searchParams.get('affects')!,
+        i = t.lastIndexOf('@');
+      return Response.json([
+        {
+          ghsa_id: 'GHSA-aaaa-bbbb-cccc',
+          html_url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc',
+          summary: 'Synthetic malware',
+          type: 'malware',
+          severity: 'unknown',
+          withdrawn_at: null,
+          vulnerabilities: [
+            {
+              package: { ecosystem: 'npm', name: t.slice(0, i) },
+              vulnerable_version_range: '*',
+            },
+          ],
+        },
+      ]);
     },
-    close: () => real.close(),
-  };
-  const out = await enrichPolicySignals(input, { malwareReader: flaky });
-  flaky.close();
-  if (out.kind !== 'enriched') throw new Error(JSON.stringify(out));
-  expect(out.changes.find((c) => c.id === victim.id)!.evidence.malware).toMatchObject({
-    status: 'unavailable',
-    reasons: ['malformed'],
   });
+  if (empty.kind !== 'ready' || positive.kind !== 'ready') throw new Error('reader');
+  // Only the victim has a malware record; every other member reads an empty result.
+  const reader: AdvisoryReader = {
+    read: (target) =>
+      JSON.stringify(target) === victimTarget ? positive.read(target) : empty.read(target),
+    close: () => {},
+  };
+  const baseline = await enrichPolicySignals(input, { malwareReader: reader });
+  if (baseline.kind !== 'enriched') throw new Error(JSON.stringify(baseline));
+  const found = baseline.findings.find((f) => f.memberId === victim.id && f.kind === 'malware')!;
+  // The record's query and record sources are appended before its finding is recorded.
+  const partial = baseline.changes.find((c) => c.id === victim.id)!.evidence.malware.sourceIds;
+  expect(partial).toHaveLength(2);
+  // A prior finding with the same id but other content makes recording the finding conflict.
+  // It cites the member's file source, so it is not a prior malware claim the record can skip.
+  const prior = {
+    ...found,
+    references: [victim.to!.sourceId],
+    rationale: 'A prior stage recorded a different claim under this id.',
+  };
+  const out = await enrichPolicySignals(
+    { ...input, findings: [...input.findings, prior] },
+    { malwareReader: reader },
+  );
+  empty.close();
+  positive.close();
+  if (out.kind !== 'enriched') throw new Error(JSON.stringify(out));
+  const malware = out.changes.find((c) => c.id === victim.id)!.evidence.malware;
+  expect(malware).toMatchObject({ status: 'unavailable', reasons: ['conflict'] });
+  // Only the failure's own query source remains for the member; the partial sources are gone.
   expect(
-    out.attempts.some(
-      (a) => a.memberId === victim.id && a.category === 'malware' && a.outcome === 'unavailable',
-    ),
-  ).toBe(true);
-  for (const c of members.filter((c) => c.id !== victim.id))
-    expect(out.changes.find((o) => o.id === c.id)!.evidence.malware.status).toBe('available');
+    out.sources.filter((s) => s.kind === 'malware' && s.memberIds.includes(victim.id)),
+  ).toEqual([expect.objectContaining({ id: malware.sourceIds[0], status: 'unavailable' })]);
+  for (const id of partial) expect(out.sources.map((s) => s.id)).not.toContain(id);
+  expect(out.findings.filter((f) => f.memberId === victim.id && f.kind === 'malware')).toEqual([
+    prior,
+  ]);
+  for (const c of out.changes.filter((c) => c.id !== victim.id))
+    expect(c.evidence.malware).toEqual(
+      baseline.changes.find((b) => b.id === c.id)!.evidence.malware,
+    );
 });
 test('optional discoveries that cross the packet byte limit are dropped for that member only', async () => {
   const { f, input } = await fixture(true);

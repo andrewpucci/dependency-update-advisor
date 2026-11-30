@@ -10,7 +10,12 @@ import { enrichAdvisories, prepareAdvisoryInput, resolveAdvisoryTarget } from '.
 import { limit } from '../limits.js';
 import { createGithubReadSession } from '../github-read.js';
 import { collectNpmInventory } from './npm.js';
-import { validateReviewPacket, type PacketChange, type PacketSource } from '../schema.js';
+import {
+  validateReviewPacket,
+  type EvidenceReason,
+  type PacketChange,
+  type PacketSource,
+} from '../schema.js';
 import { npmScenario } from '../../tests/parity/npm-inventory.js';
 import {
   collectAdvisoryActions,
@@ -484,16 +489,24 @@ function realReader(): AdvisoryReader {
   if (reader.kind !== 'ready') throw new Error('reader');
   return reader;
 }
-/** Delegates to the real reader; `fail` throws a malformed read, `stopAfter` stops after N reads. */
+/**
+ * Delegates to the real reader; `fail` throws a read failure with `reason` (malformed by default),
+ * `stopAfter` stops after N reads.
+ */
 function scriptedReader(
-  options: { fail?: (target: AdvisoryTarget) => boolean; stopAfter?: number } = {},
+  options: {
+    fail?: (target: AdvisoryTarget) => boolean;
+    reason?: EvidenceReason;
+    stopAfter?: number;
+  } = {},
 ): AdvisoryReader {
   const real = realReader();
   let reads = 0;
   return {
     read: async (target) => {
       reads++;
-      if (options.fail?.(target as AdvisoryTarget)) throw new AdvisoryFailure('malformed');
+      if (options.fail?.(target as AdvisoryTarget))
+        throw new AdvisoryFailure(options.reason ?? 'malformed');
       return real.read(target);
     },
     settle: (targets) => real.settle!(targets),
@@ -506,27 +519,31 @@ function vulnerability(output: { changes: readonly PacketChange[] }, id: string)
   return output.changes.find((c) => c.id === id)!.evidence.vulnerability;
 }
 
-test("one member's read failure leaves the others intact", async () => {
-  const { input } = await fixture(false, 3);
-  const members = input.changes.filter((c) => !('basis' in c));
-  const second = members[1];
-  const failName = ((second.to ?? second.from) as { name: string }).name;
-  const baseline = await enrichAdvisories(input, { reader: scriptedReader() });
-  const result = await enrichAdvisories(input, {
-    reader: scriptedReader({ fail: (t) => t.name === failName }),
-  });
-  if (baseline.kind !== 'enriched' || result.kind !== 'enriched') throw new Error('evidence');
-  expect(result.stopped).toBeUndefined();
-  const failed = vulnerability(result, second.id);
-  expect(failed).toEqual({
-    status: 'unavailable',
-    reasons: ['malformed'],
-    sourceIds: [expect.any(String)],
-  });
-  expect(result.sources.map((s) => s.id)).toContain(failed.sourceIds[0]);
-  for (const member of members.filter((c) => c.id !== second.id))
-    expect(vulnerability(result, member.id)).toEqual(vulnerability(baseline, member.id));
-});
+test.each(['malformed', 'timeout'] as const)(
+  "one member's %s read failure leaves the others intact",
+  async (reason) => {
+    const { input } = await fixture(false, 3);
+    const members = input.changes.filter((c) => !('basis' in c));
+    const second = members[1];
+    const failName = ((second.to ?? second.from) as { name: string }).name;
+    const baseline = await enrichAdvisories(input, { reader: scriptedReader() });
+    const result = await enrichAdvisories(input, {
+      reader: scriptedReader({ fail: (t) => t.name === failName, reason }),
+    });
+    if (baseline.kind !== 'enriched' || result.kind !== 'enriched') throw new Error('evidence');
+    expect(result.stopped).toBeUndefined();
+    const failed = vulnerability(result, second.id);
+    // The member carries its read's own reason, not a fixed one.
+    expect(failed).toEqual({
+      status: 'unavailable',
+      reasons: [reason],
+      sourceIds: [expect.any(String)],
+    });
+    expect(result.sources.map((s) => s.id)).toContain(failed.sourceIds[0]);
+    for (const member of members.filter((c) => c.id !== second.id))
+      expect(vulnerability(result, member.id)).toEqual(vulnerability(baseline, member.id));
+  },
+);
 
 test("a failed member's partial additions are removed", async () => {
   const { input } = await fixture(true, 3);
@@ -554,6 +571,78 @@ test("a failed member's partial additions are removed", async () => {
   });
   expect(appended(result)).toEqual(failed.sourceIds);
   expect(result.lookups.filter((l) => l.memberId === anchor.id && l.lookup !== null)).toEqual([]);
+});
+
+test('a member whose findings conflict after one was added keeps none of its new findings', async () => {
+  const { input } = await fixture(false, 3);
+  const anchor = input.changes.find(
+    (c) => !('basis' in c) && (c.to as { name: string } | null)?.name === 'fixture-anchor',
+  )!;
+  // A prior stage already cites the advisory for the proposed target, at a different severity.
+  const prior: PacketSource = {
+    id: 'prior-advisory-source',
+    kind: 'advisory',
+    ecosystems: ['npm'],
+    memberIds: [anchor.id],
+    status: 'available',
+    reasons: [],
+    provenance: {
+      kind: 'upstream',
+      url: advisory.html_url,
+      title: 'Prior advisory citation',
+      excerpt: 'A prior stage cited this advisory for the proposed target.',
+      excerptTruncated: false,
+      subjects: [{ memberId: anchor.id, side: 'head', value: '1.1.0' }],
+      range: { from: null, to: '1.1.0' },
+      advisoryId: advisory.ghsa_id,
+    },
+  };
+  const claim = {
+    id: 'prior-vulnerability',
+    memberId: anchor.id,
+    kind: 'vulnerability' as const,
+    applicability: 'affects_proposed' as const,
+    severity: 'low' as const,
+    references: [prior.id],
+    rationale: 'A prior stage rated this advisory low.',
+    remediation: [],
+    validation: [],
+  };
+  const independent = {
+    ...advisory,
+    ghsa_id: 'GHSA-dddd-eeee-ffff',
+    html_url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff',
+  };
+  // The independent record is attached first, so its finding is added before the conflict.
+  const reader = () => {
+    const opened = createAdvisoryReader(advisoryLimits, {
+      now: () => 0,
+      fetch: async (url) =>
+        Response.json(affects(url, 'fixture-anchor@1.1.0') ? [independent, advisory] : []),
+    });
+    if (opened.kind !== 'ready') throw new Error('reader');
+    return opened;
+  };
+  const plain = reader();
+  const baseline = await enrichAdvisories(input, { reader: plain });
+  plain.close();
+  const claimed = reader();
+  const result = await enrichAdvisories(
+    { ...input, sources: [...input.sources, prior], findings: [claim] },
+    { reader: claimed },
+  );
+  claimed.close();
+  if (baseline.kind !== 'enriched' || result.kind !== 'enriched') throw new Error('evidence');
+  // Without the prior claim the member gets both findings, so a kept partial one is observable.
+  expect(baseline.findings.filter((f) => f.memberId === anchor.id)).toHaveLength(2);
+  expect(result.findings.filter((f) => f.memberId === anchor.id)).toEqual([claim]);
+  expect(vulnerability(result, anchor.id)).toEqual({
+    status: 'unavailable',
+    reasons: ['conflict'],
+    sourceIds: [expect.any(String)],
+  });
+  for (const member of input.changes.filter((c) => !('basis' in c) && c.id !== anchor.id))
+    expect(vulnerability(result, member.id)).toEqual(vulnerability(baseline, member.id));
 });
 
 const BATCHED = 'A complete batched query checked reviewed advisories for this target.';
