@@ -771,7 +771,10 @@ test('the budget guide lists every setting with its register entry, default, bou
     if (entry.configurable!.minimum !== undefined)
       expect(section).toContain(`Minimum: \`limit:${entry.configurable!.minimum}\``);
     expect(section).toContain(hardMaximum(REGISTER, entry.id).toLocaleString('en-US') + ' ');
-    expect(section).toContain(entry.effect.replace(/\s+/g, ' '));
+    // The generator prints names and citations in the effect as code spans.
+    expect(section.replaceAll('`', '')).toContain(
+      entry.effect.replaceAll('`', '').replace(/\s+/g, ' '),
+    );
   }
   // Each joint maximum names every setting it bounds.
   for (const entry of settings.filter((e) => e.configurable!.joint === true))
@@ -924,12 +927,31 @@ test('each setting section prints its tradeoff as the Why change it line, before
   expect(settings).toHaveLength(33);
   for (const entry of settings) {
     const section = sectionOf(guide, `### \`${sectionHeading(entry)}\``).replace(/\s+/g, ' ');
-    const tradeoff = entry.configurable!.tradeoff!.replace(/\s+/g, ' ');
-    const why = section.indexOf(`Why change it: ${tradeoff}`);
+    const tradeoff = entry.configurable!.tradeoff!.replaceAll('`', '').replace(/\s+/g, ' ');
+    const why = section.replaceAll('`', '').indexOf(`Why change it: ${tradeoff}`);
     expect(why, entry.configurable!.setting).toBeGreaterThan(-1);
     expect(why, entry.configurable!.setting).toBeLessThan(
-      section.indexOf('What happens when the review reaches it:'),
+      section.replaceAll('`', '').indexOf('What happens when the review reaches it:'),
     );
+  }
+});
+
+test('the guide prints names and citations in register prose as code (code review of #506)', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const packet = sectionOf(guide, '### `limits.coverage.packetChanges`').replace(/\s+/g, ' ');
+  expect(packet).toContain('Raising it needs `limits.analysis.maxCalls` raised too');
+  expect(packet).toContain('at most `limit:analysis.maxUnits` units');
+  // No bullet in a setting section leaves a citation, limits path or the input's name bare.
+  for (const { kind, h3, text } of guideBlocks(guide)) {
+    if (kind !== 'bullet' || h3 === '') continue;
+    const outside = text.replace(/`[^`]*`/g, '');
+    expect({ h3, outside }).not.toEqual({
+      h3,
+      outside: expect.stringMatching(
+        /(?<![\w-])limit:[A-Za-z]|(?<![\w.])limits\.\w|(?<![\w-])job_timeout_minutes(?![\w-])/,
+      ),
+    });
   }
 });
 

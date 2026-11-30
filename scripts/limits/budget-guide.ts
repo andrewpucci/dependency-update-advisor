@@ -214,6 +214,20 @@ function wrap(text: string, first = '', rest = first): string[] {
 const bullet = (text: string) => wrap(text, '- ', '  ');
 const cite = (id: string) => `\`limit:${id}\``;
 
+/**
+ * Register prose as the guide prints it: each `limit:<id>` citation, `limits.*` path and workflow
+ * input name becomes a code span, as the guide's own citations are, so adopters can spot and copy
+ * them (code review of #506). Text already in a code span is left alone.
+ */
+function asCode(text: string, inputs: readonly string[]): string {
+  const names = inputs.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const pattern = new RegExp(
+    `(?<![\\w\`.-])(?:limit:[A-Za-z]\\w*(?:\\.\\w+)+|limits\\.\\w+(?:\\.\\w+)*${names === '' ? '' : `|${names}`})(?![\\w\`-])`,
+    'g',
+  );
+  return text.replace(pattern, (name) => `\`${name}\``);
+}
+
 /** The settings that share each joint maximum, in register order. */
 function jointGroups(settings: readonly Setting[]): Map<string, Setting[]> {
   const groups = new Map<string, Setting[]>();
@@ -268,6 +282,7 @@ function settingSection(
   const bound = entry.configurable!;
   const value = (id: string) => register.get(id)?.value ?? Number.NaN;
   const isInput = group === INPUT_GROUP;
+  const inputs = links.input === '' ? [] : [links.input];
   const highest = maximumAt(entry.id);
   const minimum =
     bound.minimum === undefined
@@ -302,8 +317,8 @@ function settingSection(
     ...bullet(`${MINIMUM_LABEL}: ${minimum}`),
     ...bullet(`${MAXIMUM_LABEL}: ${maximum}`),
     ...linkBullets(setting, links),
-    ...bullet(`${TRADEOFF_LABEL}: ${bound.tradeoff}`),
-    ...bullet(`${EFFECT_LABEL}: ${entry.effect}`),
+    ...bullet(`${TRADEOFF_LABEL}: ${asCode(bound.tradeoff, inputs)}`),
+    ...bullet(`${EFFECT_LABEL}: ${asCode(entry.effect, inputs)}`),
     '',
   ];
 }
