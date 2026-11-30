@@ -7,11 +7,17 @@
  * (default .github/workflows/ci.yml), MEASURE_OUT (write the JSON report to this path),
  * MEASURE_SCALE (a positive integer; multiplies the read budget, see `isReadBudget`, so the run
  * shows demand the current shares would cut off; a report with `censored` stages is still capped).
- * The report holds counts only: no URL, header, token, or response body. Its `coverage` field
- * counts members' evidence states and reasons per category, which shows members a share stopped
- * one at a time while the stage itself ended `enriched`. Its `github` field gives
- * research's GitHub requests beside their approved ceiling, the quota guard's refusals, and the last
- * remaining quota GitHub reported; a run the guard cut short is re-measured after the reset.
+ * The report holds no URL, token, or response body, and header values appear only in the opt-in
+ * quota trace below; otherwise it holds counts. Its `coverage` field counts members' evidence
+ * states and reasons per category, which shows members a share stopped one at a time while the
+ * stage itself ended `enriched`. Its `github` field gives research's GitHub requests beside their
+ * approved ceiling, the quota guard's refusals, and the remaining quota by the guard's validity
+ * and counter rules over all of the run's GitHub API responses (each counter's reset and lowest
+ * core value, and the lowest among counters still live at the end, with its reset; not the guard's
+ * own estimate); a run the guard cut short is re-measured after the reset.
+ * Optional: MEASURE_QUOTA_TRACE=1 adds `github.trace`, each GitHub API response's rate-limit
+ * header values (resource, limit, remaining, used, reset, each a short lowercase token or digits,
+ * else `invalid`) with its start order, phase at start, and status, and no URL.
  * Optional: MEASURE_TARGETS_OUT (a path under `.context/`) also writes the targets the advisory and
  * malware readers settled and the tag candidates the run requested (see `measurement/targets.ts`).
  * That file names public packages and tags, so it stays out of the report and is never committed.
@@ -35,6 +41,7 @@ import {
   coverageCounts,
   createDemandRecorder,
   labelShare,
+  newestDependabotRun,
   type DemandCoverage,
   type DemandPhase,
 } from '../../src/measurement/demand.js';
@@ -214,10 +221,12 @@ async function binding(token: string, pr: number) {
   );
   const runs = await api(
     token,
-    `repos/${owner}/${name}/actions/workflows/${workflow.id}/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=1`,
+    `repos/${owner}/${name}/actions/workflows/${workflow.id}/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=${limit('github.pageSize')}`,
   );
-  const run = runs.workflow_runs[0];
-  if (!run) throw new Error('no CI run for the PR head');
+  // The reviewer only binds a Dependabot run; binding a person's run on the head would fail later
+  // as a session conflict and surface only as `internal-failure`.
+  const run = newestDependabotRun<any>(runs.workflow_runs ?? []);
+  if (!run) throw new Error('no Dependabot-started CI run exists for the PR head');
   const value = {
     repository: { id: repo.id, owner, name },
     workflow: { id: workflow.id, path: workflow.path },
@@ -268,7 +277,7 @@ test('measure research read demand', async () => {
   if (!token || !Number.isSafeInteger(pr)) throw new Error('GITHUB_TOKEN and MEASURE_PR required');
   const targetsOut = env.MEASURE_TARGETS_OUT ? targetsPath(env.MEASURE_TARGETS_OUT) : null;
   const now = () => performance.now();
-  const recorder = createDemandRecorder(now);
+  const recorder = createDemandRecorder(now, { trace: env.MEASURE_QUOTA_TRACE === '1' });
   hooks.phase = recorder.phase;
   const observed: Observed[] = [];
   const base = recorder.wrap(observeRequests(observed, (url, init) => fetch(url, init)));

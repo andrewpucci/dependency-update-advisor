@@ -95,6 +95,7 @@ const HTTP_STATUS = Object.freeze({
 	unauthorized: 401,
 	forbidden: 403,
 	notFound: 404,
+	uriTooLong: 414,
 	unprocessableContent: 422,
 	tooManyRequests: 429,
 	serverErrorMin: 500,
@@ -9291,7 +9292,7 @@ const DEFINITIONS = [
 		test: "src/evidence/advisory-read.name-forms.test.ts > a long name splits discovery so every spelling is sent once with cursor headroom"
 	}),
 	unjustified("advisory.discovery.urlBytes", 4096, "bytes", {
-		protects: "Discovery URLs stay under the length GitHub accepted (414 at 8,259 bytes).",
+		protects: "Discovery URLs stay under the length GitHub accepted (414 at 8,259 bytes). Batch URLs reuse it through limit:advisory.batch.urlBytes.",
 		effect: "Spellings split across as many discovery requests as the cap requires; a continuation URL over it is budget.",
 		note: "approved 2026-11-20 from GitHub probes recorded in S1's Package Name Form Amendment; no repository command reproduces them",
 		test: "src/evidence/advisory-read.name-forms.test.ts > a continuation URL of exactly 4,096 bytes is followed; one byte longer is budget"
@@ -9308,6 +9309,52 @@ const DEFINITIONS = [
 		note: "approved 2026-11-20 from GitHub probes recorded in S1's Package Name Form Amendment; no repository command reproduces them",
 		test: "src/evidence/advisory-read.name-forms.test.ts > a name over the spelling ceiling sends no request"
 	}),
+	{
+		id: "advisory.batch.maxTargets",
+		value: 1e3,
+		unit: "count",
+		protects: "A versioned advisory batch never lists more targets than GitHub documents for one `affects` filter.",
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/rest/security-advisories/global-advisories",
+			checked: "2026-11-26",
+			platformValue: 1e3,
+			margin: "none: the documented maximum is the ceiling; on real targets the URL cap (limit:advisory.batch.urlBytes) binds long before this count"
+		},
+		effect: "A batch holds at most this many targets; the next target starts another batch, and a batch is never refused for its count.",
+		test: "src/evidence/batches.test.ts > a batch holds exactly the register maximum of targets, and one more starts another batch"
+	},
+	derived("advisory.batch.urlBytes", "bytes", ["advisory.discovery.urlBytes"], copy, "Batch URLs reuse the discovery URL cap (user-approved 2026-11-26). The C3 probe (`npm run probe:batching`, L8 corpus targets) saw npm batch URLs answered 200 up to 5,694 bytes and 414 from 8,893 bytes; the discovery probe saw 200 at 4,371 and 414 at 8,259.", {
+		protects: "Batch URLs stay below the shortest URL GitHub rejected as too long on any advisory query (8,259 bytes, on discovery; npm batches from 8,893), with margin.",
+		effect: "A batch's first URL is filled to at most this cap less limit:advisory.batch.cursorHeadroomBytes, and the next target starts another batch; a target that cannot fit alone is left to its singleton query. In the batching probe, which fits URLs at the longer per_page=100 form and so can measure one target fewer than production fits, a sweep batch's first URL and the batch at the proposed maximum stay within the same bound, and only a 414 to a batch size whose URL is over this cap leaves the verdict unaffected (tests/measure-batching/probe.test.ts > a URL of exactly the cap is inside it and one byte longer is over it; > the sweep fits each first URL at the longest page size, leaving the cursor headroom; > sizes GitHub rejects as too long are reported as rejected and do not block complete).",
+		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
+	}),
+	derived("advisory.batch.cursorHeadroomBytes", "bytes", ["advisory.discovery.cursorHeadroomBytes"], copy, "Batches reuse discovery's first-URL cursor headroom (user-approved 2026-11-26).", {
+		protects: "Each batch's first URL leaves room under the URL cap for GitHub's `after` cursor on later pages.",
+		effect: "A batch's first URL is at most limit:advisory.batch.urlBytes less this headroom.",
+		test: "src/evidence/batches.test.ts > a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not"
+	}),
+	derived("advisory.batch.pageSize", "count", ["advisory.discovery.pageSize"], copy, "Batches reuse discovery's page size (user-approved 2026-11-26). The C3 probe's largest npm batch page was 121,579 bytes at per_page=100; the size reuses discovery's, whose 100-record pillow discovery page (1,009,662 bytes) shows how heavily advised record sets approach limit:evidence.envelope.maxResponseBytes.", {
+		protects: "A batch page of heavily advised packages fits the per-response byte cap.",
+		effect: "A batch asks for this many records per page and follows every page.",
+		test: "src/evidence/batches.test.ts > a batch URL asks for the register page size"
+	}),
+	{
+		id: "upstream.tagExistence.maxCandidatesPerQuery",
+		value: 100,
+		unit: "count",
+		protects: "One GraphQL tag existence query stays far below GraphQL node and size limits and costs one point.",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:batching",
+			corpus: "the 241 tag candidates recorded from the L8 corpus by `npm run measure:demand`",
+			statistic: "max: every query size up to 100 candidates answered 200 at cost 1; the 100-candidate response was 7,139 bytes",
+			headroom: "none at the measured top size; GitHub documents 500,000 nodes per call, and 100 candidates request a few hundred",
+			measured: "2026-11-26"
+		},
+		effect: "Candidates are split into queries of at most this many; the next candidate starts another query.",
+		test: "src/evidence/batches.test.ts > a tag query holds exactly the register maximum of candidates, and one more starts another"
+	},
 	unjustified("evidence.allocation.signals.readers.publishTimes.maxRequests", 40, "count", {
 		protects: "Caps npm publish-time lookups at one per extra changed package, so the signals stage stays inside its share.",
 		effect: "The lookup past the cap is refused with budget and no request is sent.",
@@ -9992,6 +10039,18 @@ const DEFINITIONS = [
 		note: "awaiting L8 measurement",
 		test: "none: the timeout of the manual demand measurement, which needs a live token and is not part of npm test"
 	}),
+	{
+		id: "measureDemand.quotaTraceValueUnits",
+		value: 32,
+		unit: "code units",
+		protects: "Keeps the opt-in quota trace to short rate-limit header values, so an unexpected or oversized header value never reaches a report the maintainer shares.",
+		basis: {
+			kind: "safety",
+			reason: "GitHub rate-limit headers are a short resource name or a whole number (Unix-second resets have 10 digits); 32 code units keeps every expected value with room to spare while rejecting free text."
+		},
+		effect: "A trace header value that is longer, or is not lowercase letters, digits, and underscores, is reported as 'invalid'.",
+		test: "src/measurement/demand.test.ts > a quota trace reports an unexpected header value as invalid"
+	},
 	unjustified("signals.reasonCodeUnits", 350, "code units", {
 		protects: "Registry deprecation text is untrusted; an unbounded reason would bloat the packet's text and the comment.",
 		effect: "Longer text is cut at the cap without splitting a surrogate pair and marked '[reason truncated]'.",
@@ -10288,23 +10347,53 @@ const DEFINITIONS = [
 		effect: "Each message is cut to this many code units; the run is still inconclusive and nothing else changes.",
 		test: "tests/probe-comment-limit/core.test.ts > an unclassified 422 keeps GitHub validation messages, capped, without links"
 	},
-	unjustified("probe.batching.maxRequests", 1500, "count", {
+	{
+		id: "probe.batching.maxRequests",
+		value: 1500,
+		unit: "count",
 		protects: "Bounds the REST and GraphQL requests one probe run sends with the user's token, so a run cannot spend that token's hourly quota.",
-		effect: "At the cap the next request is not sent; the probe stops, and its output says the budget ran out.",
-		note: "awaiting C2 (#389) review; a C1 targets file from PR #276 plus the seeds needs well under this",
-		test: "src/measurement/batching.test.ts > a request budget refuses the request past its cap"
-	}),
-	unjustified("probe.batching.maxBatchTargets", 1e3, "count", {
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+			checked: "2026-11-26",
+			platformValue: 5e3,
+			margin: "3,500 requests, 70% of the hour's quota: the probe runs with the user's personal token, whose 5,000 REST requests per hour every other tool using that token shares. Each GraphQL query is one request here and costs at least one point of the separate 5,000-point GraphQL user quota (https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api, checked 2026-11-26), so that quota keeps the same margin. A workflow GITHUB_TOKEN (1,000 per hour per repository) is not a supported token for this probe."
+		},
+		effect: "At the cap the next request is not sent; the probe stops, its report says the budget ran out and keeps every section it reached, and the verdict is incomplete.",
+		test: "tests/measure-batching/probe.test.ts > at the register request cap the next request is not sent and the report keeps what was measured"
+	},
+	{
+		id: "probe.batching.maxBatchTargets",
+		value: 1e3,
+		unit: "count",
 		protects: "Sets the largest versioned npm batch the probe sends, at the `affects` maximum GitHub documents, so the probe also tries one more to record what GitHub does above it.",
-		effect: "Batch sizes halve down from this value to one; the probe also sends one batch of this many plus one.",
-		note: "GitHub's global advisories docs allow up to 1,000 packages in `affects` (checked 2026-11-19, S1 Batched Lookup Amendment item 1)",
-		test: "src/measurement/batching.test.ts > batch sizes halve from the maximum down to one"
-	}),
-	unjustified("probe.batching.maxTagsPerQuery", 100, "count", {
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/rest/security-advisories/global-advisories",
+			checked: "2026-11-26",
+			platformValue: 1e3,
+			margin: "none: GitHub's documented `affects` maximum bounds the sizes the probe measures, and the one batch above it records what GitHub does there. The proposed maximum the verification requires (S1 Batched Lookup Amendment) is the largest positive-last batch at or below this value whose first URL fits limit:advisory.batch.urlBytes less limit:advisory.batch.cursorHeadroomBytes; the URL cap, not this value, sets it on real targets"
+		},
+		effect: "Batch sizes halve down from this value to one as measurement, and the probe also sends one batch of this many plus one, which the verdict ignores. The batch at the proposed maximum (`maxFitTargets`) and every sweep batch hold at most this many, with a first URL within the URL cap less the cursor headroom; the proposed-maximum batch must complete for the verdict to.",
+		test: "tests/measure-batching/probe.test.ts > npm batches reach the register maximum and one more, and the sweep splits a larger group at the maximum"
+	},
+	{
+		id: "probe.batching.maxTagsPerQuery",
+		value: 100,
+		unit: "count",
 		protects: "Bounds the tag candidates in one GraphQL existence query the probe sends, so a query stays far below GraphQL node and size limits.",
-		effect: "Query sizes halve down from this value to one.",
-		note: "awaiting C2 (#389) review; the candidates-per-query value itself is decided at C3, Ask-first",
-		test: "src/measurement/batching.test.ts > batch sizes halve from the maximum down to one"
+		basis: {
+			kind: "safety",
+			reason: "GitHub documents no alias, field, or query-size limit for GraphQL; its documented bounds are 500,000 nodes per call, a 10-second processing timeout, and per-hour and per-minute point limits (https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api, checked 2026-11-26). Each candidate selects one repository, one ref, and its target, with no connection, so 100 candidates request a few hundred nodes, under a thousandth of the node limit, in one query of a few tens of KB. 100 is the top of the probe's measured sizes; the production value, limit:upstream.tagExistence.maxCandidatesPerQuery, was approved at the same size from this probe's cost and bytes (2026-11-26). A size GitHub rejects is recorded as an unanswered query, never as a disagreement."
+		},
+		effect: "Agreement queries carry at most this many candidates each, and the cost sweep halves down from this value to one.",
+		test: "tests/measure-batching/probe.test.ts > tag queries carry at most the register maximum, and one more candidate starts a second query"
+	},
+	unjustified("probe.batching.testTimeoutMs", 9e5, "milliseconds", {
+		protects: "A hung GitHub request inside the batching probe would otherwise run indefinitely, since the probe sets no per-request timeout; the timeout ends that test.",
+		effect: "A run past the timeout fails under vitest's timeout behavior and writes no report; the measured part is lost.",
+		note: "kept at the demand measurement value it reused before #440; awaiting the C3 probe run (#390), whose duration would give a measured basis",
+		test: "none: the timeout of the manual batching probe, which needs a live token and is not part of npm test"
 	}),
 	...allScaledShareEntries()
 ];
@@ -10731,6 +10820,7 @@ function actor(value) {
 		type: value.type
 	};
 }
+/** Whether an actor is the Dependabot bot account. */
 function isDependabot(value) {
 	return value.login === "dependabot[bot]" && value.type === "Bot";
 }
@@ -12696,8 +12786,34 @@ function count(value) {
 	const parsed = Number(value);
 	return Number.isSafeInteger(parsed) ? parsed : null;
 }
+/**
+* The response's core `x-ratelimit-remaining` and its reset in Unix milliseconds, or null when the
+* response is from another host, names another resource, or either header is invalid or its reset
+* is past or beyond the quota window. The guard and the demand measurement read quota only
+* through this, so both apply the same validity rules; the measurement applies them to every live
+* GitHub API response the run makes, while the guard sees only research's.
+*/
+function quotaReading(url, response, options) {
+	if (!isGithubApi(url)) return null;
+	const resource = response.headers.get("x-ratelimit-resource");
+	if (resource !== null && resource !== "core") return null;
+	const remaining = count(response.headers.get("x-ratelimit-remaining"));
+	const resetSeconds = count(response.headers.get("x-ratelimit-reset"));
+	if (remaining === null || resetSeconds === null) return null;
+	const reset = resetSeconds * DURATION_MS.second;
+	const now = options.wallNow();
+	if (reset <= now || reset > now + options.windowMs) return null;
+	return {
+		remaining,
+		reset
+	};
+}
 function createGithubQuotaGuard(options) {
-	let window = null;
+	/**
+	* One token can draw on more than one `core` counter at once, each with its own reset (#447), so
+	* the guard keeps one estimate per reset and never lets one counter's reading stand for another.
+	*/
+	const counters = /* @__PURE__ */ new Map();
 	let refused = 0;
 	/** The guard's own refusals and their retry times; no other response can stand in for one. */
 	const ownRefusals = /* @__PURE__ */ new WeakMap();
@@ -12706,52 +12822,44 @@ function createGithubQuotaGuard(options) {
 		const now = options.wallNow();
 		return time >= now && time <= now + options.windowMs;
 	};
-	const current = () => {
-		if (window && options.wallNow() >= window.reset) window = null;
-		return window;
+	/** The live counters: each is cleared, on its own, once the wall clock reaches its reset. */
+	const live = () => {
+		const now = options.wallNow();
+		for (const reset of counters.keys()) if (now >= reset) counters.delete(reset);
+		return counters;
 	};
 	return {
 		admit(url) {
 			if (!isGithubApi(url)) return { allowed: true };
-			const estimate = current();
-			if (!estimate) return { allowed: true };
-			if (estimate.remaining - estimate.started - 1 < options.reserve) {
-				refused += 1;
-				const response = new Response(null, { status: HTTP_STATUS.tooManyRequests });
-				ownRefusals.set(response, estimate.reset);
-				return {
-					allowed: false,
-					retryAt: estimate.reset,
-					response
-				};
+			let retryAt = null;
+			for (const [reset, counter] of live()) {
+				if (counter.remaining - counter.started - 1 >= options.reserve) continue;
+				if (retryAt === null || reset > retryAt) retryAt = reset;
 			}
-			return { allowed: true };
+			if (retryAt === null) return { allowed: true };
+			refused += 1;
+			const response = new Response(null, { status: HTTP_STATUS.tooManyRequests });
+			ownRefusals.set(response, retryAt);
+			return {
+				allowed: false,
+				retryAt,
+				response
+			};
 		},
 		started(url) {
 			if (!isGithubApi(url)) return;
-			const estimate = current();
-			if (estimate) estimate.started += 1;
+			for (const counter of live().values()) counter.started += 1;
 		},
 		observe(url, response) {
-			if (!isGithubApi(url)) return;
-			const resource = response.headers.get("x-ratelimit-resource");
-			if (resource !== null && resource !== "core") return;
-			const remaining = count(response.headers.get("x-ratelimit-remaining"));
-			const resetSeconds = count(response.headers.get("x-ratelimit-reset"));
-			if (remaining === null || resetSeconds === null) return;
-			const reset = resetSeconds * DURATION_MS.second;
-			const now = options.wallNow();
-			if (reset <= now || reset > now + options.windowMs) return;
-			const estimate = current();
-			if (estimate && reset < estimate.reset) return;
-			if (estimate && reset === estimate.reset) {
-				if (remaining > estimate.remaining - estimate.started) return;
-			}
-			window = {
-				reset,
+			const reading = quotaReading(url, response, options);
+			if (!reading) return;
+			const { remaining, reset } = reading;
+			const counter = live().get(reset);
+			if (counter && remaining > counter.remaining - counter.started) return;
+			counters.set(reset, {
 				remaining,
 				started: 0
-			};
+			});
 		},
 		refusals: () => refused,
 		retryAt(response) {
@@ -12912,6 +13020,7 @@ const PIP_SEPARATORS = [
 	"_",
 	"."
 ];
+/** One GitHub global advisory query URL, with the reader's fixed filters. */
 function githubUrl(ecosystem, affects, kind, perPage = "100") {
 	const url = new URL("https://api.github.com/advisories");
 	url.search = new URLSearchParams({
@@ -12922,12 +13031,18 @@ function githubUrl(ecosystem, affects, kind, perPage = "100") {
 	}).toString();
 	return url.href;
 }
-/** GitHub stores package names as each advisory spells them; compare them the way the ecosystem does. */
-function canonical$3(ecosystem, name) {
+/**
+* GitHub stores package names as each advisory spells them; compare them the way the ecosystem
+* does (S1 Package Name Form Amendment item 6).
+*/
+function canonicalName(ecosystem, name) {
 	if (ecosystem === "pip") return name.toLowerCase().replace(/[-_.]+/gu, "-");
 	return ecosystem === "actions" ? name.toLowerCase() : name;
 }
-/** Every spelling of a normalized PyPI name with each separator replaced by `-`, `_`, or `.`. */
+/**
+* Every spelling of a normalized PyPI name with each separator replaced by `-`, `_`, or `.`.
+* Throws an `unsupported` AdvisoryFailure past the spelling ceiling.
+*/
 function pipSpellings(name) {
 	const parts = name.split("-");
 	advisoryCheck(PIP_SEPARATORS.length ** (parts.length - 1) <= SPELLING_CEILING, "unsupported");
@@ -12935,22 +13050,29 @@ function pipSpellings(name) {
 	for (const part of parts.slice(1)) spellings = spellings.flatMap((s) => PIP_SEPARATORS.map((sep) => s + sep + part));
 	return spellings;
 }
-/** Package-only discovery URLs, each with room left under the cap for a pagination cursor. */
-function discoveryUrls(t, kind) {
-	const spellings = t.ecosystem === "pip" ? pipSpellings(t.name) : [t.name];
+/** Every spelling discovery sends for a target name: all PyPI separator forms, or the name. */
+function discoverySpellings(ecosystem, name) {
+	return ecosystem === "pip" ? pipSpellings(name) : [name];
+}
+/**
+* Package-only discovery URLs over these spellings, each with room left under the cap for a
+* pagination cursor, and none for no spellings. Throws an `unsupported` AdvisoryFailure when one spelling alone cannot fit.
+*/
+function discoveryUrls(ecosystem, spellings, kind) {
+	if (!spellings.length) return [];
 	const limit = DISCOVERY_URL_CAP - DISCOVERY_CURSOR_HEADROOM;
 	const urls = [];
 	let chunk = [];
 	for (const spelling of spellings) {
-		if (githubUrl(t.ecosystem, [...chunk, spelling], kind, DISCOVERY_PAGE_SIZE).length <= limit) {
+		if (githubUrl(ecosystem, [...chunk, spelling], kind, DISCOVERY_PAGE_SIZE).length <= limit) {
 			chunk.push(spelling);
 			continue;
 		}
 		advisoryCheck(chunk.length > 0, "unsupported");
-		urls.push(githubUrl(t.ecosystem, chunk, kind, DISCOVERY_PAGE_SIZE));
+		urls.push(githubUrl(ecosystem, chunk, kind, DISCOVERY_PAGE_SIZE));
 		chunk = [spelling];
 	}
-	urls.push(githubUrl(t.ecosystem, chunk, kind, DISCOVERY_PAGE_SIZE));
+	urls.push(githubUrl(ecosystem, chunk, kind, DISCOVERY_PAGE_SIZE));
 	return urls;
 }
 /** An advisory may list one package several times; GitHub does not say which range matched. */
@@ -12976,8 +13098,8 @@ function severityOf(value) {
 	].includes(String(severity)) ? severity : void 0;
 }
 function packageEntries(value, t) {
-	const name = canonical$3(t.ecosystem, t.name);
-	return value.filter((v) => isPlainObject(v) && isPlainObject(v.package) && v.package.ecosystem === t.ecosystem && typeof v.package.name === "string" && canonical$3(t.ecosystem, v.package.name) === name);
+	const name = canonicalName(t.ecosystem, t.name);
+	return value.filter((v) => isPlainObject(v) && isPlainObject(v.package) && v.package.ecosystem === t.ecosystem && typeof v.package.name === "string" && canonicalName(t.ecosystem, v.package.name) === name);
 }
 function githubRecordBase(value, kind) {
 	advisoryCheck(isPlainObject(value) && GHSA_ID.test(String(value.ghsa_id)));
@@ -13318,7 +13440,7 @@ var Reader$1 = class {
 	/** The stored spellings of the target's package, from package-only queries. */
 	async discover(t) {
 		const forms = /* @__PURE__ */ new Set();
-		for (const url of discoveryUrls(t, this.kind)) {
+		for (const url of discoveryUrls(t.ecosystem, discoverySpellings(t.ecosystem, t.name), this.kind)) {
 			let found = this.discoveries.get(url);
 			if (!found) {
 				const names = [];
