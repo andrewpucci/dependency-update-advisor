@@ -14,7 +14,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const { BINARY_BYTES, DURATION_MS, RUNTIME_INVALID_LINES } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
-const { WORKFLOW_INPUT_SETTING_PREFIX } = (await import(
+const { WORKFLOW_INPUT_SETTING_PREFIX, dependents, sharedSettings } = (await import(
   pathToFileURL(join(ROOT, 'src/limits.ts')).href
 )) as typeof Limits;
 type Limit = Limits.Limit;
@@ -50,6 +50,9 @@ const MINIMUM_LABEL = 'Minimum';
 const MAXIMUM_LABEL = 'Maximum';
 const TRADEOFF_LABEL = 'Why change it';
 const EFFECT_LABEL = 'What happens when the review reaches it';
+const BOUNDS_DERIVE_LABEL = 'Settings whose bounds derive from it';
+const MINIMUM_DERIVES_LABEL = 'Fields its minimum derives from';
+const DERIVED_LABEL = 'Derived from the job timeout';
 
 /** The bullet labels each `limits` setting section writes, in order; the guide test reads them back. */
 export const SETTING_LABELS = [
@@ -61,13 +64,26 @@ export const SETTING_LABELS = [
   EFFECT_LABEL,
 ] as const;
 
-/** The bullet labels the workflow input's section writes, in order: SETTING_LABELS plus the floor. */
+/** The labels of a setting section whose bounds or minimum derive from the input: the link line follows Maximum. */
+export const LINKED_SETTING_LABELS = [
+  REGISTER_LABEL,
+  DEFAULT_LABEL,
+  MINIMUM_LABEL,
+  MAXIMUM_LABEL,
+  DERIVED_LABEL,
+  TRADEOFF_LABEL,
+  EFFECT_LABEL,
+] as const;
+
+/** The bullet labels the workflow input's section writes, in order: SETTING_LABELS plus the floor and the two link lines. */
 export const INPUT_LABELS = [
   REGISTER_LABEL,
   DEFAULT_LABEL,
   FLOOR_LABEL,
   MINIMUM_LABEL,
   MAXIMUM_LABEL,
+  BOUNDS_DERIVE_LABEL,
+  MINIMUM_DERIVES_LABEL,
   TRADEOFF_LABEL,
   EFFECT_LABEL,
 ] as const;
@@ -107,6 +123,36 @@ function settingsOf(register: ReadonlyMap<string, Limit>): Setting[] {
     const [, group = ''] = field.split('.');
     return [{ entry, field, group, heading: field }];
   });
+}
+
+/**
+ * The adopter settings whose bounds derive from the workflow input, and the limits fields its
+ * minimum derives from, each in register order (SPEC-limit-register G2). A bound derives from the
+ * input directly or through other derived entries, so the walk is `dependents`; the minimum's
+ * sources are `sharedSettings`. The guide names both lists and says nothing of which way a bound moves.
+ */
+type InputLinks = Readonly<{ input: string; bounds: readonly Limit[]; minimum: readonly Limit[] }>;
+
+function inputLinks(
+  register: ReadonlyMap<string, Limit>,
+  settings: readonly Setting[],
+): InputLinks {
+  const input = settings.find((setting) => setting.group === INPUT_GROUP);
+  if (input === undefined) return { input: '', bounds: [], minimum: [] };
+  const fields = settings.filter((setting) => setting.group !== INPUT_GROUP).map((s) => s.entry);
+  const reached = new Set([input.entry.id, ...dependents(register, input.entry.id)]);
+  const minimumId = input.entry.configurable!.minimum;
+  const shared = new Set<string>(
+    minimumId === undefined ? [] : sharedSettings(register, minimumId),
+  );
+  return {
+    input: input.heading,
+    bounds: fields.filter((entry) => {
+      const { maximum, minimum } = entry.configurable!;
+      return reached.has(maximum) || (minimum !== undefined && reached.has(minimum));
+    }),
+    minimum: fields.filter((entry) => shared.has(entry.id)),
+  };
 }
 
 const count = (value: number) => value.toLocaleString('en-US');
@@ -175,10 +221,37 @@ const anchor = (title: string) =>
     .replace(/ /g, '-')}`;
 const JOINT_TITLE = 'Joint maximums';
 
+const codeList = (names: readonly string[]) =>
+  names.length === 0 ? 'none.' : `${names.map((name) => `\`${name}\``).join(', ')}.`;
+
+/** The link bullets after Maximum: the input lists its two groups, and a linked setting names the link. */
+function linkBullets(setting: Setting, links: InputLinks): string[] {
+  if (setting.group === INPUT_GROUP)
+    return [
+      ...bullet(
+        `${BOUNDS_DERIVE_LABEL}: ${codeList(links.bounds.map((entry) => entry.configurable!.setting))}`,
+      ),
+      ...bullet(
+        `${MINIMUM_DERIVES_LABEL}: ${codeList(links.minimum.map((entry) => entry.configurable!.setting))}`,
+      ),
+    ];
+  const id = setting.entry.id;
+  const inBounds = links.bounds.some((entry) => entry.id === id);
+  const inMinimum = links.minimum.some((entry) => entry.id === id);
+  if (!inBounds && !inMinimum) return [];
+  const name = `\`${links.input}\``;
+  const clauses = [
+    inBounds ? `its bounds derive from ${name}` : '',
+    inMinimum ? `${name}'s minimum derives from it` : '',
+  ].filter(Boolean);
+  return bullet(`${DERIVED_LABEL}: ${clauses.join(', and ')}.`);
+}
+
 function settingSection(
   setting: Setting,
   register: ReadonlyMap<string, Limit>,
   maximumAt: (id: string) => number,
+  links: InputLinks,
 ): string[] {
   const { entry, field, group, heading } = setting;
   const bound = entry.configurable!;
@@ -217,6 +290,7 @@ function settingSection(
     ...floor,
     ...bullet(`${MINIMUM_LABEL}: ${minimum}`),
     ...bullet(`${MAXIMUM_LABEL}: ${maximum}`),
+    ...linkBullets(setting, links),
     ...bullet(`${TRADEOFF_LABEL}: ${bound.tradeoff}`),
     ...bullet(`${EFFECT_LABEL}: ${entry.effect}`),
     '',
@@ -273,11 +347,12 @@ export function budgetGuide(
   const ordered = [...groups].sort(
     ([a], [b]) => Number(a === INPUT_GROUP) - Number(b === INPUT_GROUP),
   );
+  const links = inputLinks(register, settings);
   const sections = ordered.flatMap(([group, members]) => [
     `## ${GROUP_TITLES[group] ?? group}`,
     '',
     ...(group === INPUT_GROUP ? [...INPUT_RULES.flatMap(bullet), ''] : []),
-    ...members.flatMap((setting) => settingSection(setting, register, maximumAt)),
+    ...members.flatMap((setting) => settingSection(setting, register, maximumAt, links)),
   ]);
   const joint = [...jointGroups(settings)].flatMap(([maximum, members]) => [
     ...wrap(

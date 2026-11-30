@@ -783,6 +783,52 @@ function sectionOf(guide: string, heading: string): string {
   return guide.slice(start, next === -1 ? guide.length : start + heading.length + next);
 }
 
+/** The register entry of the workflow input's timeout. */
+const INPUT_ENTRY = 'workflow.dependabotReview.review.timeoutMinutes';
+
+/** Whether entry `id` is `from`, or derives from it through the basis inputs of derived entries. */
+function derivesFrom(
+  register: ReadonlyMap<string, Limit>,
+  id: string,
+  from: string,
+  seen = new Set<string>(),
+): boolean {
+  if (id === from) return true;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const entry = register.get(id);
+  if (entry?.basis.kind !== 'derived') return false;
+  return entry.basis.inputs.some((input) => derivesFrom(register, input, from, seen));
+}
+
+/**
+ * The settings the guide links to the workflow input, by a walk the test owns (not the generator's):
+ * `bounds` are the fields whose maximum or minimum derives from the input; `minimum` are the fields
+ * the input's minimum derives from. Each list is the setting names in register order.
+ */
+function linkedLists(register: ReadonlyMap<string, Limit>): {
+  bounds: string[];
+  minimum: string[];
+} {
+  const input = register.get(INPUT_ENTRY)!;
+  const fields = adopterSettings(register).filter(
+    (entry) => entry.id !== INPUT_ENTRY && entry.configurable!.setting.startsWith('limits.'),
+  );
+  const bounds = fields.filter((entry) => {
+    const { maximum, minimum } = entry.configurable!;
+    return (
+      derivesFrom(register, maximum, INPUT_ENTRY) ||
+      (minimum !== undefined && derivesFrom(register, minimum, INPUT_ENTRY))
+    );
+  });
+  const minimumId = input.configurable!.minimum!;
+  const minimum = fields.filter((entry) => derivesFrom(register, minimumId, entry.id));
+  return {
+    bounds: bounds.map((entry) => entry.configurable!.setting),
+    minimum: minimum.map((entry) => entry.configurable!.setting),
+  };
+}
+
 /** A setting's name as the guide's heading writes it: the field path, or the input's name. */
 function sectionHeading(entry: Limit): string {
   const setting = entry.configurable!.setting;
@@ -868,13 +914,21 @@ test('each setting section prints its tradeoff as the Why change it line, before
 });
 
 test('each setting section on disk has exactly the labels the generator writes, in order', async () => {
-  const { INPUT_LABELS, SETTING_LABELS, readGuide } =
+  const { INPUT_LABELS, LINKED_SETTING_LABELS, SETTING_LABELS, readGuide } =
     await import('../../scripts/limits/budget-guide.js');
   const guide = readGuide() ?? '';
   const labels = sectionLabels(guide);
   expect(labels.size).toBe(adopterSettings(REGISTER).length);
+  const { bounds, minimum } = linkedLists(REGISTER);
+  const linked = new Set([...bounds, ...minimum]);
   for (const [heading, found] of labels) {
-    const expected = heading === '### `job_timeout_minutes`' ? INPUT_LABELS : SETTING_LABELS;
+    const name = heading.slice('### `'.length, -'`'.length);
+    const expected =
+      name === 'job_timeout_minutes'
+        ? INPUT_LABELS
+        : linked.has(name)
+          ? LINKED_SETTING_LABELS
+          : SETTING_LABELS;
     expect({ heading, found }).toEqual({ heading, found: [...expected] });
   }
 });
@@ -988,6 +1042,42 @@ test('the guide has a section for every adopter setting and no other', async () 
   expect(coverageProblems(REGISTER, notes)).toEqual([
     'docs/budget-guide.md: heading "Notes" is not one code span',
   ]);
+});
+
+test('the settings linked to the workflow input are the ones its bounds and minimum derive from', () => {
+  const { bounds, minimum } = linkedLists(REGISTER);
+  expect(bounds).toEqual([
+    'limits.coverage.packetChanges',
+    'limits.evidence.deadlineMs',
+    'limits.analysis.requestTimeoutMs',
+  ]);
+  expect(minimum).toEqual(['limits.evidence.deadlineMs', 'limits.analysis.requestTimeoutMs']);
+});
+
+test('the guide names the linked settings in the input section and marks only their sections', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const { bounds, minimum } = linkedLists(REGISTER);
+  const flat = (text: string) => text.replace(/\n\s*/g, ' ');
+  const inputText = flat(sectionOf(guide, '### `job_timeout_minutes`'));
+  // The code spans between a link line's label and the next line.
+  const spans = (label: RegExp) =>
+    [...(label.exec(inputText)?.[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  // Each link is its own bullet, so a `- ` marker follows the first list's period once flattened.
+  expect(spans(/Settings whose bounds derive from it: (.*?)\. - Fields its minimum/)).toEqual(
+    bounds,
+  );
+  expect(spans(/Fields its minimum derives from: (.*?)\. - Why change it/)).toEqual(minimum);
+  // Every other section that names the input's link is one of the linked settings, and each linked one has the line.
+  const linked = new Set([...bounds, ...minimum]);
+  for (const [, heading] of guide.matchAll(/^### `([^`]+)`$/gm)) {
+    if (heading === 'job_timeout_minutes') continue;
+    const setting = heading.startsWith('limits.') ? heading : `inputs.${heading}`;
+    const section = flat(sectionOf(guide, `### \`${heading}\``));
+    const hasLine = section.includes('Derived from the job timeout: ');
+    expect({ heading, hasLine }).toEqual({ heading, hasLine: linked.has(setting) });
+    if (hasLine) expect(section).toContain('`job_timeout_minutes`');
+  }
 });
 
 function withEffect(id: string, effect: string): Map<string, Limit> {

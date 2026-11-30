@@ -43,6 +43,7 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:packet.changesMax`: 561 with every other setting at its
   default.
+- Derived from the job timeout: its bounds derive from `job_timeout_minutes`.
 - Why change it: Lower it to reject large PRs with budget rather than spend run
   time and model calls on them; a PR over it is never reviewed in part. Raise it
   so larger PRs get a review, at more run time and model cost. Raising it needs
@@ -188,6 +189,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:job.maxEvidenceDeadlineMs`, which is 528,101 milliseconds at
   the defaults. Another bound, a joint maximum or the packet floor, is reached
   first: 425,902 milliseconds with every other setting at its default.
+- Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
+  and `job_timeout_minutes`'s minimum derives from it.
 - Why change it: Lower it to end research sooner and shorten each review;
   readers then stop earlier and more evidence is missing. Raise it when research
   stops at the deadline before readers finish, at the cost of run time. A longer
@@ -546,6 +549,8 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:job.maxAnalysisTimeMs`: 528,101 milliseconds with every other
   setting at its default.
+- Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
+  and `job_timeout_minutes`'s minimum derives from it.
 - Why change it: Lower it so one hung call wastes less of the analysis time;
   calls slower than it fail with deadline. Raise it when your model's calls fail
   with deadline before they reply, at the cost of more analysis time lost to a
@@ -614,6 +619,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: `limit:job.timeoutMinMinutes`, which is 14 minutes at the defaults.
 - Maximum: `limit:github.hostedJobMaxMinutes`: 360 minutes with every other
   setting at its default.
+- Settings whose bounds derive from it: `limits.coverage.packetChanges`,
+  `limits.evidence.deadlineMs`, `limits.analysis.requestTimeoutMs`.
+- Fields its minimum derives from: `limits.evidence.deadlineMs`,
+  `limits.analysis.requestTimeoutMs`.
 - Why change it: Lower it to spend fewer Actions minutes and get each review
   sooner; evidence and analysis then get less time. Raise it when reviews run
   out of evidence or analysis time, at the cost of more Actions minutes and a
