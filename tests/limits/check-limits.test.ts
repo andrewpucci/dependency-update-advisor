@@ -940,7 +940,7 @@ test('the guide prints names and citations in register prose as code (code revie
   const { readGuide } = await import('../../scripts/limits/budget-guide.js');
   const guide = readGuide()!;
   const packet = sectionOf(guide, '### `limits.coverage.packetChanges`').replace(/\s+/g, ' ');
-  expect(packet).toContain('Raising it needs `limits.analysis.maxCalls` raised too');
+  expect(packet).toContain('Raise `limits.analysis.maxCalls` with it');
   expect(packet).toContain('at most `limit:analysis.maxUnits` units');
   // No bullet in a setting section leaves a citation, limits path or the input's name bare.
   for (const { kind, h3, text } of guideBlocks(guide)) {
@@ -1464,4 +1464,36 @@ test('adopter text names only settings that exist (code review of #506)', () => 
       `${original} See limits.githubRequests, job_timeout_minutes, call_budget and limit:w2.session.maxPages.`,
     ),
   ).toEqual([]);
+});
+
+test('the request and byte groups state their shared rules once, before their sections', async () => {
+  // Better-documents review of the tradeoff strings: rules every setting in a group shares are
+  // stated once for the group, not repeated in each tradeoff.
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const lead = (title: string) => {
+    const start = guide.indexOf(`## ${title}\n`);
+    expect(start, title).toBeGreaterThan(-1);
+    return guide.slice(start, guide.indexOf('\n### ', start)).replace(/\s+/g, ' ');
+  };
+  expect(lead('GitHub requests')).toContain('They share `limit:github.token.requestCapMax`');
+  expect(lead('Evidence bytes')).toContain("raises the review packet's cap, `limit:packet.bytes`");
+  // No tradeoff repeats a group's shared maximum.
+  for (const entry of adopterSettings(REGISTER))
+    expect(entry.configurable!.tradeoff, entry.id).not.toMatch(
+      /requestCapMax|maxEvidenceRetainedBytes/,
+    );
+  // The terms the tradeoffs rely on are defined.
+  const terms = guide.slice(
+    guide.indexOf('## Terms used below'),
+    guide.indexOf('## How the settings'),
+  );
+  for (const term of [
+    'The review packet',
+    'A reader',
+    'A unit',
+    'Quota',
+    "Not checked within the review's limits",
+  ])
+    expect(terms.replace(/\s+/g, ' '), term).toContain(term);
 });

@@ -94,6 +94,20 @@ export const INPUT_LABELS = [
   EFFECT_LABEL,
 ] as const;
 
+/**
+ * Rules a `limits` group states once, before its sections, so each setting's tradeoff need not
+ * repeat them (better-documents review of the L14 tradeoff strings).
+ */
+const GROUP_RULES: Readonly<Record<string, readonly string[]>> = {
+  githubRequests: [
+    'Each of these caps the GitHub requests one reader makes with your `GITHUB_TOKEN`. They share `limit:github.token.requestCapMax` (see [Joint maximums](#joint-maximums)), so raising one can mean lowering another.',
+  ],
+  evidenceBytes: [
+    "Each of these caps how much evidence one reader reads or keeps. Unless its section says otherwise, that evidence sits in the runner's memory, and memory the readers leave unused raises the review packet's cap, `limit:packet.bytes`, so a large PR keeps more of its optional evidence.",
+    'Settings listed together under [Joint maximums](#joint-maximums) share one maximum, so raising one can mean lowering another.',
+  ],
+};
+
 /** The rules the "Workflow input" group states, printed as a list before its section. */
 export const INPUT_RULES: readonly string[] = [
   "The input is `job_timeout_minutes`, set under `with:` in the caller's job that uses the reusable workflow, not in `.github/dependabot-review.json`. It works with or without a config file.",
@@ -338,6 +352,21 @@ const INTRO = [
   'A `limits` field you leave out uses the default shown here, and follows that',
   'default if a later release changes it. A field you set keeps your value.',
   '',
+  '## Terms used below',
+  '',
+  '- When a review reaches a setting, it stops that work and marks what it',
+  '  skipped as "Not checked within the review\'s limits". The effects below',
+  '  record this as reason `budget`.',
+  '- The review packet is the evidence the review assembles for the model and',
+  "  its report. Its size cap, `limit:packet.bytes`, shares the runner's memory",
+  '  with the evidence the readers keep. When the packet is too large, optional',
+  "  evidence is dropped first, and a packet that still doesn't fit is rejected.",
+  '- A reader fetches one kind of evidence, such as your repository files,',
+  '  lockfiles, npm registry data, security advisories or release notes.',
+  '- A unit is a group of related dependency changes that the review decides on',
+  '  together. The model assesses units in batches, one batch per call.',
+  "- Quota is your `GITHUB_TOKEN`'s GitHub API request quota.",
+  '',
   '## How the settings are checked',
   '',
   'The rules below apply to the fields under `limits`. The workflow input has its',
@@ -383,6 +412,7 @@ export function budgetGuide(
     `## ${GROUP_TITLES[group] ?? group}`,
     '',
     ...(group === INPUT_GROUP ? [...INPUT_RULES.flatMap(bullet), ''] : []),
+    ...(GROUP_RULES[group] === undefined ? [] : [...GROUP_RULES[group].flatMap(bullet), '']),
     ...members.flatMap((setting) => settingSection(setting, register, maximumAt, links)),
   ]);
   const joint = [...jointGroups(settings)].flatMap(([maximum, members]) => [

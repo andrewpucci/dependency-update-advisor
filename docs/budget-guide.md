@@ -14,6 +14,21 @@ Each entry gives its basis. This page is generated from the register
 A `limits` field you leave out uses the default shown here, and follows that
 default if a later release changes it. A field you set keeps your value.
 
+## Terms used below
+
+- When a review reaches a setting, it stops that work and marks what it
+  skipped as "Not checked within the review's limits". The effects below
+  record this as reason `budget`.
+- The review packet is the evidence the review assembles for the model and
+  its report. Its size cap, `limit:packet.bytes`, shares the runner's memory
+  with the evidence the readers keep. When the packet is too large, optional
+  evidence is dropped first, and a packet that still doesn't fit is rejected.
+- A reader fetches one kind of evidence, such as your repository files,
+  lockfiles, npm registry data, security advisories or release notes.
+- A unit is a group of related dependency changes that the review decides on
+  together. The model assesses units in batches, one batch per call.
+- Quota is your `GITHUB_TOKEN`'s GitHub API request quota.
+
 ## How the settings are checked
 
 The rules below apply to the fields under `limits`. The workflow input has its
@@ -49,12 +64,12 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:packet.changesMax`: 561 with every other setting at its
   default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`.
-- Why change it: Lower it to reject large PRs with budget rather than spend run
-  time and model calls on them; a PR over it is never reviewed in part. Raise it
-  so larger PRs get a review, at more run time and model cost. Raising it needs
-  `limits.analysis.maxCalls` raised too: a call analyses at most
-  `limit:analysis.maxUnits` units, so a review with more units than its calls
-  can carry leaves the rest without a model assessment (call_budget).
+- Why change it: Raise it when PRs you want reviewed are rejected for having too
+  many changes, at the cost of run time and model calls. Raise
+  `limits.analysis.maxCalls` with it: each call carries at most
+  `limit:analysis.maxUnits` units, and units past the last call go unassessed
+  (call_budget). Lower it to stop spending run time and model calls on very
+  large PRs; a PR over it is rejected whole, never reviewed in part.
 - What happens when the review reaches it: The packet is rejected with budget on
   changes, counted before reference resolution, and no usable packet is
   returned.
@@ -66,10 +81,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:packet.excerptCodeUnitsMax`: 1,260 code units with every other
   setting at its default.
-- Why change it: Lower it to disclose less of your source to the model provider
-  and send less model input per call. Raise it when the model needs more of each
-  usage to judge a change, at the cost of more source disclosed and more model
-  input.
+- Why change it: Raise it when the model needs to see more of how your code uses
+  a dependency to judge a change, at the cost of sending more of your source to
+  the model provider and more model input per call. Lower it to disclose less of
+  your source.
 - What happens when the review reaches it: An over-long excerpt rejects the
   context with budget on context. Policy signals mark an over-long known value
   as truncated and drop it.
@@ -81,12 +96,12 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:advisory.discovery.spellingCeilingMax`: 19,683 with every
   other setting at its default.
-- Why change it: Lower it to spend less of the advisory request share
-  (`limit:evidence.allocation.advisory.maxRequests`) and time on Python names
-  with many separators; more of those names are then unsupported. Raise it when
-  PyPI names in your PRs are unsupported for having too many spellings, at the
-  cost of advisory requests and time. Each separator multiplies a name's
-  spellings, so a raise covers few more separators than it suggests.
+- Why change it: Raise it when Python packages with many separators in their
+  names, such as dashes, dots and underscores, are reported unsupported, at the
+  cost of advisory requests (`limit:evidence.allocation.advisory.maxRequests`)
+  and time. Each extra separator needs about three times the setting, so a raise
+  covers fewer names than it suggests. Lower it to spend fewer advisory requests
+  on such names.
 - What happens when the review reaches it: A name whose separators give more
   spellings than the setting allows is unsupported before any request.
 
@@ -97,11 +112,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
   default.
-- Why change it: Lower it to spend fewer session requests and less time on PRs
-  that touch many npm package directories; roots past it are not read and the
-  inventory records a budget gap. Raise it when PRs change more npm roots than
-  it reads, at the cost of GITHUB_TOKEN quota and time; each root's lockfile
-  reads come from `limits.githubRequests.session`.
+- Why change it: Raise it when PRs change more npm package directories than it
+  reads, at the cost of quota and time from `limits.githubRequests.session`.
+  Lower it to spend less on PRs that touch many directories; directories past it
+  are not read, and the review says so.
 - What happens when the review reaches it: Roots past the cap are not read; a
   budget gap is recorded for the whole inventory and the first sorted roots are
   kept.
@@ -113,11 +127,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:w2.actions.maxWorkflowsMax`: 59 with every other setting at
   its default.
-- Why change it: Lower it to read fewer workflow files per PR, saving session
-  requests and time; files past it are recorded as skipped with a budget gap.
-  Raise it when PRs change more workflow files than it reads. Its maximum
-  derives from `limits.githubRequests.session`, so a large raise can need that
-  raised too.
+- Why change it: Raise it when PRs change more workflow files than it reads; a
+  large raise can need `limits.githubRequests.session` raised too, since its
+  maximum derives from that. Lower it to read fewer workflow files per PR,
+  saving quota and time; files past it are skipped, and the review says so.
 - What happens when the review reaches it: Files past the cap are not read, are
   recorded as skipped, and add a budget gap; changes from files already read are
   kept.
@@ -129,11 +142,11 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
   default.
-- Why change it: Lower it to spend fewer session requests and less time on PRs
-  that touch many Python projects; roots past it are not read and each adds a
-  budget gap. Raise it when PRs change more uv roots than it reads, at the cost
-  of GITHUB_TOKEN quota and time; each root's pyproject.toml and uv.lock reads
-  come from `limits.githubRequests.session`.
+- Why change it: Raise it when PRs change more uv projects than it reads, at the
+  cost of quota and time from `limits.githubRequests.session`; each project
+  costs its pyproject.toml and uv.lock reads. Lower it to spend less on PRs that
+  touch many Python projects; projects past it are not read, and the review says
+  so.
 - What happens when the review reaches it: Configured roots above the cap make
   the uv reader's input invalid; discovered roots past the cap are not read and
   each adds a budget gap.
@@ -145,10 +158,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:snapshot.maxBlobBytes`: 760,689 bytes with every other setting
   at its default.
-- Why change it: Lower it to skip large source files, saving snapshot bytes and
-  heap per file; more files are then left unused with file-byte-limit. Raise it
-  when files you want scanned for facts are left unused with file-byte-limit, at
-  the cost of snapshot bytes and heap per file.
+- Why change it: Raise it when source files you want scanned for how your code
+  uses a dependency are skipped as too large (file-byte-limit), at the cost of
+  repository reads and memory per file. Lower it to skip large files and save
+  both.
 - What happens when the review reaches it: A file over the cap is not used:
   reason file-byte-limit is recorded, no facts come from it, status is partial,
   and other files are still scanned.
@@ -160,11 +173,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:evidence.allocation.transport.snapshot.maxTotalBytes`:
   9,437,184 bytes (9 MiB) with every other setting at its default.
-- Why change it: Lower it to read fewer source files for facts, saving snapshot
-  bytes; collection then stops earlier with total-read-limit. Raise it when
-  collection stops with total-read-limit before it reaches the files you want
-  scanned, at the cost of snapshot bytes. Its maximum is
-  `limits.evidenceBytes.snapshot`.
+- Why change it: Raise it when the scan of your source stops (total-read-limit)
+  before it reaches the files you want, at the cost of repository reads; it
+  can't exceed `limits.evidenceBytes.snapshot`. Lower it to read fewer source
+  files.
 - What happens when the review reaches it: When the setting's budget is spent,
   later files are not read. Reason total-read-limit is recorded and collection
   stops; facts already found are kept (partial).
@@ -176,11 +188,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:evidence.allocation.upstream.maxRequests`: 240 with every
   other setting at its default.
-- Why change it: Lower it to spend less GITHUB_TOKEN quota, CPU and time
-  matching releases in repositories with long release histories; the upstream
-  stage then stops with budget sooner. Raise it when upstream research stops
-  with budget on repositories with many releases, at the cost of quota, CPU and
-  time.
+- Why change it: Raise it when release notes go unchecked for packages with long
+  release histories, at the cost of quota, CPU and time; it can't exceed
+  `limits.githubRequests.upstream`. Lower it to spend less on matching releases
+  in such repositories.
 - What happens when the review reaches it: The candidate past the cap fails with
   reason budget; the upstream stage stops with that reason.
 
@@ -196,15 +207,19 @@ own rules, under [Workflow input](#workflow-input).
   first: 425,902 milliseconds with every other setting at its default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
   and `job_timeout_minutes`'s minimum derives from it.
-- Why change it: Lower it to end research sooner and shorten each review;
-  readers then stop earlier and more evidence is missing. Raise it when research
-  stops at the deadline before readers finish, at the cost of run time. A longer
-  deadline can need a larger `job_timeout_minutes`.
+- Why change it: Raise it when evidence is not checked within the review's
+  limits because research ran out of time, at the cost of run time; a longer
+  deadline can need a larger `job_timeout_minutes`. Lower it to end research
+  sooner and shorten reviews, with more evidence left unchecked.
 - What happens when the review reaches it: Once the time is spent, a reader's
   next request is refused with budget or cut off with timeout, and the evidence
   already collected is kept.
 
 ## GitHub requests
+
+- Each of these caps the GitHub requests one reader makes with your
+  `GITHUB_TOKEN`. They share `limit:github.token.requestCapMax` (see [Joint
+  maximums](#joint-maximums)), so raising one can mean lowering another.
 
 ### `limits.githubRequests.snapshot`
 
@@ -214,11 +229,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
   [Joint maximums](#joint-maximums)): 567 with every other setting at its
   default.
-- Why change it: Lower it to spend less of your GITHUB_TOKEN quota reading the
-  repository snapshot; a repository with deep paths then has snapshot reads
-  refused with budget. Raise it when snapshot reads stop with budget, at the
-  cost of quota. It shares `limit:github.token.requestCapMax` with the other
-  `limits.githubRequests` fields, so raising it can mean lowering one of them.
+- Why change it: Raise it when the review can't read all the repository files it
+  needs, as happens with deep paths, at the cost of quota. Lower it to spend
+  less quota reading your repository.
 - What happens when the review reaches it: The read past the share is refused
   with budget before any request is sent.
 
@@ -230,13 +243,10 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
   [Joint maximums](#joint-maximums)): 527 with every other setting at its
   default.
-- Why change it: Lower it to spend less of your GITHUB_TOKEN quota reading the
-  PR's lockfiles and workflow files; the session reader then stops with budget
-  sooner and less of the change is inventoried. Raise it when the session reader
-  stops with budget, at the cost of quota. It must leave room for
-  `limit:w2.session.maxPages` file-list pages. It shares
-  `limit:github.token.requestCapMax` with the other `limits.githubRequests`
-  fields, so raising it can mean lowering one of them.
+- Why change it: Raise it when the review can't read all of a PR's lockfiles and
+  workflow files, at the cost of quota; it must leave room for
+  `limit:w2.session.maxPages` file-list pages. Lower it to spend less quota on
+  them, with fewer of the PR's package changes found.
 - What happens when the review reaches it: The request past the cap returns
   budget and no request is sent; other readers are not borrowed from.
 
@@ -248,13 +258,10 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
   [Joint maximums](#joint-maximums)): 607 with every other setting at its
   default.
-- Why change it: Lower it to spend less of your GITHUB_TOKEN quota on upstream
-  research for large groups; the upstream reader then stops with budget sooner
-  and fewer members get upstream evidence. Raise it when upstream research stops
-  with budget, at the cost of quota and time. It is also the maximum of
-  `limits.coverage.tagCandidates`. It shares `limit:github.token.requestCapMax`
-  with the other `limits.githubRequests` fields, so raising it can mean lowering
-  one of them.
+- Why change it: Raise it when release notes go unchecked on PRs that update
+  many packages together, at the cost of quota and time. Lower it to spend less
+  quota on release notes. It is also the maximum of
+  `limits.coverage.tagCandidates`.
 - What happens when the review reaches it: The ceiling of the scaled upstream
   request share; the upstream reader stops with budget at the share, and the
   stage keeps the evidence already gathered.
@@ -268,16 +275,20 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
   [Joint maximums](#joint-maximums)): 383 with every other setting at its
   default.
-- Why change it: Lower it to spend less of your GITHUB_TOKEN quota on GitHub
-  Actions upstream reads in the signals stage; that reader then stops with
-  budget sooner on PRs that change many actions. Raise it when that reader stops
-  with budget, at the cost of quota. It shares
-  `limit:github.token.requestCapMax` with the other `limits.githubRequests`
-  fields, so raising it can mean lowering one of them.
+- Why change it: Raise it when GitHub Actions upstream checks go unchecked on
+  PRs that update many actions, at the cost of quota. Lower it to spend less
+  quota on them.
 - What happens when the review reaches it: The request past the cap returns
   budget and the upstream reader stops.
 
 ## Evidence bytes
+
+- Each of these caps how much evidence one reader reads or keeps. Unless its
+  section says otherwise, that evidence sits in the runner's memory, and memory
+  the readers leave unused raises the review packet's cap, `limit:packet.bytes`,
+  so a large PR keeps more of its optional evidence.
+- Settings listed together under [Joint maximums](#joint-maximums) share one
+  maximum, so raising one can mean lowering another.
 
 ### `limits.evidenceBytes.snapshot`
 
@@ -287,12 +298,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 71,101,768 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; a large
-  repository's snapshot reads then stop with budget sooner. Raise it when
-  snapshot reads stop with budget on a large repository. A larger value spends
-  more evidence-phase heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when the review can't read all the repository files it
+  needs on a large repository. Lower it to leave more memory for the review
+  packet.
 - What happens when the review reaches it: A read that would pass the share's
   remaining bytes returns budget and is not returned as available; the freshness
   share is unaffected.
@@ -306,12 +314,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 74,247,496 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; the GitHub
-  session reader then stops with budget sooner. Raise it when the session reader
-  stops with budget on large lockfiles or workflow files. A larger value spends
-  more evidence-phase heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when the review stops reading a PR's lockfiles or
+  workflow files because they are large. Lower it to leave more memory for the
+  review packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops; other shares are unaffected.
 
@@ -324,12 +329,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 34,473,106 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; npm registry
-  detail reads then stop with budget sooner. Raise it when npm registry detail
-  reads stop with budget. A larger value spends more evidence-phase heap, which
-  lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when npm package details are not checked within the
+  review's limits. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops; other shares are unaffected.
 
@@ -341,12 +342,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 35,521,682 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; advisory
-  reads then stop with budget sooner. Raise it when advisory reads stop with
-  budget. A larger value spends more evidence-phase heap, which lowers
-  `limit:packet.bytes`, and it shares `limit:runner.maxEvidenceRetainedBytes`
-  with the other byte settings listed there, so raising it can mean lowering one
-  of them.
+- Why change it: Raise it when security advisories are not checked within the
+  review's limits. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes is refused with budget and the advisory reader stops.
 
@@ -359,12 +356,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 31,851,666 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; malware
-  signal reads then stop with budget sooner. Raise it when the malware signal
-  reader stops with budget. A larger value spends more evidence-phase heap,
-  which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when the malware check is not completed within the
+  review's limits. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
 
@@ -377,11 +370,11 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:signals.publishTimes.maxTotalBytesMax`: 24,310,282 bytes with
   every other setting at its default.
-- Why change it: Lower it to cap the time the npm publish-time reader spends
-  parsing packuments; fewer npm members then get a verified release age. Left
-  unset it follows its maximum, which the evidence deadline sets through
-  `limit:research.maxWork`, so to give the reader more, raise
-  `limits.evidence.deadlineMs` rather than this setting.
+- Why change it: This setting caps time, not memory. To give the npm release-age
+  check more time, raise `limits.evidence.deadlineMs`: left unset, this setting
+  follows its maximum, which the evidence deadline sets. Lower it to cap the
+  time that check spends on large npm packages; fewer packages then get a
+  verified release age.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
 
@@ -394,12 +387,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 32,375,954 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; npm registry
-  policy reads then stop with budget sooner. Raise it when the npm registry
-  policy reader stops with budget. A larger value spends more evidence-phase
-  heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when npm registry policy checks are not completed
+  within the review's limits. Lower it to leave more memory for the review
+  packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes returns budget and the reader stops.
 
@@ -413,12 +403,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 31,327,378 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; GitHub
-  Actions upstream signal reads then stop with budget sooner. Raise it when the
-  GitHub Actions upstream signal reader stops with budget. A larger value spends
-  more evidence-phase heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when GitHub Actions upstream checks stop on large
+  responses. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: A response past the share's remaining
   bytes is refused with budget and the upstream reader stops.
 
@@ -430,13 +416,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 63,664,584 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; the session
-  then stops with budget sooner when its kept results fill the setting. Raise it
-  when the session stops with budget because its kept results fill the setting.
-  A larger value spends more evidence-phase heap, which lowers
-  `limit:packet.bytes`, and it shares `limit:runner.maxEvidenceRetainedBytes`
-  with the other byte settings listed there, so raising it can mean lowering one
-  of them.
+- Why change it: Raise it when the review stops reading a PR's files because it
+  has kept as much as this allows. Lower it to leave more memory for the review
+  packet.
 - What happens when the review reaches it: A single retained result that does
   not fit throws budget and marks the session stopped; a collection that
   overflows keeps the prefix that fits and reports budget.
@@ -449,12 +431,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 63,664,584 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; a large npm
-  inventory is then trimmed with a budget gap sooner. Raise it when the npm
-  inventory is trimmed with a budget gap. A larger value spends more
-  evidence-phase heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when the list of a PR's npm package changes is cut
+  short. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: The inventory is trimmed to the
   longest prefix that fits with a budget gap; if no prefix fits the result is
   unavailable with reason budget.
@@ -467,12 +445,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 63,664,584 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; a large
-  Actions inventory is then trimmed with a budget gap sooner. Raise it when the
-  Actions inventory is trimmed with a budget gap. A larger value spends more
-  evidence-phase heap, which lowers `limit:packet.bytes`, and it shares
-  `limit:runner.maxEvidenceRetainedBytes` with the other byte settings listed
-  there, so raising it can mean lowering one of them.
+- Why change it: Raise it when the list of a PR's GitHub Actions changes is cut
+  short. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: The inventory is trimmed to the
   longest prefix that fits with a budget gap; if no prefix fits the result is
   unavailable with reason budget.
@@ -485,12 +459,8 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 62,664,584 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; uv metadata
-  is then trimmed with budget gaps sooner. Raise it when uv metadata is trimmed
-  with budget gaps. A larger value spends more evidence-phase heap, which lowers
-  `limit:packet.bytes`, and it shares `limit:runner.maxEvidenceRetainedBytes`
-  with the other byte settings listed there, so raising it can mean lowering one
-  of them.
+- Why change it: Raise it when the list of a PR's uv package changes is cut
+  short. Lower it to leave more memory for the review packet.
 - What happens when the review reaches it: The metadata is trimmed to the
   longest fitting root prefix with explicit budget gaps; if no prefix fits the
   result is unavailable with reason budget.
@@ -503,13 +473,9 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
   (see [Joint maximums](#joint-maximums)): 63,664,584 bytes with every other
   setting at its default.
-- Why change it: Lower it to leave more runner heap for the packet; the graph
-  stage then drops optional proofs, or returns unavailable with budget, sooner.
-  Raise it when the graph stage drops proofs or returns unavailable with budget.
-  A larger value spends more evidence-phase heap, which lowers
-  `limit:packet.bytes`, and it shares `limit:runner.maxEvidenceRetainedBytes`
-  with the other byte settings listed there, so raising it can mean lowering one
-  of them.
+- Why change it: Raise it when the review can't work out how the changed
+  packages depend on each other, or drops the proof of how they do. Lower it to
+  leave more memory for the review packet.
 - What happens when the review reaches it: Input over the cap throws budget; an
   output that cannot fit is unavailable with reason budget; optional proofs are
   dropped first and scope records kept.
@@ -522,11 +488,10 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 8.
 - Minimum: 1.
 - Maximum: `limit:packet.changes`: 128 with every other setting at its default.
-- Why change it: Lower it to put fewer units in each model call, which lowers
-  the risk that a reply is cut off at the completion budget but makes more
-  calls, at more cost and run time under `limits.analysis.maxCalls`. Raise it to
-  analyse a PR in fewer calls when your model handles larger batches without
-  truncated replies.
+- Why change it: Raise it to review a PR in fewer model calls, if your model
+  handles larger batches without cut-off replies. Lower it when replies are cut
+  off: smaller batches are less likely to reach the completion budget, but take
+  more calls, and so more cost and time under `limits.analysis.maxCalls`.
 - What happens when the review reaches it: Batches are packed to at most this
   many units; the rest become separate batches. A prepared batch with more units
   is refused. A reply is refused when it has more rows than the request's units.
@@ -538,11 +503,11 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:analysis.completionTokensMax`: 66,765 tokens with every other
   setting at its default.
-- Why change it: Lower it to cap the output, and so the cost, of each model
-  call; a reply that reaches it is reported truncated and its batch splits.
-  Raise it when a model that reasons at length reports truncated replies, at the
-  cost of output you pay for, a smaller request (`limit:analysis.requestBytes`)
-  and more heap per reply in flight, which lowers `limit:packet.bytes`.
+- Why change it: Raise it when a model that reasons at length has its replies
+  cut off. Each raise costs more output per call, which you pay for, and more
+  memory per reply in flight, which shrinks the review packet; it also leaves
+  less room for the request (`limit:analysis.requestBytes`). Lower it to cap the
+  output, and so the cost, of each call.
 - What happens when the review reaches it: A reply that reaches the cap ends
   with finish_reason length and is reported truncated. The batch splits toward
   single units, and results from other batches are kept.
@@ -556,11 +521,10 @@ own rules, under [Workflow input](#workflow-input).
   setting at its default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
   and `job_timeout_minutes`'s minimum derives from it.
-- Why change it: Lower it so one hung call wastes less of the analysis time;
-  calls slower than it fail with deadline. Raise it when your model's calls fail
-  with deadline before they reply, at the cost of more analysis time lost to a
-  hung call. A call never outlasts `limit:job.maxAnalysisTimeMs`, which derives
-  from the job timeout.
+- Why change it: Raise it when your model's calls fail with deadline before they
+  reply, at the cost of more analysis time lost when a call hangs. Lower it so a
+  hung call wastes less time; calls slower than it fail. A call never outlasts
+  `limit:job.maxAnalysisTimeMs`, which derives from the job timeout.
 - What happens when the review reaches it: The call is aborted at the earlier of
   the timeout and the remaining analysis time. It is reported failed with
   category deadline and yields no assessments.
@@ -572,9 +536,9 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:analysis.maxCallsMax`: 240 with every other setting at its
   default.
-- Why change it: Lower it to cap model cost per review. A large PR then leaves
-  more units without an assessment (call_budget). Raise it when reviews report
-  call_budget and the extra calls are worth their cost.
+- Why change it: Raise it when reviews leave units unassessed with call_budget
+  and the extra calls are worth their cost. Lower it to cap model cost per
+  review; large PRs then leave more units unassessed.
 - What happens when the review reaches it: Once the cap is dispatched no more
   are sent. The remaining units are recorded unattempted with category
   call_budget, and earlier assessments are kept.
@@ -586,11 +550,10 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:analysis.maxConcurrentCallsMax`: 8 with every other setting at
   its default.
-- Why change it: Lower it to hold fewer replies in runner heap at once, which
-  leaves more for the packet (`limit:packet.bytes`), or to stay within your
-  provider's rate limits; analysis then takes longer. Raise it to finish
-  analysis sooner on a provider that allows more calls in flight, at the cost of
-  heap per reply in flight.
+- Why change it: Raise it to finish analysis sooner on a provider that allows
+  more calls at once, at the cost of memory per reply in flight, which shrinks
+  the review packet. Lower it to stay within your provider's rate limits or to
+  leave more memory for the packet; analysis then takes longer.
 - What happens when the review reaches it: No new call starts while this many
   are in flight. Final records do not depend on completion order.
 
@@ -628,10 +591,11 @@ own rules, under [Workflow input](#workflow-input).
   `limits.evidence.deadlineMs`, `limits.analysis.requestTimeoutMs`.
 - Fields its minimum derives from: `limits.evidence.deadlineMs`,
   `limits.analysis.requestTimeoutMs`.
-- Why change it: Lower it to spend fewer Actions minutes and get each review
-  sooner; evidence and analysis then get less time. Raise it when reviews run
-  out of evidence or analysis time, at the cost of more Actions minutes and a
-  longer wait for each review.
+- Why change it: Raise it when reviews hit the job timeout before evidence or
+  analysis finish, at the cost of more Actions minutes and a longer wait for a
+  slow review. Lower it to cap the Actions minutes a slow review can spend;
+  evidence and analysis then get less time. Raising `limits.evidence.deadlineMs`
+  or `limits.analysis.requestTimeoutMs` can raise its minimum.
 - What happens when the review reaches it: The runner cancels the job when the
   timeout passes; the pipeline derives its job budget from this value less the
   app-token step, so its deadlines are set to end before it.
