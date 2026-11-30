@@ -929,9 +929,9 @@ function floorParts(changes, caps, shape) {
 * The serialized bytes of floorPacket without building or serializing every change: the packet
 * with no changes, plus each change and its two file sources, plus the comma before each array
 * entry after the first (JSON.stringify writes no whitespace). A change's index reaches its bytes
-* only through its decimal digits, each of which replaces a padding `"` (two serialized bytes) in
-* the padded paths and names, so changes whose indices have the same number of digits serialize
-* to the same bytes. Each such run is counted from its first and last change, which must agree.
+* only through its decimal digits, which the padded paths pad away (or append to, when the padding
+* is already empty) and the uv name trades for its `b` fill, so changes whose indices have the
+* same number of digits serialize to the same bytes. Each such run is counted from its first and last change, which must agree.
 * Building the whole packet at the change cap and its successor at load kept about 100 MB more
 * resident in every process that loads the register, and summing every change still about
 * 20 MB, which limit:runner.baselineBytes counted as the runtime's.
