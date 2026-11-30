@@ -1066,7 +1066,7 @@ test('the guide has a section for every adopter setting and no other', async () 
   // A missing guide is reported by guideProblems, not here.
   expect(coverageProblems(REGISTER, null)).toEqual([]);
   // A generator that drops the input's section.
-  const dropped = guide.replace(/### `job_timeout_minutes`[\s\S]*?(?=\n#{2,3} )/, '');
+  const dropped = guide.replace(/### `job_timeout_minutes`[\s\S]*?(?=\n#{2,3} )/g, '');
   expect(dropped).not.toBe(guide);
   expect(coverageProblems(REGISTER, dropped)).toEqual([
     'docs/budget-guide.md: no section for inputs.job_timeout_minutes',
@@ -1078,6 +1078,12 @@ test('the guide has a section for every adopter setting and no other', async () 
   );
   expect(coverageProblems(REGISTER, extra)).toEqual([
     'docs/budget-guide.md: section limits.evidence.maxResponseBytes is not an adopter setting',
+  ]);
+  // A section the generator writes twice (fresh-context review of L14, N1).
+  const maxCalls = sectionOf(guide, '### `limits.analysis.maxCalls`');
+  const twice = guide.replace(maxCalls, `${maxCalls}\n${maxCalls}`);
+  expect(coverageProblems(REGISTER, twice)).toEqual([
+    'docs/budget-guide.md: section limits.analysis.maxCalls appears more than once',
   ]);
   // A heading that is not one code span.
   const notes = guide.replace('## Joint maximums', '### Notes\n\n## Joint maximums');

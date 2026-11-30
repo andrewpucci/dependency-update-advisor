@@ -720,6 +720,8 @@ export function coverageProblems(
     }
     const name = span[1]!;
     const setting = name.startsWith('limits.') ? name : `inputs.${name}`;
+    if (found.has(setting))
+      problems.push(`docs/budget-guide.md: section ${name} appears more than once`);
     found.add(setting);
     if (!expected.has(setting))
       problems.push(`docs/budget-guide.md: section ${name} is not an adopter setting`);
