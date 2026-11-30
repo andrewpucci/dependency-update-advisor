@@ -48,6 +48,8 @@ const FIXTURE_TAGS = ['tags/v1.0.0', 'tags/v2.0.0'];
 type Options = {
   lifecycle?: boolean;
   children?: number;
+  /** The last this many npm children declare an install script on both sides. */
+  installScriptChildren?: number;
   extras?: boolean;
   declaration?: boolean;
   missingPyPI?: boolean;
@@ -80,11 +82,11 @@ type Options = {
   /** Every npm package names one shared repository directory, so its tags are `<name>@<version>`. */
   monorepo?: boolean;
 };
-function packageNode(name: string, version: string) {
+function packageNode(name: string, version: string, hasInstallScript = false) {
   return {
     version,
     integrity,
-    hasInstallScript: false,
+    hasInstallScript,
     resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
   };
 }
@@ -103,7 +105,15 @@ function npmFiles(head: boolean, options: Options) {
     },
     ...(options.declaration ? { 'node_modules/steady': packageNode('steady', '1.0.0') } : {}),
     ...Object.fromEntries(
-      names.map((name) => ['node_modules/' + name, packageNode(name, version)]),
+      names.map((name, i) => [
+        'node_modules/' + name,
+        packageNode(
+          name,
+          version,
+          i >= (options.children ?? 1) - (options.installScriptChildren ?? 0) &&
+            i < (options.children ?? 1),
+        ),
+      ]),
     ),
     // Same-named nested additions at a different version than the hoisted copy, as in R1.
     ...Object.fromEntries(

@@ -675,7 +675,10 @@ cap lets the reader parse: a probed packument was over that byte cap and
 under the work cap.
 
 - The work cap binds first on any packument at or above the lowest probed
-  rate. A packument below that rate can still stop on the byte cap.
+  rate, to within one network chunk plus parser lag. The reader charges each
+  chunk's bytes to the share before it parses that chunk's tokens, so at the
+  boundary the byte cap can trip up to one chunk early. A packument below
+  that rate can still stop on the byte cap.
 - The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the
   work-cap stops: members past the cap, in research priority order, get
   publish-time coverage `unavailable` with reason `budget`.

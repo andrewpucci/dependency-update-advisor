@@ -532,8 +532,10 @@ export const PACKUMENT_RATE_FIGURES = HARM_FIT_ROUNDING.costFigures;
 /**
  * The rate limit:npm.packumentMinTokensPerByte records: the lowest tokens per decoded byte of any
  * packument read, rounded down, since a lower rate gives a larger byte share. The share it sets
- * lets the work cap bind first on every packument at or above that rate (#480, approved by the
- * maintainer on 2026-11-30 at 01:06Z).
+ * lets the work cap bind first on every packument at or above that rate, to within one network
+ * chunk plus parser lag: the reader charges each chunk's bytes before it parses that chunk's
+ * tokens (debitBytes, src/evidence/npm-publish-times.ts), so at the boundary the byte cap can trip
+ * up to one chunk early (#480, approved by the maintainer on 2026-11-30 at 01:06Z).
  */
 export function packumentMinTokensPerByte(points: readonly PackumentPoint[]): number {
   if (points.length === 0 || points.some((point) => point.bytes <= 0))

@@ -1428,7 +1428,9 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
 });
 
 test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {
-  const { fixture, packet } = await scenario({ children: 4 });
+  // The direct anchor ranks first, the last child's install script second, the other children
+  // last, so research order differs from the packet's.
+  const { fixture, packet } = await scenario({ children: 4, installScriptChildren: 1 });
   // Every packument is padded to 300,000 bytes over its own, and the share holds two of them, so
   // the reader reaches its cap part way through the npm members (#480: partial publish-time
   // coverage on a large npm change is accepted at the cap).
@@ -1457,10 +1459,15 @@ test('publish-time reads run in research order, and members past the share keep 
   };
   const result = await runResearch({ ...base(fixture, packet), fetch, shareParameters });
   if (result.kind !== 'ready') throw new Error('research');
-  const ordered = researchOrder(
-    result.packet.changes.filter((change) => change.ecosystem === 'npm' && !('basis' in change)),
-    fixture.npm,
+  const npmMembers = result.packet.changes.filter(
+    (change) => change.ecosystem === 'npm' && !('basis' in change),
   );
+  const ordered = researchOrder(npmMembers, fixture.npm);
+  const name = (change: (typeof ordered)[number]) =>
+    (change.to as { name?: string } | null)?.name ?? (change.from as { name?: string }).name;
+  // The fixture mixes all three ranks, and research order moves members out of packet order.
+  expect(ordered.map(name)).toEqual(['orbit', 'child-3', 'child-0', 'child-1', 'child-2']);
+  expect(npmMembers.map(name)).not.toEqual(ordered.map(name));
   const publishTime = (change: (typeof ordered)[number]) =>
     (change.evidence as Readonly<Record<string, { status: string; reasons: readonly string[] }>>)
       .publishTime;
@@ -1486,10 +1493,10 @@ test('publish-time reads run in research order, and members past the share keep 
   expect(kept).toHaveLength(2);
   for (const change of kept)
     expect(publishTime(change), change.id).toMatchObject({ reasons: ['missing'] });
-  // The packuments were requested in research order: the first two are the kept members'.
-  const name = (change: (typeof ordered)[number]) =>
-    (change.to as { name?: string } | null)?.name ?? (change.from as { name?: string }).name;
-  expect(packuments.slice(0, 2)).toEqual(kept.map(name));
+  // The packuments were requested in research order: the direct anchor's, then the install-script
+  // child's, which are the two kept members'.
+  expect(kept.map(name)).toEqual(['orbit', 'child-3']);
+  expect(packuments.slice(0, 2)).toEqual(['orbit', 'child-3']);
 });
 
 test('a member whose identity proof a rate-limited upstream read cut reports rate_limit (#439)', async () => {

@@ -1638,7 +1638,8 @@ test('the publish-time byte share is what the work cap lets the reader parse at 
   });
   expect(limit(id)).toBe(maximum);
   expect(hardMaximum(REGISTER, id)).toBe(maximum);
-  // The work cap binds first on every packument probed: at its rate, the bytes the work cap lets
+  // The work cap binds first on every packument probed, to within one network chunk plus parser
+  // lag (bytes are charged before their tokens are parsed): at its rate, the bytes the work cap lets
   // the reader parse are within the share.
   for (const point of PACKUMENT_FIXTURE.points)
     expect(limit('research.maxWork') / (point.tokens / point.bytes)).toBeLessThanOrEqual(maximum);
