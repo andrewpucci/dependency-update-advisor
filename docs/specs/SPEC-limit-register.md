@@ -174,6 +174,13 @@ in specs.
   - `SPEC-evidence-coverage.md`
   - `SPEC-comment-experience.md`
 
+Amended (L14, 2026-11-30,
+[#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386)):
+the generated budget guide, `docs/budget-guide.md`, is the one place outside
+the register that states limit values, and only because it is generated
+from the register and drift-checked. See section 3 and the
+[Budget Guide Amendment](#budget-guide-amendment).
+
 ### 3. Documentation
 
 The register file is the documentation for internal limits. Each entry is
@@ -185,6 +192,15 @@ Adopters get a guide, `docs/budget-guide.md`, next to the
 what the limit bounds, why an adopter might lower or raise it, and what
 happens when a run reaches it. It links to the published config schema and
 the register for defaults, hard maxima, and units, and does not copy them.
+
+> Amended (L14, #386): the guide is generated from the register by
+> `npm run limits:guide`, and `npm run check:limits` fails when it differs.
+> It states each setting's default and bounds, evaluated at the defaults,
+> because a generated copy can't compete with the register. It does not
+> state them by hand. For each adopter setting it gives the register's
+> `tradeoff` as the reason to lower or raise it.
+
+See the [Budget Guide Amendment](#budget-guide-amendment).
 
 ### 4. Enforcement
 
@@ -903,6 +919,8 @@ setting gets the new default, and one set to the old default keeps it.
   - No rendered `docs/limits.md`. The register file documents internal
     limits; adopters get a guide that links to exact values instead of
     copying them.
+    - Amended (L14, 2026-11-30, #386): the guide is generated and states
+      the values; see section 3's note.
   - Specs stop stating limit values and cite register ids, so old numbers
     can't compete. The CI check covers spec text.
   - Adopter settings override repository defaults; the reviewer never goes
@@ -1659,14 +1677,17 @@ before planning.
 
 ## Budget Guide Amendment
 
-**Status: approved for planning by the user on 2026-11-30**, after a
+**Status: approved for planning by the user on 2026-11-30; plan approved for
+execution the same day; implemented for #386 on branch
+`claude/dependency-update-advisor-spec-bbf25d`, pending review and merge**,
+after a
 fresh-context review. Its three blocking findings and nine of its eleven
 non-blocking findings were fixed in the draft; the other two became open
 questions 3 and 4, which the user resolved with the rest (see Budget guide
 resolved questions). A second fresh-context review of the approved text
 found three blocking and seven non-blocking findings; the user confirmed
 the fixes for all ten the same day, and invoked `as-plan` on the result,
-which approves it for planning. It specifies L14
+which approves it for planning. Its tasks are #496 to #505. It specifies L14
 ([#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386),
 task L14 under #372): the adopter guide that section 3 requires. Effort
 tier: L. It adds a field to the exported `LimitSetting` type, changes
