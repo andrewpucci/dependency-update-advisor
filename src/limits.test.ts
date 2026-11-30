@@ -961,8 +961,9 @@ test('the evidence deadline is an adopter setting whose hard maximum leaves one 
     limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs'),
   );
   expect(limit('analysis.publicationReserveMs')).toBe(5 * limit('github.requestTimeoutMs'));
-  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
-  expect(limit('job.maxEvidenceDeadlineMs')).toBe(524_569);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), and 524,569 before
+  // limit:runner.startupMs was re-measured (2026-11-30).
+  expect(limit('job.maxEvidenceDeadlineMs')).toBe(528_101);
   // The window-derived research ceilings follow the setting (L11, Q1(a)).
   const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
     entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -1175,19 +1176,21 @@ test('the analysis time maximum recomputes from the recorded timings', () => {
   const maximum = limit('packet.changesTimeMax');
   expect(maximum).toBe(binding.maximum);
   // The curve reaches past the largest count timed, so the cap binds: nothing is extrapolated.
-  expect(binding.curve).toBe(774);
+  // 774 before limit:runner.startupMs was re-measured on 2026-11-30.
+  expect(binding.curve).toBe(777);
   expect(maximum).toBe(limit('runner.analysisCountChanges'));
   // Every shape's fitted time at the maximum fits the analysis time on the slower runner.
   const at = (fit: (typeof fits)[number], n: number) =>
     HARM_SLOWER_RUNNER * fit.msPerUnit * fit.count * (n / fit.count) ** fit.exponent;
   for (const fit of fits)
     expect(at(fit, maximum), fit.shape).toBeLessThanOrEqual(limit('analysis.maxAnalysisMs'));
-  // At the setting maximum the fitted CPU takes about 56% of the analysis time (no share is
-  // reserved for model calls, as approved); 52% before the publish-time share left the retained
-  // state (#480) and raised the change maximum.
+  // At the setting maximum the fitted CPU takes about 55% of the analysis time (no share is
+  // reserved for model calls, as approved); 56% before the runtime baseline was re-measured
+  // (2026-11-30) and lowered the change maximum, and 52% before the publish-time share left the
+  // retained state (#480) and raised it.
   expect(
     Math.round((100 * at(binding, limit('packet.changesMax'))) / limit('analysis.maxAnalysisMs')),
-  ).toBe(56);
+  ).toBe(55);
   expect(limit('packet.changesMax')).toBeLessThanOrEqual(maximum);
   for (const id of ['runner.analysisMsPerChange', 'runner.analysisCountChanges'] as const)
     expect(limitEntry(id).basis).toMatchObject({
@@ -1320,8 +1323,9 @@ test('the analysis settings are bounded by the change limit, the calls it needs 
       limit('analysis.publicationReserveMs') -
       limit('job.freshnessAllowance'),
   );
-  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)).
-  expect(limit('job.maxAnalysisTimeMs')).toBe(524_569);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), and 524,569 before
+  // limit:runner.startupMs was re-measured (2026-11-30).
+  expect(limit('job.maxAnalysisTimeMs')).toBe(528_101);
   // The analysis time cap copies it (L11, 2026-11-28), so it follows the evidence deadline down to
   // the one model call that limit:job.maxEvidenceDeadlineMs leaves.
   expect(limit('analysis.maxAnalysisMs')).toBe(limit('job.maxAnalysisTimeMs'));
@@ -1467,8 +1471,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up),
     // 66,974 before the expansion was measured against the change count (L11 exit D1(b)), and
     // 66,965 before the structural series joined the expansion fit (the D1(b) review, S1), and
-    // 66,951 before the publish-time share left the retained state (#480).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_975],
+    // 66,951 before the publish-time share left the retained state (#480), and 66,975 before the
+    // runtime baseline was re-measured (2026-11-30).
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_765],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1477,11 +1482,12 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 22,502,907 bytes (22,496,261 while the snapshot blob cap was
+  // At 8 calls the packet cap is 21,564,707 bytes (22,496,261 while the snapshot blob cap was
   // 1 MiB, L11 area 2, 22,551,449 before the expansion was measured against the change count,
-  // L11 exit D1(b), 22,510,742 before the structural series joined the fit, and 22,447,719
-  // before the publish-time share left the retained state, #480); at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(22_502_907);
+  // L11 exit D1(b), 22,510,742 before the structural series joined the fit, 22,447,719 before
+  // the publish-time share left the retained state, #480, and 22,502,907 before the runtime
+  // baseline was re-measured, 2026-11-30); at 9 it is negative.
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(21_564_707);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1504,8 +1510,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // follow-up) takes 8,926,825. The snapshot blob and session file caps at one blob response's
   // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
   // takes 1,328,720, and the workflow parse peak beyond the response in flight 7,428,249. The
-  // publish-time share leaving the research cache total (#480) gives 1,611,035 back.
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(107_489_374);
+  // publish-time share leaving the research cache total (#480) gives 1,611,035 back. The runtime
+  // baseline re-measured on 2026-11-30 takes 648,918 (from 107,489,374).
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(106_840_456);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

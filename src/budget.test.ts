@@ -21,8 +21,8 @@ const MiB = 1024 * 1024;
 test('records the job window as the budget less the pre-startup allowance', () => {
   expect(JOB_BUDGET_MS).toBe(900_000);
   // ⌈10 × the measured in-step startup⌉ (L11 exit D3(a)); 60,000 before.
-  expect(PRE_STARTUP_ALLOWANCE_MS).toBe(7_402);
-  expect(JOB_WINDOW_MS).toBe(892_598);
+  expect(PRE_STARTUP_ALLOWANCE_MS).toBe(3_870);
+  expect(JOB_WINDOW_MS).toBe(896_130);
 });
 
 test('records the evidence-read envelope', () => {
