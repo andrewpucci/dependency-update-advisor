@@ -15,12 +15,13 @@ const {
   WORKFLOW_INPUT_SETTING_PREFIX,
   buildRegister,
   definitionsOf,
+  hardMaximum,
   settingProblems,
 } = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
-const { guideProblems, readGuide, registerGuide } = (await import(
+const { budgetGuide, guideProblems, readGuide } = (await import(
   pathToFileURL(join(ROOT, 'scripts/limits/budget-guide.ts')).href
 )) as typeof Guide;
 type Limit = Limits.Limit;
@@ -738,13 +739,27 @@ export function coverageProblems(
  * The budget guide's rules as check:limits runs them: no hand-written value in an adopter setting's
  * text, a tradeoff on exactly the adopter settings, the guide on disk as generated, and a section
  * for every adopter setting. One function, so a test can see that each rule is wired in
- * (SPEC-limit-register Budget Guide Amendment G1 and G4, L14, #386).
+ * (SPEC-limit-register Budget Guide Amendment G1 and G4, L14, #386). A register the generator
+ * cannot render, such as one missing a tradeoff, is a problem beside the others, not a crash that
+ * hides them (code review of #506).
  */
 export function budgetGuideProblems(
   register: ReadonlyMap<string, Limit>,
-  generated: string,
+  generate: () => string,
   guide: string | null,
 ): string[] {
+  let generated: string;
+  try {
+    generated = generate();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return [
+      ...valueProblems(register),
+      ...tradeoffProblems(register),
+      `docs/budget-guide.md: the register cannot be generated into a guide: ${reason}`,
+      ...coverageProblems(register, guide),
+    ];
+  }
   return [
     ...valueProblems(register),
     ...tradeoffProblems(register),
@@ -782,7 +797,11 @@ async function main(): Promise<void> {
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
-    ...budgetGuideProblems(REGISTER, await registerGuide(), readGuide()),
+    ...budgetGuideProblems(
+      REGISTER,
+      () => budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id)),
+      readGuide(),
+    ),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);

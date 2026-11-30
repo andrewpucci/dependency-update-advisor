@@ -1340,19 +1340,33 @@ test('a tradeoff that names a source path is a problem', () => {
 
 test('check:limits runs every budget guide rule', async () => {
   // Fresh-context review of L14, N4: dropping a rule from the list main() runs must fail here.
-  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { budgetGuide, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
   const guide = readGuide()!;
-  expect(budgetGuideProblems(REGISTER, guide, guide)).toEqual([]);
+  const as = () => guide;
+  expect(budgetGuideProblems(REGISTER, as, guide)).toEqual([]);
   const noTradeoff = withTradeoff('analysis.maxCalls', undefined);
-  expect(budgetGuideProblems(noTradeoff, guide, guide)).toEqual([
+  expect(budgetGuideProblems(noTradeoff, as, guide)).toEqual([
     expect.stringContaining('limit:analysis.maxCalls: an adopter setting needs a tradeoff'),
   ]);
+  // Generated for real, the register without a tradeoff is reported, not thrown (code review of
+  // #506): check:limits generates the guide before it prints any problem.
+  expect(
+    budgetGuideProblems(
+      noTradeoff,
+      () => budgetGuide(noTradeoff, (id) => hardMaximum(REGISTER, id)),
+      guide,
+    ),
+  ).toEqual([
+    expect.stringContaining('limit:analysis.maxCalls: an adopter setting needs a tradeoff'),
+    expect.stringContaining('docs/budget-guide.md: the register cannot be generated into a guide'),
+  ]);
   const handValue = withEffect('analysis.maxCalls', 'At most 32 calls are sent.');
-  expect(budgetGuideProblems(handValue, guide, guide)).toEqual([
+  expect(budgetGuideProblems(handValue, as, guide)).toEqual([
     expect.stringContaining('limit:analysis.maxCalls: effect states a value'),
   ]);
   const edited = guide.replace('### `limits.analysis.maxCalls`', '### `limits.analysis.calls`');
-  expect(budgetGuideProblems(REGISTER, guide, edited)).toEqual([
+  expect(budgetGuideProblems(REGISTER, as, edited)).toEqual([
     'docs/budget-guide.md: differs from the register; run npm run limits:guide',
     'docs/budget-guide.md: section limits.analysis.calls is not an adopter setting',
     'docs/budget-guide.md: no section for limits.analysis.maxCalls',
