@@ -871,6 +871,17 @@ amendment.
 5. **Ceilings.** The allocation entries stay the ceilings, unchanged except
    for the collection registry share (F3).
 
+Amended (#480; approved by the maintainer on 2026-11-30,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+item 2's censoring also applies per share and per member. A share's demand
+counts only as a lower bound when any member's coverage on that share is cut
+by `budget`, `timeout` or `rate_limit`, even when every stage ends
+`enriched`. `truncated` does not censor: in research it marks a platform or
+packet cut after a full read, never a read-budget cut. The corpus report
+(`src/measurement/corpus.ts`) names the cutting reasons for each censored
+row, and the fit uses only uncensored rows. The #397 run at `d6ec786`
+(2026-11-30) had none of these reasons on any of its 14 PRs.
+
 ### F2. Request values
 
 For these shares this replaces A1.6's starting entries (a `derived` base
