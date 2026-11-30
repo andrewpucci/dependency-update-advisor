@@ -23,6 +23,12 @@ export const GUIDE_FILE = 'docs/budget-guide.md';
 const LIMITS_FIELD = 'limits';
 /** The group of the workflow input, printed after the `limits` groups. */
 const INPUT_GROUP = 'input';
+/**
+ * The one workflow input the guide has rules for: the job timeout (the same id as JOB_TIMEOUT_ID
+ * in src/budget.ts, which plain node can't load here). Its floor line, rules and links are its own,
+ * so another input fails generation until the guide is given rules for it (code review of #506).
+ */
+const INPUT_ENTRY_ID = 'workflow.dependabotReview.review.timeoutMinutes';
 /** The register entry that floors the job timeout input; LimitSetting names no floor, so the guide does. */
 const INPUT_FLOOR_ID = 'job.timeoutFloorMinutes';
 /** The command that writes the guide, named in check:limits's drift problem. */
@@ -110,7 +116,11 @@ function settingsOf(register: ReadonlyMap<string, Limit>): Setting[] {
   return [...register.values()].flatMap((entry): Setting[] => {
     const field = entry.configurable?.setting;
     if (field === undefined) return [];
-    if (field.startsWith(WORKFLOW_INPUT_SETTING_PREFIX))
+    if (field.startsWith(WORKFLOW_INPUT_SETTING_PREFIX)) {
+      if (entry.id !== INPUT_ENTRY_ID)
+        throw new Error(
+          `${field}: the guide has rules only for the job timeout input; give it rules for this input first`,
+        );
       return [
         {
           entry,
@@ -119,6 +129,7 @@ function settingsOf(register: ReadonlyMap<string, Limit>): Setting[] {
           heading: field.slice(WORKFLOW_INPUT_SETTING_PREFIX.length),
         },
       ];
+    }
     if (!field.startsWith(`${LIMITS_FIELD}.`)) return [];
     const [, group = ''] = field.split('.');
     return [{ entry, field, group, heading: field }];

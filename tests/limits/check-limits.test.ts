@@ -1395,3 +1395,24 @@ test('a setting whose minimum derives from the job timeout is linked to the inpu
     'its bounds derive from `job_timeout_minutes`',
   );
 });
+
+test('a workflow input the guide has no rules for is a problem, not a borrowed job timeout section', async () => {
+  // Code review of #506: every inputs.* section printed the job timeout's floor, rules and links.
+  const { budgetGuide, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const calls = entryOf('analysis.maxCalls');
+  const fixture = new Map(REGISTER);
+  fixture.set(calls.id, {
+    ...calls,
+    configurable: { ...calls.configurable!, setting: 'inputs.max_calls' },
+  });
+  const guide = readGuide()!;
+  const problems = budgetGuideProblems(
+    fixture,
+    () => budgetGuide(fixture, (id) => hardMaximum(REGISTER, id)),
+    guide,
+  );
+  expect(problems).toContain(
+    'docs/budget-guide.md: the register cannot be generated into a guide: inputs.max_calls: the guide has rules only for the job timeout input; give it rules for this input first',
+  );
+});
