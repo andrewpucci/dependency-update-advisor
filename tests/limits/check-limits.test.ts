@@ -21,6 +21,7 @@ import {
 import {
   PENDING_AUDIT,
   REGISTER,
+  WORKFLOW_INPUT_SETTING_PREFIX,
   buildRegister,
   definitionsOf,
   limit,
@@ -755,15 +756,11 @@ test('the budget guide lists every setting with its register entry, default, bou
   const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
   const { hardMaximum } = await import('../../src/limits.js');
   const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
-  const settings = [...REGISTER.values()].filter((entry) =>
-    entry.configurable?.setting.startsWith('limits.'),
-  );
-  expect(settings).toHaveLength(32);
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
   const flat = guide.replace(/\n\s*/g, ' ');
   for (const entry of settings) {
-    const start = guide.indexOf(`### \`${entry.configurable!.setting}\``);
-    expect(start).toBeGreaterThan(-1);
-    const section = guide.slice(start, guide.indexOf('\n### ', start + 1)).replace(/\n\s*/g, ' ');
+    const section = sectionOf(guide, `### \`${sectionHeading(entry)}\``).replace(/\n\s*/g, ' ');
     expect(section).toContain(`Register entry: \`limit:${entry.id}\``);
     expect(section).toContain(`Default: ${entry.value.toLocaleString('en-US')}`);
     expect(section).toContain(`Maximum: \`limit:${entry.configurable!.maximum}\``);
@@ -785,6 +782,14 @@ function sectionOf(guide: string, heading: string): string {
   return guide.slice(start, next === -1 ? guide.length : start + heading.length + next);
 }
 
+/** A setting's name as the guide's heading writes it: the field path, or the input's name. */
+function sectionHeading(entry: Limit): string {
+  const setting = entry.configurable!.setting;
+  return setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX)
+    ? setting.slice(WORKFLOW_INPUT_SETTING_PREFIX.length)
+    : setting;
+}
+
 /** Each `###` section's bullet labels, in order; a label is the text before a bullet's first colon. */
 function sectionLabels(guide: string): Map<string, string[]> {
   const sections = new Map<string, string[]>();
@@ -800,13 +805,6 @@ function sectionLabels(guide: string): Map<string, string[]> {
     }
   }
   return sections;
-}
-
-/** The adopter settings the guide has a section for: the `limits` fields. */
-function limitSettings(): Limit[] {
-  return [...REGISTER.values()].filter((entry) =>
-    entry.configurable?.setting.startsWith('limits.'),
-  );
 }
 
 type GuideBlock = Readonly<{ kind: 'heading' | 'bullet' | 'paragraph'; h2: string; text: string }>;
@@ -855,10 +853,10 @@ test('each setting section prints its tradeoff as the Why change it line, before
   const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
   const { hardMaximum } = await import('../../src/limits.js');
   const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
-  const settings = limitSettings();
-  expect(settings).toHaveLength(32);
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
   for (const entry of settings) {
-    const section = sectionOf(guide, `### \`${entry.configurable!.setting}\``).replace(/\s+/g, ' ');
+    const section = sectionOf(guide, `### \`${sectionHeading(entry)}\``).replace(/\s+/g, ' ');
     const tradeoff = entry.configurable!.tradeoff!.replace(/\s+/g, ' ');
     const why = section.indexOf(`Why change it: ${tradeoff}`);
     expect(why, entry.configurable!.setting).toBeGreaterThan(-1);
@@ -869,17 +867,26 @@ test('each setting section prints its tradeoff as the Why change it line, before
 });
 
 test('each setting section on disk has exactly the labels the generator writes, in order', async () => {
-  const { SETTING_LABELS, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { INPUT_LABELS, SETTING_LABELS, readGuide } =
+    await import('../../scripts/limits/budget-guide.js');
   const guide = readGuide() ?? '';
   const labels = sectionLabels(guide);
-  expect(labels.size).toBe(limitSettings().length);
-  for (const [heading, found] of labels)
-    expect({ heading, found }).toEqual({ heading, found: [...SETTING_LABELS] });
+  expect(labels.size).toBe(adopterSettings(REGISTER).length);
+  for (const [heading, found] of labels) {
+    const expected = heading === '### `job_timeout_minutes`' ? INPUT_LABELS : SETTING_LABELS;
+    expect({ heading, found }).toEqual({ heading, found: [...expected] });
+  }
 });
 
 test('every digit in the guide is cited, sits in a setting name, or is on a computed line', async () => {
-  const { SETTING_LABELS, readGuide } = await import('../../scripts/limits/budget-guide.js');
-  const computed: readonly string[] = [SETTING_LABELS[1], SETTING_LABELS[2], SETTING_LABELS[3]];
+  const { INPUT_LABELS, SETTING_LABELS, readGuide } =
+    await import('../../scripts/limits/budget-guide.js');
+  const computed: readonly string[] = [
+    SETTING_LABELS[1],
+    SETTING_LABELS[2],
+    SETTING_LABELS[3],
+    INPUT_LABELS[2],
+  ];
   const used = new Set<string>();
   const offending: string[] = [];
   for (const { kind, h2, text } of guideBlocks(readGuide() ?? '')) {
@@ -900,6 +907,30 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
   }
   expect(offending).toEqual([]);
   expect([...used]).toEqual(DIGIT_EXCEPTIONS.map((item) => item.text));
+});
+
+test('the workflow input states its own rules', async () => {
+  const { INPUT_RULES, budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  // Each `## ` group, from its heading to the next one; `### ` lines do not start a group.
+  const groups = guide.split(/\n(?=## )/);
+  const inputGroup = groups.find((text) => text.startsWith('## Workflow input\n'));
+  expect(inputGroup).toBeDefined();
+  const flat = inputGroup!.replace(/\n\s*/g, ' ');
+  for (const rule of INPUT_RULES) expect(flat).toContain(rule);
+  for (const id of ['job.timeoutFloorMinutes', 'job.timeoutMinMinutes'])
+    expect(flat).toContain(`limit:${id}`);
+  // The input's section appears under its own group only, never under a limits group.
+  const inputHeading = '### `job_timeout_minutes`';
+  for (const text of groups) {
+    if (text.startsWith('## Workflow input\n') || text.startsWith('## Joint maximums\n')) continue;
+    expect(text, inputHeading).not.toContain(inputHeading);
+  }
+  expect(flat).toContain(inputHeading);
+  // The response cap is internal: no heading in the guide names it.
+  const headings = guide.split('\n').filter((line) => line.startsWith('#'));
+  expect(headings.filter((line) => line.includes('maxResponseBytes'))).toEqual([]);
 });
 
 function withEffect(id: string, effect: string): Map<string, Limit> {

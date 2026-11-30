@@ -14,10 +14,17 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
+const { WORKFLOW_INPUT_SETTING_PREFIX } = (await import(
+  pathToFileURL(join(ROOT, 'src/limits.ts')).href
+)) as typeof Limits;
 type Limit = Limits.Limit;
 
 export const GUIDE_FILE = 'docs/budget-guide.md';
 const LIMITS_FIELD = 'limits';
+/** The group of the workflow input, printed after the `limits` groups. */
+const INPUT_GROUP = 'input';
+/** The register entry that floors the job timeout input; LimitSetting names no floor, so the guide does. */
+const INPUT_FLOOR_ID = 'job.timeoutFloorMinutes';
 /** The command that writes the guide, named in check:limits's drift problem. */
 export const GUIDE_COMMAND = 'npm run limits:guide';
 
@@ -33,26 +40,72 @@ const GROUP_TITLES: Readonly<Record<string, string>> = {
   evidenceBytes: 'Evidence bytes',
   coverage: 'Coverage',
   analysis: 'Model analysis',
+  [INPUT_GROUP]: 'Workflow input',
 };
 
-/** The bullet labels each setting section writes, in order; the guide test reads them back. */
+const REGISTER_LABEL = 'Register entry';
+const DEFAULT_LABEL = 'Default';
+const FLOOR_LABEL = 'Floor';
+const MINIMUM_LABEL = 'Minimum';
+const MAXIMUM_LABEL = 'Maximum';
+const TRADEOFF_LABEL = 'Why change it';
+const EFFECT_LABEL = 'What happens when the review reaches it';
+
+/** The bullet labels each `limits` setting section writes, in order; the guide test reads them back. */
 export const SETTING_LABELS = [
-  'Register entry',
-  'Default',
-  'Minimum',
-  'Maximum',
-  'Why change it',
-  'What happens when the review reaches it',
+  REGISTER_LABEL,
+  DEFAULT_LABEL,
+  MINIMUM_LABEL,
+  MAXIMUM_LABEL,
+  TRADEOFF_LABEL,
+  EFFECT_LABEL,
 ] as const;
 
-type Setting = Readonly<{ entry: Limit; field: string; group: string; name: string }>;
+/** The bullet labels the workflow input's section writes, in order: SETTING_LABELS plus the floor. */
+export const INPUT_LABELS = [
+  REGISTER_LABEL,
+  DEFAULT_LABEL,
+  FLOOR_LABEL,
+  MINIMUM_LABEL,
+  MAXIMUM_LABEL,
+  TRADEOFF_LABEL,
+  EFFECT_LABEL,
+] as const;
+
+/** The rules the "Workflow input" group states, printed as a list before its section. */
+export const INPUT_RULES: readonly string[] = [
+  "The input is `job_timeout_minutes`, set under `with:` in the caller's job that uses the reusable workflow, not in `.github/dependabot-review.json`. It works with or without a config file.",
+  'Its value must be at or above the larger of two lower bounds: the floor, which holds at any settings, and the minimum, which is worked out at your settings.',
+  "The workflow declares the input as a number, so GitHub handles a value that is not one. The workflow passes it to the action as `job-timeout-minutes`, and the action's messages use that name.",
+  'A fraction, or a number above the maximum or below the floor, stops the job before any read.',
+  'A value below the minimum fails the review config with category `limits`, naming the input. A low input fails on the input, never on a `limits` field left unset.',
+  "The reads that load the config file run within the input's job time, unlike the `limits` fields, which do not apply to those reads.",
+];
+
+type Setting = Readonly<{
+  entry: Limit;
+  field: string;
+  group: string;
+  /** The adopter's name for the setting: the field path, or the input's name. */
+  heading: string;
+}>;
 
 function settingsOf(register: ReadonlyMap<string, Limit>): Setting[] {
   return [...register.values()].flatMap((entry): Setting[] => {
     const field = entry.configurable?.setting;
-    if (field === undefined || !field.startsWith(`${LIMITS_FIELD}.`)) return [];
-    const [, group = '', name = ''] = field.split('.');
-    return [{ entry, field, group, name }];
+    if (field === undefined) return [];
+    if (field.startsWith(WORKFLOW_INPUT_SETTING_PREFIX))
+      return [
+        {
+          entry,
+          field,
+          group: INPUT_GROUP,
+          heading: field.slice(WORKFLOW_INPUT_SETTING_PREFIX.length),
+        },
+      ];
+    if (!field.startsWith(`${LIMITS_FIELD}.`)) return [];
+    const [, group = ''] = field.split('.');
+    return [{ entry, field, group, heading: field }];
   });
 }
 
@@ -127,9 +180,10 @@ function settingSection(
   register: ReadonlyMap<string, Limit>,
   maximumAt: (id: string) => number,
 ): string[] {
-  const { entry, field } = setting;
+  const { entry, field, group, heading } = setting;
   const bound = entry.configurable!;
   const value = (id: string) => register.get(id)?.value ?? Number.NaN;
+  const isInput = group === INPUT_GROUP;
   const highest = maximumAt(entry.id);
   const minimum =
     bound.minimum === undefined
@@ -144,19 +198,27 @@ function settingSection(
         : `${cite(bound.maximum)}, which is ${amount(value(bound.maximum), entry.unit)} at the defaults. Another bound, a joint maximum or the packet floor, is reached first: ${largest}.`;
   if (bound.tradeoff === undefined)
     throw new Error(`${field}: an adopter setting has no tradeoff to print`);
+  // The floor is named here, not on LimitSetting: the input's section is the only one that prints it.
+  const floorUnit = register.get(INPUT_FLOOR_ID)?.unit ?? entry.unit;
+  const floor = isInput
+    ? bullet(
+        `${FLOOR_LABEL}: ${cite(INPUT_FLOOR_ID)}, which is ${amount(value(INPUT_FLOOR_ID), floorUnit)} at the defaults; it holds at any settings.`,
+      )
+    : [];
   return [
-    `### \`${field}\``,
+    `### \`${heading}\``,
     '',
-    ...bullet(`${SETTING_LABELS[0]}: ${cite(entry.id)}.`),
+    ...bullet(`${REGISTER_LABEL}: ${cite(entry.id)}.`),
     ...bullet(
       bound.followsMaximum === true
-        ? `${SETTING_LABELS[1]}: ${amount(entry.value, entry.unit)} at the defaults. Left out, it follows its maximum at your settings, so a setting that lowers the maximum lowers it too.`
-        : `${SETTING_LABELS[1]}: ${amount(entry.value, entry.unit)}.`,
+        ? `${DEFAULT_LABEL}: ${amount(entry.value, entry.unit)} at the defaults. Left out, it follows its maximum at your settings, so a setting that lowers the maximum lowers it too.`
+        : `${DEFAULT_LABEL}: ${amount(entry.value, entry.unit)}.`,
     ),
-    ...bullet(`${SETTING_LABELS[2]}: ${minimum}`),
-    ...bullet(`${SETTING_LABELS[3]}: ${maximum}`),
-    ...bullet(`${SETTING_LABELS[4]}: ${bound.tradeoff}`),
-    ...bullet(`${SETTING_LABELS[5]}: ${entry.effect}`),
+    ...floor,
+    ...bullet(`${MINIMUM_LABEL}: ${minimum}`),
+    ...bullet(`${MAXIMUM_LABEL}: ${maximum}`),
+    ...bullet(`${TRADEOFF_LABEL}: ${bound.tradeoff}`),
+    ...bullet(`${EFFECT_LABEL}: ${entry.effect}`),
     '',
   ];
 }
@@ -172,6 +234,9 @@ const INTRO = [
   'when the two differ.',
   '',
   '## How the settings are checked',
+  '',
+  'The rules below apply to the fields under `limits`. The workflow input has its',
+  'own rules, under [Workflow input](#workflow-input).',
   '',
   '- Every field is a whole number, at least 1.',
   '- The review never goes past a setting. When it reaches one, it stops that',
@@ -204,9 +269,14 @@ export function budgetGuide(
   const groups = new Map<string, Setting[]>();
   for (const setting of settings)
     groups.set(setting.group, [...(groups.get(setting.group) ?? []), setting]);
-  const sections = [...groups].flatMap(([group, members]) => [
+  // The workflow input's group comes after every `limits` group, whatever the register's order.
+  const ordered = [...groups].sort(
+    ([a], [b]) => Number(a === INPUT_GROUP) - Number(b === INPUT_GROUP),
+  );
+  const sections = ordered.flatMap(([group, members]) => [
     `## ${GROUP_TITLES[group] ?? group}`,
     '',
+    ...(group === INPUT_GROUP ? [...INPUT_RULES.flatMap(bullet), ''] : []),
     ...members.flatMap((setting) => settingSection(setting, register, maximumAt)),
   ]);
   const joint = [...jointGroups(settings)].flatMap(([maximum, members]) => [

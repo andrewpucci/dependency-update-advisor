@@ -11,6 +11,9 @@ when the two differ.
 
 ## How the settings are checked
 
+The rules below apply to the fields under `limits`. The workflow input has its
+own rules, under [Workflow input](#workflow-input).
+
 - Every field is a whole number, at least 1.
 - The review never goes past a setting. When it reaches one, it stops that
   work as the setting says below, and keeps the results it already has.
@@ -580,6 +583,41 @@ when the two differ.
   heap per reply in flight.
 - What happens when the review reaches it: No new call starts while this many
   are in flight. Final records do not depend on completion order.
+
+## Workflow input
+
+- The input is `job_timeout_minutes`, set under `with:` in the caller's job that
+  uses the reusable workflow, not in `.github/dependabot-review.json`. It works
+  with or without a config file.
+- Its value must be at or above the larger of two lower bounds: the floor, which
+  holds at any settings, and the minimum, which is worked out at your settings.
+- The workflow declares the input as a number, so GitHub handles a value that is
+  not one. The workflow passes it to the action as `job-timeout-minutes`, and
+  the action's messages use that name.
+- A fraction, or a number above the maximum or below the floor, stops the job
+  before any read.
+- A value below the minimum fails the review config with category `limits`,
+  naming the input. A low input fails on the input, never on a `limits` field
+  left unset.
+- The reads that load the config file run within the input's job time, unlike
+  the `limits` fields, which do not apply to those reads.
+
+### `job_timeout_minutes`
+
+- Register entry: `limit:workflow.dependabotReview.review.timeoutMinutes`.
+- Default: 18 minutes.
+- Floor: `limit:job.timeoutFloorMinutes`, which is 6 minutes at the defaults; it
+  holds at any settings.
+- Minimum: `limit:job.timeoutMinMinutes`, which is 14 minutes at the defaults.
+- Maximum: `limit:github.hostedJobMaxMinutes`: 360 minutes with every other
+  setting at its default.
+- Why change it: Lower it to spend fewer Actions minutes and get each review
+  sooner; evidence and analysis then get less time. Raise it when reviews run
+  out of evidence or analysis time, at the cost of more Actions minutes and a
+  longer wait for each review.
+- What happens when the review reaches it: The runner cancels the job when the
+  timeout passes; the pipeline derives its job budget from this value less the
+  app-token step, so its deadlines are set to end before it.
 
 ## Joint maximums
 
