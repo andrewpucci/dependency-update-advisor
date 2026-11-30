@@ -1980,13 +1980,18 @@ test('orders research by priority, handing advisory lookup that order and return
     roots: [
       {
         root: '.',
-        base: { packages: {} },
+        // An install script only on the base side still ranks its change with install scripts.
+        base: { packages: { 'node_modules/base-scripts': { hasInstallScript: true } } },
         head: { packages: { 'node_modules/scripts': { hasInstallScript: true } } },
       },
     ],
   } as never;
   const synthetic = [
     change('plain-a', { from: side('node_modules/plain-a'), to: side('node_modules/plain-a') }),
+    change('base-scripts', {
+      from: side('node_modules/base-scripts'),
+      to: side('node_modules/base-scripts'),
+    }),
     change('direct', {
       role: 'direct',
       from: side('node_modules/direct'),
@@ -1999,6 +2004,7 @@ test('orders research by priority, handing advisory lookup that order and return
   expect(researchOrder(synthetic, inventory).map((entry) => entry.id)).toEqual([
     'direct',
     'added',
+    'base-scripts',
     'scripts',
     'plain-a',
     'plain-b',
@@ -2253,3 +2259,37 @@ test.each(['strip', 'revert'] as const)(
     else expect(rewritten.every((a) => a.category !== 'malware')).toBe(true);
   },
 );
+
+test('a member revalidation reverts as invalid has its signal attempts skipped as malformed, not budget', async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const members = packet.changes.filter((c) => !('basis' in c)).map((c) => c.id);
+  const invalid = members[0]!;
+  const enriched = (candidate: unknown) =>
+    enrichedMembers(
+      { changes: (candidate as Packet).changes.filter((c) => c.id === invalid) },
+      packet,
+    ) > 0;
+  // Any candidate that keeps this member's research fails for a reason other than a packet limit.
+  vi.mocked(schemaModule.validateReviewPacket).mockImplementation((candidate, trusted) =>
+    enriched(candidate)
+      ? { ok: false, error: { category: 'reference', field: 'sources' } }
+      : actualSchema.validateReviewPacket(candidate, trusted),
+  );
+  const result = await runResearch(base(fixture, packet));
+  vi.mocked(schemaModule.validateReviewPacket).mockImplementation(
+    actualSchema.validateReviewPacket,
+  );
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'revalidation', reason: 'malformed' });
+  expect(enrichedMembers(result.packet, packet)).toBe(members.length - 1);
+  const attempts = result.signalAttempts.filter((a) => a.memberId === invalid);
+  expect(attempts.length).toBeGreaterThan(0);
+  // Mutation "every reverted member's attempts say budget": the invalid member's say budget.
+  for (const attempt of attempts)
+    expect(attempt, `${attempt.category} ${attempt.side}`).toMatchObject({
+      outcome: 'skipped',
+      reasons: ['malformed'],
+      sourceIds: [],
+    });
+  expectAttemptsCited(result);
+});
