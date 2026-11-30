@@ -578,6 +578,9 @@ function withinMaximum(register: ReadonlyMap<string, Limit>, id: string): boolea
   return value <= maximum;
 }
 
+/** The `setting` of an entry that a reusable-workflow input sets, not the config file. */
+export const WORKFLOW_INPUT_SETTING_PREFIX = 'inputs.';
+
 /**
  * Checks every adopter setting at its default and at its hard maximum (SPEC-limit-register
  * section 5, approved 2026-11-27, #383): each setting stays within its bounds, a joint maximum
@@ -603,7 +606,20 @@ export function settingProblems(register: ReadonlyMap<string, Limit>): string[] 
     }
     const raised = buildRegister(definitions, new Map([[entry.id, highest]]));
     problems.push(...settingProblemsAt(raised, `with ${entry.id} at its hard maximum`));
+    // A workflow input's minimum is derived at the run's settings, so the register is also
+    // evaluated there (SPEC-limit-register, Job Timeout Input Amendment J4, #385).
+    const { minimum, setting } = entry.configurable;
+    if (minimum === undefined || !setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX)) continue;
+    const lowest = defaults.get(minimum)?.value ?? Number.NaN;
+    const lowered = buildRegister(definitions, new Map([[entry.id, lowest]]));
+    problems.push(...settingProblemsAt(lowered, `with ${entry.id} at its hard minimum`));
   }
+  const floor = defaults.get('job.timeoutFloorMinutes')?.value;
+  const least = defaults.get('job.timeoutMinMinutes')?.value;
+  if (floor !== undefined && least !== undefined && floor > least)
+    problems.push(
+      `job.timeoutFloorMinutes is above job.timeoutMinMinutes at the defaults (${floor} > ${least})`,
+    );
   return problems;
 }
 

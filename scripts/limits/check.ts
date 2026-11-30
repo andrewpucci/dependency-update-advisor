@@ -9,9 +9,14 @@ import type * as Guide from './budget-guide.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // Loaded by path, not by a static import: tsc rejects a literal `.ts` specifier, and Node runs
 // the register source directly, as scripts/complexity/report.mjs does.
-const { PENDING_AUDIT, REGISTER, settingProblems } = (await import(
-  pathToFileURL(join(ROOT, 'src/limits.ts')).href
-)) as typeof Limits;
+const {
+  PENDING_AUDIT,
+  REGISTER,
+  WORKFLOW_INPUT_SETTING_PREFIX,
+  buildRegister,
+  definitionsOf,
+  settingProblems,
+} = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
@@ -87,6 +92,11 @@ function timeoutId(file: string, jobId: string, step?: number): string {
 
 type Timeout = { id: string; node: unknown; label: string };
 
+/** A `timeout-minutes` set by a workflow input (SPEC-limit-register, Job Timeout Input J4). */
+const INPUT_EXPRESSION = /^\$\{\{\s*inputs\.([A-Za-z_][\w-]*)\s*\}\}$/;
+/** The `setting` of a register entry that a reusable-workflow input sets. */
+const INPUT_SETTING_PREFIX = WORKFLOW_INPUT_SETTING_PREFIX;
+
 /** Every `timeout-minutes` in a job: the job's own, then each step's (by position). */
 function jobTimeouts(file: string, jobId: string, job: unknown): Timeout[] {
   if (!isMap(job)) return [];
@@ -108,26 +118,93 @@ function jobTimeouts(file: string, jobId: string, job: unknown): Timeout[] {
   return timeouts;
 }
 
+type WorkflowTimeout = { where: string; timeout: Timeout; inputs: ReadonlyMap<string, unknown> };
+
+/** The `default` of each `on.workflow_call` input, by input name. */
+function inputDefaults(document: ReturnType<typeof parseDocument>): Map<string, unknown> {
+  const inputs = document.getIn(['on', 'workflow_call', 'inputs'], true);
+  const defaults = new Map<string, unknown>();
+  if (isMap(inputs))
+    for (const pair of inputs.items) {
+      const name = String(isScalar(pair.key) ? pair.key.value : pair.key);
+      defaults.set(name, isMap(pair.value) ? pair.value.get('default') : undefined);
+    }
+  return defaults;
+}
+
 /** Every `timeout-minutes` in one workflow file, with the file and line it is on. */
-function workflowTimeouts({ file, text }: SourceFile): { where: string; timeout: Timeout }[] {
-  const jobs = parseDocument(text).get('jobs', true);
+function workflowTimeouts({ file, text }: SourceFile): WorkflowTimeout[] {
+  const document = parseDocument(text);
+  const jobs = document.get('jobs', true);
   if (!isMap(jobs)) return [];
+  const inputs = inputDefaults(document);
   return jobs.items.flatMap((pair) => {
     const jobId = String(isScalar(pair.key) ? pair.key.value : pair.key);
     return jobTimeouts(file, jobId, pair.value).map((timeout) => {
       const range = (timeout.node as { range?: [number] }).range;
-      return { where: `${file}:${lineOf(text, range?.[0] ?? 0)}`, timeout };
+      return { where: `${file}:${lineOf(text, range?.[0] ?? 0)}`, timeout, inputs };
     });
   });
 }
 
-/** The problem with one `timeout-minutes`, if any: it must be a literal matching its entry. */
+/**
+ * The configured entry an input sets for `id`: the entry itself, or the one a derived copy follows.
+ * A copy has that entry as its only input and equals it at the default, the minimum and the
+ * maximum, so a formula that only matches at the default is not taken for one.
+ */
+function inputSource(
+  register: ReadonlyMap<string, Limit>,
+  id: string,
+  input: string,
+): Limit | undefined {
+  const sets = (entry: Limit | undefined) =>
+    entry?.configurable?.setting === `${INPUT_SETTING_PREFIX}${input}`;
+  const entry = register.get(id);
+  if (sets(entry)) return entry;
+  if (entry?.basis.kind !== 'derived' || entry.basis.inputs.length !== 1) return undefined;
+  const source = register.get(entry.basis.inputs[0]);
+  if (source?.configurable === undefined || !sets(source)) return undefined;
+  const { minimum, maximum } = source.configurable;
+  const definitions = definitionsOf(register);
+  const values = [source.configurable.default, register.get(maximum)?.value];
+  if (minimum !== undefined) values.push(register.get(minimum)?.value);
+  const copies = values.every(
+    (value) =>
+      value !== undefined &&
+      buildRegister(definitions, new Map([[source.id, value]])).get(id)?.value === value,
+  );
+  return copies ? source : undefined;
+}
+
+/** The problem with a `timeout-minutes` written as an input expression, if any. */
+function inputTimeoutProblem(
+  register: ReadonlyMap<string, Limit>,
+  { where, timeout: { id, label }, inputs }: WorkflowTimeout,
+  input: string,
+): string | undefined {
+  const source = inputSource(register, id, input);
+  if (source?.configurable === undefined)
+    return `${where}: ${label} timeout-minutes reads inputs.${input}, which sets no register entry ${id} or a copy of one`;
+  const declared = inputs.get(input);
+  if (declared !== source.configurable.default)
+    return `${where}: ${label} reads inputs.${input}, whose ${input} default ${String(declared)} differs from ${source.id} (${source.configurable.default})`;
+  return undefined;
+}
+
+/**
+ * The problem with one `timeout-minutes`, if any: it must be a literal matching its entry, or
+ * read the workflow input that sets its entry.
+ */
 function timeoutProblem(
   register: ReadonlyMap<string, Limit>,
-  where: string,
-  { id, node, label }: Timeout,
+  found: WorkflowTimeout,
 ): string | undefined {
-  // An alias or expression hides the number from this check, so the value must be literal.
+  const { where, timeout } = found;
+  const { id, node, label } = timeout;
+  const input =
+    isScalar(node) && typeof node.value === 'string' ? INPUT_EXPRESSION.exec(node.value) : null;
+  if (!isAlias(node) && input !== null) return inputTimeoutProblem(register, found, input[1]);
+  // An alias or other expression hides the number from this check, so the value must be literal.
   if (isAlias(node) || !isScalar(node) || typeof node.value !== 'number')
     return `${where}: ${label} timeout-minutes must be a literal number`;
   const expected = register.get(id)?.value ?? TOOLING_TIMEOUT_MINUTES[id];
@@ -145,8 +222,8 @@ export function workflowProblems(
 ): string[] {
   const timeouts = workflows.flatMap(workflowTimeouts);
   const found = new Set(timeouts.map(({ timeout }) => timeout.id));
-  const problems = timeouts.flatMap(({ where, timeout }) => {
-    const problem = timeoutProblem(register, where, timeout);
+  const problems = timeouts.flatMap((found) => {
+    const problem = timeoutProblem(register, found);
     return problem ? [problem] : [];
   });
   for (const id of [...register.keys(), ...Object.keys(TOOLING_TIMEOUT_MINUTES)]) {
