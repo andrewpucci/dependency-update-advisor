@@ -984,7 +984,7 @@ test('every digit in the guide is cited, sits in a setting name, or is on a comp
 });
 
 test('the workflow input states its own rules', async () => {
-  const { INPUT_RULES, budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
   const { hardMaximum } = await import('../../src/limits.js');
   const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
   // Each `## ` group, from its heading to the next one; `### ` lines do not start a group.
@@ -992,9 +992,28 @@ test('the workflow input states its own rules', async () => {
   const inputGroup = groups.find((text) => text.startsWith('## Workflow input\n'));
   expect(inputGroup).toBeDefined();
   const flat = inputGroup!.replace(/\n\s*/g, ' ');
-  for (const rule of INPUT_RULES) expect(flat).toContain(rule);
-  for (const id of ['job.timeoutFloorMinutes', 'job.timeoutMinMinutes'])
-    expect(flat).toContain(`limit:${id}`);
+  // G2's rules, written here rather than read from the generator, so a rule the generator drops
+  // or gets wrong fails (fresh-context review of L14, B1).
+  for (const phrase of [
+    'set under `with:`',
+    'not in `.github/dependabot-review.json`',
+    'with or without a config file',
+    'at or above the larger of two lower bounds',
+    'GitHub handles a value that is not one',
+    'passes it to the action as `job-timeout-minutes`',
+    'A fraction, or a number above the maximum or below the floor, stops the job before any read.',
+    'fails the review config with category `limits`, naming the input',
+    'never on a `limits` field left unset',
+    "run within the input's job time",
+  ])
+    expect(flat, phrase).toContain(phrase);
+  // The floor and the minimum print their own values, from the register (review of L14, B2).
+  for (const id of ['job.timeoutFloorMinutes', 'job.timeoutMinMinutes']) {
+    const bound = entryOf(id);
+    expect(flat, id).toContain(
+      `\`limit:${id}\`, which is ${bound.value} ${bound.unit} at the defaults`,
+    );
+  }
   // The input's section appears under its own group only, never under a limits group.
   const inputHeading = '### `job_timeout_minutes`';
   for (const text of groups) {
@@ -1034,6 +1053,10 @@ test('the workflow input quotes the log lines startup writes, as the action writ
   const guide = (readGuide() ?? '').replace(/\s+/g, ' ');
   for (const line of [...onlyJobTimeout, ...runtime])
     expect(guide).toContain(line.replace(/\s+/g, ' '));
+  // Each line is quoted beside its own case (fresh-context review of L14, B1).
+  expect(guide).toContain(
+    `\`${onlyJobTimeout[0]}\` when the input is the only invalid runtime input, and otherwise \`${runtime[0]}\``,
+  );
 });
 
 test('the guide has a section for every adopter setting and no other', async () => {
