@@ -1663,7 +1663,10 @@ before planning.
 fresh-context review. Its three blocking findings and nine of its eleven
 non-blocking findings were fixed in the draft; the other two became open
 questions 3 and 4, which the user resolved with the rest (see Budget guide
-resolved questions). It specifies L14
+resolved questions). A second fresh-context review of the approved text
+found three blocking and seven non-blocking findings; the user confirmed
+the fixes for all ten the same day, and invoked `as-plan` on the result,
+which approves it for planning. It specifies L14
 ([#386](https://github.com/andrewpucci/dependency-update-advisor/issues/386),
 task L14 under #372): the adopter guide that section 3 requires. Effort
 tier: L. It adds a field to the exported `LimitSetting` type, changes
@@ -1743,9 +1746,12 @@ under `src/`, `scripts/` or `tests/` (G4).
 }
 ```
 
-The register's validation fails when an adopter setting has no
-`tradeoff`, or an empty one, and when an internal setting has one, since
-nothing prints it.
+`npm run check:limits` fails when an adopter setting has no `tradeoff`,
+or an empty one, and when an internal setting has one, since nothing
+prints it. The rule sits beside the check's existing setting rules, not
+in the register's load-time validation (`checkRegister`), so a missing
+`tradeoff` never stops the shipped action, and test fixtures that build
+settings need none.
 
 `bears` keeps its text. It stays the record of who bears the trade-off and
 which approval admitted the setting. `tradeoff` must not contradict it.
@@ -1757,8 +1763,10 @@ one.
 
 - Each section prints its `tradeoff` under a "Why change it" line, before
   its effect.
-- The generator writes no prose about one setting by hand. The note it
-  adds today to `limits.coverage.packetChanges` ("Raising it needs
+- The generator writes rules for a group, such as the `limits` rules in
+  the intro and the "Workflow input" group's rules below, but no note
+  keyed to one setting's id. The note it adds today to
+  `limits.coverage.packetChanges` ("Raising it needs
   `limits.analysis.maxCalls` raised too") moves into that setting's
   `tradeoff`, as prose that cites the ids. The computed numbers the note
   prints today go, since `tradeoff` has no digits.
@@ -1767,16 +1775,20 @@ one.
   them by walking the register's `derived` formulas from the input's
   entry, so the list can't drift. On `main` the dependent settings are
   `limits.evidence.deadlineMs`, `limits.analysis.requestTimeoutMs` and
-  `limits.coverage.packetChanges`; raising the input raises their
-  maxima.
+  `limits.coverage.packetChanges`. Their maxima derive from the input,
+  but don't always move with it: another bound can bind first, as the
+  runner heap does for `limit:packet.changesMax` at and above the
+  input's default. So the generated line says only that the bounds
+  derive from the input, and makes no claim about which way they move.
 - The intro names both places a setting lives, links
   `schemas/review-config-v1.json` for the field names and types, and links
   `src/limits.ts` for each entry's basis. Its "How the settings are
   checked" rules say they apply to the `limits` fields.
-- Each section's heading is a `###` heading naming the setting as the
-  adopter writes it: the field path for a `limits.*` field, such as
-  `limits.analysis.maxCalls`, and the input name for an `inputs.*` input,
-  `job_timeout_minutes`.
+- Each section's heading is a `###` heading whose whole text is one code
+  span naming the setting as the adopter writes it: the field path for a
+  `limits.*` field, such as `limits.analysis.maxCalls`, and the input
+  name for an `inputs.*` input, `job_timeout_minutes`. Group titles and
+  "Joint maximums" are `##` headings, and no other `###` heading appears.
 - The job timeout gets its own group, "Workflow input", with its own rules.
   Its section states, as `main` behaves today:
   - The input is `job_timeout_minutes`, set under `with:` in the caller's
@@ -1791,15 +1803,28 @@ one.
     today. The plan decides whether `LimitSetting` gains a field for it or
     the generator names it for this group.
   - The workflow declares the input as a number, so GitHub handles a value
-    that isn't one. A fraction, or a number above the maximum or below the
-    floor, stops the job before any read. The log names the input when it
-    is the only invalid runtime input, and otherwise says the runtime
-    configuration is invalid. In both cases no review runs.
+    that isn't one. The workflow passes it to the action as
+    `job-timeout-minutes`, and the action's messages use that name. A
+    fraction, or a number above the maximum or below the floor, stops the
+    job before any read. The guide quotes the log line the action writes:
+    `dependabot-review: job-timeout-minutes input invalid; no review ran.`
+    when the input is the only invalid runtime input, and otherwise
+    `dependabot-review: runtime configuration invalid; no review ran.`
   - A value below the minimum fails the review config with category
     `limits`, naming the input. A low input fails on the input, never on
     a `limits` field left unset.
   - The reads that load the config file run within the input's job time,
     unlike the `limits` fields, which don't apply to those reads.
+- The dependency runs both ways, and the guide says both:
+  - The input's section, and each section whose maximum or minimum
+    derives from the job timeout, gets a generated line naming the others
+    (above).
+  - The input's minimum derives from some `limits` fields: on `main`,
+    `limits.evidence.deadlineMs` and `limits.analysis.requestTimeoutMs`.
+    Raising one of them can raise the input's minimum, and the failure
+    then names the input. The input's section gets a generated line
+    naming those fields, and each of their sections gets one naming the
+    input. Internal settings are left out of both lines.
 
 ### G3. Effect text states no value
 
@@ -1812,7 +1837,9 @@ not a source line. No value changes.
 The check gains two rules, beside its existing guide drift check:
 
 - **Coverage.** The set of setting headings in the guide file (G2) equals
-  the set of adopter settings: none missing, none extra. The rule lists
+  the set of adopter settings: none missing, none extra. It reads every
+  `###` heading, maps a `limits.*` heading to the same `setting`, and maps
+  any other heading `name` to `inputs.name`. The rule lists
   adopter settings from the register's `configurable` entries itself, not
   through the generator's `settingsOf` or any predicate the generator
   uses. So a generator that drops a setting, or lists an internal one,
@@ -1831,6 +1858,18 @@ selects settings that start with `limits.` and expects 32, selects adopter
 settings the same way the coverage rule does, so it covers the input
 too.
 
+Tests of the generator's derived-from lines (G2) compute the expected
+settings with their own walk over each entry's `basis.inputs`. They don't
+call `dependents()` or `sharedSettings()`, which the generator may use, so
+a defect in those helpers can't pass both.
+
+A generator test also checks the generator's own text for hand-written
+values. Every digit in the guide sits on a computed line (a default,
+minimum, floor, maximum or joint maximum line) or inside a `limit:<id>`
+citation, or is on the test's explicit list of exceptions with a reason
+for each. The only exception on `main` is the intro's rule that a field is
+at least 1, a positivity check rather than a limit (section 5).
+
 ### G5. Section 3, amended
 
 When this amendment is implemented, section 3 gets this note:
@@ -1844,10 +1883,14 @@ When this amendment is implemented, section 3 gets this note:
 
 The intent entry of 2026-11-17 under Resolved, which says the guide links
 to exact values instead of copying them, gets a matching note that points
-to section 3's.
+to section 3's. Section 2 gets one too: the generated guide is the one
+place outside the register that states limit values, and only because it
+is generated and drift-checked.
 
-#386's second acceptance criterion becomes: "The guide states no register
-value by hand, and `check:limits` passes."
+#386's first acceptance criterion becomes "Every adopter setting is
+covered", since `limit:evidence.envelope.maxResponseBytes` is
+`configurable` but internal. Its second becomes: "The guide states no
+register value by hand, and `check:limits` passes."
 
 `docs/adoption-setup.md` gains a line, beside its link to the repository
 adoption spec, that points adopters to the guide for review budgets.
@@ -1864,35 +1907,47 @@ before planning.
    `limit:evidence.envelope.maxResponseBytes`. The coverage rule (G4)
    fails on each.
 2. **Every adopter setting says why to change it.**
-   - The register's validation fails when an adopter setting lacks
+   - `npm run check:limits` fails when an adopter setting lacks
      `tradeoff`, and when an internal setting has one. Mutations: delete
      one setting's `tradeoff`; add a `tradeoff` to
      `limit:evidence.envelope.maxResponseBytes`.
    - Each section prints its `tradeoff`. Mutation: drop the "Why change
      it" line from the generator. A generator test fails.
-   - The `limits.coverage.packetChanges` section has no note the generator
-     writes for it alone. Mutation: restore that note. A generator test
-     fails.
+   - Each section's bullets carry exactly the labels the generator writes
+     for every section in its group: register entry, default, minimum,
+     maximum, why change it, and what happens, plus the derived-from line
+     where G2 calls for it and the floor line in the input's section. A
+     generator test checks each section's labels. Mutation: restore the
+     `packetChanges` note. The test fails.
 3. **The input's rules are stated.** The "Workflow input" section states
    where the input is set, the floor and the minimum and which one
    governs, and both failure modes in G2. A generator test checks each.
    Mutation: print the input with the `limits` group's rules. The test
    fails.
    - The input's section lists every setting whose bounds derive from the
-     job timeout, and each of those sections names the input. A generator
-     test computes the expected list from the register's formulas, not
-     from the generator. Mutation: drop one setting from the generated
-     list. The test fails.
+     job timeout, and every `limits` field its minimum derives from; each
+     of those sections names the input. A generator test computes both
+     lists with its own walk over `basis.inputs` (G4). Mutations: drop one
+     setting from each generated list. The test fails on each.
+   - The section quotes both log lines. Mutation: change the action's
+     message in `src/startup.ts` without regenerating the guide's quote.
+     A test that compares the quote with the message fails.
 4. **No value is written by hand.** `npm run check:limits` fails when an
    adopter setting's `tradeoff` or `effect` has a digit outside a
    citation, or a source path. Mutations: write one setting's default into
-   its `tradeoff`; restore each of the three G3 strings.
+   its `tradeoff`; restore each of the three G3 strings. The generator
+   test in G4 fails when the generator's own text has a digit off a
+   computed line. Mutation: add a fixed minute count to the "Workflow
+   input" rules.
 5. **The drift check still holds.** A hand edit to a default line in
    `docs/budget-guide.md` fails `npm run check:limits`.
 6. **The guide links the schema and the register,** and its intro names the
    config file and the workflow input as the two places settings live.
    `docs/adoption-setup.md` links the guide. A generator test checks the
-   intro's links, and `npm run lint:md` checks the adoption doc's link.
+   intro's links. A test in `tests/limits/check-limits.test.ts` checks
+   that `docs/adoption-setup.md` links `budget-guide.md`; markdownlint
+   doesn't check that a link exists or resolves. Mutation: delete the
+   adoption doc's line. The test fails.
 7. **No limit changes.** Evaluated at the defaults, every register value,
    bound, basis and test is unchanged from `main`. The config parser,
    published schema and workflow are unchanged. The action bundle is
