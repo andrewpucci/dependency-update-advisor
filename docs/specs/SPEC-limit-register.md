@@ -1252,8 +1252,9 @@ None.
 ## Job Timeout Input Amendment
 
 **Status: approved for planning by the user on 2026-11-30; plan approved for
-execution the same day; implemented for #385 on branch
-`claude/next-open-issue-a7b5cf`, pending review and merge.** The user
+execution the same day; implemented for #385 and merged into `main` in
+[PR #494](https://github.com/andrewpucci/dependency-update-advisor/pull/494),
+2026-11-30.** The user
 invoked `as-plan` on the reviewed draft after a fresh-context review whose
 three blocking and seven non-blocking findings were all fixed. Its tasks
 are #487 to #493. It specifies L13
