@@ -15,7 +15,7 @@ import {
   prepareAnalysisBatch,
   prepareAnalysisRun,
   prepareRunBatch,
-  ANALYSIS_LIMITS,
+  analysisLimits,
   type PreparedAnalysisBatch,
 } from './contract.js';
 
@@ -203,7 +203,7 @@ test('a coverage-rule hold can name its actual gap without inventing an availabl
       policy: { verdicts: { incompleteEvidence: 'do_not_merge' } },
     }),
   );
-  const ready = prepareAnalysisBatch({ ...input, config, limits: ANALYSIS_LIMITS });
+  const ready = prepareAnalysisBatch({ ...input, config, limits: analysisLimits() });
   if (ready.kind !== 'prepared') throw new Error('preparation');
   const document = analysisDocument(ready.batch);
   expect(document.assessments.some((entry) => entry.verdict === 'do_not_merge')).toBe(true);
@@ -263,7 +263,7 @@ test('permits exact immutable inventory-file references without requiring an ups
   const ready = prepareAnalysisBatch({
     ...input,
     inventory: formDecisionUnits(packet.packet),
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (ready.kind !== 'prepared') throw new Error('preparation');
   const batch = ready.batch;
@@ -295,8 +295,8 @@ test('the retry time never reaches the model request', async () => {
       packet: { ...input.inventory.packet, retryAfter: '2026-11-21T00:01:00Z' },
     },
   };
-  const plain = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
-  const timed = prepareAnalysisBatch({ ...retried, limits: ANALYSIS_LIMITS });
+  const plain = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  const timed = prepareAnalysisBatch({ ...retried, limits: analysisLimits() });
   if (plain.kind !== 'prepared' || timed.kind !== 'prepared') throw new Error('fixture failed');
   expect(JSON.stringify(timed.batch.request)).not.toContain('retryAfter');
   expect(JSON.stringify(timed.batch.request)).not.toContain('2026-11-21T00:01:00Z');
@@ -309,46 +309,46 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   const pinned = [
     [
       [a, b, c],
-      'a7019882e251b2795b81118e25757a0761670060d6a120f6de90199b66b7ffbd',
+      '845b17b6a09bbffa9baff4c0f258c7402d320993e72b758cdeae7e729113935e',
       54_792,
       '79e4bebb6e86229cb01b6d4fa4d9b421b3b031ea58d4925a7c4d78fe16bf2195',
     ],
     [
       [a],
-      '6e9ee4b03d7337c663178478a2efa2104463097c947ba7069dba412f413f7997',
+      '88e3420501eae9e1e8e9207d02c4c973413811f7705c0f740dc91140779778ce',
       15_799,
       '570a5bca169fcfe3d732962a20b2c6ccdeb695007720c0ae037174e29cb5b00c',
     ],
     [
       [b],
-      'e4f34d5df952c418a36c740ca2e18ed1bd53a1c65ba01a35b3d1e6d9b9033805',
+      'b9ed4f7cd631caf67a9f2f506d31414f645303389c7bbc59eab19159e99cc0ce',
       34_741,
       '585e3982d091a444ffa980e2a847dd064e931f0b2b83ee68873ba379c01a2b62',
     ],
     [
       [c],
-      '9a4ce9c949b38d95915ade28b3358b83d371a6b0835f535f5e5448bb260d612c',
+      'df9eb1cfb8ede96c78b70d6cc2428c001f32884ed4f35b5b82dbf6a48be36958',
       15_516,
       '703578ac60cb36b4722ff05927cd5df080cacfdf24fef44ae39328f75c63f9fb',
     ],
     [
       [a, c],
-      '6ee1195d9f3eb81b3b4fb793279f903c8fd01af1ecce69f98bd19c41cf4316c4',
+      '00dbe9cc3f82bf9d0fe7aa58d14733615b8bfe1672e9274e3091d2a5f732d2a0',
       25_636,
       '0c271e16f7909e7e1ba430c2a20cd2a0b7f102519a997b2aea6f9fd3b333927d',
     ],
   ] as const;
   expect(input.unitIds).toHaveLength(3);
   const { inventory, config, evaluatedAt } = input;
-  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: ANALYSIS_LIMITS });
+  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: analysisLimits() });
   if (run.kind !== 'ready') throw new Error('fixture failed');
   for (const [unitIds, digest, requestBytes, requestHash] of pinned) {
     for (const result of [
-      prepareAnalysisBatch({ ...input, unitIds, limits: ANALYSIS_LIMITS }),
+      prepareAnalysisBatch({ ...input, unitIds, limits: analysisLimits() }),
       prepareRunBatch(run.run, [...unitIds]),
     ]) {
       if (result.kind !== 'prepared') throw new Error('fixture failed');
-      expect(result.batch.batchId).toBe('v1:' + digest);
+      expect(result.batch.batchId).toBe('v2:' + digest);
       expect(result.batch.requestBytes).toBe(requestBytes);
       expect(createHash('sha256').update(JSON.stringify(result.batch.request)).digest('hex')).toBe(
         requestHash,
@@ -361,7 +361,7 @@ test('a run handle is owned, detached from its caller, and checks each selection
   const { input } = await analysisScenario();
   const { config, evaluatedAt } = input;
   const inventory = structuredClone(input.inventory);
-  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: ANALYSIS_LIMITS });
+  const run = prepareAnalysisRun({ inventory, config, evaluatedAt, limits: analysisLimits() });
   if (run.kind !== 'ready') throw new Error('fixture failed');
   const [first] = input.unitIds;
   expect(prepareRunBatch({}, [first])).toEqual({
@@ -383,7 +383,7 @@ test('a run handle is owned, detached from its caller, and checks each selection
       config,
       evaluatedAt,
       unitIds: [first],
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
     }).kind,
   ).toBe('invalid');
 });

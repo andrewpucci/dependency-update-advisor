@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import {
   coverageCounts,
   createDemandRecorder,
+  graphqlCost,
   incompleteRunMessage,
   labelReader,
   labelShare,
@@ -9,6 +10,7 @@ import {
   readerShare,
 } from './demand.js';
 import { buildRegister, limit, REGISTER } from '../limits.js';
+import { createNpmPublishTimeReader } from '../evidence/npm-publish-times.js';
 import { scaledDefinitions } from './scale.js';
 import type { ChangeEvidence, EvidenceReason, EvidenceStatus, PacketChange } from '../schema.js';
 
@@ -76,9 +78,10 @@ test('never records headers, bodies, or URLs', async () => {
   const recorder = createDemandRecorder(() => 0);
   const fetch = recorder.wrap(fakeFetch('SECRET-BODY'));
 
-  await fetch('https://registry.npmjs.org/pkg?q=SECRET-QUERY', {
+  const response = await fetch('https://registry.npmjs.org/pkg?q=SECRET-QUERY', {
     headers: { authorization: 'Bearer SECRET-TOKEN' },
   });
+  await response.text();
 
   const report = recorder.report({});
   const serialized = JSON.stringify(report);
@@ -88,10 +91,174 @@ test('never records headers, bodies, or URLs', async () => {
   expect(report.byPhaseHost['pre-research registry.npmjs.org']?.bytes).toBe(11);
 });
 
-test('returns the original response and rethrows fetch errors', async () => {
-  const response = new Response('abc', { status: 200 });
+test('records only the bytes the consumer read before cancelling, not the whole body', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const chunk = new Uint8Array(1000);
+  let pulled = 0;
+  let cancelled = false;
+  // A ten-chunk body, the way a share stops a stream: read three chunks, then cancel.
+  const fetch = recorder.wrap(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulled += 1;
+              if (pulled > 10) controller.close();
+              else controller.enqueue(chunk);
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+  );
+  const reads = labelShare('signals.publishTimes', fetch);
+
+  const reader = (await reads('https://registry.npmjs.org/a', {})).body!.getReader();
+  let read = 0;
+  for (let part = 0; part < 3; part += 1) read += (await reader.read()).value!.byteLength;
+  await reader.cancel();
+
+  // A body the consumer reads to the end counts in full; one it never reads counts nothing.
+  pulled = 0;
+  const whole = await (await reads('https://registry.npmjs.org/b', {})).arrayBuffer();
+  pulled = 0;
+  await reads('https://registry.npmjs.org/c', {});
+
+  expect(read).toBe(3000);
+  expect(cancelled).toBe(true);
+  expect(recorder.report({}).byShare['signals.publishTimes']).toMatchObject({
+    requests: 3,
+    bytes: read + whole.byteLength,
+  });
+  expect(whole.byteLength).toBe(10000);
+});
+
+test('a body whose source fails part way records the bytes read before the failure', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  let pulled = 0;
+  const fetch = recorder.wrap(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulled += 1;
+              if (pulled > 2) controller.error(new Error('connection reset'));
+              else controller.enqueue(new Uint8Array(500));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      ),
+  );
+  const response = await labelShare('registry', fetch)('https://registry.npmjs.org/a/1.0.0', {});
+  // The consumer sees the source's own failure, and the two chunks it read are counted.
+  await expect(response.arrayBuffer()).rejects.toThrow('connection reset');
+  expect(recorder.report({}).byShare.registry).toMatchObject({ requests: 1, bytes: 1000 });
+});
+
+test('a response the copy cannot carry is returned as it is, its bytes left at 0', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const original = new Response('abc');
+  // A null-body status with a body: Response refuses to build the counting copy.
+  Object.defineProperty(original, 'status', { value: 204 });
+  expect(() => new Response(new ReadableStream(), { status: 204 })).toThrow();
+  const returned = await labelShare(
+    'registry',
+    recorder.wrap(async () => original),
+  )('https://registry.npmjs.org/a/1.0.0', {});
+  expect(returned).toBe(original);
+  // The body was never taken, so the consumer can still read it.
+  expect(await returned.text()).toBe('abc');
+  expect(recorder.report({}).byShare.registry).toMatchObject({
+    requests: 1,
+    bytes: 0,
+    statuses: { '204': 1 },
+  });
+});
+
+test('a publish-time read stopped by its byte share records what it read, not the packument', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const chunkBytes = 1000;
+  const chunks = 50;
+  // A packument padded past the share, streamed in fixed chunks as a registry would.
+  const packument = new TextEncoder().encode(
+    JSON.stringify({ name: 'p', versions: { pad: 'x'.repeat(chunkBytes * chunks) }, time: {} }),
+  );
+  const fetch = recorder.wrap(async () => {
+    let offset = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (offset >= packument.length) return controller.close();
+            controller.enqueue(packument.subarray(offset, (offset += chunkBytes)));
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: { 'content-type': 'application/json' } },
+    );
+  });
+  const maxTotalBytes = 10 * chunkBytes;
+  const reader = createNpmPublishTimeReader(
+    {
+      maxRequests: 1,
+      maxResponseBytes: maxTotalBytes,
+      maxTotalBytes,
+      maxJsonEntries: 10,
+      maxJsonDepth: 20,
+      maxWork: 2_000_000,
+      maxRetainedBytes: 4096,
+      requestTimeoutMs: 1000,
+      totalTimeoutMs: 10000,
+    },
+    { now: () => 0, fetch: labelShare('signals.publishTimes', fetch) },
+  );
+  if (reader.kind !== 'ready') throw new Error('reader');
+  const result = await reader.read({
+    name: 'p',
+    source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
+    versions: ['1.0.0'],
+    evaluationTime: 0,
+  });
+  reader.close();
+
+  expect(result).toEqual({ kind: 'unavailable', reason: 'budget' });
+  // The reader stops on the first chunk past its share: that chunk is the last it read.
+  expect(recorder.report({}).byShare['signals.publishTimes']?.bytes).toBe(
+    maxTotalBytes + chunkBytes,
+  );
+  expect(packument.length).toBeGreaterThan(5 * maxTotalBytes);
+});
+
+test('returns the original response, body counted, and rethrows fetch errors', async () => {
+  const response = new Response('abc', {
+    status: 201,
+    statusText: 'Created',
+    headers: { 'content-type': 'application/json', etag: '"e"' },
+  });
+  const url = 'https://registry.npmjs.org/pkg';
+  Object.defineProperty(response, 'url', { value: url });
+  Object.defineProperty(response, 'redirected', { value: true });
   const ok = createDemandRecorder(() => 0).wrap(async () => response);
-  expect(await ok('https://registry.npmjs.org/pkg', {})).toBe(response);
+  const returned = await ok(url, {});
+  // A copy whose body counts what the consumer reads; production sees the original's every field.
+  expect(returned.status).toBe(201);
+  expect(returned.statusText).toBe('Created');
+  expect([...returned.headers]).toEqual([...response.headers]);
+  expect(returned.url).toBe(url);
+  expect(returned.redirected).toBe(true);
+  expect(returned.type).toBe(response.type);
+  expect(await returned.text()).toBe('abc');
+
+  // A body-less response is returned as it is.
+  const empty = new Response(null, { status: 204 });
+  expect(await createDemandRecorder(() => 0).wrap(async () => empty)(url, {})).toBe(empty);
 
   const recorder = createDemandRecorder(() => 0);
   const failing = recorder.wrap(async () => {
@@ -266,6 +433,10 @@ test('reports research GitHub requests against the R1 ceiling, with refusals and
 
   const report = recorder.report({}, { refusals: () => 3 });
   expect(report.github).toEqual({
+    totalRequests: 3,
+    restRequests: 3,
+    graphqlRequests: 0,
+    graphqlPoints: { known: 0, unknown: 0 },
     researchRequests: 2,
     ceiling: limit('research.githubQuota.researchCeiling'),
     refusals: 3,
@@ -282,6 +453,10 @@ test('reports research GitHub requests against the R1 ceiling, with refusals and
 test('without a guard, the report shows no refusals and no quota until GitHub reports one', () => {
   const report = createDemandRecorder(() => 0).report({});
   expect(report.github).toEqual({
+    totalRequests: 0,
+    restRequests: 0,
+    graphqlRequests: 0,
+    graphqlPoints: { known: 0, unknown: 0 },
     researchRequests: 0,
     ceiling: limit('research.githubQuota.researchCeiling'),
     refusals: 0,
@@ -301,7 +476,7 @@ test('the R1 ceiling is the sum of the research request ceilings and scales with
       'evidence.allocation.signals.maxRequests',
     ].reduce((total, id) => total + (register.get(id)?.value ?? Number.NaN), 0);
   expect(limit('research.githubQuota.researchCeiling')).toBe(sum(REGISTER));
-  const scaled = buildRegister(scaledDefinitions(REGISTER, 10));
+  const scaled = buildRegister(scaledDefinitions(REGISTER, 10, buildRegister));
   expect(scaled.get('research.githubQuota.researchCeiling')?.value).toBe(sum(scaled));
   expect(sum(scaled)).toBeGreaterThan(sum(REGISTER));
 });
@@ -646,4 +821,116 @@ test('an incomplete run names the packet cap a collector stopped at, with its co
   expect(incompleteRunMessage({ research: 'stale' })).toBe(
     'research did not complete: {"research":"stale"}',
   );
+});
+
+const GRAPHQL = 'https://api.github.com/graphql';
+const post = (query = 'q') => ({ method: 'POST', body: JSON.stringify({ query }) });
+const graphqlBody = (cost: unknown) => JSON.stringify({ data: { rateLimit: { cost } } });
+
+test('sums the GraphQL point cost each response reports, apart from REST requests', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const costs = [3, 1, 7];
+  const fetch = recorder.wrap(async (url) =>
+    url === GRAPHQL ? new Response(graphqlBody(costs.shift())) : new Response('[]'),
+  );
+  recorder.observe({ kind: 'stage-start', stage: 'upstream' });
+  await fetch(GRAPHQL, post());
+  await fetch('https://api.github.com/repos/o/r/releases', {});
+  await fetch(GRAPHQL, post());
+  await fetch(GRAPHQL, post());
+  // Another host's request is neither REST nor GraphQL GitHub demand.
+  await fetch('https://registry.npmjs.org/pkg', {});
+  recorder.observe({ kind: 'stage-end', stage: 'upstream', outcome: 'enriched', reason: null });
+  await fetch('https://api.github.com/repos/o/r/pulls/1', {});
+
+  const { github, totalRequests } = recorder.report({});
+  expect(totalRequests).toBe(6);
+  expect(github).toMatchObject({
+    totalRequests: 5,
+    restRequests: 2,
+    graphqlRequests: 3,
+    graphqlPoints: { known: 11, unknown: 0 },
+    researchRequests: 4,
+  });
+});
+
+test('a GraphQL request with a missing or invalid cost counts as unknown, not 0', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const bodies = [
+    graphqlBody(5),
+    JSON.stringify({ data: { tags: [] } }),
+    graphqlBody(-1),
+    graphqlBody(1.5),
+    graphqlBody('4'),
+    'not json',
+    JSON.stringify({ errors: [{ type: 'RATE_LIMITED' }] }),
+  ];
+  const fetch = recorder.wrap(async () => new Response(bodies.shift() ?? ''));
+  for (let sent = 0; sent < 7; sent += 1) await fetch(GRAPHQL, post());
+  // A request that fails before any response also has an unknown cost.
+  const failing = recorder.wrap(async () => {
+    throw new Error('network');
+  });
+  await expect(failing(GRAPHQL, post())).rejects.toThrow('network');
+
+  expect(recorder.report({}).github).toMatchObject({
+    totalRequests: 8,
+    restRequests: 0,
+    graphqlRequests: 8,
+    graphqlPoints: { known: 5, unknown: 7 },
+  });
+});
+
+test('a GraphQL response whose body cannot be read is recorded with unknown cost, not thrown', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const broken = () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          controller.error(new Error('connection reset'));
+        },
+      }),
+    );
+  const sent: Response[] = [];
+  const fetch = recorder.wrap(async () => {
+    const response = broken();
+    sent.push(response);
+    return response;
+  });
+  // The production path gets the response it was given, and the read failure stays its own.
+  const response = await fetch(GRAPHQL, post());
+  expect(response.status).toBe(sent[0]!.status);
+  await expect(response.text()).rejects.toThrow('connection reset');
+  await fetch('https://api.github.com/repos/o/r', {});
+
+  const report = recorder.report({});
+  expect(report.totalRequests).toBe(2);
+  expect(report.github).toMatchObject({
+    totalRequests: 2,
+    restRequests: 1,
+    graphqlRequests: 1,
+    graphqlPoints: { known: 0, unknown: 1 },
+  });
+});
+
+test('reads a GraphQL cost only from a whole non-negative data.rateLimit.cost', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+  expect(graphqlCost(bytes(graphqlBody(0)))).toBe(0);
+  expect(graphqlCost(bytes(graphqlBody(12)))).toBe(12);
+  expect(graphqlCost(bytes(graphqlBody(null)))).toBeNull();
+  expect(graphqlCost(bytes('null'))).toBeNull();
+  expect(graphqlCost(bytes('{"data":null}'))).toBeNull();
+  expect(graphqlCost(bytes(''))).toBeNull();
+});
+
+test('the GraphQL cost never reaches the report as a body or URL', async () => {
+  const recorder = createDemandRecorder(() => 0);
+  const fetch = recorder.wrap(
+    async () =>
+      new Response(JSON.stringify({ data: { secretTag: 'SECRET', rateLimit: { cost: 1 } } })),
+  );
+  await fetch(GRAPHQL, post('SECRET-QUERY'));
+  const text = JSON.stringify(recorder.report({}));
+  expect(text).not.toContain('SECRET');
+  expect(text).not.toContain('/graphql');
 });

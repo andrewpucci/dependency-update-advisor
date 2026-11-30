@@ -1,6 +1,6 @@
 import { createNpmRegistryReader } from './npm-registry.js';
 import { copyAdvisoryData, AdvisoryFailure, type AdvisoryLimits } from './advisory-read.js';
-import { freeze, isPlainObject, isEvidencePath } from './common.js';
+import { divisorChain, freeze, isPlainObject, isEvidencePath } from './common.js';
 import type { EvidenceReason, PackageSource } from '../schema.js';
 import { BoundedClock, boundedGet } from './bounded-request.js';
 import {
@@ -14,20 +14,14 @@ import { limit } from '../limits.js';
 import { HTTP_STATUS } from '../format.js';
 import { tagQueryBatches } from './batches.js';
 
+/** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
+const BYTE_WORK_WEIGHT = limit('research.byteWorkWeight');
 /**
- * A page-size retry ladder from a register page size down to 1: each size is the one above divided
- * by its smallest prime factor, so every size divides every larger one. From a power of two this is
- * plain halving.
+ * The work `bytes` decoded manifest or reused cached bytes cost: a byte costs far less CPU than a
+ * copied entry, so it is charged at its measured weight, rounded up (L11, 2026-11-28, #383).
  */
-function divisorChain(start: number): number[] {
-  const sizes = [start];
-  for (let size = start; size > 1; sizes.push(size)) {
-    let factor = 2;
-    while (size % factor !== 0) factor++;
-    size /= factor;
-  }
-  return sizes;
-}
+export const byteWork = (bytes: number): number => Math.ceil(bytes * BYTE_WORK_WEIGHT);
+
 export const RELEASE_PAGE_SIZES: readonly number[] = Object.freeze(
   divisorChain(limit('upstream.releasePageSize')),
 );
@@ -553,7 +547,7 @@ class Reader {
   }
   private cached(url: string) {
     const cached = this.cache.get(url);
-    if (cached) this.spend(this.cacheSizes.get(url)!);
+    if (cached) this.spend(byteWork(this.cacheSizes.get(url)!));
     return cached;
   }
   private remember(url: string, data: Readonly<Record<string, unknown>>) {

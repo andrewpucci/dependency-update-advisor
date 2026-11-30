@@ -2,8 +2,10 @@ import { describe, expect, test, vi } from 'vite-plus/test';
 import { createAdvisoryReader, createMalwareReader } from './advisory-read.js';
 import { createGithubQuotaGuard } from './github-quota.js';
 import { createResearchCache } from './research-cache.js';
-import { EVIDENCE_READ_ALLOCATION } from '../budget.js';
+import { evidenceReadAllocation } from '../budget.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 /** Runs a read under fake timers, firing every timer it sets, so a retry wait costs no real time. */
 async function settled<T>(read: () => Promise<T>): Promise<T> {
@@ -530,7 +532,7 @@ function byteShareReader(
   return made;
 }
 test('advisory reader spends exactly its request share and refuses the lookup past it', async () => {
-  const share = EVIDENCE_READ_ALLOCATION.advisory.maxRequests;
+  const share = evidenceReadAllocation().advisory.maxRequests;
   const exact = cursorPages(share);
   const atLimit = requestShareReader(createAdvisoryReader, share, exact.fetch);
   expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
@@ -544,7 +546,7 @@ test('advisory reader spends exactly its request share and refuses the lookup pa
   expect(over.calls()).toBe(share);
 });
 test('malware reader spends exactly its request share and refuses the lookup past it', async () => {
-  const share = EVIDENCE_READ_ALLOCATION.signals.readers.malware.maxRequests;
+  const share = evidenceReadAllocation().signals.readers.malware.maxRequests;
   const exact = cursorPages(share);
   const atLimit = requestShareReader(createMalwareReader, share, exact.fetch);
   expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
@@ -558,7 +560,7 @@ test('malware reader spends exactly its request share and refuses the lookup pas
   expect(over.calls()).toBe(share);
 });
 test('advisory reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.advisory.maxTotalBytes;
+  const total = evidenceReadAllocation().advisory.maxTotalBytes;
   const exact = byteSharePages(total, 0);
   const atLimit = byteShareReader(createAdvisoryReader, total, exact.fetch);
   expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
@@ -570,7 +572,7 @@ test('advisory reader accepts a byte share exactly and refuses the byte past it'
   pastLimit.close();
 });
 test('malware reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.signals.readers.malware.maxTotalBytes;
+  const total = evidenceReadAllocation().signals.readers.malware.maxTotalBytes;
   const exact = byteSharePages(total, 0);
   const atLimit = byteShareReader(createMalwareReader, total, exact.fetch);
   expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
@@ -820,3 +822,34 @@ test('an exhausted advisory share stays budget and leaves GitHub quota for the n
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(quota.latestRetryAt()).toBeNull();
 });
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the byte share the
+// run gives the reader is the setting, and the reader stops there with budget.
+test.each([
+  {
+    name: 'limits.evidenceBytes.advisory',
+    factory: createAdvisoryReader,
+    total: 5 * 512 * 1024,
+    share: () => researchShares(LARGE_CHANGE).advisory.maxTotalBytes,
+  },
+  {
+    name: 'limits.evidenceBytes.malwareSignal',
+    factory: createMalwareReader,
+    total: 3 * 256 * 1024,
+    share: () => researchShares(LARGE_CHANGE).signals.readers.malware.maxTotalBytes,
+  },
+])(
+  '$name below its default: the reader stops at the setting with budget',
+  async ({ name, factory, total, share }) => {
+    expect(total).toBeLessThan(share());
+    await atSettings({ [name]: total }, async () => {
+      expect(share()).toBe(total);
+      const atLimit = byteShareReader(factory, share(), byteSharePages(share(), 0).fetch);
+      expect(await atLimit.read(target)).toMatchObject({ complete: true, reasons: [] });
+      atLimit.close();
+      const pastLimit = byteShareReader(factory, share(), byteSharePages(share(), 1).fetch);
+      expect(await pastLimit.read(target)).toMatchObject({ complete: false, reasons: ['budget'] });
+      pastLimit.close();
+    });
+  },
+);

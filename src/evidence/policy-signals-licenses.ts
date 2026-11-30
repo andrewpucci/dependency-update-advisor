@@ -1,5 +1,5 @@
 import parse from 'spdx-expression-parse';
-import { PACKET_LIMITS, type PacketChange, type PacketSource } from '../schema.js';
+import { packetLimits, type PacketChange, type PacketSource } from '../schema.js';
 import { advisoryCheck } from './advisory-read.js';
 import {
   observe,
@@ -60,7 +60,7 @@ function licenseSide(
   const fact =
     raw?.license.kind === 'known'
       ? canonicalLicense(raw.license.value, {
-          maxBytes: PACKET_LIMITS.textBytes,
+          maxBytes: packetLimits().textBytes,
           maxTokens: input.limits.maxJsonEntries,
           maxDepth: input.limits.maxJsonDepth,
         })

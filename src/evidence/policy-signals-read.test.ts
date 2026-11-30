@@ -1,9 +1,9 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createPolicySignalReader } from './policy-signals-read.js';
 import { createResearchCache } from './research-cache.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { isPlainObject } from './common.js';
-import { EVIDENCE_READ_ALLOCATION } from '../budget.js';
+import { evidenceReadAllocation } from '../budget.js';
 const limits = {
   maxRequests: 10,
   maxResponseBytes: 20000,
@@ -169,7 +169,7 @@ test('retains only the PyPI release fields used by upstream and policy evidence'
         info: {
           name: query.name,
           version: query.version,
-          description: 'Release description' + 'x'.repeat(PACKET_LIMITS.textBytes),
+          description: 'Release description' + 'x'.repeat(packetLimits().textBytes),
           repository: {
             url: 'https://github.com/fixture/project',
             directory: 'pkg',
@@ -205,7 +205,7 @@ test('retains only the PyPI release fields used by upstream and policy evidence'
         version: query.version,
         description:
           'Release description' +
-          'x'.repeat(PACKET_LIMITS.textBytes - 'Release description'.length),
+          'x'.repeat(packetLimits().textBytes - 'Release description'.length),
         project_urls: { Source: 'https://github.com/fixture/project' },
       },
       urls: [
@@ -229,7 +229,7 @@ test('retains only the PyPI release fields used by upstream and policy evidence'
   expect(result.data.info).not.toHaveProperty('author_email');
   expect(result.data.info.project_urls).not.toHaveProperty('Documentation');
   expect(result.data.info.repository).not.toHaveProperty('arbitrary');
-  expect(Buffer.byteLength(result.data.info.description as string)).toBe(PACKET_LIMITS.textBytes);
+  expect(Buffer.byteLength(result.data.info.description as string)).toBe(packetLimits().textBytes);
   expect(result.data.urls[0]).not.toHaveProperty('url');
   expect(result.data.urls[0].digests).not.toHaveProperty('md5');
   r.close();
@@ -389,7 +389,7 @@ function releaseDocument(url: string, size?: number) {
   return `{${' '.repeat(size - json.length)}${json.slice(1)}`;
 }
 test('metadata reader spends exactly its request share and refuses the request past it', async () => {
-  const share = EVIDENCE_READ_ALLOCATION.signals.readers.metadata.maxRequests;
+  const share = evidenceReadAllocation().signals.readers.metadata.maxRequests;
   let requests = 0;
   const r = createPolicySignalReader(
     { ...limits, maxRequests: share },
@@ -412,7 +412,7 @@ test('metadata reader spends exactly its request share and refuses the request p
   expect(requests).toBe(share);
 });
 test('metadata reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.signals.readers.metadata.maxTotalBytes;
+  const total = evidenceReadAllocation().signals.readers.metadata.maxTotalBytes;
   const first = Math.floor(total / 2);
   const readWithSecondSize = async (secondOverflow: number) => {
     const sizes = [first, total - first + secondOverflow];

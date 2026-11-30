@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketSource,
   type EvidenceReason,
   type SourceSubject,
@@ -182,7 +182,7 @@ function sourceChunks(members: UvChange[]) {
     const subjects: SourceSubject[] = [];
     if (m.from) subjects.push({ memberId: m.id, side: 'base', value: m.from.version });
     if (m.to) subjects.push({ memberId: m.id, side: 'head', value: m.to.version });
-    if (chunk.subjects.length + subjects.length > PACKET_LIMITS.listEntries) {
+    if (chunk.subjects.length + subjects.length > packetLimits().listEntries) {
       chunks.push(chunk);
       chunk = { ids: [], subjects: [] };
     }
@@ -202,7 +202,7 @@ function candidate(
 ): UvInventory {
   const lines = all.map((c) => c.text),
     fullExcerpt = lines.join('\n'),
-    excerpt = fullExcerpt.slice(0, PACKET_LIMITS.textBytes);
+    excerpt = fullExcerpt.slice(0, packetLimits().textBytes);
   const assertionId = work.id('assertions', lines);
   const records: PacketSource[] = sourceChunks(members).map((chunk) => ({
     id: work.id('dependabot', [result.binding.identity, assertionId, chunk.ids, conflict]),
@@ -233,8 +233,8 @@ function candidate(
     sourceIds: records.map((r) => r.id),
     memberIds: members.map((m) => m.id),
     value: {
-      assertions: lines.slice(0, PACKET_LIMITS.listEntries),
-      assertionsTruncated: lines.length > PACKET_LIMITS.listEntries,
+      assertions: lines.slice(0, packetLimits().listEntries),
+      assertionsTruncated: lines.length > packetLimits().listEntries,
       observedChangeCount: result.changes.length,
     },
     nextAction: conflict
@@ -329,7 +329,7 @@ export function corroborateUv(
     );
     const capacity = candidate(result, source, all, result.changes, true, work);
     if (
-      capacity.sources.length > PACKET_LIMITS.sources ||
+      capacity.sources.length > packetLimits().sources ||
       Buffer.byteLength(JSON.stringify(capacity)) > maxBytes
     ) {
       reject(result, source, 'budget', maxBytes);

@@ -48,11 +48,15 @@ const PAGE_SIZE = limit('github.pageSize');
 const MAX_BATCH = limit('probe.batching.maxBatchTargets');
 const MAX_TAGS = limit('probe.batching.maxTagsPerQuery');
 /**
- * The approved npm batch URL cap (C3, 2026-11-26), which reuses the discovery cap. A batch's first
- * URL leaves the cursor headroom under it, so every continuation URL stays within it.
+ * The approved npm batch URL cap (C3, 2026-11-26), which reuses the discovery cap. The reader fills
+ * a first URL to it and resplits a batch whose continuation overflows (L11 exit D4(a)). The probe
+ * does not resplit, so its own first URLs keep `limit:probe.batching.cursorRoomBytes` under the
+ * cap for the longest cursor the reader accepts; `longest.cursorHeadroomBytes` records what cursors
+ * actually added.
  */
 const URL_CAP = limit('advisory.batch.urlBytes');
-const FIRST_URL_CAP = URL_CAP - limit('advisory.batch.cursorHeadroomBytes');
+export const PROBE_CURSOR_ROOM = limit('probe.batching.cursorRoomBytes');
+const FIRST_URL_CAP = URL_CAP - PROBE_CURSOR_ROOM;
 
 /** The fixed seeds (#389 as reconciled by D4): known positives and a three-separator name. */
 export const SEEDS: readonly Target[] = [
@@ -74,7 +78,25 @@ type Run = {
   incomplete: Counts;
   disagreements: Counts;
   overUrlCap: Counts;
+  longest: Longest;
 };
+
+/**
+ * The URL lengths that ground the advisory URL cap (L11, Q12(a), #383), and how much a cursor
+ * adds, which the reader no longer reserves up front (L11 exit D4(a)):
+ * the longest URL GitHub answered 200, and the most bytes an `after` cursor added to a query's
+ * URL when appended as the reader appends it.
+ */
+type Longest = { acceptedUrlBytes: number; cursorHeadroomBytes: number };
+
+/** The bytes the reader's continuation adds to `url` for the cursor in GitHub's `next` link. */
+export function cursorHeadroom(url: string, next: string): number {
+  const cursor = new URL(next).searchParams.get('after');
+  if (cursor === null) return 0;
+  const continued = new URL(url);
+  continued.searchParams.set('after', cursor);
+  return continued.href.length - url.length;
+}
 
 function bump(counts: Counts, key: string, by = 1): void {
   if (by) counts[key] = (counts[key] ?? 0) + by;
@@ -147,6 +169,8 @@ async function query(run: Run, url: string): Promise<Query> {
     result.status = page.status;
     result.pages += 1;
     result.maxPageBytes = Math.max(result.maxPageBytes, page.bytes);
+    if (page.status === HTTP_STATUS.ok)
+      run.longest.acceptedUrlBytes = Math.max(run.longest.acceptedUrlBytes, next.length);
     if (page.status !== HTTP_STATUS.ok || !Array.isArray(page.data)) {
       result.complete = false;
       break;
@@ -160,6 +184,11 @@ async function query(run: Run, url: string): Promise<Query> {
       }
     }
     next = nextLink(page.link);
+    if (next)
+      run.longest.cursorHeadroomBytes = Math.max(
+        run.longest.cursorHeadroomBytes,
+        cursorHeadroom(url, next),
+      );
   }
   return result;
 }
@@ -212,7 +241,7 @@ const isRejected = (status: number) =>
   status !== HTTP_STATUS.forbidden &&
   status !== HTTP_STATUS.tooManyRequests;
 const overCap = (url: string) => url.length > URL_CAP;
-/** Whether a versioned npm batch's first URL, at the longest `per_page` form, leaves the headroom. */
+/** Whether a versioned npm batch's first URL, at the longest `per_page` form, leaves the probe's cursor room. */
 const fitsFirstUrl = (type: QueryKind, affects: readonly string[]) =>
   advisoryUrl('npm', affects, type, PAGE_SIZE).length <= FIRST_URL_CAP;
 const packageOf = (entry: string) => entry.slice(0, entry.lastIndexOf('@'));
@@ -293,7 +322,7 @@ export type NpmSection = {
   skippedUnsupported: number;
   /**
    * The proposed maximum: the most targets a positive-last batch holds with its first URL, at the
-   * longest `per_page` form, within the URL cap less the cursor headroom. Null with no positive;
+   * longest `per_page` form, within the URL cap less PROBE_CURSOR_ROOM. Null with no positive;
    * zero when no positive fits alone.
    */
   maxFitTargets: number | null;
@@ -397,7 +426,7 @@ async function npmSizes(run: Run, plan: NpmPlan, section: NpmSection) {
 
 /**
  * The positive-last batch at the proposed maximum (S1 Batched Lookup Amendment, Verification):
- * the most targets, up to the documented maximum, whose first URL leaves the cursor headroom.
+ * the most targets, up to the documented maximum, whose first URL leaves the probe's cursor room.
  * It must complete; otherwise the run is incomplete.
  */
 async function npmMaxFit(run: Run, plan: NpmPlan, section: NpmSection) {
@@ -416,8 +445,8 @@ async function npmMaxFit(run: Run, plan: NpmPlan, section: NpmSection) {
 }
 
 /**
- * Every target, in batches of at most the maximum whose first URL leaves the cursor headroom under
- * the URL cap, at each page size, compared both ways. The fit is measured at the largest page
+ * Every target, in batches of at most the maximum whose first URL leaves the probe's cursor room
+ * under the URL cap, at each page size, compared both ways. The fit is measured at the largest page
  * size, whose URL is the longest.
  */
 async function npmSweep(run: Run, plan: NpmPlan, section: NpmSection) {
@@ -706,6 +735,12 @@ export type ProbeReport = {
    * other failure of such a size is counted in `incomplete`.
    */
   overUrlCap: Counts;
+  /**
+   * The longest URL GitHub answered 200 (the source of `limit:advisory.discovery.urlBytes`) and
+   * the most bytes a returned `after` cursor added to its query's URL (recorded only: the reader
+   * resplits a query whose continuation overflows the cap, L11 exit D4(a)).
+   */
+  longest: Longest;
   probedAt: string;
   requests: number;
   inputTargets: number;
@@ -786,6 +821,7 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeReport> {
     incomplete: {},
     disagreements: {},
     overUrlCap: {},
+    longest: { acceptedUrlBytes: 0, cursorHeadroomBytes: 0 },
   };
   const report: ProbeReport = {
     verdict: 'incomplete',
@@ -793,6 +829,7 @@ export async function runProbe(deps: ProbeDeps): Promise<ProbeReport> {
     incomplete: run.incomplete,
     disagreements: run.disagreements,
     overUrlCap: run.overUrlCap,
+    longest: run.longest,
     probedAt: new Date().toISOString(),
     requests: 0,
     inputTargets: deps.input.targets.length,

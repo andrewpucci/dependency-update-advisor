@@ -316,6 +316,10 @@ which is now below the session cap, so the sentence above that the npm cap is
 equal no longer holds until the npm cap is derived from the session cap too. Status:
 approved by the maintainer on 2026-11-28.
 
+Amended (L11 merge, 2026-11-28): the npm lockfile cap now copies
+`limit:w2.session.maxFileBytes` as well (L11, #383), so the npm cap equals the
+session cap again and both follow the derivation.
+
 Retention uses a deterministic sorted prefix of whole roots. Every omitted file
 keeps a scoped budget gap; omitted sources are removed. If the remaining envelope
 cannot fit, return fixed `unavailable: budget` instead of a metadata payload.

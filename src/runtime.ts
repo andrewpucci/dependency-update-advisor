@@ -2,7 +2,7 @@ import { CHAR_CODE, HTTP_STATUS } from './format.js';
 import { JOB_WINDOW_MS } from './budget.js';
 import { positiveId, record, type RepositoryIdentity, type WorkflowIdentity } from './event.js';
 import { httpReason } from './github-read.js';
-import { limit } from './limits.js';
+import { limit, perRun } from './limits.js';
 import type { EvidenceReason } from './schema.js';
 
 /**
@@ -11,19 +11,21 @@ import type { EvidenceReason } from './schema.js';
  * keep a finished review valid. Snapshot reads share one evidence deadline; freshness reads are
  * exempt from it and end only with the job window, so the checks that follow a slow model can run.
  */
-export const W2_GITHUB_LIMITS = Object.freeze({
-  snapshot: Object.freeze({
-    maxRequests: limit('github.snapshot.maxRequests'),
-    maxTotalBytes: limit('github.snapshot.maxTotalBytes'),
+export const w2GithubLimits = perRun(() =>
+  Object.freeze({
+    snapshot: Object.freeze({
+      maxRequests: limit('github.snapshot.maxRequests'),
+      maxTotalBytes: limit('github.snapshot.maxTotalBytes'),
+    }),
+    freshness: Object.freeze({
+      maxRequests: limit('github.freshness.maxRequests'),
+      maxTotalBytes: limit('github.freshness.maxTotalBytes'),
+    }),
+    maxResponseBytes: limit('github.maxResponseBytes'),
+    requestTimeoutMs: limit('github.requestTimeoutMs'),
+    totalTimeoutMs: limit('github.totalTimeoutMs'),
   }),
-  freshness: Object.freeze({
-    maxRequests: limit('github.freshness.maxRequests'),
-    maxTotalBytes: limit('github.freshness.maxTotalBytes'),
-  }),
-  maxResponseBytes: limit('github.maxResponseBytes'),
-  requestTimeoutMs: limit('github.requestTimeoutMs'),
-  totalTimeoutMs: limit('github.totalTimeoutMs'),
-});
+);
 type Share = 'snapshot' | 'freshness';
 
 export type Runtime = Readonly<{
@@ -183,9 +185,9 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
   const started = dependencies.startedAt ?? dependencies.now();
 
   const read = async (share: Share, url: string, signal?: AbortSignal): Promise<GithubRead> => {
-    const limits = W2_GITHUB_LIMITS[share];
+    const limits = w2GithubLimits()[share];
     const spent = used[share];
-    const window = share === 'freshness' ? JOB_WINDOW_MS : W2_GITHUB_LIMITS.totalTimeoutMs;
+    const window = share === 'freshness' ? JOB_WINDOW_MS : w2GithubLimits().totalTimeoutMs;
     if (
       signal?.aborted ||
       ++spent.requests > limits.maxRequests ||
@@ -198,7 +200,7 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
     const remaining = window - (dependencies.now() - started);
     const timer = setTimeout(
       () => controller.abort(),
-      Math.min(W2_GITHUB_LIMITS.requestTimeoutMs, remaining),
+      Math.min(w2GithubLimits().requestTimeoutMs, remaining),
     );
     try {
       const response = await dependencies.fetch(url, {
@@ -213,7 +215,7 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
       });
       const { body, size } = await boundedBody(
         response,
-        Math.min(W2_GITHUB_LIMITS.maxResponseBytes, limits.maxTotalBytes - spent.bytes),
+        Math.min(w2GithubLimits().maxResponseBytes, limits.maxTotalBytes - spent.bytes),
         controller.signal,
       );
       spent.bytes += size;

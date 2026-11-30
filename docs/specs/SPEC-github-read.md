@@ -295,6 +295,16 @@ The session exposes these operations:
   overlap only to reject the second call with `conflict`; there is no queue,
   cache, retry, alternate credential, or response-URL fallback.
 
+Amended (L11, exit decision D6(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+within one session, `readFile` keeps each commit's root tree SHA and each
+tree's validated rows, keyed by the repository path and the full commit or
+tree SHA, never by file path. Both are immutable by SHA, so a later file
+under a directory already listed costs only its blob read. File bytes, blobs
+and failed reads are never kept; a read that fails is retried in full by the
+next file. The kept rows are part of tree responses already counted in
+`maxTotalBytes`. Every other operation still has no cache.
+
 `GithubReadDependencies.fetch` is an authenticated, read-only Fetch-compatible
 transport returning a streaming `Response`. It must honor `AbortSignal` and
 body cancellation. `now` is a trusted monotonic millisecond clock aligned
@@ -316,6 +326,23 @@ and bytes accumulate across operations and never reset inside a session.
 | `maxRetainedBytes` | Cumulative UTF-8 JSON result metadata plus returned file bytes.      |
 | `requestTimeoutMs` | Maximum active duration of one request and its body.                 |
 | `totalTimeoutMs`   | Session lifetime, including idle time between operations.            |
+
+Amended (L11, area 3; approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxFileBytes` is `limit:w2.session.maxFileBytes`, the decoded
+bytes one Get a blob response carries base64 within `maxResponseBytes`
+(`limit:w2.session.maxResponseBytes`) beside an envelope of
+`limit:github.blobEnvelopeBytes`. A larger file could not arrive in one
+response. The npm and uv collectors copy it as their per-file caps; the
+Actions reader keeps GitHub's lower workflow file limit,
+`limit:w2.actions.maxFileBytes`.
+
+Amended (L11, exit decision D5(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxJsonEntries` is `limit:w2.session.maxJsonEntries`, half
+the session byte cap (`limit:w2.session.maxTotalBytes`): every entry takes at
+least 2 bytes, so the count never binds before the bytes. It stays below the
+measured CPU harm point of the session's parse and walk.
 
 Per-response and per-file byte limits cannot exceed the total byte limit;
 the request timeout cannot exceed the session lifetime. The transport's

@@ -1,19 +1,24 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
+  type AllowedSpecLine,
   PENDING_AMENDMENT,
   citationProblems,
+  MIGRATION_OPEN,
   migrationProblems,
   schemaProblems,
   specProblems,
   testProblems,
+  SPEC_VALUE_FLOOR,
+  workflowLiteralProblems,
   workflowProblems,
 } from '../../scripts/limits/check.js';
 import { PENDING_AUDIT, REGISTER, limit, type Limit } from '../../src/limits.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const FLOOR = limit('checkLimits.specValueFloor');
+const FLOOR = SPEC_VALUE_FLOOR;
 const SPEC = 'docs/specs/SPEC-example.md';
 
 function entryOf(id: string): Limit {
@@ -29,7 +34,7 @@ function reading(files: Record<string, string>): (path: string) => string | null
 const CLEAN_WORKFLOWS = [
   {
     file: '.github/workflows/dependabot-review.yml',
-    text: 'jobs:\n  review:\n    timeout-minutes: 15\n',
+    text: 'jobs:\n  review:\n    timeout-minutes: 18\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 15\n',
   },
   { file: '.github/workflows/ci.yml', text: 'jobs:\n  quality:\n    timeout-minutes: 10\n' },
   {
@@ -46,7 +51,7 @@ test('a workflow job timeout that differs from its register entry is a problem',
   const workflows = [
     {
       file: '.github/workflows/dependabot-review.yml',
-      text: 'jobs:\n  review:\n    timeout-minutes: 16\n',
+      text: 'jobs:\n  review:\n    timeout-minutes: 17\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 15\n',
     },
     CLEAN_WORKFLOWS[1],
     CLEAN_WORKFLOWS[2],
@@ -76,6 +81,27 @@ test('a workflow entry with no job in the workflow files is a problem', () => {
   expect(problems).toEqual([
     expect.stringContaining('workflow.complexity.report.timeoutMinutes'),
     expect.stringContaining('workflow.complexity.comment.timeoutMinutes'),
+  ]);
+});
+
+const COMMENT_CAP = limit('complexity.maxCommentCodeUnits');
+const commentJob = (cap: number) => [
+  {
+    file: '.github/workflows/complexity.yml',
+    text: `jobs:\n  comment:\n    steps:\n      - with:\n          script: |\n            if (body.length > ${cap}) throw new Error();\n`,
+  },
+];
+
+test('the complexity comment cap literal matches its register entry', () => {
+  expect(workflowLiteralProblems(REGISTER, commentJob(COMMENT_CAP))).toEqual([]);
+});
+
+test('a workflow literal that differs from its register entry, or is missing, is a problem', () => {
+  expect(workflowLiteralProblems(REGISTER, commentJob(COMMENT_CAP + 1))).toEqual([
+    expect.stringContaining(`differs from complexity.maxCommentCodeUnits (${COMMENT_CAP})`),
+  ]);
+  expect(workflowLiteralProblems(REGISTER, [])).toEqual([
+    expect.stringContaining('no literal for complexity.maxCommentCodeUnits'),
   ]);
 });
 
@@ -119,6 +145,29 @@ test('a limit citation naming an id outside the register is a problem', () => {
   expect(citationProblems(REGISTER, docs('See `limit:packet.bytes`.'))).toEqual([]);
 });
 
+test('a superseded citation is accepted on its listed line only', () => {
+  const file = 'docs/specs/SPEC-example.md';
+  const line = '4. Allow at most `limit:context.maxSourceRoots` source roots.';
+  const superseded = [{ file, line, id: 'context.maxSourceRoots', amendment: 'deleted' }];
+  const docs = (text: string) => [{ file, text }];
+  expect(citationProblems(REGISTER, docs(`Intro.\n  ${line}\n`), superseded)).toEqual([]);
+  // The same id on another line, or the listed line in another file, is still a problem.
+  expect(
+    citationProblems(
+      REGISTER,
+      docs(`${line}\nAt most \`limit:context.maxSourceRoots\`.`),
+      superseded,
+    ),
+  ).toHaveLength(1);
+  expect(
+    citationProblems(REGISTER, [{ file: 'docs/specs/SPEC-other.md', text: line }], superseded),
+  ).toHaveLength(2);
+  // An entry no line matches is stale, and an id back in the register is no longer superseded.
+  expect(citationProblems(REGISTER, docs('Nothing.'), superseded)).toHaveLength(1);
+  const restored = [{ ...superseded[0], id: 'packet.bytes', line: 'See `limit:packet.bytes`.' }];
+  expect(citationProblems(REGISTER, docs('See `limit:packet.bytes`.'), restored)).toHaveLength(1);
+});
+
 test('a test reference naming a missing title is a problem', () => {
   const only = (patch: Partial<Limit>) =>
     new Map([['packet.bytes', { ...entryOf('packet.bytes'), ...patch }]]);
@@ -143,10 +192,40 @@ test('a test reference naming a missing title is a problem', () => {
 });
 
 test('an unjustified entry is a problem only while migration is closed', () => {
-  expect(migrationProblems(REGISTER, false)).toContainEqual(
-    expect.stringContaining('packet.bytes'),
-  );
-  expect(migrationProblems(REGISTER, true)).toEqual([]);
+  // A synthetic entry, so the real register's progress cannot make this test vacuous.
+  const guessed: Limit = {
+    ...entryOf('handoff.maxTraces'),
+    id: 'example.guessed',
+    basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
+  };
+  const only = new Map([[guessed.id, guessed]]);
+  expect(migrationProblems(only, false)).toEqual([
+    'example.guessed: unjustified entry while migration is closed',
+  ]);
+  expect(migrationProblems(only, true)).toEqual([]);
+});
+
+test('with migration closed, a new unjustified entry fails and a justified register passes', () => {
+  // The L11 exit criteria (#383): no pending amendment is allowlisted, and once every entry has a
+  // basis, closing migration (MIGRATION_OPEN = false) reports nothing, while one new unjustified
+  // entry is a problem, so check:limits fails.
+  const allowlist = JSON.parse(
+    readFileSync(new URL('../../scripts/limits/spec-allowlist.json', import.meta.url), 'utf8'),
+  ) as AllowedSpecLine[];
+  expect(allowlist.filter((entry) => entry.reason.startsWith(PENDING_AMENDMENT))).toEqual([]);
+  // Migration is closed and the real register has no unjustified entry left.
+  expect(MIGRATION_OPEN).toBe(false);
+  expect([...REGISTER.values()].filter((entry) => entry.basis.kind === 'unjustified')).toEqual([]);
+  const justified = new Map(REGISTER);
+  expect(migrationProblems(justified, MIGRATION_OPEN, allowlist)).toEqual([]);
+  const added: Limit = {
+    ...entryOf('handoff.maxTraces'),
+    id: 'example.newCap',
+    basis: { kind: 'unjustified', note: 'a value with no recorded basis' },
+  };
+  expect(
+    migrationProblems(new Map([...justified, [added.id, added]]), MIGRATION_OPEN, allowlist),
+  ).toEqual(['example.newCap: unjustified entry while migration is closed']);
 });
 
 test('a step-level timeout is checked like a job timeout', () => {
@@ -187,8 +266,8 @@ test('only the unlisted line in a file with an allowlisted one is a problem', ()
 });
 
 test.each([
-  ['Parse at most 16 KiB of JSON.', 'config.maxBytes'],
-  ['The packet holds at most 1 MiB.', 'packet.bytes'],
+  ['Read responses of at most 1 MiB.', 'github.maxResponseBytes'],
+  ['An evidence response holds at most 1 MiB.', 'evidence.envelope.maxResponseBytes'],
   [
     'Each signals reader gets 1.5 MiB.',
     'evidence.allocation.signals.readers.malware.maxTotalBytes',
@@ -229,6 +308,36 @@ test('a structural test reference is checked like the entry test', () => {
   expect(testProblems(broken, reading({ 'src/a.test.ts': "test('here', () => {});\n" }))).toEqual([
     expect.stringContaining("no test('gone'"),
   ]);
+});
+
+test('a test call wrapped across lines names its test', () => {
+  const only = (title: string) =>
+    new Map([['packet.bytes', { ...entryOf('packet.bytes'), test: `src/a.test.ts > ${title}` }]]);
+  const files = {
+    'src/a.test.ts': [
+      'test(',
+      "  'the packet floor is the largest required-only packet T4 accepts at the change cap',",
+      '  FILLED,',
+      '  () => {},',
+      ');',
+      'test.each(cases)(',
+      '',
+      "  'rejects window $value in the parser',",
+      '  () => {},',
+      ');',
+      '// test(',
+      "//   'a commented-out title',",
+      '',
+    ].join('\n'),
+  };
+  for (const title of [
+    'the packet floor is the largest required-only packet T4 accepts at the change cap',
+    'rejects window $value in the parser',
+  ])
+    expect(testProblems(only(title), reading(files)), title).toEqual([]);
+  // A title wrapped inside a comment is not a test, and a prefix is not the title.
+  expect(testProblems(only('a commented-out title'), reading(files))).toHaveLength(1);
+  expect(testProblems(only('the packet floor'), reading(files))).toHaveLength(1);
 });
 
 test('a test.each template or a double-quoted title names a test', () => {
@@ -324,7 +433,7 @@ test('a schema bound with no mapping, or a mapping to an unknown id, is a proble
 test('a mapping to a bound the schema lacks is a problem', () => {
   const extra = {
     ...MODEL_BOUND,
-    [`${SCHEMA}#/properties/gone/maxItems`]: 'context.maxSourceRoots',
+    [`${SCHEMA}#/properties/gone/maxItems`]: 'context.maxSourceCandidates',
   };
   expect(schemaProblems(REGISTER, [schemaWith(128)], extra)).toEqual([
     expect.stringContaining('names a bound the schema lacks'),
@@ -384,4 +493,42 @@ test('the real tree passes check:limits', () => {
     encoding: 'utf8',
   });
   expect(output).toMatch(/^check:limits passed/);
+});
+
+test('the budget guide on disk is what the register generates, and drift is a problem', async () => {
+  const { GUIDE_COMMAND, GUIDE_FILE, guideProblems, readGuide, registerGuide } =
+    await import('../../scripts/limits/budget-guide.js');
+  const guide = await registerGuide();
+  expect(readGuide()).toBe(guide);
+  expect(guideProblems(guide, guide)).toEqual([]);
+  expect(guideProblems(guide, guide.replace('240,000', '240,001'))).toEqual([
+    `${GUIDE_FILE}: differs from the register; run ${GUIDE_COMMAND}`,
+  ]);
+  expect(guideProblems(guide, null)).toEqual([`${GUIDE_FILE}: missing; run ${GUIDE_COMMAND}`]);
+});
+
+test('the budget guide lists every setting with its register entry, default, bounds and effect', async () => {
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  const settings = [...REGISTER.values()].filter((entry) =>
+    entry.configurable?.setting.startsWith('limits.'),
+  );
+  expect(settings).toHaveLength(32);
+  const flat = guide.replace(/\n\s*/g, ' ');
+  for (const entry of settings) {
+    const start = guide.indexOf(`### \`${entry.configurable!.setting}\``);
+    expect(start).toBeGreaterThan(-1);
+    const section = guide.slice(start, guide.indexOf('\n### ', start + 1)).replace(/\n\s*/g, ' ');
+    expect(section).toContain(`Register entry: \`limit:${entry.id}\``);
+    expect(section).toContain(`Default: ${entry.value.toLocaleString('en-US')}`);
+    expect(section).toContain(`Maximum: \`limit:${entry.configurable!.maximum}\``);
+    if (entry.configurable!.minimum !== undefined)
+      expect(section).toContain(`Minimum: \`limit:${entry.configurable!.minimum}\``);
+    expect(section).toContain(hardMaximum(REGISTER, entry.id).toLocaleString('en-US') + ' ');
+    expect(section).toContain(entry.effect.replace(/\s+/g, ' '));
+  }
+  // Each joint maximum names every setting it bounds.
+  for (const entry of settings.filter((e) => e.configurable!.joint === true))
+    expect(flat).toContain(`\`limit:${entry.configurable!.maximum}\``);
 });

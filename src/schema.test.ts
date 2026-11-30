@@ -1,5 +1,22 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { expect, test, vi } from 'vite-plus/test';
-import { PACKET_LIMITS, validateReviewPacket } from './schema.js';
+import { EVIDENCE_REASONS, packetLimits, validateReviewPacket } from './schema.js';
+import { atSettings } from '../tests/support/settings.js';
+import {
+  FLOOR_EVIDENCE_REASONS,
+  FLOOR_SHAPES,
+  SMALLEST_SOURCE,
+  SMALLEST_VERDICT,
+  floorBytes,
+  floorPacket,
+  limit,
+} from './limits.js';
+
+/** The allowance for tests that build or validate a packet near its caps. */
+const FILLED = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
+/** The floor packets at the change maximum are about 4.3 times those at the default (L11 exit D1(b)). */
+const FLOOR_AT_MAXIMUM = { timeout: 120_000 };
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -941,20 +958,36 @@ function manyVerdicts() {
   return { ...f, verdicts };
 }
 
-test('accepts exactly 1,024 verdicts and rejects one beyond without trimming', () => {
-  const f = manyVerdicts();
-  expect(PACKET_LIMITS.reachability).toBe(1_024);
-  const reachability = f.verdicts.slice(0, 1_024);
-  expect(accepted({ ...f, packet: { ...f.packet, reachability } }).reachability).toHaveLength(
-    1_024,
-  );
-  expect(
-    validateReviewPacket(
-      { ...f.packet, reachability: [...reachability, f.verdicts[1_024]] },
-      f.expected,
-    ),
-  ).toEqual({ ok: false, error: { category: 'budget', field: 'reachability' } });
-});
+test(
+  'a verdict list at packet.reachability passes its count check and one more verdict is budget',
+  FILLED,
+  () => {
+    const f = manyVerdicts();
+    const cap = packetLimits().reachability;
+    // The byte cap over the smallest verdict binds first (L11, area 12).
+    expect(cap).toBe(
+      Math.max(
+        Math.floor(packetLimits().bytes / limit('packet.minVerdictBytes')),
+        2 * packetLimits().changes,
+      ),
+    );
+    // A real list of 1,024 verdicts validates and links in full.
+    const reachability = f.verdicts.slice(0, 1_024);
+    expect(accepted({ ...f, packet: { ...f.packet, reachability } }).reachability).toHaveLength(
+      1_024,
+    );
+    // At the cap the count check passes and the first verdict is read (an empty record, so it
+    // fails there); one more is refused before any verdict is read, never trimmed.
+    const repeated = (n: number) => Array.from({ length: n }, () => ({}));
+    expect(validateReviewPacket({ ...f.packet, reachability: repeated(cap) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'input', field: 'reachability' },
+    });
+    expect(
+      validateReviewPacket({ ...f.packet, reachability: repeated(cap + 1) }, f.expected),
+    ).toEqual({ ok: false, error: { category: 'budget', field: 'reachability' } });
+  },
+);
 
 function contextFixture() {
   const f = npmFixture();
@@ -1029,6 +1062,17 @@ test('rejects missing or unknown C2 dependencies and unsuccessful C2 results', (
   ).toMatchObject({ ok: false });
 });
 
+test('the excerpt hard maximum fits the text byte cap at three bytes a code unit', () => {
+  // L11 exit D2(a): an excerpt of the setting's maximum in three-byte characters is accepted, and
+  // one code unit more would pass the text byte cap T4 also applies to every excerpt.
+  const maximum = limit('packet.excerptCodeUnitsMax');
+  expect(maximum).toBe(Math.floor(packetLimits().textBytes / 3));
+  expect(Buffer.byteLength('€'.repeat(maximum))).toBeLessThanOrEqual(packetLimits().textBytes);
+  expect(Buffer.byteLength('€'.repeat(maximum + 1))).toBeGreaterThan(packetLimits().textBytes);
+  expect(limit('packet.excerptCodeUnits')).toBeLessThanOrEqual(maximum);
+  expect(limit('packet.changes')).toBeLessThanOrEqual(limit('packet.changesMax'));
+});
+
 test('enforces C2 excerpt code-unit bounds without losing immutable facts', () => {
   const f = contextFixture();
   f.context.dependencies[0].facts[0].excerpt = 'é'.repeat(500);
@@ -1040,6 +1084,24 @@ test('enforces C2 excerpt code-unit bounds without losing immutable facts', () =
     error: { category: 'budget', field: 'context' },
   });
   expect(result.context.dependencies[0].facts[0].excerpt).toHaveLength(500);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): T4 refuses an excerpt past the setting.
+test('limits.coverage.excerptCodeUnits below its default: T4 rejects an excerpt past the setting with budget', () => {
+  const setting = 200;
+  expect(setting).toBeLessThan(limit('packet.excerptCodeUnits'));
+  atSettings({ 'limits.coverage.excerptCodeUnits': setting }, () => {
+    expect(packetLimits().excerptCodeUnits).toBe(setting);
+    const f = contextFixture();
+    f.context.dependencies[0].facts[0].excerpt = 'é'.repeat(setting);
+    f.expected.context = structuredClone(f.context);
+    expect(accepted(f).context.dependencies[0].facts[0].excerpt).toHaveLength(setting);
+    f.context.dependencies[0].facts[0].excerpt += 'é';
+    expect(validateReviewPacket(f.packet, f.expected)).toMatchObject({
+      ok: false,
+      error: { category: 'budget', field: 'context' },
+    });
+  });
 });
 
 test('rejects proposed-version findings and available lookups backed only by base evidence', () => {
@@ -1293,16 +1355,57 @@ test('accepts exactly 128 changes and rejects 129 before resolving references', 
   ).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
 });
 
-test('accepts 1024 source records and rejects the overflow record', () => {
+test(
+  'a source list at packet.sources passes its count check and one more record is budget',
+  FILLED,
+  () => {
+    const f = fixture();
+    const cap = packetLimits().sources;
+    // The byte cap over the smallest source binds first (L11, area 12).
+    expect(cap).toBe(Math.floor(packetLimits().bytes / limit('packet.minSourceBytes')));
+    const sources = Array.from({ length: 1024 }, (_, i) => ({
+      ...f.packet.sources[0],
+      id: i === 0 ? 'inventory' : `source:${i}`,
+    }));
+    expect(accepted({ ...f, packet: { ...f.packet, sources } }).sources).toHaveLength(1024);
+    // At the cap the count check passes and the first record is read (an empty record, so it fails
+    // there); one more is refused before any record is read.
+    const repeated = (n: number) => Array.from({ length: n }, () => ({}));
+    expect(validateReviewPacket({ ...f.packet, sources: repeated(cap) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'input', field: 'sources' },
+    });
+    expect(validateReviewPacket({ ...f.packet, sources: repeated(cap + 1) }, f.expected)).toEqual({
+      ok: false,
+      error: { category: 'budget', field: 'sources' },
+    });
+  },
+);
+
+test('the smallest source and verdict T4 accepts serialize to their register sizes', () => {
   const f = fixture();
-  const sources = Array.from({ length: 1024 }, (_, i) => ({
-    ...f.packet.sources[0],
-    id: i === 0 ? 'inventory' : `source:${i}`,
-  }));
-  expect(accepted({ ...f, packet: { ...f.packet, sources } }).sources).toHaveLength(1024);
+  // Each record passes its own validation and fails only where it is linked to the rest of the
+  // packet: the file source on the coverage that does not cite it, the verdict on its changes.
+  // The same unavailable record with a longer kind validates in full.
   expect(
-    validateReviewPacket({ ...f.packet, sources: [...sources, sources[0]] }, f.expected),
-  ).toEqual({ ok: false, error: { category: 'budget', field: 'sources' } });
+    validateReviewPacket(
+      { ...f.packet, sources: [...f.packet.sources, SMALLEST_SOURCE] },
+      f.expected,
+    ),
+  ).toEqual({ ok: false, error: { category: 'coverage', field: 'coverage' } });
+  const trust = { ...SMALLEST_SOURCE, kind: 'trust' };
+  expect(
+    accepted({ ...f, packet: { ...f.packet, sources: [...f.packet.sources, trust] } }).sources,
+  ).toContainEqual(trust);
+  expect(Buffer.byteLength(JSON.stringify(SMALLEST_SOURCE)) + 1).toBe(
+    limit('packet.minSourceBytes'),
+  );
+  expect(
+    validateReviewPacket({ ...f.packet, reachability: [SMALLEST_VERDICT] }, f.expected),
+  ).toMatchObject({ ok: false, error: { field: 'reachability', category: 'reference' } });
+  expect(Buffer.byteLength(JSON.stringify(SMALLEST_VERDICT)) + 1).toBe(
+    limit('packet.minVerdictBytes'),
+  );
 });
 
 test('accepts 512 findings and rejects the overflow record', () => {
@@ -1363,27 +1466,72 @@ test('enforces the 32-instance path ceiling', () => {
   });
 });
 
-test('enforces the exact serialized packet budget including multibyte text', () => {
+// Filling the packet cap takes about 2 s locally, like the large-inventory tests, so it shares
+// their allowance.
+test('enforces the exact serialized packet budget including multibyte text', FILLED, async () => {
   const f = findingFixture();
-  const findings = Array.from({ length: 512 }, (_, i) => ({
+  // Filled to the cap through every finding's text fields: the rationale and both action lists,
+  // each entry at most one byte under the text cap, so one more byte still fits a field.
+  const room = packetLimits().textBytes - 1;
+  const texts = new Map<number, string>();
+  const text = (bytes: number) => {
+    let value = texts.get(bytes);
+    if (value === undefined) {
+      value = 'é'.repeat(Math.floor(bytes / 2)) + (bytes % 2 ? 'a' : '');
+      texts.set(bytes, value);
+    }
+    return value;
+  };
+  const findings = Array.from({ length: packetLimits().findings }, (_, i) => ({
     ...f.finding,
     id: `finding:${i}`,
     rationale: 'a',
+    remediation: [] as string[],
+    validation: [] as string[],
   }));
   const packet = { ...f.packet, findings };
-  let remaining = PACKET_LIMITS.bytes - Buffer.byteLength(JSON.stringify(packet));
+  // The findings can carry at most this many bytes: every rationale one byte under the text cap
+  // and both lists full. When the field caps keep every packet below the register's byte cap
+  // (limit:packet.bytes is sized from runner heap, not from the fields), the exact check is
+  // exercised at the largest cap they can fill, on a schema loaded with that cap.
+  const listBytes = packetLimits().listEntries * (room + 3) - 1;
+  const filled =
+    Buffer.byteLength(JSON.stringify(packet)) + findings.length * (room - 1 + 2 * listBytes);
+  const cap = Math.min(packetLimits().bytes, filled - 1);
+  vi.resetModules();
+  vi.doMock('./limits.js', async (importOriginal) => {
+    const original = await importOriginal<typeof import('./limits.js')>();
+    return {
+      ...original,
+      limit: (id: Parameters<typeof original.limit>[0]) =>
+        id === 'packet.bytes' ? cap : original.limit(id),
+    };
+  });
+  const schema = await import('./schema.js');
+  vi.doUnmock('./limits.js');
+  expect(schema.packetLimits().bytes).toBe(cap);
+  let remaining = cap - Buffer.byteLength(JSON.stringify(packet));
+  // A new list entry costs its text plus two quotes and, after the first, a comma.
+  const entryCost = (list: string[]) => (list.length ? 3 : 2);
   for (const finding of findings) {
-    const extra = Math.min(2047, remaining);
-    finding.rationale += 'é'.repeat(Math.floor(extra / 2)) + (extra % 2 ? 'a' : '');
+    const extra = Math.min(room - 1, remaining);
+    finding.rationale += text(extra);
     remaining -= extra;
+    for (const list of [finding.remediation, finding.validation])
+      while (list.length < packetLimits().listEntries && remaining > entryCost(list)) {
+        const bytes = Math.min(room, remaining - entryCost(list));
+        remaining -= bytes + entryCost(list);
+        list.push(text(bytes));
+      }
   }
   expect(remaining).toBe(0);
-  expect(Buffer.byteLength(JSON.stringify(packet))).toBe(PACKET_LIMITS.bytes);
-  expect(accepted({ ...f, packet }).findings).toHaveLength(512);
-  const last = findings.find((f) => Buffer.byteLength(f.rationale) < 2048);
+  expect(Buffer.byteLength(JSON.stringify(packet))).toBe(cap);
+  const result = schema.validateReviewPacket(packet, f.expected);
+  expect(result.ok && result.packet.findings).toHaveLength(packetLimits().findings);
+  const last = findings.find((f) => Buffer.byteLength(f.rationale) < packetLimits().textBytes);
   if (!last) throw new Error('expected room in a single field');
   last.rationale += 'a';
-  expect(validateReviewPacket(packet, f.expected)).toEqual({
+  expect(schema.validateReviewPacket(packet, f.expected)).toEqual({
     ok: false,
     error: { category: 'budget', field: 'packet' },
   });
@@ -1410,7 +1558,9 @@ test('enforces 256-code-unit IDs and 1024-byte identity strings', () => {
 
 test('enforces text and reference-list bounds independently of the packet size', () => {
   const f = findingFixture();
-  f.finding.rationale = 'é'.repeat(1024);
+  // Two-byte text filled to exactly the text cap.
+  const text = packetLimits().textBytes;
+  f.finding.rationale = 'é'.repeat(Math.floor(text / 2)) + 'a'.repeat(text % 2);
   expect(accepted(f).findings).toHaveLength(1);
   f.finding.rationale += 'a';
   expect(validateReviewPacket(f.packet, f.expected)).toMatchObject({
@@ -1555,12 +1705,14 @@ test('rejects unrecognized finding variants and extra fields on known variants',
 test('enforces the context fact count independently of excerpt and packet bounds', () => {
   const f = contextFixture();
   const fact = f.context.dependencies[0].facts[0];
-  f.context.dependencies[0].facts = Array.from({ length: 20 }, (_, i) => ({
+  // Every fact at its largest fits the context cap (L11, area 12): 23 at the defaults.
+  expect(packetLimits().facts).toBe(23);
+  f.context.dependencies[0].facts = Array.from({ length: packetLimits().facts }, (_, i) => ({
     ...fact,
     path: `src/example-${i}.ts`,
   }));
   f.expected.context = structuredClone(f.context);
-  expect(accepted(f).context.dependencies[0].facts).toHaveLength(20);
+  expect(accepted(f).context.dependencies[0].facts).toHaveLength(packetLimits().facts);
   f.context.dependencies[0].facts.push({ ...fact, path: 'src/overflow.ts' });
   expect(validateReviewPacket(f.packet, f.expected)).toEqual({
     ok: false,
@@ -1568,8 +1720,11 @@ test('enforces the context fact count independently of excerpt and packet bounds
   });
 });
 
-test('enforces exactly 65536 serialized context bytes across 128 dependencies', () => {
+test('enforces exactly the serialized context byte cap across 128 dependencies', () => {
   const f = npmFixture(128);
+  const excerpt = packetLimits().excerptCodeUnits;
+  // Enough facts per dependency that their excerpts can reach the cap.
+  const facts = Math.ceil(packetLimits().contextBytes / (128 * excerpt)) + 1;
   const context = {
     ok: true,
     status: 'available',
@@ -1579,24 +1734,29 @@ test('enforces exactly 65536 serialized context bytes across 128 dependencies', 
       name: c.to.name,
       status: 'available',
       reasons: [],
-      facts: [
-        { kind: 'package-usage', path: 'src/example.ts', excerpt: 'a', excerptTruncated: false },
-      ],
+      facts: Array.from({ length: facts }, (_, i) => ({
+        kind: 'package-usage',
+        path: `src/example-${i}.ts`,
+        excerpt: 'a',
+        excerptTruncated: false,
+      })),
     })),
   };
-  let remaining = 65_536 - Buffer.byteLength(JSON.stringify(context));
-  for (const d of context.dependencies) {
-    const extra = Math.min(499, remaining);
-    d.facts[0].excerpt += 'a'.repeat(extra);
+  let remaining = packetLimits().contextBytes - Buffer.byteLength(JSON.stringify(context));
+  for (const fact of context.dependencies.flatMap((d) => d.facts)) {
+    const extra = Math.min(excerpt - 1, remaining);
+    fact.excerpt += 'a'.repeat(extra);
     remaining -= extra;
   }
   expect(remaining).toBe(0);
   const packet = { ...f.packet, context },
     expected = { ...f.expected, context: structuredClone(context) };
   expect(accepted({ packet, expected }).context.dependencies).toHaveLength(128);
-  const last = context.dependencies.find((d) => d.facts[0].excerpt.length < 500);
+  const last = context.dependencies
+    .flatMap((d) => d.facts)
+    .find((fact) => fact.excerpt.length < excerpt);
   if (!last) throw new Error('expected one field with room');
-  last.facts[0].excerpt += 'a';
+  last.excerpt += 'a';
   expect(validateReviewPacket(packet, expected)).toEqual({
     ok: false,
     error: { category: 'budget', field: 'context' },
@@ -1917,3 +2077,142 @@ test('rejects a packet without a retry time field', () => {
   delete (missing.packet as Record<string, unknown>).retryAfter;
   expect(validateReviewPacket(missing.packet, missing.expected).ok).toBe(false);
 });
+
+/** `value` with every string equal to `from` in it replaced by `to`, shared objects once. */
+function replaceText(value: object, from: string, to: string, seen = new Set<object>()) {
+  if (seen.has(value)) return;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+  for (const [key, child] of Object.entries(record)) {
+    if (child === from) record[key] = to;
+    else if (child && typeof child === 'object') replaceText(child, from, to, seen);
+  }
+}
+
+/**
+ * Each leaf and non-empty list of `floor`, grown by one character, one unit or one entry. A grown
+ * string is grown everywhere it occurs, so an id keeps its references; a list gains an entry just
+ * above its last, so a sorted, distinct list stays sorted and distinct.
+ */
+function grownFloors(floor: ReturnType<typeof floorPacket>) {
+  const grown: { where: string; floor: ReturnType<typeof floorPacket> }[] = [];
+  const seen = new Set<object>();
+  const visit = (value: object, path: (string | number)[]) => {
+    if (seen.has(value)) return;
+    seen.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      const at = [...path, Array.isArray(value) ? Number(key) : key];
+      const copy = structuredClone(floor);
+      if (typeof child === 'string') {
+        replaceText(copy, child, child + child.slice(-1));
+        grown.push({ where: at.join('.'), floor: copy });
+      } else if (typeof child === 'number') {
+        let parent: Record<string | number, unknown> = copy;
+        for (const step of at.slice(0, -1)) parent = parent[step] as typeof parent;
+        parent[key] = child + 1;
+        grown.push({ where: at.join('.'), floor: copy });
+      } else if (child && typeof child === 'object') {
+        if (Array.isArray(child) && child.length > 0) {
+          let list: Record<string | number, unknown> = copy;
+          for (const step of at) list = list[step] as typeof list;
+          const last: unknown = child.at(-1);
+          (list as unknown as unknown[]).push(
+            typeof last === 'string'
+              ? last.slice(0, -1) + String.fromCharCode(last.charCodeAt(last.length - 1) + 1)
+              : structuredClone(last),
+          );
+          grown.push({ where: `${at.join('.')}[+1]`, floor: copy });
+        }
+        visit(child, at);
+      }
+    }
+  };
+  visit(floor, []);
+  return grown;
+}
+
+// Building and validating the three floor packets takes about 3.4 s locally, so it shares the
+// filled-packet allowance.
+test('the packet floor is the largest required-only packet T4 accepts', FILLED, () => {
+  const changes = limit('packet.changes');
+  const caps = {
+    listEntries: limit('packet.listEntries'),
+    idCodeUnits: limit('packet.idCodeUnits'),
+    identityBytes: limit('packet.identityBytes'),
+  };
+  expect(FLOOR_EVIDENCE_REASONS).toEqual(EVIDENCE_REASONS);
+  const bytes = Object.fromEntries(
+    FLOOR_SHAPES.map((shape) => {
+      const floor = floorPacket(changes, caps, shape);
+      const result = validateReviewPacket(floor.packet, floor.expected);
+      expect(result.ok, shape).toBe(true);
+      if (!result.ok) throw new Error(`${shape} floor packet rejected`);
+      expect(result.packet.changes).toHaveLength(changes);
+      // T4 keeps the packet as built, so its size is the bytes it accepts.
+      return [shape, Buffer.byteLength(JSON.stringify(result.packet))];
+    }),
+  );
+  // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
+  expect(bytes).toEqual({ npm: 4_231_491, actions: 3_355_071, uv: 16_708_676 });
+  expect(limit('packet.floorBytes')).toBe(bytes.uv);
+  // One more change is past the change cap.
+  const more = floorPacket(changes + 1, caps);
+  expect(validateReviewPacket(more.packet, more.expected).ok).toBe(false);
+  // Every required field is at its cap: one more character, unit or entry anywhere in a floor
+  // packet is rejected. A cap that grows without the floor packet following fails here.
+  for (const shape of FLOOR_SHAPES) {
+    for (const { where, floor } of grownFloors(floorPacket(2, caps, shape)))
+      expect(validateReviewPacket(floor.packet, floor.expected).ok, `${shape} ${where}`).toBe(
+        false,
+      );
+  }
+  // The floor follows each cap it fills.
+  for (const key of Object.keys(caps) as (keyof typeof caps)[])
+    expect(floorBytes(changes, { ...caps, [key]: caps[key] + 1 }), key).toBeGreaterThan(bytes.uv);
+  expect(floorBytes(changes - 1, caps)).toBeLessThan(bytes.uv);
+});
+
+test(
+  'the packet floor at the change maximum is the largest required-only packet T4 accepts there',
+  FLOOR_AT_MAXIMUM,
+  () => {
+    // L11 exit D1(b): T4 at the change setting's hard maximum accepts the floor packets of that many
+    // changes, uv binds, and the packet cap there holds it. Run in a child, so T4 and the register
+    // are evaluated at that setting.
+    const maximum = limit('packet.changesMax');
+    const run = (changes: number) => {
+      const child = spawnSync(
+        process.execPath,
+        [
+          '--experimental-transform-types',
+          '--no-warnings',
+          '--import',
+          new URL('../scripts/measure-heap/register.mjs', import.meta.url).href,
+          fileURLToPath(new URL('../scripts/measure-heap/floor.ts', import.meta.url)),
+          String(changes),
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, HEAP_LIMIT_OVERRIDES: `packet.changes=${maximum}` },
+          maxBuffer: 1024 * 1024,
+        },
+      );
+      expect(child.status, child.stderr).toBe(0);
+      return JSON.parse(child.stdout) as {
+        changes: number;
+        floorBytes: number;
+        packetBytes: number;
+        bytes: Record<string, number | null>;
+      };
+    };
+    const top = run(maximum);
+    expect(top.changes).toBe(maximum);
+    expect(top.bytes.npm).not.toBeNull();
+    expect(top.bytes.actions).not.toBeNull();
+    expect(top.bytes.uv).toBe(top.floorBytes);
+    expect(Math.max(...Object.values(top.bytes).map(Number))).toBe(top.floorBytes);
+    expect(top.packetBytes).toBeGreaterThanOrEqual(top.floorBytes);
+    // One more change is past the change cap at that setting.
+    expect(run(maximum + 1).bytes).toEqual({ npm: null, actions: null, uv: null });
+  },
+);

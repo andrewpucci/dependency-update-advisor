@@ -3,13 +3,18 @@ import { expect, test } from 'vite-plus/test';
 import { githubUrl } from '../../src/evidence/advisory-read.js';
 import { limit } from '../../src/limits.js';
 import type { TagCandidate } from '../../src/measurement/targets.js';
-import { runProbe, type ProbeInput, type Target } from '../../scripts/measure-batching/probe.js';
+import {
+  PROBE_CURSOR_ROOM,
+  runProbe,
+  type ProbeInput,
+  type Target,
+} from '../../scripts/measure-batching/probe.js';
 
 const MAX_BATCH = limit('probe.batching.maxBatchTargets');
 const MAX_TAGS = limit('probe.batching.maxTagsPerQuery');
 const MAX_REQUESTS = limit('probe.batching.maxRequests');
 const URL_CAP = limit('advisory.batch.urlBytes');
-const FIRST_URL_CAP = URL_CAP - limit('advisory.batch.cursorHeadroomBytes');
+const FIRST_URL_CAP = URL_CAP - PROBE_CURSOR_ROOM;
 const PAGE_SIZE = limit('github.pageSize');
 /** The halving batch sizes below the maximum, as the probe sends them. */
 const HALVED = [2, 4, 8, 16, 32, 64, 128, 256, 512].map((d) => Math.floor(MAX_BATCH / d));
@@ -538,12 +543,12 @@ test('a sweep batch GitHub rejects as too long is recorded and counted apart fro
   const fake = fakeGitHub({
     advisories: [...SEED_ADVISORIES, SEED_ADVISORY, ...corpus.advisories],
     malwareSeed: SEED,
-    // Shorter than the cap: the longest sweep batches are rejected as GitHub would.
-    maxUrlLength: URL_CAP / 2,
+    // Shorter than the first-URL fit: the longest sweep batches are rejected as GitHub would.
+    maxUrlLength: FIRST_URL_CAP / 2,
   });
   const report = await probe(fake, { targets: corpus.targets });
   const results = report.npm[0].sweep.flatMap((s) => s.results);
-  const tooLong = results.filter((r) => r.urlLength > URL_CAP / 2);
+  const tooLong = results.filter((r) => r.urlLength > FIRST_URL_CAP / 2);
   expect(tooLong.length).toBeGreaterThan(0);
   expect(tooLong.every((r) => r.status === 414 && !r.complete)).toBe(true);
   expect(results.filter((r) => r.status !== 414).every((r) => r.status === 200)).toBe(true);
@@ -786,7 +791,7 @@ test('a positive-last batch at the proposed maximum is sent and is the largest w
       c.perPage === PAGE_SIZE && c.affects.length === size && c.affects.some((a) => FILLER.test(a)),
   );
   expect(sent?.affects.at(-1)).toBe('lodash@4.17.20');
-  // One more target would not leave the cursor headroom.
+  // One more target would not leave the probe's cursor room.
   const affects = sent?.affects ?? [];
   const larger = [
     ...affects.slice(0, -1),
@@ -798,7 +803,9 @@ test('a positive-last batch at the proposed maximum is sent and is the largest w
 });
 
 test('the batch at the proposed maximum must complete for the run to be complete', async () => {
-  // The proposed maximum is sent after the halving sizes; fail only a padded batch sent again.
+  // The proposed maximum is sent after the probed sizes; fail only a padded batch that is not one
+  // of them, or one sent again, so the result does not depend on where the URL cap falls.
+  const probed = new Set([MAX_BATCH + 1, MAX_BATCH, ...HALVED, 1]);
   const seen = new Set<string>();
   const fake = fakeGitHub({
     advisories: [...SEED_ADVISORIES, SEED_ADVISORY],
@@ -806,7 +813,7 @@ test('the batch at the proposed maximum must complete for the run to be complete
     status: (call) => {
       if (!call.affects.some((a) => FILLER.test(a)) || call.after) return undefined;
       const key = `${call.perPage} ${call.affects.join()}`;
-      if (seen.has(key)) return 502;
+      if (seen.has(key) || !probed.has(call.affects.length)) return 502;
       seen.add(key);
       return undefined;
     },
@@ -844,7 +851,7 @@ test('a URL of exactly the cap is inside it and one byte longer is over it', asy
   }
 });
 
-test('the sweep fits each first URL at the longest page size, leaving the cursor headroom', async () => {
+test('the sweep fits each first URL at the longest page size, leaving the probe cursor room', async () => {
   const fitting = nameForUrl(FIRST_URL_CAP);
   const tooLong = nameForUrl(FIRST_URL_CAP + 1);
   const fake = fakeGitHub({ advisories: [...SEED_ADVISORIES, SEED_ADVISORY], malwareSeed: SEED });
@@ -855,7 +862,7 @@ test('the sweep fits each first URL at the longest page size, leaving the cursor
   expect(swept).not.toContain(`${tooLong}@1.0.0`);
 });
 
-test('each sweep batch records its longest page URL, cursor included, and first URLs leave the headroom', async () => {
+test('each sweep batch records its longest page URL, cursor included, and first URLs leave the cursor room', async () => {
   const corpus = longCorpus(278, 15);
   const fake = fakeGitHub({
     advisories: [...SEED_ADVISORIES, SEED_ADVISORY, ...corpus.advisories],
@@ -876,4 +883,22 @@ test('each sweep batch records its longest page URL, cursor included, and first 
     expect(smallest?.results[i].urlLength).toBe(Math.max(...pages.map((c) => c.urlLength)));
     expect(smallest?.results[i].urlLength).toBeGreaterThan(first?.urlLength ?? Infinity);
   });
+});
+
+test('the report records the longest accepted URL and the most bytes a cursor added', async () => {
+  const fake = fakeGitHub({
+    advisories: [...SEED_ADVISORIES, SEED_ADVISORY],
+    malwareSeed: SEED,
+    maxUrlLength: URL_CAP,
+  });
+  const report = await probe(fake);
+  const advisoryCalls = fake.calls.filter((c) => c.path === '/advisories');
+  const accepted = advisoryCalls.filter((c) => c.urlLength <= URL_CAP).map((c) => c.urlLength);
+  expect(report.longest.acceptedUrlBytes).toBe(Math.max(...accepted));
+  // The reader appends the cursor as one more query parameter.
+  const added = advisoryCalls
+    .filter((c) => c.after !== null)
+    .map((c) => `&${new URLSearchParams({ after: c.after! }).toString()}`.length);
+  expect(added.length).toBeGreaterThan(0);
+  expect(report.longest.cursorHeadroomBytes).toBe(Math.max(...added));
 });

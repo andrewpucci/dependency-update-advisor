@@ -4,9 +4,12 @@ import {
   analysisScenario,
   preparedAnalysis,
 } from '../../tests/parity/analysis.js';
+import { limit } from '../limits.js';
+import { parseReviewConfig, type ReviewConfig } from '../config.js';
+import { atSettings } from '../../tests/support/settings.js';
 import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
-import { ANALYSIS_LIMITS, prepareAnalysisBatch, type PreparedAnalysisBatch } from './contract.js';
+import { analysisLimits, prepareAnalysisBatch, type PreparedAnalysisBatch } from './contract.js';
 import { analyzeMistralBatch } from './mistral.js';
 
 function completion(
@@ -355,7 +358,7 @@ test('clips the per-request limit independently of the caller deadline', async (
   const { input } = await preparedAnalysis();
   const prepared = prepareAnalysisBatch({
     ...input,
-    limits: { ...ANALYSIS_LIMITS, requestTimeoutMs: 40 },
+    limits: { ...analysisLimits(), requestTimeoutMs: 40 },
   });
   if (prepared.kind !== 'prepared') throw new Error('fixture');
   vi.useFakeTimers();
@@ -427,21 +430,21 @@ test('keeps cancellation ownership when the caller mutates its options after dis
 
 test('admits a valid stop at the full token-byte, escaping and envelope allowance, but rejects one extra observed byte', async () => {
   const { batch } = await preparedAnalysis();
-  const document = JSON.stringify(analysisDocument(batch));
-  const content = document.padEnd(ANALYSIS_LIMITS.completionTokens * 128, ' ');
-  const escaped = Array.from(
-    content,
-    (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
-  ).join('');
+  // Every completion token at its longest escaped length: the document, escaped once as the
+  // content string, padded with spaces to completionTokens × maxTokenEscapedBytes bytes.
+  const document = JSON.stringify(JSON.stringify(analysisDocument(batch))).slice(1, -1);
+  const contentBytes = analysisLimits().completionTokens * limit('analysis.maxTokenEscapedBytes');
+  const escaped = document + ' '.repeat(contentBytes - Buffer.byteLength(document));
+  expect(Buffer.byteLength(escaped)).toBe(contentBytes);
   const prefix =
     '{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"' +
     escaped +
     '"}}],"metadata":"';
   const suffix = '"}';
-  const padding = ANALYSIS_LIMITS.responseBytes - Buffer.byteLength(prefix + suffix);
+  const padding = analysisLimits().responseBytes - Buffer.byteLength(prefix + suffix);
   expect(padding).toBeGreaterThan(0);
   const body = prefix + 'x'.repeat(padding) + suffix;
-  expect(Buffer.byteLength(body)).toBe(ANALYSIS_LIMITS.responseBytes);
+  expect(Buffer.byteLength(body)).toBe(analysisLimits().responseBytes);
   const fetch = vi.fn(
     async () =>
       new Response(body, {
@@ -466,9 +469,9 @@ test('counts actual multibyte chunks and cancels overflow without draining or wa
   const { batch } = await preparedAnalysis();
   const cancel = vi.fn(() => new Promise<void>(() => {}));
   const chunk = new TextEncoder().encode(
-    'é'.repeat(Math.ceil(ANALYSIS_LIMITS.responseBytes / 2) + 1),
+    'é'.repeat(Math.ceil(analysisLimits().responseBytes / 2) + 1),
   );
-  expect(chunk.byteLength / 2).toBeLessThan(ANALYSIS_LIMITS.responseBytes);
+  expect(chunk.byteLength / 2).toBeLessThan(analysisLimits().responseBytes);
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(chunk);
@@ -495,7 +498,7 @@ test('a too-large content-length only rejects early, and split UTF-8 still decod
         new Response(body, {
           headers: {
             'content-type': 'application/json',
-            'content-length': String(ANALYSIS_LIMITS.responseBytes + 1),
+            'content-length': String(analysisLimits().responseBytes + 1),
           },
         }),
       now: () => 0,
@@ -599,7 +602,7 @@ test('rejects accessor/proxy/extra options before I/O and leaves a single-unit l
   const single = prepareAnalysisBatch({
     ...input,
     unitIds: [input.unitIds[0]],
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (single.kind !== 'prepared') throw new Error('fixture');
   const once = vi.fn(async () => completion(single.batch, 'length', ''));
@@ -720,7 +723,7 @@ test('hostile upstream instructions cannot change model, endpoint, headers or va
   const ready = prepareAnalysisBatch({
     ...input,
     inventory: formDecisionUnits(packet.packet),
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (ready.kind !== 'prepared') throw new Error('fixture batch');
   const fetch = vi.fn(async () => completion(ready.batch, 'stop', 'RAW_MODEL_SENTINEL'));
@@ -740,7 +743,7 @@ test('hostile upstream instructions cannot change model, endpoint, headers or va
 
 test('the larger request limit outlasts the old 120 s ceiling but never the caller deadline', async () => {
   const { input } = await preparedAnalysis();
-  const prepared = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+  const prepared = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
   if (prepared.kind !== 'prepared') throw new Error('fixture');
   vi.useFakeTimers();
   // A nonzero start catches timer arithmetic that confuses absolute and relative times.
@@ -878,4 +881,63 @@ test('chunked content still rejects tool calls, a refusal, and unexpected roles'
       category: 'envelope',
     });
   }
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the batch is prepared with the run's
+// analysis limits, so a setting below the default holds: the token cap ends a reply with length
+// (truncated), and the request timeout fails the call with deadline.
+const ANALYSIS = { analysis: { provider: 'mistral', model: 'synthetic-model' } };
+function preparedAt(
+  input: Awaited<ReturnType<typeof preparedAnalysis>>['input'],
+  config: ReviewConfig,
+) {
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    config: parseReviewConfig(JSON.stringify(config)),
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error('fixture');
+  return prepared.batch;
+}
+
+test('limits.analysis.completionTokens below its default: the request asks for the setting and a reply at it is truncated', async () => {
+  const tokens = 4_096;
+  expect(tokens).toBeLessThan(limit('analysis.completionTokens'));
+  const { input } = await preparedAnalysis();
+  await atSettings(
+    { 'limits.analysis.completionTokens': tokens },
+    async (config) => {
+      const batch = preparedAt(input, config);
+      expect(batch.request.max_tokens).toBe(tokens);
+      const fetch = vi.fn(async () => completion(batch, 'length', 'incomplete JSON'));
+      const result = await analyzeMistralBatch(batch, options, { fetch, now: () => 0 });
+      expect(result).toMatchObject({ kind: 'truncated', category: 'length' });
+      expect(result).not.toHaveProperty('assessments');
+    },
+    ANALYSIS,
+  );
+});
+
+test('limits.analysis.requestTimeoutMs below its default: the call is aborted at the setting with deadline', async () => {
+  const timeout = 40;
+  expect(timeout).toBeLessThan(limit('analysis.requestTimeoutMs'));
+  const { input } = await preparedAnalysis();
+  await atSettings(
+    { 'limits.analysis.requestTimeoutMs': timeout },
+    async (config) => {
+      const batch = preparedAt(input, config);
+      vi.useFakeTimers();
+      try {
+        let now = 0;
+        const fetch = vi.fn(() => new Promise<Response>(() => {}));
+        const task = analyzeMistralBatch(batch, options, { fetch, now: () => now });
+        now = timeout;
+        await vi.advanceTimersByTimeAsync(timeout);
+        expect(await task).toMatchObject({ kind: 'failed', category: 'deadline' });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+    ANALYSIS,
+  );
 });

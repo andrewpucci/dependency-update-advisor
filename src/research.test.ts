@@ -3,15 +3,16 @@ import { upstreamScenario } from '../tests/parity/upstream.js';
 import * as advisoryModule from './evidence/advisories.js';
 import * as npmRegistryModule from './evidence/npm-registry.js';
 import * as publishTimesModule from './evidence/npm-publish-times.js';
+import { createResearchCache } from './evidence/research-cache.js';
 import * as signalReadModule from './evidence/policy-signals-read.js';
 import * as advisoryReadModule from './evidence/advisory-read.js';
 import * as upstreamModule from './evidence/upstream.js';
 import * as upstreamReadModule from './evidence/upstream-read.js';
 import * as policySignalsModule from './evidence/policy-signals.js';
 import {
-  EVIDENCE_READ_ALLOCATION,
-  EVIDENCE_READ_ENVELOPE,
-  RESEARCH_SHARE_PARAMETERS,
+  evidenceReadAllocation,
+  evidenceReadEnvelope,
+  researchShareParameters,
   researchShareUnits,
   researchShares,
 } from './budget.js';
@@ -494,13 +495,13 @@ test('caps every reader at its share, so the readers together stay inside the en
   const registry = calls(npmRegistryModule.createNpmRegistryReader);
   expect(upstream).toHaveLength(2);
   expect(advisory).toHaveLength(1);
-  const { readers } = EVIDENCE_READ_ALLOCATION.signals;
+  const { readers } = evidenceReadAllocation().signals;
   // Each reader opens with the register's share for this packet, under its allocation ceiling.
   const shares = researchShares(researchShareUnits(packet.changes));
   const computed = shares.signals.readers;
   const expected = [
-    ['S2 upstream', upstream[0], shares.upstream, EVIDENCE_READ_ALLOCATION.upstream],
-    ['advisory', advisory[0], shares.advisory, EVIDENCE_READ_ALLOCATION.advisory],
+    ['S2 upstream', upstream[0], shares.upstream, evidenceReadAllocation().upstream],
+    ['advisory', advisory[0], shares.advisory, evidenceReadAllocation().advisory],
     [
       'malware',
       calls(advisoryReadModule.createMalwareReader)[0],
@@ -526,23 +527,25 @@ test('caps every reader at its share, so the readers together stay inside the en
     expect(actual, name).toMatchObject({
       maxRequests: share.maxRequests,
       maxTotalBytes: share.maxTotalBytes,
-      maxResponseBytes: Math.min(MiB, share.maxTotalBytes),
+      // The publish-time reader's per-response cap is its share (#480).
+      maxResponseBytes:
+        name === 'publish times' ? share.maxTotalBytes : Math.min(MiB, share.maxTotalBytes),
     });
     expect(share.maxRequests, name).toBeLessThanOrEqual(ceiling.maxRequests);
     expect(share.maxTotalBytes, name).toBeLessThanOrEqual(ceiling.maxTotalBytes);
   }
   // The upstream byte share and the PyPI metadata share scale with members (#467): upstream
-  // bytes are the 29-response base plus 750,000 × 4 members, and the metadata share for its one uv member is 16 + 2.5
-  // requests, rounded up, and 524,288 + 70,000 bytes, raised to the one-response floor. Every
-  // other byte share stays at its ceiling.
+  // bytes are the 29-response base plus 750,000 × 4 members, and the metadata share for its one uv member is 2 + 2.5
+  // requests, rounded up, and 2 × 1 MiB + 70,000 bytes: its base is that member's two PyPI reads
+  // (L11, #383). Every other byte share stays at its ceiling.
   expect(shares.upstream.maxTotalBytes).toBe(33_408_704);
-  expect(computed.metadata).toEqual({ maxRequests: 19, maxTotalBytes: MiB });
+  expect(computed.metadata).toEqual({ maxRequests: 5, maxTotalBytes: 2 * MiB + 70_000 });
   for (const [name, , share, ceiling] of expected)
     if (!['S2 upstream', 'metadata'].includes(name))
       expect(share.maxTotalBytes, name).toBe(ceiling.maxTotalBytes);
   // Three direct members (npm, Action, uv) and one transitive npm member: upstream
   // 9 + 5.9 × 4 = 32.6, advisory 3 + 3 × 3 + 2 = 14, malware 2 + 2 × 3 + 1 × 4 = 12, and
-  // publish times 2 + 1.2 × 2 = 4.4, each rounded up and under its ceiling.
+  // publish times 2 + 1.25 × 2 = 4.5, each rounded up and under its ceiling.
   expect(researchShareUnits(packet.changes)).toMatchObject({ direct: 3, transitive: 1 });
   expect([
     shares.upstream.maxRequests,
@@ -550,23 +553,23 @@ test('caps every reader at its share, so the readers together stay inside the en
     computed.malware.maxRequests,
     computed.publishTimes.maxRequests,
   ]).toEqual([33, 14, 12, 5]);
-  expect(shares.upstream.maxRequests).toBeLessThan(EVIDENCE_READ_ALLOCATION.upstream.maxRequests);
+  expect(shares.upstream.maxRequests).toBeLessThan(evidenceReadAllocation().upstream.maxRequests);
   const used = expected.reduce((sum, [, actual]) => sum + actual.maxRequests, 0);
   const ceilings = expected.reduce((sum, [, , , ceiling]) => sum + ceiling.maxRequests, 0);
   const bytes = expected.reduce((sum, [, actual]) => sum + actual.maxTotalBytes, 0);
   // The transport, evidence session, and registry shares hold the rest of the envelope.
   const others = [
-    EVIDENCE_READ_ALLOCATION.transport,
-    EVIDENCE_READ_ALLOCATION.session,
-    EVIDENCE_READ_ALLOCATION.registry,
+    evidenceReadAllocation().transport,
+    evidenceReadAllocation().session,
+    evidenceReadAllocation().registry,
   ];
   const otherRequests = others.reduce((sum, share) => sum + share.maxRequests, 0);
-  expect(ceilings + otherRequests).toBe(EVIDENCE_READ_ENVELOPE.maxRequests);
-  expect(used + otherRequests).toBeLessThan(EVIDENCE_READ_ENVELOPE.maxRequests);
+  expect(ceilings + otherRequests).toBe(evidenceReadEnvelope().maxRequests);
+  expect(used + otherRequests).toBeLessThan(evidenceReadEnvelope().maxRequests);
   const ceilingBytes = expected.reduce((sum, [, , , ceiling]) => sum + ceiling.maxTotalBytes, 0);
   const otherBytes = others.reduce((sum, share) => sum + share.maxTotalBytes, 0);
-  expect(ceilingBytes + otherBytes).toBe(EVIDENCE_READ_ENVELOPE.maxTotalBytes);
-  expect(bytes + otherBytes).toBeLessThan(EVIDENCE_READ_ENVELOPE.maxTotalBytes);
+  expect(ceilingBytes + otherBytes).toBe(evidenceReadEnvelope().maxTotalBytes);
+  expect(bytes + otherBytes).toBeLessThan(evidenceReadEnvelope().maxTotalBytes);
 });
 
 test('opens each reader with the share scaled from the packet members', async () => {
@@ -604,7 +607,7 @@ test('opens each reader with the share scaled from the packet members', async ()
   };
   await runResearch({ ...base(fixture, packet), shareParameters });
   const expected = researchShares(researchShareUnits(packet.changes), shareParameters);
-  expect(expected.upstream.maxRequests).not.toBe(EVIDENCE_READ_ALLOCATION.upstream.maxRequests);
+  expect(expected.upstream.maxRequests).not.toBe(evidenceReadAllocation().upstream.maxRequests);
   type Limits = { maxRequests: number; maxTotalBytes: number };
   const first = (mock: unknown, index = 0) =>
     vi.mocked(mock as (value: unknown) => unknown).mock.calls[index]?.[0] as Limits;
@@ -677,10 +680,11 @@ test('opens every research reader with its register limits and the share the reg
       maxPages: share.maxRequests,
       maxTagCandidates: registered('research.maxTagCandidates'),
       maxTagDepth: registered('research.maxTagDepth'),
-      maxResponseBytes: Math.min(
-        registered('evidence.envelope.maxResponseBytes'),
-        share.maxTotalBytes,
-      ),
+      // The publish-time reader streams and keeps no body, so its cap is its share (#480).
+      maxResponseBytes:
+        name === 'publish times'
+          ? share.maxTotalBytes
+          : Math.min(registered('evidence.envelope.maxResponseBytes'), share.maxTotalBytes),
       maxTotalBytes: share.maxTotalBytes,
       maxJsonEntries: registered('research.maxJsonEntries'),
       maxJsonDepth: registered('research.maxJsonDepth'),
@@ -697,6 +701,98 @@ test('opens every research reader with its register limits and the share the reg
   expect(stage.limits).toMatchObject({
     maxRequests: shares.signals.maxRequests,
     maxTotalBytes: shares.signals.maxTotalBytes,
+  });
+});
+
+test('the publish-time reader is opened without the research cache; the other signal readers share it', async () => {
+  const { fixture, packet } = await scenario();
+  const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 24 });
+  for (const mock of [
+    publishTimesModule.createNpmPublishTimeReader,
+    npmRegistryModule.createNpmRegistryReader,
+    advisoryReadModule.createMalwareReader,
+  ])
+    vi.mocked(mock).mockClear();
+  await runResearch({ ...base(fixture, packet), cache });
+  const dependencies = (mock: unknown, index = 0) =>
+    vi.mocked(mock as (limits: unknown, deps: { cache?: unknown }) => unknown).mock.calls[
+      index
+    ]?.[1];
+  // A packument is read once per member and by no other reader, so storing it would only buffer
+  // the whole body ahead of the reader's byte share (#480).
+  const times = dependencies(publishTimesModule.createNpmPublishTimeReader);
+  expect(times).toBeDefined();
+  expect(times).not.toHaveProperty('cache');
+  expect(dependencies(npmRegistryModule.createNpmRegistryReader, 1)?.cache).toBe(cache);
+  expect(dependencies(advisoryReadModule.createMalwareReader)?.cache).toBe(cache);
+});
+
+test('a packument over the envelope response cap but within the share is read in full; the envelope cap refuses it', async () => {
+  const { fixture, packet } = await scenario();
+  const opened = [
+    publishTimesModule.createNpmPublishTimeReader,
+    npmRegistryModule.createNpmRegistryReader,
+    advisoryReadModule.createMalwareReader,
+    upstreamReadModule.createUpstreamReader,
+    signalReadModule.createPolicySignalReader,
+    advisoryReadModule.createAdvisoryReader,
+  ];
+  for (const mock of opened) vi.mocked(mock).mockClear();
+  await runResearch(base(fixture, packet));
+  type Opened = { maxResponseBytes: number; maxTotalBytes: number };
+  const limitsOf = (mock: unknown) =>
+    vi.mocked(mock as (limits: Opened) => unknown).mock.calls.map(([value]) => value);
+  const envelope = registered('evidence.envelope.maxResponseBytes');
+  const [times] = limitsOf(publishTimesModule.createNpmPublishTimeReader);
+  if (!times) throw new Error('publish-time reader');
+  expect(times.maxResponseBytes).toBe(times.maxTotalBytes);
+  expect(times.maxResponseBytes).toBeGreaterThan(2 * envelope);
+  // Every other reader keeps the envelope's response cap.
+  for (const mock of opened.slice(1))
+    for (const other of limitsOf(mock))
+      expect(other.maxResponseBytes).toBeLessThanOrEqual(envelope);
+  // A two-response packument: the publish-time reader, at the limits research gave it, reads it
+  // to the end; at the envelope cap the other readers get, the same body is refused with budget.
+  const name = 'fixture-large';
+  const body = JSON.stringify({
+    name,
+    versions: { pad: 'x'.repeat(2 * envelope) },
+    time: { '1.0.0': '2026-01-01T00:00:00.000Z' },
+  });
+  expect(Buffer.byteLength(body)).toBeGreaterThan(2 * envelope);
+  const read = async (limits: Opened) => {
+    const reader = publishTimesModule.createNpmPublishTimeReader(limits, {
+      now: () => 0,
+      fetch: async () => new Response(body, { headers: { 'content-type': 'application/json' } }),
+    });
+    if (reader.kind !== 'ready') throw new Error('reader');
+    const result = await reader.read({
+      name,
+      versions: ['1.0.0'],
+      source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
+      evaluationTime,
+    });
+    reader.close();
+    return result;
+  };
+  expect(await read(times)).toMatchObject({
+    kind: 'times',
+    times: { '1.0.0': Date.parse('2026-01-01T00:00:00.000Z') },
+  });
+  expect(await read({ ...times, maxResponseBytes: envelope })).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // The share total and the work cap still bind: a share one byte short of the body refuses it,
+  // and so does a work cap below its tokens.
+  const short = Buffer.byteLength(body) - 1;
+  expect(await read({ ...times, maxResponseBytes: short, maxTotalBytes: short })).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  expect(await read({ ...times, maxWork: 10 } as Opened)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
   });
 });
 
@@ -936,7 +1032,7 @@ test.each([true, false])(
     // Every package was looked up, and none was cut short by a share running out. Malware is
     // settled in batches: one npm batch for all 30 npm packages, one pip discovery batch and the
     // hit's versioned query, and the Action's own discovery and versioned query.
-    const { readers } = EVIDENCE_READ_ALLOCATION.signals;
+    const { readers } = evidenceReadAllocation().signals;
     expect(counts.malware).toBe(5);
     expect(
       result.packet.changes.every((c) => 'basis' in c || c.evidence.malware.status === 'available'),
@@ -946,7 +1042,7 @@ test.each([true, false])(
     // hit sends both versioned queries. Read alone, they still fit the cost-sized share.
     if (batched) expect(counts.advisory).toBe(5);
     else expect(counts.advisory).toBeGreaterThan(50);
-    expect(counts.advisory).toBeLessThanOrEqual(EVIDENCE_READ_ALLOCATION.advisory.maxRequests);
+    expect(counts.advisory).toBeLessThanOrEqual(evidenceReadAllocation().advisory.maxRequests);
     for (const change of result.packet.changes)
       if (!('basis' in change)) expect(change.evidence.vulnerability.status).toBe('available');
     // No stage of research ran out of any share, in the packet or in its own attempt records.
@@ -1070,9 +1166,9 @@ test('a uv change whose advisory and malware lookups pass the former ceilings co
   const uv = packet.changes.filter((c) => c.ecosystem === 'uv' && !('basis' in c));
   expect(uv).toHaveLength(40);
   const share = researchShares(researchShareUnits(packet.changes)).advisory.maxRequests;
-  const ceiling = EVIDENCE_READ_ALLOCATION.advisory.maxRequests;
+  const ceiling = evidenceReadAllocation().advisory.maxRequests;
   expect(ceiling).toBe(221);
-  expect(EVIDENCE_READ_ALLOCATION.signals.readers.malware.maxRequests).toBe(256);
+  expect(evidenceReadAllocation().signals.readers.malware.maxRequests).toBe(256);
   let stage = 'none';
   let advisory = 0;
   let malware = 0;
@@ -1119,7 +1215,7 @@ test.each([
   'the PyPI metadata reads stay within two per uv change, the reads its ceiling allows: %s',
   async (_name, options) => {
     // The ceiling is two reads per change, base and head, over the packet's change limit.
-    expect(EVIDENCE_READ_ALLOCATION.signals.readers.metadata.maxRequests).toBe(
+    expect(evidenceReadAllocation().signals.readers.metadata.maxRequests).toBe(
       2 * limit('packet.changes'),
     );
     const { fixture, packet } = await scenario(options);
@@ -1177,6 +1273,36 @@ test('a one-member uv change whose upstream reads pass one response completes up
   const [member] = result.packet.changes.filter((c) => !('basis' in c));
   expect(member?.evidence.upstream).toMatchObject({ status: 'available', reasons: [] });
   expect(JSON.stringify(result.upstreamAttempts)).not.toContain('budget');
+});
+
+test('a one-member uv change makes exactly the metadata request base of PyPI reads', async () => {
+  // Its base and head metadata reads (src/evidence/upstream.ts), shared by upstream and signals
+  // through the run cache: the structural count the metadata request base is (L11, #383). Each
+  // read carries a description near the response cap, so together they pass one response, the
+  // share the former flat base got through the floor, and need the two-response byte base.
+  const { fixture, packet } = await scenario({ uvOnly: true, pypiDescriptionBytes: 900_000 });
+  const members = packet.changes.filter((c) => !('basis' in c));
+  expect(members.map((c) => c.ecosystem)).toEqual(['uv']);
+  const reads: number[] = [];
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url, init) => {
+      const response = await fixture.fetch(url, init);
+      if (new URL(url).host === 'pypi.org')
+        reads.push(Buffer.byteLength(await response.clone().text()));
+      return response;
+    },
+  });
+  if (result.kind !== 'ready') throw new Error(result.kind);
+  expect(reads).toHaveLength(limit('research.share.signals.metadata.requests.base'));
+  expect(reads).toHaveLength(2);
+  const response = limit('evidence.envelope.maxResponseBytes');
+  const bytes = reads.reduce((total, read) => total + read, 0);
+  for (const read of reads) expect(read).toBeLessThanOrEqual(response);
+  expect(bytes).toBeGreaterThan(response);
+  expect(bytes).toBeLessThanOrEqual(limit('research.share.signals.metadata.bytes.base'));
+  expect(result.unavailable).toEqual([]);
+  expect(JSON.stringify(result.signalAttempts)).not.toContain('budget');
 });
 
 const PLACEHOLDER = { status: 'unavailable', reasons: ['missing'], sourceIds: [] };
@@ -1272,9 +1398,9 @@ test('a member whose identity proof an exhausted upstream share cut reports budg
   // A two-request upstream share runs out after the first npm and PyPI identity proofs, between
   // members, so no member keeps one side's proof and loses the other's.
   const shareParameters = {
-    ...RESEARCH_SHARE_PARAMETERS,
+    ...researchShareParameters(),
     upstream: {
-      ...RESEARCH_SHARE_PARAMETERS.upstream,
+      ...researchShareParameters().upstream,
       requests: { base: 2, ceiling: 2, rates: {} },
     },
   };
@@ -1304,9 +1430,9 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
   const { fixture, packet } = await scenario({ children: 4 });
   // A one-request upstream share runs out before any identity proof, the PyPI member's included.
   const shareParameters = {
-    ...RESEARCH_SHARE_PARAMETERS,
+    ...researchShareParameters(),
     upstream: {
-      ...RESEARCH_SHARE_PARAMETERS.upstream,
+      ...researchShareParameters().upstream,
       requests: { base: 1, ceiling: 1, rates: {} },
     },
   };
@@ -1318,6 +1444,78 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
   expect(uv).toHaveLength(1);
   // The PyPI metadata categories share the vulnerability rule.
   expectStopReason(result, uv, 'budget', { uv: ['publishTime', 'deprecation'] });
+});
+
+test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {
+  // The direct anchor ranks first, the last child's install script second, the other children
+  // last, so research order differs from the packet's.
+  const { fixture, packet } = await scenario({ children: 4, installScriptChildren: 1 });
+  // Every packument is padded to 300,000 bytes over its own, and the share holds two of them, so
+  // the reader reaches its cap part way through the npm members (#480: partial publish-time
+  // coverage on a large npm change is accepted at the cap).
+  const pad = 300_000;
+  const share = 2 * pad + 50_000;
+  const packuments: string[] = [];
+  const isPackument = (url: URL) =>
+    url.origin === 'https://registry.npmjs.org' && url.pathname.split('/').length === 2;
+  const fetch = async (url: string, init: RequestInit) => {
+    const response = await fixture.fetch(url, init);
+    if (!isPackument(new URL(url)) || response.status !== 200) return response;
+    packuments.push(decodeURIComponent(new URL(url).pathname.slice(1)));
+    const body = { ...((await response.json()) as object), pad: 'x'.repeat(pad) };
+    return Response.json(body);
+  };
+  const parameters = researchShareParameters();
+  const shareParameters = {
+    ...parameters,
+    signals: {
+      ...parameters.signals,
+      publishTimes: {
+        ...parameters.signals.publishTimes,
+        bytes: { base: share, ceiling: share, rates: {} },
+      },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), fetch, shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  const npmMembers = result.packet.changes.filter(
+    (change) => change.ecosystem === 'npm' && !('basis' in change),
+  );
+  const ordered = researchOrder(npmMembers, fixture.npm);
+  const name = (change: (typeof ordered)[number]) =>
+    (change.to as { name?: string } | null)?.name ?? (change.from as { name?: string }).name;
+  // The fixture mixes all three ranks, and research order moves members out of packet order.
+  expect(ordered.map(name)).toEqual(['orbit', 'child-3', 'child-0', 'child-1', 'child-2']);
+  expect(npmMembers.map(name)).not.toEqual(ordered.map(name));
+  const publishTime = (change: (typeof ordered)[number]) =>
+    (change.evidence as Readonly<Record<string, { status: string; reasons: readonly string[] }>>)
+      .publishTime;
+  const cut = ordered.filter((change) => publishTime(change)?.reasons.includes('budget'));
+  const kept = ordered.filter((change) => !publishTime(change)?.reasons.includes('budget'));
+  expect(kept.length).toBeGreaterThan(0);
+  expect(cut.length).toBeGreaterThan(0);
+  // The cut is by priority: every member that kept its publish time comes before every one cut.
+  expect(ordered.slice(0, kept.length)).toEqual(kept);
+  // Each member past the cap carries budget coverage with sources, never a silent gap.
+  for (const change of cut) {
+    expect(publishTime(change), change.id).toMatchObject({
+      status: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(
+      (change.evidence as Record<string, { sourceIds: readonly string[] }>).publishTime?.sourceIds
+        .length,
+    ).toBeGreaterThan(0);
+  }
+  // The two members the share holds were read: the fixture's packuments carry no times, so their
+  // reason is the registry's answer (missing), not budget.
+  expect(kept).toHaveLength(2);
+  for (const change of kept)
+    expect(publishTime(change), change.id).toMatchObject({ reasons: ['missing'] });
+  // The packuments were requested in research order: the direct anchor's, then the install-script
+  // child's, which are the two kept members'.
+  expect(kept.map(name)).toEqual(['orbit', 'child-3']);
+  expect(packuments.slice(0, 2)).toEqual(['orbit', 'child-3']);
 });
 
 test('a member whose identity proof a rate-limited upstream read cut reports rate_limit (#439)', async () => {
@@ -1530,7 +1728,7 @@ test.each([
   [
     'more entries than the length bound',
     (m: Members) =>
-      Array.from({ length: 2 * schemaModule.PACKET_LIMITS.changes + 1 }, () => ({
+      Array.from({ length: 2 * schemaModule.packetLimits().changes + 1 }, () => ({
         memberId: m.updated,
         side: 'head',
         reasons: ['budget'],
@@ -1842,8 +2040,11 @@ function registryReader(
       maxResponseBytes: MiB8,
       maxTotalBytes: MiB8,
       maxJsonDepth: 32,
-      requestTimeoutMs: 1000,
-      totalTimeoutMs: 10000,
+      // A real timer bounds each request while the reader streams about 104 MB at the retained
+      // cap, so the request timeout sits far above that stream's time on a loaded runner; the
+      // total runs on the fixed clock below.
+      requestTimeoutMs: 120_000,
+      totalTimeoutMs: 120_000,
       ...limits,
     },
     {
@@ -1934,22 +2135,22 @@ test('the npm registry reader retains exactly research.maxRetainedBytes and refu
 
 test('the upstream reader spends exactly research.maxWork units and refuses the next one', () => {
   const maxWork = limit('research.maxWork');
-  const share = EVIDENCE_READ_ALLOCATION.upstream;
+  const share = evidenceReadAllocation().upstream;
   const opened = upstreamReadModule.createUpstreamReader(
     {
       maxRequests: share.maxRequests,
       maxPages: share.maxRequests,
       maxTagCandidates: limit('research.maxTagCandidates'),
       maxTagDepth: limit('research.maxTagDepth'),
-      maxResponseBytes: Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, share.maxTotalBytes),
+      maxResponseBytes: Math.min(evidenceReadEnvelope().maxResponseBytes, share.maxTotalBytes),
       maxTotalBytes: share.maxTotalBytes,
       maxJsonEntries: limit('research.maxJsonEntries'),
       maxJsonDepth: limit('research.maxJsonDepth'),
       maxWork,
       maxRetainedBytes: limit('research.maxRetainedBytes'),
       maxAttempts: limit('research.maxAttempts'),
-      requestTimeoutMs: EVIDENCE_READ_ENVELOPE.requestTimeoutMs,
-      totalTimeoutMs: EVIDENCE_READ_ENVELOPE.totalTimeoutMs,
+      requestTimeoutMs: evidenceReadEnvelope().requestTimeoutMs,
+      totalTimeoutMs: evidenceReadEnvelope().totalTimeoutMs,
     },
     { fetch: async () => new Response('{}'), now: () => 0 },
   );

@@ -5,7 +5,9 @@ import { formDecisionUnits } from '../units.js';
 import type { GithubReadSession } from '../github-read.js';
 import { npmScenario } from '../../tests/parity/npm-inventory.js';
 import { proveNpmRelationships, enrichNpmEvidence } from './npm-graph.js';
-import { limit } from '../limits.js';
+import { limit as registerLimit } from '../limits.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const limits = { maxGraphWork: 100_000, maxRetainedBytes: 2_000_000 };
 const pkg = (version: string, extra = {}) => ({
@@ -525,7 +527,7 @@ async function inventoryOf(changes: number) {
 }
 
 test('an inventory over packet.changes names the cap and its count, with no registry read', async () => {
-  const cap = limit('packet.changes');
+  const cap = registerLimit('packet.changes');
   const input = await inventoryOf(cap + 3);
   const calls: string[] = [];
   const result = await enrichNpmEvidence(
@@ -543,7 +545,7 @@ test('an inventory over packet.changes names the cap and its count, with no regi
 });
 
 test('exactly packet.changes npm changes are enriched; one more is rejected at the cap', async () => {
-  const cap = limit('packet.changes');
+  const cap = registerLimit('packet.changes');
   const enrich = async (changes: number, calls: string[]) => {
     const input = await inventoryOf(changes);
     return enrichNpmEvidence(
@@ -1185,4 +1187,33 @@ test('same-instance metadata-only changes preserve N1 gaps without invented reso
   expect(result.changes.map((c) => c.id)).toEqual(input.inventory.changes.map((c) => c.id));
   expect(result.relationships).toEqual([]);
   validatedGraphUnits(input, result);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the collector hands the graph the run's
+// limits (src/collection.ts), so a setting below the default stops it there with budget.
+test('limits.evidenceBytes.graphRetained below its default: optional proofs drop first, then the graph is unavailable with budget', async () => {
+  const input = await ambiguousAnchors();
+  const full = inventoryGraph(input);
+  const fitted = bytes({
+    ...full,
+    reachability: scoped(full.reachability),
+    optionalRelationships: [],
+  });
+  const core = bytes({ ...full, reachability: [], optionalRelationships: [] });
+  expect(fitted + 10).toBeLessThan(registerLimit('w2.graph.maxRetainedBytes'));
+  await atSettings({ 'limits.evidenceBytes.graphRetained': fitted + 10 }, async () => {
+    const result = proveNpmRelationships({
+      ...input,
+      limits: { ...input.limits, maxRetainedBytes: w2EvidenceLimits().graph.maxRetainedBytes },
+    });
+    expect(result).toMatchObject({ kind: 'inventory', optionalRelationships: [] });
+  });
+  await atSettings({ 'limits.evidenceBytes.graphRetained': core - 1 }, async () => {
+    expect(
+      proveNpmRelationships({
+        ...input,
+        limits: { ...input.limits, maxRetainedBytes: w2EvidenceLimits().graph.maxRetainedBytes },
+      }),
+    ).toEqual({ kind: 'unavailable', reason: 'budget' });
+  });
 });

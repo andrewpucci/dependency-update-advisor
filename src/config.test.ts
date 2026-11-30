@@ -6,6 +6,7 @@ import { Ajv } from 'ajv';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { DEFAULT_VERDICTS, loadTrustedReviewConfig, parseReviewConfig } from './config.js';
 import { limit } from './limits.js';
+import { MS_PER_DAY } from './format.js';
 
 const schema = JSON.parse(
   readFileSync(new URL('../schemas/review-config-v1.json', import.meta.url), 'utf8'),
@@ -155,7 +156,7 @@ describe('v1 document contract', () => {
   );
 
   test('rejects oversize text before parsing', () => {
-    expect(parseReviewConfig('x'.repeat(16_385))).toMatchObject({
+    expect(parseReviewConfig('x'.repeat(limit('config.maxBytes') + 1))).toMatchObject({
       ok: false,
       error: { category: 'size' },
     });
@@ -283,7 +284,7 @@ describe('trusted configuration loading', () => {
 
   test('accepts the exact byte limit and rejects overflow', async () => {
     const minimal = '{"version":1}';
-    const root = await checkout(minimal.padEnd(16_384));
+    const root = await checkout(minimal.padEnd(limit('config.maxBytes')));
     expect(await loadTrustedReviewConfig(root)).toEqual(parseReviewConfig(minimal));
     await fs.appendFile(join(root, '.github/dependabot-review.json'), ' ');
     expect(await loadTrustedReviewConfig(root)).toMatchObject({
@@ -315,7 +316,7 @@ describe('bounded descriptor lifecycle', () => {
     async (kind) => {
       const content =
         kind === 'size'
-          ? Buffer.alloc(16_385, 32)
+          ? Buffer.alloc(limit('config.maxBytes') + 1, 32)
           : kind === 'encoding'
             ? Buffer.from([0x80])
             : Buffer.from('{');
@@ -435,19 +436,18 @@ describe('adversarial document agreement', () => {
         version: 1,
         context: { [field]: value },
       });
-    const limit = field === 'sourceRoots' ? 16 : 128;
+    if (field === 'sourceRoots') continue;
+    const count = limit('context.maxSourceCandidates');
     add(
       `${field} exact count`,
       {
         version: 1,
-        context: { [field]: Array.from({ length: limit }, (_, index) => `src/file-${index}.ts`) },
+        context: { [field]: Array.from({ length: count }, (_, index) => `src/file-${index}.ts`) },
       },
       true,
     );
-    add(`${field} count overflow`, {
-      version: 1,
-      context: { [field]: Array.from({ length: limit + 1 }, (_, index) => `src/file-${index}.ts`) },
-    });
+    // One more is a register-evaluated bound, outside the document contract (Amended L12); the
+    // registered configuration length bounds below test it.
   }
   add(
     'duplicate roots remain literal roots',
@@ -535,8 +535,8 @@ describe('adversarial document agreement', () => {
 
   test('multibyte UTF-8 size counts bytes rather than characters', async () => {
     const unicodeJson = '{"version":1,"context":{"sourceRoots":["é"]}}';
-    const exact = unicodeJson.padEnd(16_384 - 1);
-    expect(Buffer.byteLength(exact)).toBe(16_384);
+    const exact = unicodeJson.padEnd(limit('config.maxBytes') - 1);
+    expect(Buffer.byteLength(exact)).toBe(limit('config.maxBytes'));
     expect(parseReviewConfig(exact).ok).toBe(true);
     const root = await checkout(exact);
     expect((await loadTrustedReviewConfig(root)).ok).toBe(true);
@@ -554,7 +554,7 @@ describe('adversarial document agreement', () => {
 
 describe('loader refusal and read budgets', () => {
   test('overflow reads consume only the detection byte and close', async () => {
-    const root = await checkout(Buffer.alloc(30_000, 32));
+    const root = await checkout(Buffer.alloc(limit('config.maxBytes') + 13_616, 32));
     const handle = await fs.open(join(root, '.github/dependabot-review.json'), 'r');
     const read = vi.spyOn(handle, 'read');
     const close = vi.spyOn(handle, 'close');
@@ -564,7 +564,7 @@ describe('loader refusal and read budgets', () => {
       error: { category: 'size' },
     });
     expect(read.mock.calls.reduce((total, [options]) => total + (options?.length ?? 0), 0)).toBe(
-      16_385,
+      limit('config.maxBytes') + 1,
     );
     expect(close).toHaveBeenCalledOnce();
   });
@@ -621,7 +621,7 @@ describe('loader refusal and read budgets', () => {
 });
 
 describe('C3 configuration amendment', () => {
-  test.each([0, 31, 1.5, '1', null, false, {}, []].map((value) => ({ value })))(
+  test.each([0, -1, 1.5, '1', null, false, {}, []].map((value) => ({ value })))(
     'rejects window $value in parser and schema',
     ({ value: minimumReleaseAgeDays }) => {
       const document = { version: 1, policy: { minimumReleaseAgeDays } };
@@ -633,13 +633,34 @@ describe('C3 configuration amendment', () => {
     },
   );
 
-  test.each([1, 30])('retains an explicit %i day window', (minimumReleaseAgeDays) => {
+  test.each([1, 30, 365, 100_000])('retains an explicit %i day window', (minimumReleaseAgeDays) => {
     const document = { version: 1, policy: { minimumReleaseAgeDays } };
     const result = parseReviewConfig(JSON.stringify(document));
     if (!result.ok) throw new Error('expected valid configuration');
     expect(validateSchema(document)).toBe(true);
     expect(result.config.policy.minimumReleaseAgeDays).toBe(minimumReleaseAgeDays);
     expect(result.minimumReleaseAgeDaysExplicit).toBe(true);
+  });
+
+  test('the release-age window admits config.maxReleaseAgeDays and rejects one more day in parser and schema', () => {
+    const days = limit('config.maxReleaseAgeDays');
+    // The bound is the ECMAScript time range: its last millisecond is a valid Date, the next is not.
+    expect(Number.isNaN(new Date(days * MS_PER_DAY).getTime())).toBe(false);
+    expect(Number.isNaN(new Date(days * MS_PER_DAY + 1).getTime())).toBe(true);
+    expect(Number.isSafeInteger(days * MS_PER_DAY)).toBe(true);
+    const at = (minimumReleaseAgeDays: number) => ({
+      version: 1,
+      policy: { minimumReleaseAgeDays },
+    });
+    expect(parseReviewConfig(JSON.stringify(at(days))).ok).toBe(true);
+    expect(validateSchema(at(days))).toBe(true);
+    for (const value of [days + 1, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(parseReviewConfig(JSON.stringify(at(value)))).toMatchObject({
+        ok: false,
+        error: { field: 'policy.minimumReleaseAgeDays' },
+      });
+      expect(validateSchema(at(value))).toBe(false);
+    }
   });
 
   test('defaults the window without making it explicit and freezes shared defaults', () => {
@@ -683,23 +704,30 @@ describe('registered configuration length bounds', () => {
     });
   });
 
-  test('the source root cap admits exactly the registered count and rejects one more', () => {
-    const cap = limit('context.maxSourceRoots');
+  test('source roots have no count of their own: 17 and 385 roots are accepted', () => {
+    // The 16-root cap is deleted (L11, item 9): a root only filters paths already listed.
     const roots = (count: number) => Array.from({ length: count }, (_, i) => `src/root-${i}`);
-    expect(parseReviewConfig(document({ sourceRoots: roots(cap) }))).toMatchObject({ ok: true });
-    expect(parseReviewConfig(document({ sourceRoots: roots(cap + 1) }))).toMatchObject({
-      ok: false,
-      error: { field: 'context.sourceRoots' },
-    });
+    for (const count of [17, 385])
+      expect(parseReviewConfig(document({ sourceRoots: roots(count) }))).toMatchObject({
+        ok: true,
+      });
   });
 
   test('the excerpt file cap admits exactly the registered count and rejects one more', () => {
     const cap = limit('context.maxSourceCandidates');
     const files = (count: number) => Array.from({ length: count }, (_, i) => `src/file-${i}.ts`);
     expect(parseReviewConfig(document({ excerptFiles: files(cap) }))).toMatchObject({ ok: true });
-    expect(parseReviewConfig(document({ excerptFiles: files(cap + 1) }))).toMatchObject({
+    expect(parseReviewConfig(document({ excerptFiles: files(cap + 1) }))).toEqual({
       ok: false,
-      error: { field: 'context.excerptFiles' },
+      error: {
+        file: '.github/dependabot-review.json',
+        category: 'limits',
+        field: 'context.excerptFiles',
+        bound: 'context.maxSourceCandidates',
+        with: ['limits.githubRequests.snapshot (default)'],
+      },
     });
+    // The schema no longer carries the count: the register evaluates it at the file's settings.
+    expect(validateSchema(JSON.parse(document({ excerptFiles: files(cap + 1) })))).toBe(true);
   });
 });

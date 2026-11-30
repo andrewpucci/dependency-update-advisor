@@ -1,3 +1,4 @@
+import { limit } from '../limits.js';
 import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
 import { expect, test } from 'vite-plus/test';
@@ -9,7 +10,7 @@ import {
   preparedAnalysis,
 } from '../../tests/parity/analysis.js';
 import {
-  ANALYSIS_LIMITS,
+  analysisLimits,
   prepareAnalysisBatch,
   preparedSnapshot,
   receiveAnalysisReply,
@@ -32,7 +33,7 @@ test.each(['x', 'é', '🙂', '"', '\n'])(
   async (character) => {
     const { batch } = await preparedAnalysis();
     const document = analysisDocument(batch);
-    document.assessments[0].reason.text = sized(ANALYSIS_LIMITS.textBytes, character);
+    document.assessments[0].reason.text = sized(analysisLimits().textBytes, character);
     expect((await validate(batch, document)).kind).toBe('validated');
     document.assessments[0].reason.text += 'a';
     expect((await validate(batch, document)).kind).toBe('failed');
@@ -87,7 +88,7 @@ test('follow-up descriptions and list lengths accept the byte ceiling and reject
 
 test('references obey a lower caller ceiling without confusing distinct sources with duplicates', async () => {
   const { input } = await analysisScenario();
-  const ready = prepareAnalysisBatch({ ...input, limits: { ...ANALYSIS_LIMITS, references: 1 } });
+  const ready = prepareAnalysisBatch({ ...input, limits: { ...analysisLimits(), references: 1 } });
   if (ready.kind !== 'prepared') throw new Error('fixture');
   const snapshot = preparedSnapshot(ready.batch)!;
   const unit = snapshot.units.find(
@@ -141,7 +142,7 @@ test('exact attributable unit bytes retain every required record or reject the w
   const ready = prepareAnalysisBatch({
     ...input,
     unitIds: [input.unitIds[0]],
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (ready.kind !== 'prepared') throw new Error('fixture');
   const wire = JSON.parse(ready.batch.request.messages[1].content);
@@ -159,7 +160,7 @@ test('exact attributable unit bytes retain every required record or reject the w
   const exact = prepareAnalysisBatch({
     ...input,
     unitIds: [input.unitIds[0]],
-    limits: { ...ANALYSIS_LIMITS, unitBytes },
+    limits: { ...analysisLimits(), unitBytes },
   });
   expect(exact.kind).toBe('prepared');
   if (exact.kind !== 'prepared') throw new Error('fixture');
@@ -168,18 +169,18 @@ test('exact attributable unit bytes retain every required record or reject the w
     prepareAnalysisBatch({
       ...input,
       unitIds: [input.unitIds[0]],
-      limits: { ...ANALYSIS_LIMITS, unitBytes: unitBytes - 1 },
+      limits: { ...analysisLimits(), unitBytes: unitBytes - 1 },
     }),
   ).toEqual({ kind: 'invalid', attempted: false, category: 'budget' });
 });
 
 test('every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle', async () => {
   const { input } = await analysisScenario();
-  for (const [key, ceiling] of Object.entries(ANALYSIS_LIMITS)) {
+  for (const [key, ceiling] of Object.entries(analysisLimits())) {
     for (const value of [ceiling + 1, 0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
       const result = prepareAnalysisBatch({
         ...input,
-        limits: { ...ANALYSIS_LIMITS, [key]: value },
+        limits: { ...analysisLimits(), [key]: value },
       });
       expect(result.kind).toBe('invalid');
       expect(result).not.toHaveProperty('batch');
@@ -188,12 +189,20 @@ test('every declared resource limit rejects larger, unsafe, fractional and incom
   expect(
     prepareAnalysisBatch({
       ...input,
-      limits: { ...ANALYSIS_LIMITS, responseBytes: ANALYSIS_LIMITS.responseBytes - 1 },
+      limits: { ...analysisLimits(), responseBytes: analysisLimits().responseBytes - 1 },
+    }).kind,
+  ).toBe('invalid');
+  // One completion token needs one token's escaped bytes plus the envelope allowance.
+  const oneToken = limit('analysis.maxTokenEscapedBytes') + limit('analysis.responseEnvelopeBytes');
+  expect(
+    prepareAnalysisBatch({
+      ...input,
+      limits: { ...analysisLimits(), completionTokens: 1, responseBytes: oneToken - 1 },
     }).kind,
   ).toBe('invalid');
   const lower = prepareAnalysisBatch({
     ...input,
-    limits: { ...ANALYSIS_LIMITS, completionTokens: 1, responseBytes: 128 * 6 + 65536 },
+    limits: { ...analysisLimits(), completionTokens: 1, responseBytes: oneToken },
   });
   expect(lower.kind).toBe('prepared');
   if (lower.kind !== 'prepared') throw new Error('fixture');
@@ -221,7 +230,7 @@ test('a shared vetted URL cannot lend one member the other member’s source ali
   const prepared = prepareAnalysisBatch({
     ...input,
     inventory: formDecisionUnits(accepted.packet),
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (prepared.kind !== 'prepared') throw new Error('fixture preparation');
   const batch = prepared.batch,
@@ -272,18 +281,19 @@ test('a shared vetted URL cannot lend one member the other member’s source ali
 
 test('budgets fit a reasoning-model reply and keep the response ceiling tied to the formula', () => {
   // Observed 2026-11-12: reasoning replies used 4.1k-8.0k completion tokens and took 58-101 s.
-  expect(ANALYSIS_LIMITS).toMatchObject({
+  expect(analysisLimits()).toMatchObject({
     completionTokens: 16_384,
     requestTimeoutMs: 240_000,
-    responseBytes: 12_648_448,
+    responseBytes: 16_842_752,
   });
-  expect(ANALYSIS_LIMITS.responseBytes).toBe(ANALYSIS_LIMITS.completionTokens * 128 * 6 + 65_536);
-  // Every input bound is unchanged.
-  expect(ANALYSIS_LIMITS).toMatchObject({
+  // The token bound is already in JSON-escaped bytes, so no escape multiplier applies.
+  expect(analysisLimits().responseBytes).toBe(analysisLimits().completionTokens * 1_024 + 65_536);
+  // The input bounds follow the context window (L11, Q13(a) and Q15(a), #383).
+  expect(analysisLimits()).toMatchObject({
     maxUnits: 8,
-    sourceBytes: 2_048,
-    unitBytes: 65_536,
-    requestBytes: 262_144,
+    sourceBytes: 3_782,
+    unitBytes: 121_026,
+    requestBytes: 245_755,
   });
 });
 
@@ -291,7 +301,44 @@ test('the old response ceiling is too small for the new completion budget', asyn
   const { input } = await analysisScenario();
   const result = prepareAnalysisBatch({
     ...input,
-    limits: { ...ANALYSIS_LIMITS, responseBytes: 3_211_264 },
+    limits: { ...analysisLimits(), responseBytes: 3_211_264 },
   });
   expect(result).toEqual({ kind: 'invalid', attempted: false, category: 'budget' });
+});
+
+test('a maximal documented Mistral envelope fits the envelope allowance', () => {
+  // L11 exit D10(a): the documented fields at their bounds, every content chunk a thinking chunk
+  // wrapping one empty text chunk; the token text itself is counted by the completion tokens.
+  const large = Number.MAX_SAFE_INTEGER;
+  const envelope = {
+    id: 'f'.repeat(64),
+    object: 'chat.completion',
+    created: large,
+    model: '\u0000'.repeat(limit('config.maxModelCodeUnits')),
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: Array.from({ length: limit('analysis.maxContentChunks') }, () => ({
+            type: 'thinking',
+            thinking: [{ type: 'text', text: '' }],
+          })),
+          tool_calls: null,
+          prefix: false,
+        },
+        finish_reason: 'stop',
+        logprobs: null,
+      },
+    ],
+    usage: {
+      prompt_tokens: large,
+      completion_tokens: large,
+      total_tokens: large,
+      prompt_audio_seconds: null,
+    },
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(envelope));
+  expect(bytes).toBe(4_961);
+  expect(bytes).toBeLessThan(limit('analysis.responseEnvelopeBytes'));
 });

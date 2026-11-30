@@ -11,7 +11,7 @@ import { collectSourceContext } from '../context.js';
 import { parseReviewConfig } from '../config.js';
 import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
-import { ANALYSIS_LIMITS, prepareAnalysisBatch, preparedSnapshot } from './contract.js';
+import { analysisLimits, prepareAnalysisBatch, preparedSnapshot } from './contract.js';
 import { analyzeMistralBatch } from './mistral.js';
 
 const options = { apiKey: 'SYNTHETIC_MODEL_KEY', deadlineMs: 1000 };
@@ -108,7 +108,7 @@ test('real C2 configuration/path failure cannot form a T4-backed analysis reques
         ...input,
         config,
         inventory: formDecisionUnits(accepted.packet),
-        limits: ANALYSIS_LIMITS,
+        limits: analysisLimits(),
       });
       if (prepared.kind === 'prepared')
         await analyzeMistralBatch(prepared.batch, options, { fetch, now: () => 0 });

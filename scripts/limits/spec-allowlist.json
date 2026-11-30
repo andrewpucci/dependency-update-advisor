@@ -6,12 +6,6 @@
     "reason": "measurement: about 20,000 list elements fitting under the node cap, measured on yaml@2.9.1 on 2026-11-11, not a register value"
   },
   {
-    "file": "docs/specs/SPEC-actions-inventory.md",
-    "line": "composition: C4 `x: {` with 60,000 commas measured 35 ms `budget` before and",
-    "values": [60000],
-    "reason": "measurement: the 60,000-comma test document from the 2026-11-11 timing, an input size, not a register value"
-  },
-  {
     "file": "docs/specs/SPEC-advisory-lookup.md",
     "line": "any of package or package@version\", up to 1,000 packages, as long as the",
     "values": [1000],
@@ -31,27 +25,15 @@
   },
   {
     "file": "docs/specs/SPEC-advisory-lookup.md",
-    "line": "| Discovery page size   | `limit:advisory.discovery.pageSize`                       | A 100-record `pillow` page was 1,009,662 bytes against the `limit:evidence.envelope.maxResponseBytes` cap; the cited size leaves about half. |",
+    "line": "| Discovery page size   | `limit:advisory.discovery.pageSize`                       | A 100-record `pillow` page was 1,009,662 bytes against the `limit:evidence.envelope.maxResponseBytes` cap; item 6 resends big pages smaller. |",
     "values": [100],
     "reason": "measurement: the 100-record pillow page from the 2026-11-20 probe, an observed page, not a register value"
   },
   {
-    "file": "docs/specs/SPEC-complexity-review.md",
-    "line": "reject reports exceeding 60,000 characters.",
-    "values": [60000],
-    "reason": "pending amendment (L10): approved spec states the value"
-  },
-  {
     "file": "docs/specs/SPEC-event-verification.md",
     "line": "- 3 of 92 open `nodejs/node` PRs and 5 of 100 open `home-assistant/core` PRs",
-    "values": [100],
+    "values": [100, 92],
     "reason": "measurement: the number of open home-assistant/core PRs sampled in the 2026-10-24 survey, not a register value"
-  },
-  {
-    "file": "docs/specs/SPEC-evidence-coverage.md",
-    "line": "hour per repository, or 15,000 for resources in a GitHub Enterprise Cloud",
-    "values": [15000],
-    "reason": "external: quotes GitHub's documented or observed limit, not a register value"
   },
   {
     "file": "docs/specs/SPEC-evidence-coverage.md",
@@ -80,7 +62,7 @@
   {
     "file": "docs/specs/SPEC-evidence-coverage.md",
     "line": "512-attempt ceiling before any read. Raised, its 92 malware lookups ran and",
-    "values": [512],
+    "values": [512, 92],
     "reason": "historical measurement: the R1 demand run (PR #276) records the limits in force when it ran, not the current register value"
   },
   {
@@ -169,7 +151,7 @@
   },
   {
     "file": "docs/specs/SPEC-mistral-transport.md",
-    "line": "| Follow-up description                              | `limit:analysis.followupBytes`                                             | Does not expand the baseline's 280-character bound.                                                                    |",
+    "line": "| Follow-up description                              | `limit:analysis.followupBytes`                                             | Does not expand the baseline's 280-character bound.                                                       |",
     "values": [280],
     "reason": "historical: the baseline reviewer's bound, not a register value"
   },
@@ -181,19 +163,13 @@
   },
   {
     "file": "docs/specs/SPEC-review-orchestration.md",
-    "line": "expectations of an analysis deadline of 755,000 ms (job start -100,000) and",
-    "values": [100000],
-    "reason": "test fixture: the injected job-start clock offset in a recorded src/pipeline.test.ts expectation, not a register value"
-  },
-  {
-    "file": "docs/specs/SPEC-review-orchestration.md",
     "line": "covers any non-200 or redirected response, is replaced in the M1 category",
     "values": [200],
     "reason": "HTTP status code: the 200 OK status, not a register value"
   },
   {
     "file": "docs/specs/SPEC-review-orchestration.md",
-    "line": "- `http-server` \u2014 status 500 through 599; and",
+    "line": "- `http-server` — status 500 through 599; and",
     "values": [500],
     "reason": "HTTP status code: the 5xx range start for the http-server category, not a register value"
   },
@@ -241,14 +217,62 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "repository, or 15,000 for Enterprise Cloud resources",
-    "values": [15000],
-    "reason": "external: quotes GitHub's documented or observed limit, not a register value"
-  },
-  {
-    "file": "docs/specs/SPEC-limit-register.md",
     "line": "errors report 65,536 characters, and third-party sources disagree on whether",
     "values": [65536],
     "reason": "external: quotes GitHub's documented or observed limit, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-comment-experience.md",
+    "line": "vulnerability evidence unavailable for 92 units.",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-comment-experience.md",
+    "line": "that names every member with a required record (92 of the 93), all 21",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-comment-experience.md",
+    "line": "vulnerability evidence was unavailable for 92 of 93 units because research",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-evidence-coverage.md",
+    "line": "- Signals reserves six attempts per member, so 92 members exceed its fixed",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-evidence-coverage.md",
+    "line": "registry identity, as S1's npm row defines (92 of the 93 records in R1; the",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-evidence-coverage.md",
+    "line": "members; R1's 93 records are 92 members. The units are:",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-evidence-coverage.md",
+    "line": "(92 members). A fractional product rounds up; a request share is never",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "Checkpoint B's 92-member criterion depends on packet bytes, attempts, and",
+    "values": [92],
+    "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-review-packet.md",
+    "line": "[scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)",
+    "values": [115],
+    "reason": "name: a link anchor naming the scenario's pull request numbers (115 to 118 and 120), not a register value"
   }
 ]

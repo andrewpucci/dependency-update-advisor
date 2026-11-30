@@ -2,7 +2,7 @@ import { types } from 'node:util';
 import { createHash } from 'node:crypto';
 import type { JsonValue } from '../github-read.js';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type EvidenceReason,
   type PacketChange,
   type PacketSource,
@@ -380,7 +380,7 @@ function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 function commandText(value: string) {
-  requireMetadata(Buffer.byteLength(value) <= PACKET_LIMITS.textBytes, 'budget');
+  requireMetadata(Buffer.byteLength(value) <= packetLimits().textBytes, 'budget');
   for (const char of value) {
     const code = char.codePointAt(0)!;
     requireMetadata(

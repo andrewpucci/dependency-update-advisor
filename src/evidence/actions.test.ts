@@ -13,6 +13,9 @@ import { parseReviewConfig } from '../config.js';
 import { collectNpmInventory } from './npm.js';
 import { createGithubReadSession } from '../github-read.js';
 import { actionsScenario } from '../../tests/parity/actions-inventory.js';
+import { limit } from '../limits.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
 const BASE = 'b'.repeat(40),
@@ -658,6 +661,27 @@ test('occurrence and alias budgets accumulate across base/head files', async () 
       .reasons,
   ).toContain('budget');
 });
+test('workflow extraction is charged against the retained cap as it grows, across base and head', async () => {
+  // 100 anchored steps aliased in 300 jobs: 30,000 occurrences, about 3.6 MB of JSON, from 11 KB.
+  const steps = Array.from({ length: 100 }, (_, i) => `{uses: example/action@v${i}}`).join(', ');
+  const jobs = Array.from({ length: 300 }, (_, i) => `j${i}: {steps: *s}`).join(', ');
+  const aliased = `jobs: {a: {steps: &s [${steps}]}, ${jobs}}\n`;
+  const f = fixture();
+  Object.assign(f.input.limits, { maxAliasExpansions: 1_000, maxOccurrences: 100_000 });
+  f.files[`base:${workflow}`] = aliased;
+  f.files[`head:${workflow}`] = yaml('v2');
+  const result = inventory(await collectActionsInventory(f.input, { session: f.session }));
+  // The base extraction outgrows the 1,000,000-byte cap before it is kept; the head is read.
+  expect(result.gaps).toContainEqual({
+    path: workflow,
+    side: 'base',
+    jobId: null,
+    stepIndex: null,
+    reason: 'budget',
+  });
+  expect(result.workflows.find((w) => w.side === 'base')?.state).toBe('unavailable');
+  expect(result.workflows.find((w) => w.side === 'head')?.state).toBe('present');
+});
 test('workflow limits and later read failures retain earlier changes', async () => {
   const f = fixture(),
     other = '.github/workflows/other.yml';
@@ -924,3 +948,44 @@ test.each(['empty', 'omission'] as const)(
     ).toBe(true);
   },
 );
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the collector hands the reader the run's
+// Actions limits (src/collection.ts), so a setting below the default trims there with budget.
+test('limits.evidenceBytes.actionsRetained below its default: the inventory is trimmed to the setting with budget', async () => {
+  const f = fixture();
+  many(f, 6);
+  const fullSize = Buffer.byteLength(
+    JSON.stringify(inventory(await collectActionsInventory(f.input, { session: f.session }))),
+  );
+  expect(fullSize - 1).toBeLessThan(limit('w2.actions.maxRetainedBytes'));
+  await atSettings({ 'limits.evidenceBytes.actionsRetained': fullSize - 1 }, async () => {
+    f.input.limits.maxRetainedBytes = w2EvidenceLimits().actions.maxRetainedBytes;
+    const limited = inventory(await collectActionsInventory(f.input, { session: f.session }));
+    expect(limited.coverage).toMatchObject({ status: 'partial', reasons: ['budget'] });
+    expect(Buffer.byteLength(JSON.stringify(limited))).toBeLessThanOrEqual(fullSize - 1);
+  });
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): workflows past the setting are skipped.
+test('limits.coverage.workflows below its default: workflows past the setting are skipped with budget', async () => {
+  const setting = 2;
+  expect(setting).toBeLessThan(limit('w2.actions.maxWorkflows'));
+  const f = fixture();
+  const paths = [workflow, ...['a', 'b', 'c'].map((name) => `.github/workflows/${name}.yml`)];
+  for (const path of paths.slice(1)) {
+    f.discovery.files = [
+      ...f.discovery.files,
+      { path, previousPath: null, status: 'modified', blobSha: null },
+    ];
+    for (const side of ['base', 'head'])
+      f.files[`${side}:${path}`] = f.files[`${side}:${workflow}`];
+  }
+  await atSettings({ 'limits.coverage.workflows': setting }, async () => {
+    f.input.limits.maxWorkflows = w2EvidenceLimits().actions.maxWorkflows;
+    expect(f.input.limits.maxWorkflows).toBe(setting);
+    const limited = inventory(await collectActionsInventory(f.input, { session: f.session }));
+    expect(limited.coverage.reasons).toContain('budget');
+    const read = paths.filter((path) => f.calls.some((call) => call.endsWith(`:${path}`)));
+    expect(read).toHaveLength(setting);
+  });
+});

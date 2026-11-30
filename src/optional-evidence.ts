@@ -1,4 +1,4 @@
-import { PACKET_LIMITS } from './schema.js';
+import { packetLimits } from './schema.js';
 
 /** One optional record the assembler dropped to keep a valid packet inside its budgets. */
 export type DroppedOptional = Readonly<{
@@ -125,9 +125,9 @@ export function fitOptionalEvidence(input: OptionalInput) {
     proofBytes -= proof.bytes;
     dropped.push({ kind: 'proof', ecosystem: proof.ecosystem, key: proof.key });
   };
-  while (verdictCount > PACKET_LIMITS.reachability && pending.length) dropGroup();
-  while (proofCount > PACKET_LIMITS.relationships && droppable.length) dropProof();
-  while (total() > PACKET_LIMITS.bytes && (pending.length || droppable.length))
+  while (verdictCount > packetLimits().reachability && pending.length) dropGroup();
+  while (proofCount > packetLimits().relationships && droppable.length) dropProof();
+  while (total() > packetLimits().bytes && (pending.length || droppable.length))
     if (pending.length) dropGroup();
     else dropProof();
   return {

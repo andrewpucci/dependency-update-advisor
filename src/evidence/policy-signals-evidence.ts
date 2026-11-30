@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketChange,
   type PacketSource,
   type EvidenceReason,
 } from '../schema.js';
 import type { Finding } from '../policy.js';
 import { advisoryCheck, AdvisoryFailure } from './advisory-read.js';
-import { limit } from '../limits.js';
+import { limit, SIGNAL_EXCERPT } from '../limits.js';
 import { UpstreamFailure } from './upstream-read.js';
 import { enrichmentBytes, packetBytesOf } from './common.js';
 import type { Observation, PolicySignalInput, SignalEnrichment } from './policy-signals.js';
@@ -24,17 +24,16 @@ export function observe<T>(read: () => T): Observation<T> {
   }
 }
 export type OptionalCategory = 'publishTime' | 'deprecation' | 'trust' | 'publisher' | 'license';
-const REASON_CODE_UNITS = limit('signals.reasonCodeUnits');
 /** Bounds a registry reason by UTF-16 units without splitting a surrogate pair. */
 export function boundedReason(value: string): string {
   const clean = value.replace(/[\p{Cc}\p{Cs}]/gu, ' ');
-  if (clean.length <= REASON_CODE_UNITS) return clean;
+  if (clean.length <= limit('signals.reasonCodeUnits')) return clean;
   let kept = '';
   for (const point of clean) {
-    if (kept.length + point.length > REASON_CODE_UNITS) break;
+    if (kept.length + point.length > limit('signals.reasonCodeUnits')) break;
     kept += point;
   }
-  return kept + ' [reason truncated]';
+  return kept + SIGNAL_EXCERPT.reasonMarker;
 }
 type KnownSignal = { url: string; value: unknown; reasons?: EvidenceReason[]; bothSides?: boolean };
 function signalSubject(change: PacketChange, side: 'base' | 'head') {
@@ -123,7 +122,7 @@ export function recordSignal(
 ): PacketSource {
   advisoryCheck(signalSubject(change, side));
   const excerpt = known ? JSON.stringify(known.value) : '';
-  if (known && excerpt.length > PACKET_LIMITS.excerptCodeUnits) {
+  if (known && excerpt.length > packetLimits().excerptCodeUnits) {
     known = null;
     reason = 'truncated';
   }
@@ -186,7 +185,7 @@ const OPTIONAL_CATEGORIES = [
 /**
  * Attempts need no runtime cap: each member's come from fixed call sites over its sides and the
  * categories (at most 15 by reading the collectors; tests pin it), with no loop over untrusted
- * data, and members are bounded by `PACKET_LIMITS.changes`.
+ * data, and members are bounded by `packetLimits().changes`.
  */
 export const SIGNAL_ATTEMPTS_PER_MEMBER = limit('signals.attemptsPerMember');
 export { enrichmentBytes };
@@ -200,14 +199,14 @@ function fitsBytes(input: PolicySignalInput, bytes: { packet: number; retained: 
 export function signalBounds(input: PolicySignalInput, output: SignalEnrichment) {
   advisoryCheck(
     output.changes.every((c) =>
-      Object.values(c.evidence).every((e) => e.sourceIds.length <= PACKET_LIMITS.listEntries),
+      Object.values(c.evidence).every((e) => e.sourceIds.length <= packetLimits().listEntries),
     ),
     'budget',
   );
   advisoryCheck(
-    output.sources.length <= PACKET_LIMITS.sources &&
+    output.sources.length <= packetLimits().sources &&
       output.findings.length <=
-        Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) &&
+        Math.min(packetLimits().findings, input.findings.length + input.limits.maxFindings) &&
       fitsBytes(input, enrichmentBytes(output)),
     'budget',
   );

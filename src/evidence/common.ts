@@ -1,6 +1,6 @@
 import { types } from 'node:util';
 import { limit } from '../limits.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 
 /** Plain data only: no proxy, foreign prototype, accessor, symbol, or prototype-shaped key. */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -59,6 +59,21 @@ export function longestFittingPrefix<T>(
   }
   return prefix(low);
 }
+
+/**
+ * A page-size retry ladder from a register page size down to 1: each size is the one above divided
+ * by its smallest prime factor, so every size divides every larger one. From a power of two this is
+ * plain halving.
+ */
+export function divisorChain(start: number): number[] {
+  const sizes = [start];
+  for (let size = start; size > 1; sizes.push(size)) {
+    let factor = 2;
+    while (size % factor !== 0) factor++;
+    size /= factor;
+  }
+  return sizes;
+}
 const PACKET_FIELDS = new Set(['changes', 'sources', 'findings']);
 /**
  * Serialized sizes of a stage's output, each part serialized once: `packet` is what it adds to the
@@ -88,7 +103,7 @@ export function enrichmentBytes(output: object): { packet: number; retained: num
 export function validPacketBytes(value: unknown): boolean {
   return (
     value === undefined ||
-    (Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= PACKET_LIMITS.bytes)
+    (Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= packetLimits().bytes)
   );
 }
 /**
@@ -96,5 +111,5 @@ export function validPacketBytes(value: unknown): boolean {
  * or the whole packet limit for a caller whose packet holds nothing else.
  */
 export function packetBytesOf(input: { packetBytes?: number }): number {
-  return input.packetBytes ?? PACKET_LIMITS.bytes;
+  return input.packetBytes ?? packetLimits().bytes;
 }

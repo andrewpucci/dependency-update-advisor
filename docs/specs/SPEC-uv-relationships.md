@@ -500,6 +500,15 @@ The plan and auto execution are approved as recorded above.
 `reconcileUvGraph(input: unknown): UvGraphResult` is the synchronous, pure entry
 point in `src/evidence/uv-graph.ts`. Supply an object with `binding`, an authentic
 U1 result as `metadata`, and `limits: { maxGraphWork, maxRetainedBytes }`.
+Amended (L11, exit decisions D9(a) and D11(a); approved by the maintainer on
+2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+in production, `maxGraphWork` is `limit:w2.graph.maxGraphWork`, the npm graph
+stage's measured CPU harm point. Corroboration reserves
+`limit:uv.corroborationWorkPerEntry` work units for every claim, changed
+member and source before it compares them: the most fixed visits the two
+candidate builds and the comparison make to one entry.
+
 Both limits are trusted positive safe integers. The optional `corroboration`
 property accepts one of these forms:
 

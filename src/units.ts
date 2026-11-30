@@ -132,7 +132,8 @@ function canonical(value: unknown): unknown {
     );
   return value;
 }
-const actions: Record<GroupingReason, string> = {
+/** Each grouping reason's next action; UNIT_TEXT in src/limits.ts is pinned to these texts. */
+export const GROUPING_ACTIONS: Readonly<Record<GroupingReason, string>> = {
   independent_change: 'Assess this change using its own evidence.',
   actions_occurrence: 'Assess this exact workflow occurrence using its own evidence.',
   unknown_role: 'Establish the dependency role or assess this change independently.',
@@ -347,7 +348,8 @@ function multiAnchor(rel: Relation, anchors: Change[]): Assignment {
   };
 }
 function grouping(packet: Packet, change: Change, reachability: ReachabilityIndex): Assignment {
-  // ponytail: scans stay bounded by 128 changes and 256 proofs; index only if those packet caps grow.
+  // ponytail: scans stay bounded by limit:packet.changesMax changes and twice as many proofs;
+  // at 256 they took under 3% of a largest-expansion run (L11 exit D1(b)). Index if that grows.
   const eligible = eligibility(packet, change);
   if (typeof eligible === 'string') return standalone(eligible);
   const anchors = directAnchors(packet, change, eligible.root);
@@ -397,7 +399,7 @@ export function formDecisionUnits(input: Packet): UnitInventory {
         proofKeys: group ? group.proofs.sort() : [],
         verdictKeys: group ? group.verdicts.sort() : [],
         relationshipLimits: group ? [] : assignment.limits,
-        relationship: { reason, nextAction: actions[reason] },
+        relationship: { reason, nextAction: GROUPING_ACTIONS[reason] },
       },
     ];
   });

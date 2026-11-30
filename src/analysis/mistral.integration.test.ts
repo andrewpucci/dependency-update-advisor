@@ -7,7 +7,7 @@ import {
 import { summarizeDecisionCoverage } from '../units.js';
 import type { AssessmentState } from '../policy.js';
 import {
-  ANALYSIS_LIMITS,
+  analysisLimits,
   prepareAnalysisBatch,
   preparedSnapshot,
   type PreparedAnalysisBatch,
@@ -119,7 +119,7 @@ test('additions, removals, declarations and uv variants keep their exact origina
     const prepared = prepareAnalysisBatch({
       ...input,
       unitIds: [unit.id],
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
     });
     if (prepared.kind !== 'prepared') throw new Error('fixture preparation');
     const fetch = vi.fn(async () => response(prepared.batch));
@@ -151,7 +151,7 @@ test.each([false, true])(
       const prepared = prepareAnalysisBatch({
         ...input,
         unitIds: [unit.id],
-        limits: ANALYSIS_LIMITS,
+        limits: analysisLimits(),
       });
       if (prepared.kind !== 'prepared') throw new Error('fixture');
       results.push(

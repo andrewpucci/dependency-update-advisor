@@ -308,6 +308,44 @@ arrays, shorten identities, or delete findings to fit.
 | References, reasons, extras/groups, or action texts in one list | `limit:packet.listEntries` entries; each action text also obeys the text cap                                                        |
 | Source context                                                  | Existing C2 caps, including `limit:packet.contextBytes` serialized bytes and `limit:packet.excerptCodeUnits` code units per excerpt |
 
+The serialized byte cap is derived from runner heap, not chosen. It is the
+old-generation heap of the smallest runner (`limit:runner.heapBytes`), less two
+things: the heap the concurrent model replies can hold
+(`limit:analysis.replyHeapBytes`) and the decision-unit expansion at its
+structural maximum (`limit:runner.unitExpansionHeapBytes`). That remainder is
+divided by the measured heap per packet byte on the densest valid packet shape
+(`limit:runner.heapBytesPerPacketByte`). The count and field caps above usually
+keep real packets far below it.
+
+- Amended (L11; approved by the maintainer on 2026-11-28,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  the heap is sized from runner memory and the decision-unit expansion is set
+  aside, as SPEC-limit-register section 5 describes.
+- Amended (L11, Q10(a); approved by the maintainer on 2026-11-27,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  the cap is the smaller of that analysis-phase value and an evidence-phase
+  value. The evidence-phase value is the runner heap less the evidence the
+  readers keep (`limit:runner.evidenceRetainedHeapBytes`) and the responses
+  in flight at their parse peak, divided by the evidence-phase heap per packet
+  byte (`limit:runner.evidenceHeapBytesPerPacketByte`).
+- Amended (L11, area 12; approved by the maintainer on 2026-11-27,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  the source and verdict counts derive from the byte cap. Each is
+  `limit:packet.bytes` over its smallest valid record
+  (`limit:packet.minSourceBytes`, `limit:packet.minVerdictBytes`), and the
+  verdict count is never below twice `limit:packet.changes`. So the bytes bind
+  first for those two lists, and the count is an early reject before any
+  record is validated. The fact count per dependency, `limit:packet.facts`, is
+  the number of largest facts `limit:packet.contextBytes` holds.
+- Amended (L11, D1(b); approved by the maintainer on 2026-11-29,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  `limit:packet.changes` is an adopter setting whose default is unchanged. Its
+  hard maximum, `limit:packet.changesMax`, is the largest change count at which
+  this cap stays at or above `limit:packet.floorBytes`, within the change
+  counts at which the decision-unit expansion was measured. The expansion term
+  `limit:runner.unitExpansionHeapBytes` follows the setting, as
+  SPEC-limit-register section 5 describes.
+
 The cap deliberately rejects PRs containing more than `limit:packet.changes`
 detected changes.
 [Public PR #307](../../tests/parity/scenarios.md#public-npm-unpaired-additions-pr-307)

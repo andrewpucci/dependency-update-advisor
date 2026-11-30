@@ -1,7 +1,7 @@
-import { ALIAS_RADIX, JSON_ESCAPE_BYTES } from '../format.js';
+import { ALIAS_RADIX } from '../format.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
-import { parseReviewConfig, type ConfigResult } from '../config.js';
+import { parseReviewConfig, runsWith, type ConfigResult } from '../config.js';
 import { byCodeUnit, freeze, isPlainObject } from '../evidence/common.js';
 import {
   formDecisionUnits,
@@ -9,8 +9,7 @@ import {
   type UnitInventory,
   type DecisionUnit,
 } from '../units.js';
-import { PACKET_LIMITS } from '../schema.js';
-import { limit } from '../limits.js';
+import { limit, replyBytesFor } from '../limits.js';
 import type { Finding, PolicyEvaluation, RuleTrace } from '../policy.js';
 import type {
   AnalysisLimits,
@@ -60,7 +59,7 @@ function requireValue(value: unknown, category: AnalysisCategory = 'input'): ass
 export function snapshotData(
   value: unknown,
   budget: { entries: number; bytes: number } = {
-    entries: PACKET_LIMITS.bytes,
+    entries: limit('analysis.projectionEntries'),
     bytes: limit('analysis.projectionBytes'),
   },
   depth = 0,
@@ -131,8 +130,11 @@ function limits(value: unknown, ceilings: AnalysisLimits): AnalysisLimits {
   const result = value as AnalysisLimits;
   requireValue(
     result.responseBytes >=
-      result.completionTokens * limit('analysis.maxTokenCodeUnits') * JSON_ESCAPE_BYTES +
+      replyBytesFor(
+        result.completionTokens,
+        limit('analysis.maxTokenEscapedBytes'),
         limit('analysis.responseEnvelopeBytes'),
+      ),
     'budget',
   );
   return result;
@@ -158,7 +160,11 @@ function runInput(value: unknown, keys: readonly string[], ceilings: AnalysisLim
   const config = input.config as ConfigResult;
   requireValue(config.ok && config.config.analysis, 'configuration');
   const parsed = parseReviewConfig(JSON.stringify(config.config));
-  requireValue(parsed.ok && isDeepStrictEqual(parsed.config, config.config), 'configuration');
+  // The run must evaluate the register built from this config's settings (L12, #384).
+  requireValue(
+    parsed.ok && isDeepStrictEqual(parsed.config, config.config) && runsWith(parsed.config),
+    'configuration',
+  );
   requireValue(Number.isSafeInteger(input.evaluatedAt));
   const inventory = input.inventory as unknown as UnitInventory;
   const canonicalInventory = formDecisionUnits(inventory.packet);
@@ -180,7 +186,23 @@ function runPolicy({ inventory, config, evaluatedAt, limits }: ReturnType<typeof
       inventory.packet.context.status === 'disabled',
     'configuration',
   );
-  return { inventory, config, evaluatedAt, limits, policy };
+  const run = { inventory, config, evaluatedAt, limits, policy };
+  return { ...run, runDigest: digest({ version: IDENTITY_VERSION, ...run }) };
+}
+
+/**
+ * The batch identity version. Version 2 (L11, D1(b) batch identity, approved by the maintainer on
+ * 2026-11-29, #383) hashes the run-wide inputs once, as `runDigest`, and each batch's identity
+ * holds that digest beside its own selection and projection, so preparing a batch no longer
+ * re-encodes the whole inventory. Every input that identified a batch still determines its ID.
+ */
+const IDENTITY_VERSION = 2;
+
+/** The lowercase SHA-256 of the canonical JSON of `value`. */
+function digest(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(value)))
+    .digest('hex');
 }
 
 function selectUnits(
@@ -538,9 +560,14 @@ function projected(
     };
     const requestBytes = Buffer.byteLength(JSON.stringify(request));
     requireValue(requestBytes <= input.limits.requestBytes, 'budget');
-    const identity = canonical({ version: 1, ...input, projection });
-    const batchId = 'v1:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-    return freeze({ ...input, ...maps, batchId, request, requestBytes });
+    const { runDigest, ...batch } = input;
+    const batchId = `v${IDENTITY_VERSION}:${digest({
+      version: IDENTITY_VERSION,
+      run: runDigest,
+      selected: batch.selected,
+      projection,
+    })}`;
+    return freeze({ ...batch, ...maps, batchId, request, requestBytes });
   } catch (error) {
     return analysisFailure(error);
   }

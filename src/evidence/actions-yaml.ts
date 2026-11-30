@@ -1,4 +1,14 @@
-import { Composer, Parser, isAlias, isMap, isNode, isScalar, isSeq, type Node } from 'yaml';
+import {
+  Composer,
+  Parser,
+  isAlias,
+  isMap,
+  isNode,
+  isScalar,
+  isSeq,
+  type Node,
+  type Pair,
+} from 'yaml';
 import type { EvidenceReason } from '../schema.js';
 import { limit } from '../limits.js';
 
@@ -8,8 +18,14 @@ export type YamlLimits = {
   maxYamlDepth: number;
   maxAliasExpansions: number;
   maxOccurrences: number;
+  /**
+   * When set, the cumulative UTF-8 JSON bytes of the jobs, steps and gaps extraction holds, across
+   * every workflow sharing the budget (L11 exit D8(a)): the in-flight state is charged as it
+   * grows, not only once the inventory is assembled.
+   */
+  maxHeldBytes?: number;
 };
-export type YamlBudget = { nodes: number; aliases: number; occurrences: number };
+export type YamlBudget = { nodes: number; aliases: number; occurrences: number; held?: number };
 export type WorkflowUse =
   | { kind: 'external'; action: string; ref: string; refKind: 'sha' | 'unknown' }
   | { kind: 'local'; path: string }
@@ -42,7 +58,7 @@ export function safeIdentity(value: unknown, units = limit('packet.idCodeUnits')
     !/[\p{Cc}\p{Cs}]/u.test(value)
   );
 }
-function debit(budget: YamlBudget, key: keyof YamlBudget, limit: number) {
+function debit(budget: YamlBudget, key: 'nodes' | 'aliases' | 'occurrences', limit: number) {
   need(budget[key] < limit, 'budget');
   budget[key]++;
 }
@@ -111,7 +127,28 @@ function aliases(root: Node) {
 type Value = string | number | boolean | null | Map<string, Value> | Value[];
 type Entry = { node: Node | null; depth: number; assign: (v: Value) => void };
 type Frame = Entry | { leave: Node };
-function queueCollection(node: Node, frame: Entry, stack: Frame[]) {
+/**
+ * How strictly `expand` reads map keys. Workflow files refuse a key that is not a string and any
+ * merge key. A lenient reader, which looks up only the keys it knows, skips a non-string key and a
+ * literal `<<` key as plain data, as YAML's own toJS did, and still refuses a merge through an
+ * alias as unsupported.
+ */
+export type ExpandOptions = Readonly<{ lenientKeys?: boolean }>;
+
+function keyOf(pair: Pair, options: ExpandOptions): string | undefined {
+  const key = isScalar(pair.key) ? pair.key.value : undefined;
+  if (options.lenientKeys === true) {
+    if (typeof key !== 'string') return undefined;
+    if (key !== '<<') return key;
+    need(!isAlias(pair.value), 'unsupported');
+    return undefined;
+  }
+  need(typeof key === 'string');
+  need(key !== '<<', 'unsupported');
+  return key;
+}
+
+function queueCollection(node: Node, frame: Entry, stack: Frame[], options: ExpandOptions) {
   const depth = frame.depth + 1;
   if (isSeq(node)) {
     const out: Value[] = [];
@@ -133,9 +170,8 @@ function queueCollection(node: Node, frame: Entry, stack: Frame[]) {
     frame.assign(out);
     for (let i = node.items.length - 1; i >= 0; i--) {
       const pair = node.items[i];
-      need(isScalar(pair.key) && typeof pair.key.value === 'string');
-      const key = pair.key.value;
-      need(key !== '<<', 'unsupported');
+      const key = keyOf(pair, options);
+      if (key === undefined) continue;
       need(pair.value === null || isNode(pair.value));
       stack.push({
         node: pair.value,
@@ -147,7 +183,17 @@ function queueCollection(node: Node, frame: Entry, stack: Frame[]) {
     }
   }
 }
-function expand(root: Node, limits: YamlLimits, budget: YamlBudget): Value {
+/**
+ * Composes a parsed document into plain values, expanding each alias against
+ * `limits.maxAliasExpansions` and charging every composed node to the node budget; map keys are
+ * read as `options` says.
+ */
+export function expand(
+  root: Node,
+  limits: YamlLimits,
+  budget: YamlBudget,
+  options: ExpandOptions = {},
+): Value {
   const targets = aliases(root),
     active = new Set<Node>();
   let result: Value = null;
@@ -183,7 +229,7 @@ function expand(root: Node, limits: YamlLimits, budget: YamlBudget): Value {
       need(depth < limits.maxYamlDepth, 'budget');
       active.add(node);
       stack.push({ leave: node });
-      queueCollection(node, frame, stack);
+      queueCollection(node, frame, stack, options);
     }
   }
   return result;
@@ -221,6 +267,21 @@ function use(value: Value, budget: YamlBudget, limits: YamlLimits): WorkflowUse 
   };
 }
 type Extraction = { budget: YamlBudget; limits: YamlLimits; gaps: YamlGap[] };
+/**
+ * Charges one value extraction keeps to the held-bytes budget: its JSON bytes and one separator,
+ * so the sum bounds the JSON of the arrays that hold it. Throws budget past the cap.
+ */
+function hold(state: Extraction, value: unknown) {
+  const max = state.limits.maxHeldBytes;
+  if (max === undefined) return;
+  const held = (state.budget.held ?? 0) + Buffer.byteLength(JSON.stringify(value)) + 1;
+  need(held <= max, 'budget');
+  state.budget.held = held;
+}
+function addGap(state: Extraction, gap: YamlGap) {
+  hold(state, gap);
+  state.gaps.push(gap);
+}
 function readUse(
   raw: Value,
   jobId: string,
@@ -231,7 +292,7 @@ function readUse(
     return use(raw, state.budget, state.limits);
   } catch (e) {
     if (e instanceof YamlFailure && e.reason === 'budget') throw e;
-    state.gaps.push({
+    addGap(state, {
       jobId,
       stepIndex,
       reason: e instanceof YamlFailure ? e.reason : 'malformed',
@@ -239,22 +300,26 @@ function readUse(
     return { kind: 'unsupported' };
   }
 }
+function held<T>(state: Extraction, value: T): T {
+  hold(state, value);
+  return value;
+}
 function readStep(step: Value, jobId: string, stepIndex: number, state: Extraction): WorkflowStep {
   if (!(step instanceof Map)) {
-    state.gaps.push({ jobId, stepIndex, reason: 'malformed' });
-    return { id: null, use: { kind: 'unsupported' } };
+    addGap(state, { jobId, stepIndex, reason: 'malformed' });
+    return held(state, { id: null, use: { kind: 'unsupported' } });
   }
   const id = step.get('id');
   if (id !== undefined && !safeIdentity(id))
-    state.gaps.push({ jobId, stepIndex, reason: 'malformed' });
-  return {
+    addGap(state, { jobId, stepIndex, reason: 'malformed' });
+  return held(state, {
     id: safeIdentity(id) ? id : null,
     use: step.has('uses') ? readUse(step.get('uses')!, jobId, stepIndex, state) : null,
-  };
+  });
 }
 function readJob(jobId: string, raw: Value, state: Extraction): WorkflowJob | null {
   if (!safeIdentity(jobId) || !(raw instanceof Map)) {
-    state.gaps.push({
+    addGap(state, {
       jobId: safeIdentity(jobId) ? jobId : null,
       stepIndex: null,
       reason: 'malformed',
@@ -266,9 +331,11 @@ function readJob(jobId: string, raw: Value, state: Extraction): WorkflowJob | nu
   if (raw.has('steps')) {
     const steps = raw.get('steps');
     if (!Array.isArray(steps) || job.use)
-      state.gaps.push({ jobId, stepIndex: null, reason: 'malformed' });
+      addGap(state, { jobId, stepIndex: null, reason: 'malformed' });
     else job.steps = steps.map((step, i) => readStep(step, jobId, i, state));
-  } else if (!job.use) state.gaps.push({ jobId, stepIndex: null, reason: 'malformed' });
+  } else if (!job.use) addGap(state, { jobId, stepIndex: null, reason: 'malformed' });
+  // The job is charged without its steps, which were charged one by one.
+  hold(state, { ...job, steps: job.steps ? [] : null });
   return job;
 }
 function extract(
@@ -288,41 +355,79 @@ function extract(
   return { kind: 'parsed', jobs, gaps };
 }
 
+/**
+ * Makes `composer` throw malformed at the first error it reports, and only record that it warned.
+ * Its own handler builds an error object per problem, and malformed text whose tokens preflight
+ * does not charge (a run of commas in a flow sequence) can hold one a byte; the first error already
+ * makes the read malformed, and a warning unsupported unless an error follows, so neither outcome
+ * changes. The handler is the composer's own instance field (yaml 2.9), which is private in its
+ * types; src/evidence/actions-yaml.test.ts checks that it is still called.
+ *
+ * Three composer paths in yaml 2.9.1 push an error directly, without the handler: a top-level
+ * `error` token, a `doc-end` with no document before it, and a token type the composer does not
+ * know. Each would make one error object per top-level token. Both readers refuse the first two
+ * before composing. yaml 2.9.1's parser emits a `document` before every `doc-end` and no other
+ * token type, so neither the orphan nor the unknown type reaches the composer today, and the read
+ * would still end malformed through the composer's errors. A yaml upgrade must re-check these
+ * paths (dist/compose/composer.js, `next`) and any new ones.
+ */
+export function stopAtFirstError(composer: Composer): { value: boolean } {
+  const warned = { value: false };
+  const handler = (_source: unknown, _code: string, _message: string, warning?: boolean) => {
+    need(warning === true);
+    warned.value = true;
+  };
+  // Fails closed if a yaml release drops the field: every read would be malformed, not unbounded.
+  need('onError' in composer);
+  Object.assign(composer, { onError: handler });
+  return warned;
+}
+
 /** Parses bounded immutable bytes only; caller owns cumulative budget across revisions/files. */
 export function readWorkflow(
   bytes: Uint8Array,
   limits: YamlLimits,
   budget: YamlBudget = { nodes: 0, aliases: 0, occurrences: 0 },
 ): WorkflowRead {
+  // A refused read keeps nothing, so what it held is released; the counts stay charged.
+  const held = budget.held;
   try {
     need(bytes.byteLength <= limits.maxFileBytes, 'budget');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const tokens = [];
     let documentTokens = 0;
     for (const token of new Parser().parse(text)) {
-      // Only one document is accepted, so stop before inspecting or composing a second.
+      // Only one document is accepted, so stop before inspecting or composing a second. A parse
+      // error is malformed, as the composer would report it; refusing it here keeps a run of error
+      // tokens, which preflight does not charge, from reaching the composer one error object each.
+      need(token.type !== 'error');
+      // A document end with no document before it is malformed too: the composer would push an
+      // error object for it without the handler (see stopAtFirstError).
+      need(token.type !== 'doc-end' || documentTokens === 1);
       if (token.type === 'document') need(++documentTokens === 1);
       preflight(token, limits, budget);
       tokens.push(token);
     }
-    const docs = [
-      ...new Composer({
-        version: '1.2',
-        schema: 'core',
-        strict: true,
-        stringKeys: true,
-        uniqueKeys: true,
-        merge: false,
-        resolveKnownTags: false,
-        prettyErrors: false,
-        logLevel: 'silent',
-      }).compose(tokens),
-    ];
+    const composer = new Composer({
+      version: '1.2',
+      schema: 'core',
+      strict: true,
+      stringKeys: true,
+      uniqueKeys: true,
+      merge: false,
+      resolveKnownTags: false,
+      prettyErrors: false,
+      logLevel: 'silent',
+    });
+    const warned = stopAtFirstError(composer);
+    const docs = [...composer.compose(tokens)];
     need(docs.length === 1 && docs[0].errors.length === 0);
-    need(docs[0].warnings.length === 0, 'unsupported');
+    need(!warned.value && docs[0].warnings.length === 0, 'unsupported');
     need(docs[0].contents);
     return extract(expand(docs[0].contents, limits, budget), budget, limits);
   } catch (e) {
+    if (held === undefined) delete budget.held;
+    else budget.held = held;
     return { kind: 'unavailable', reason: e instanceof YamlFailure ? e.reason : 'malformed' };
   }
 }

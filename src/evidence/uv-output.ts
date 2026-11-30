@@ -1,4 +1,4 @@
-import { PACKET_LIMITS, type PacketSource } from '../schema.js';
+import { packetLimits, type PacketSource } from '../schema.js';
 import type { UvMetadata } from './uv.js';
 import type { UvInventory, UvObservation, UvChange } from './uv-graph.js';
 import { byCodeUnit, freeze } from './common.js';
@@ -8,11 +8,11 @@ import { fitRetained } from './optional-retained.js';
 
 function sourceChunks(s: PacketSource, work: GraphWork) {
   const chunks: PacketSource[] = [];
-  for (let at = 0; at < Math.max(1, s.memberIds.length); at += PACKET_LIMITS.listEntries) {
+  for (let at = 0; at < Math.max(1, s.memberIds.length); at += packetLimits().listEntries) {
     work.spend();
-    const memberIds = s.memberIds.slice(at, at + PACKET_LIMITS.listEntries);
+    const memberIds = s.memberIds.slice(at, at + packetLimits().listEntries);
     const id =
-      s.memberIds.length <= PACKET_LIMITS.listEntries
+      s.memberIds.length <= packetLimits().listEntries
         ? s.id
         : work.id('file-part', [s.id, memberIds]);
     chunks.push({ ...s, id, memberIds });
@@ -37,7 +37,7 @@ function splitSources(result: UvInventory, work: GraphWork) {
         if (!chunk) throw new UvGraphFailure('conflict');
         side.sourceId = chunk.id;
       }
-  if (sources.length > PACKET_LIMITS.sources) throw new UvGraphFailure('budget');
+  if (sources.length > packetLimits().sources) throw new UvGraphFailure('budget');
   result.sources = sources.sort((a, b) => byCodeUnit(a.id, b.id));
 }
 function inventoryCoverage(result: UvInventory, metadata: UvMetadata) {

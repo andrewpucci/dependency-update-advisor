@@ -2,7 +2,7 @@ import type { Finding } from './policy.js';
 import { longestFittingPrefix } from './evidence/common.js';
 import { isOptionalSignalRecord } from './evidence/policy-signals-evidence.js';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   validateReviewPacket,
   type ChangeEvidence,
   type EvidenceReason,
@@ -75,7 +75,7 @@ export function researchPacketBytes(collected: Packet): number {
   const { changes, sources, findings } = collected;
   const whole = Buffer.byteLength(JSON.stringify({ ...collected, retryAfter: RETRY_AFTER_SHAPE }));
   const part = Buffer.byteLength(JSON.stringify({ changes, sources, findings }));
-  return PACKET_LIMITS.bytes - (whole - part);
+  return packetLimits().bytes - (whole - part);
 }
 
 /**

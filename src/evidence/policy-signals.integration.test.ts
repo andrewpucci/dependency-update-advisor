@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { policySignalScenario } from '../../tests/parity/policy-signals.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { limit } from '../limits.js';
 import { researchOrder } from '../research.js';
 
@@ -154,10 +154,10 @@ test.each([124, 125])(
   'rich mixed %s-child research stays within source/output caps by dropping members, not the stage',
   async (children) => {
     const r = await policySignalScenario({ inventory: { children, lifecycle: false } });
-    expect(r.result.sources.length).toBeLessThanOrEqual(PACKET_LIMITS.sources);
+    expect(r.result.sources.length).toBeLessThanOrEqual(packetLimits().sources);
     const { changes, sources, findings } = r.result;
     expect(Buffer.byteLength(JSON.stringify({ changes, sources, findings }))).toBeLessThanOrEqual(
-      PACKET_LIMITS.bytes,
+      packetLimits().bytes,
     );
     expect(Buffer.byteLength(JSON.stringify(r.result))).toBeLessThanOrEqual(
       limit('research.maxRetainedBytes'),

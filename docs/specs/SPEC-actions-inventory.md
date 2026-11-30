@@ -108,6 +108,52 @@ bounded, attributable evidence with `budget`; it never silently trims a
 complete inventory. D1's network budgets and T4's combined
 `limit:packet.changes` change ceiling remain independent and unchanged.
 
+Amended (L11, exit decision D6(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the workflow count is `limit:w2.actions.maxWorkflows`, an adopter setting
+whose hard maximum `limit:w2.actions.maxWorkflowsMax` is the workflows the
+session request share can read on base and head. D1 reuses commits and trees
+by SHA within the session, so each workflow after the first costs one blob
+read a side. A run that also reads lockfiles shares those requests and reports
+`budget` for workflows it could not read.
+
+Amended (L11, exit decision D8(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+every job, step and gap that workflow extraction keeps is charged, as it is
+made, at its UTF-8 JSON bytes against `limit:w2.actions.maxRetainedBytes`,
+across all workflows read. A workflow whose extraction would pass it is
+unavailable with `budget`, and a refused read releases what it charged. The
+in-flight state therefore never exceeds the retained cap the inventory is
+checked against, and the occurrence count, `limit:w2.actions.maxOccurrences`,
+is set at its CPU harm point.
+
+Amended (L11, exit decision D7; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the node count, `limit:w2.actions.maxYamlNodes`, is the composed nodes whose
+heap fits the approved allowance, `limit:runner.actionsComposedHeapAllowanceBytes`
+(36.5 MB), at the densest measured shape, `limit:runner.heapBytesPerYamlNode`
+(192.43 bytes a node, from `npm run probe:parse-cost -- workflow-heap`). The
+count never exceeds its CPU harm point. The register sets that heap aside in
+the evidence phase as `limit:runner.actionsComposedHeapBytes`.
+
+Amended (L11, workflow parse heap; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the yaml library builds a workflow's whole token tree before the node count
+applies, so no count cap bounds that heap. The register charges the measured
+parse peak, `limit:runner.heapBytesPerWorkflowByte` (from
+`npm run probe:parse-cost -- workflow-parse`), for one workflow at
+`limit:w2.actions.maxFileBytes`. Workflows are read one at a time, after their
+blob response is released, so the parse and the response in flight are
+alternative peaks. `limit:runner.actionsParseHeapBytes` holds the parse beyond
+the response term, and the evidence phase sets it aside.
+
+Amended (L11, workflow parse fix; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the measured parse peak, `limit:runner.heapBytesPerWorkflowByte`, is the
+bisected minimum old space of the production read on the densest shape. A
+parse error or composer error refuses the read as malformed at the first one,
+so malformed text is never composed into one error object per byte.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |

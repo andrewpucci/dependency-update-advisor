@@ -1,6 +1,6 @@
 import {
-  EVIDENCE_READ_ENVELOPE,
-  RESEARCH_CACHE_LIMITS,
+  evidenceReadEnvelope,
+  researchCacheLimits,
   researchShareUnits,
   researchShares,
   type ResearchShareParameters,
@@ -50,7 +50,7 @@ type ResearchProgress = EnrichedEvidence & {
   signalAttempts: readonly SignalAttempt[];
 };
 type Reader = { close: () => void };
-type StageDependencies = Pick<ResearchInput, 'now' | 'fetch' | 'signal'>;
+type StageDependencies = Pick<ResearchInput, 'now' | 'fetch' | 'signal' | 'cache' | 'quota'>;
 /** What the upstream readers alone receive: the token flag and the run's existence map. */
 type UpstreamStageDependencies = StageDependencies & {
   githubToken: boolean;
@@ -113,18 +113,19 @@ export type ResearchResult =
 
 const MAX_JSON_ENTRIES = limit('research.maxJsonEntries');
 const MAX_JSON_DEPTH = limit('research.maxJsonDepth');
-const MAX_RETAINED_BYTES = limit('research.maxRetainedBytes');
 
 function remaining(input: Pick<ResearchInput, 'now' | 'deadline'>): number {
   return Math.max(
     1,
-    Math.min(EVIDENCE_READ_ENVELOPE.totalTimeoutMs, Math.floor(input.deadline - input.now())),
+    Math.min(evidenceReadEnvelope().totalTimeoutMs, Math.floor(input.deadline - input.now())),
   );
 }
 
 function limits(
   share: { maxRequests: number; maxTotalBytes: number },
   input: Pick<ResearchInput, 'now' | 'deadline'>,
+  // The publish-time reader's cap is its share (#480); every other reader keeps the envelope's.
+  responseCap: 'envelope' | 'share' = 'envelope',
 ) {
   const { maxRequests, maxTotalBytes } = share;
   return {
@@ -132,16 +133,19 @@ function limits(
     maxPages: maxRequests,
     maxTagCandidates: limit('research.maxTagCandidates'),
     maxTagDepth: limit('research.maxTagDepth'),
-    maxResponseBytes: Math.min(EVIDENCE_READ_ENVELOPE.maxResponseBytes, maxTotalBytes),
+    maxResponseBytes:
+      responseCap === 'share'
+        ? maxTotalBytes
+        : Math.min(evidenceReadEnvelope().maxResponseBytes, maxTotalBytes),
     maxTotalBytes,
     maxJsonEntries: MAX_JSON_ENTRIES,
     maxJsonDepth: MAX_JSON_DEPTH,
     maxWork: limit('research.maxWork'),
-    maxRetainedBytes: MAX_RETAINED_BYTES,
+    maxRetainedBytes: limit('research.maxRetainedBytes'),
     maxAttempts: limit('research.maxAttempts'),
     maxFindings: limit('research.maxFindings'),
     // A request may not be allowed longer than the whole read, so near the deadline both shrink.
-    requestTimeoutMs: Math.min(EVIDENCE_READ_ENVELOPE.requestTimeoutMs, remaining(input)),
+    requestTimeoutMs: Math.min(evidenceReadEnvelope().requestTimeoutMs, remaining(input)),
     totalTimeoutMs: remaining(input),
   };
 }
@@ -335,7 +339,19 @@ async function enrichSignalsStage(
   const { githubToken, existence, ...shared } = dependencies;
   const malware = createMalwareReader(limits(shares.malware, input), shared);
   const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
-  const times = createNpmPublishTimeReader(limits(shares.publishTimes, input), shared);
+  // The publish-time reader streams each packument through its token parser and keeps only the
+  // times it asked for, so it bypasses the research cache (#480): storing a packument would buffer
+  // the whole body before the reader's byte share could stop it, and the cache saved little. Both
+  // sides of a member are one read, no other reader asks for the packument, and an identical
+  // target is answered from the reader's own results. The same name with other version targets
+  // (another member of that package) is now read again; each such read is charged to the share and
+  // the work cap like any other, so the repeats are bounded by them.
+  // Its per-response cap is its byte share, not the envelope's response cap (#480, approved by the
+  // maintainer on 2026-11-29): that cap guards bodies buffered before their size is checked, and
+  // this reader buffers none. It still charges every chunk to the response and share totals as it
+  // arrives, and every parser token to limit:research.maxWork.
+  const { cache: _cache, ...uncached } = shared;
+  const times = createNpmPublishTimeReader(limits(shares.publishTimes, input, 'share'), uncached);
   const upstream = createUpstreamReader(limits(shares.upstream, input), {
     ...shared,
     githubToken,
@@ -389,7 +405,7 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     now: input.now,
     fetch: input.fetch,
     signal: input.signal,
-    cache: input.cache ?? createResearchCache(RESEARCH_CACHE_LIMITS),
+    cache: input.cache ?? createResearchCache(researchCacheLimits()),
     // One guard for every research reader; snapshot, session, and freshness reads never get it.
     quota:
       input.quota ??

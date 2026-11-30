@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from 'vite-plus/test';
-import { createAdvisoryReader, createMalwareReader } from './advisory-read.js';
+import { describe, expect, test } from 'vite-plus/test';
+import {
+  createAdvisoryReader,
+  createMalwareReader,
+  DISCOVERY_PAGE_SIZES,
+  discoverySpellings,
+  discoveryUrls,
+  githubUrl,
+} from './advisory-read.js';
 import { createResearchCache } from './research-cache.js';
+import { DISCOVERY_URL_TEXT, limit, spellingRequests } from '../limits.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const limits = {
   maxRequests: 20,
@@ -328,11 +337,18 @@ function github(...routes: Route[]) {
     }
     return Response.json({ message: 'unexpected request' }, { status: 418 });
   };
-  const discovery = () => requests.filter((u) => new URL(u).searchParams.get('per_page') === '50');
-  const versioned = () => requests.filter((u) => new URL(u).searchParams.get('per_page') === '100');
+  const discovery = () => requests.filter((u) => isDiscovery(new URL(u)));
+  const versioned = () => requests.filter((u) => !isDiscovery(new URL(u)));
   return { fetch, requests, discovery, versioned };
 }
-const isDiscovery = (u: URL) => u.searchParams.get('per_page') === '50';
+/** A discovery query is package-only: no `affects` entry names a version. */
+const isDiscovery = (u: URL) =>
+  u.searchParams
+    .get('affects')!
+    .split(',')
+    .every((a) => !a.includes('@'));
+const URL_CAP = limit('advisory.discovery.urlBytes');
+const PAGE_SIZE = String(limit('advisory.discovery.pageSize'));
 const ready = (
   factory: typeof createAdvisoryReader,
   fetch: (url: string, init: RequestInit) => Promise<Response>,
@@ -464,7 +480,7 @@ const long = {
 } as const;
 const spellingsOf = (urls: string[]) =>
   urls.flatMap((u) => new URL(u).searchParams.get('affects')!.split(','));
-test('a long name splits discovery so every spelling is sent once with cursor headroom', async () => {
+test('a long name splits discovery so every spelling is sent once within the URL cap', async () => {
   const server = github(() => Response.json([]));
   const reader = ready(createMalwareReader, server.fetch);
   const result = await reader.read(long);
@@ -472,24 +488,34 @@ test('a long name splits discovery so every spelling is sent once with cursor he
   expect(result).toMatchObject({ complete: true });
   const urls = server.discovery();
   expect(urls.length).toBeGreaterThan(1);
-  for (const u of urls) expect(u.length).toBeLessThanOrEqual(4096 - 256);
+  for (const u of urls) expect(u.length).toBeLessThanOrEqual(URL_CAP);
   const sent = spellingsOf(urls);
   expect(sent).toHaveLength(243);
   expect(new Set(sent).size).toBe(243);
   expect(sent).toContain('opentelemetry_exporter.otlp-proto_http.extra');
   expect(new URL(result.url).searchParams.get('affects')).toBe(`${long.name}@1.0.0`);
 });
-test('a continuation URL over the discovery cap is a budget gap', async () => {
+test('a continuation URL over the discovery cap resplits the query, and discovery completes', async () => {
   const server = github((u) => {
-    if (!isDiscovery(u) || u.searchParams.has('after')) return undefined;
+    if (!isDiscovery(u)) return Response.json([]);
+    if (u.searchParams.has('after')) return Response.json([]);
     const next = new URL(u);
     next.searchParams.set('after', 'c'.repeat(600));
     return Response.json([], { headers: { link: `<${next.href}>; rel="next"` } });
   });
-  const reader = ready(createMalwareReader, server.fetch);
-  expect(await reader.read(long)).toMatchObject({ complete: false, reasons: ['budget'] });
+  const reader = ready(createMalwareReader, server.fetch, { maxRequests: 100, maxPages: 100 });
+  expect(await reader.read(long)).toMatchObject({ complete: true });
   reader.close();
-  expect(server.requests).toHaveLength(1);
+  // No request is over the cap, and every spelling was read through its cursor page.
+  for (const u of server.requests) expect(u.length).toBeLessThanOrEqual(URL_CAP);
+  const followed = server.discovery().filter((u) => new URL(u).searchParams.has('after'));
+  const all = discoverySpellings('pip', long.name);
+  expect(new Set(spellingsOf(followed))).toEqual(new Set(all));
+  // Each planned first URL, filled to the cap, was sent, could not carry the cursor, and was split.
+  const planned = discoveryUrls('pip', all, 'malware');
+  const firsts = server.discovery().filter((u) => !new URL(u).searchParams.has('after'));
+  for (const u of planned) expect(firsts).toContain(u);
+  expect(firsts.length).toBeGreaterThan(planned.length);
 });
 test('a failure in a later split request sends no versioned query', async () => {
   let discovery = 0;
@@ -738,26 +764,22 @@ test('a versioned URL of exactly 1,024 bytes is sent; one byte longer is unsuppo
     }
   }
 });
-test('discovery fills a request up to exactly 256 bytes under the cap', async () => {
-  // Find a five-separator name whose spellings fill one request to exactly 3,840 bytes.
-  let found: { name: string; count: number } | undefined;
-  for (let n = 1; n < 400 && !found; n++) {
-    const name = 'p'.repeat(n) + '-b-c-d-e-f';
-    const fixed = queryUrl('pip', [name], 'malware', '50').length - name.length;
-    const room = 4096 - 256 - fixed + 3;
-    if (room % (name.length + 3) === 0 && room / (name.length + 3) <= 243)
-      found = { name, count: room / (name.length + 3) };
-  }
-  if (!found) throw new Error('no exact-fill name');
+test('discovery fills a request up to the URL cap, leaving no cursor headroom', async () => {
+  // Spellings of one name have one length, so the first URL holds as many as fit under the cap:
+  // one more would be over it. No room is kept for a cursor (L11 exit D4(a)).
+  const name = 'p'.repeat(40) + '-b-c-d-e-f';
+  const fixed = queryUrl('pip', [name], 'malware', PAGE_SIZE).length - name.length;
+  const count = Math.floor((URL_CAP - fixed + 3) / (name.length + 3));
   const server = github(() => Response.json([]));
   const reader = ready(createMalwareReader, server.fetch);
-  await reader.read({ ecosystem: 'pip', name: found.name, version: '1.0.0' });
+  await reader.read({ ecosystem: 'pip', name, version: '1.0.0' });
   reader.close();
   const first = server.discovery()[0];
-  expect(first.length).toBe(4096 - 256);
-  expect(new URL(first).searchParams.get('affects')!.split(',')).toHaveLength(found.count);
+  expect(new URL(first).searchParams.get('affects')!.split(',')).toHaveLength(count);
+  expect(first.length).toBeLessThanOrEqual(URL_CAP);
+  expect(first.length + name.length + 3).toBeGreaterThan(URL_CAP);
 });
-test('a continuation URL of exactly 4,096 bytes is followed; one byte longer is budget', async () => {
+test('a continuation URL of exactly the cap is followed; one byte longer is resplit, never sent', async () => {
   for (const extra of [0, 1]) {
     let followed = false;
     const server = github((u) => {
@@ -768,7 +790,9 @@ test('a continuation URL of exactly 4,096 bytes is followed; one byte longer is 
       }
       const next = new URL(u);
       next.searchParams.set('after', 'c');
-      const cursor = 'c'.repeat(1 + 4096 - next.href.length + extra);
+      const cursor = 'c'.repeat(1 + URL_CAP - next.href.length + extra);
+      // Only a first URL filled near the cap gets a cursor; a half of one is a single page.
+      if (cursor.length > limit('packet.identityBytes')) return Response.json([]);
       next.searchParams.set('after', cursor);
       return Response.json([], { headers: { link: `<${next.href}>; rel="next"` } });
     });
@@ -776,8 +800,26 @@ test('a continuation URL of exactly 4,096 bytes is followed; one byte longer is 
     const result = await reader.read(long);
     reader.close();
     expect(followed).toBe(extra === 0);
-    if (extra === 1) expect(result).toMatchObject({ complete: false, reasons: ['budget'] });
+    expect(result).toMatchObject({ complete: true });
+    for (const u of server.requests) expect(u.length).toBeLessThanOrEqual(URL_CAP);
+    // The overflowing query is read again as halves, which together send every spelling.
+    if (extra === 1)
+      expect(server.discovery().length).toBeGreaterThan(
+        discoveryUrls('pip', discoverySpellings('pip', long.name), 'malware').length,
+      );
   }
+});
+test('a query of one value always carries its cursor within the URL cap', () => {
+  // The longest value one query can hold, an npm batch value with the longest scoped name and
+  // version, and the longest cursor the reader accepts, every byte percent-encoded as three.
+  const identity = limit('packet.identityBytes');
+  const name = `@${'a'.repeat(identity / 2 - 2)}/${'b'.repeat(identity / 2 - 1)}`;
+  const value = `${name}@${'1'.repeat(identity)}`;
+  const url = new URL(githubUrl('npm', [value], 'reviewed', PAGE_SIZE));
+  url.searchParams.set('after', '\u4e00'.repeat(Math.floor(identity / 3)) + 'c');
+  expect(Buffer.byteLength(url.searchParams.get('after')!)).toBe(identity);
+  // So a resplit always ends in queries that can be followed: the one-value budget is defensive.
+  expect(url.href.length).toBeLessThanOrEqual(URL_CAP);
 });
 
 test('one run cache answers each pip package and version from its own OSV query', async () => {
@@ -815,4 +857,140 @@ test('one run cache answers each pip package and version from its own OSV query'
     osvQuery('pyyaml', '6.0.2'),
     osvQuery('django', '4.2.0'),
   ]);
+});
+
+test('a discovery page over the response cap is retried at the same cursor at the next smaller page size', async () => {
+  const big = Response.json(['x'.repeat(400)]);
+  const sizes = (requests: string[]) =>
+    requests
+      .filter((u) => isDiscovery(new URL(u)))
+      .map((u) => [new URL(u).searchParams.get('per_page'), new URL(u).searchParams.get('after')]);
+  const server = github((u) => {
+    if (!isDiscovery(u)) return Response.json([]);
+    if (u.searchParams.get('per_page') === PAGE_SIZE) return big.clone();
+    if (u.searchParams.has('after')) return Response.json([]);
+    const next = new URL(u);
+    next.searchParams.set('after', 'c1');
+    return Response.json([], { headers: { link: `<${next.href}>; rel="next"` } });
+  });
+  const reader = ready(createAdvisoryReader, server.fetch, { maxResponseBytes: 200 });
+  const result = await reader.read(tj);
+  reader.close();
+  expect(result).toMatchObject({ complete: true });
+  const half = String(Number(PAGE_SIZE) / 2);
+  expect(sizes(server.requests)).toEqual([
+    [PAGE_SIZE, null],
+    [half, null],
+    [half, 'c1'],
+  ]);
+  // A page over the cap at every size of the ladder fails the read with budget.
+  const always = github((u) => (isDiscovery(u) ? big.clone() : Response.json([])));
+  const stuck = ready(createAdvisoryReader, always.fetch, { maxResponseBytes: 200 });
+  expect(await stuck.read(tj)).toMatchObject({ complete: false, reasons: ['budget'] });
+  stuck.close();
+  expect(sizes(always.requests).map(([size]) => Number(size))).toEqual([...DISCOVERY_PAGE_SIZES]);
+});
+test('a discovery page over the response cap behind a cursor is resent smaller at that cursor', async () => {
+  const big = Response.json(['x'.repeat(400)]);
+  const half = String(Number(PAGE_SIZE) / 2);
+  const server = github((u) => {
+    if (!isDiscovery(u)) return Response.json([]);
+    const after = u.searchParams.get('after');
+    if (after === null) {
+      // The first page fits; its next link carries the cursor GitHub returned.
+      const next = new URL(u);
+      next.searchParams.set('after', 'Y3Vyc29yOjI');
+      return Response.json([], { headers: { link: `<${next.href}>; rel="next"` } });
+    }
+    return u.searchParams.get('per_page') === PAGE_SIZE ? big.clone() : Response.json([]);
+  });
+  const reader = ready(createAdvisoryReader, server.fetch, { maxResponseBytes: 200 });
+  expect(await reader.read(tj)).toMatchObject({ complete: true });
+  reader.close();
+  expect(
+    server
+      .discovery()
+      .map((u) => [new URL(u).searchParams.get('per_page'), new URL(u).searchParams.get('after')]),
+  ).toEqual([
+    [PAGE_SIZE, null],
+    [PAGE_SIZE, 'Y3Vyc29yOjI'],
+    [half, 'Y3Vyc29yOjI'],
+  ]);
+});
+test('an error body over the response cap fails discovery with budget and is not resent', async () => {
+  const server = github((u) =>
+    isDiscovery(u)
+      ? Response.json({ message: 'x'.repeat(400) }, { status: 502 })
+      : Response.json([]),
+  );
+  const reader = ready(createAdvisoryReader, server.fetch, { maxResponseBytes: 200 });
+  expect(await reader.read(tj)).toMatchObject({ complete: false, reasons: ['budget'] });
+  reader.close();
+  expect(server.discovery().map((u) => new URL(u).searchParams.get('per_page'))).toEqual([
+    PAGE_SIZE,
+  ]);
+});
+
+// Filling the n = 9 URLs takes longer than the default test timeout.
+describe(
+  'spelling ceiling maximum',
+  { timeout: limit('tests.largeInventoryRenderTimeoutMs') },
+  () => {
+    test('the spelling ceiling maximum is the largest power of three whose shortest spellings fit the advisory share', () => {
+      const pageSize = String(limit('advisory.discovery.pageSize'));
+      // The fixed URL text the derivation uses is githubUrl's, at the longer query kind.
+      expect(githubUrl('pip', [], 'reviewed', pageSize).length).toBe(DISCOVERY_URL_TEXT.fixedBytes);
+      expect(githubUrl('pip', [], 'malware', pageSize).length).toBeLessThan(
+        DISCOVERY_URL_TEXT.fixedBytes,
+      );
+      expect(githubUrl('pip', ['a', 'b'], 'reviewed', pageSize).length).toBe(
+        DISCOVERY_URL_TEXT.fixedBytes + 2 + DISCOVERY_URL_TEXT.separatorBytes,
+      );
+      // Every spelling of the shortest name with n separators, as pipSpellings forms them.
+      const spellings = (separators: number) => {
+        let forms = ['a'];
+        for (let index = 0; index < separators; index++)
+          forms = forms.flatMap((form) =>
+            ['-', '_', '.'].map((separator) => `${form}${separator}a`),
+          );
+        return forms;
+      };
+      const requests = (separators: number) =>
+        (['reviewed', 'malware'] as const).reduce(
+          (total, kind) => total + discoveryUrls('pip', spellings(separators), kind).length,
+          0,
+        );
+      const room = limit('advisory.discovery.urlBytes') - DISCOVERY_URL_TEXT.fixedBytes;
+      // The real URL fill makes exactly the requests the derivation counts.
+      // (n = 10 has 59,049 spellings, too slow to fill here; its count is the same formula.)
+      for (const separators of [5, 9])
+        expect(requests(separators)).toBe(spellingRequests(separators, room));
+      expect(requests(9)).toBe(156);
+      expect(spellingRequests(10, room)).toBe(508);
+      const share = limit('evidence.allocation.advisory.maxRequests');
+      expect(requests(9)).toBeLessThanOrEqual(share);
+      expect(spellingRequests(10, room)).toBeGreaterThan(share);
+      expect(limit('advisory.discovery.spellingCeilingMax')).toBe(3 ** 9);
+      expect(limit('advisory.discovery.spellingCeiling')).toBeLessThanOrEqual(
+        limit('advisory.discovery.spellingCeilingMax'),
+      );
+    });
+  },
+);
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the effect names `unsupported`.
+test('limits.coverage.pipSpellings below its default: a name past the setting is unsupported and sends no request', async () => {
+  // Five separators spell 3^5 = 243 ways: within the default, past a setting of 81.
+  const name = 'a-b-c-d-e-f';
+  expect(3 ** 5).toBeLessThanOrEqual(limit('advisory.discovery.spellingCeiling'));
+  await atSettings({ 'limits.coverage.pipSpellings': 81 }, async () => {
+    const server = github(() => Response.json([]));
+    const reader = ready(createMalwareReader, server.fetch);
+    expect(await reader.read({ ...long, name })).toMatchObject({
+      complete: false,
+      reasons: ['unsupported'],
+    });
+    reader.close();
+    expect(server.requests).toHaveLength(0);
+  });
 });

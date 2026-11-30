@@ -28,6 +28,13 @@ Amendment approved 2026-10-11:
   `limit:config.maxReleaseAgeDays` that defaults to 1.
 - Treat `maliciousPackage` as a fixed hold, not a configurable rule.
 
+Amended (L11, E18 and Q24(b); approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:config.maxReleaseAgeDays` is no longer a policy ceiling. No platform or
+Dependabot document gives one, so the window's only maximum is structural: the
+days ECMAScript time values span on each side of the epoch, past which the
+window cannot end at a time a `Date` can represent.
+
 The [C3 policy contract](SPEC-advisory-policy.md) defines applicability, and
 issue #49 implements the parser and schema amendment under parent #7.
 C1 now accepts all ten rules and the release-age field.
@@ -157,6 +164,48 @@ An empty `analysis` object is invalid. Empty `context`, `policy`, and
 `policy.verdicts` objects retain their respective defaults. Empty source-root
 and excerpt-file arrays select no paths; they do not restore omitted-field
 defaults. Explicit `false` and explicit verdict overrides must survive parsing.
+
+Amended (L11, item 9(a); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the source-root count bound, formerly `context.maxSourceRoots` (16), is
+deleted. A root only filters paths the snapshot has already listed, so it
+costs no read beyond its own prefixes, and no constraint bounds the count;
+any number of roots is accepted, and the schema sets no `maxItems` for
+`context.sourceRoots`. `limit:config.maxBytes` becomes a parse bound and
+never an adopter setting: the largest legitimate config is about 594 KB,
+and the packet cap stays positive below about 77.6 MB of config. Since
+the item 9 review follow-up (2026-11-28) it copies
+`limit:snapshot.maxReadableBlobBytes`, the largest blob one GitHub blob
+response carries base64 (about 760,700 bytes, below
+`limit:snapshot.maxBlobBytes`), so a larger config gets its size failure
+from its tree size, unfetched, instead of stopping the snapshot read. The
+approved lines that cite the deleted bound keep their wording;
+check:limits lists them as superseded citations
+(`scripts/limits/superseded-citations.json`).
+
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): `limits` is an optional object
+with only the fields the register names. Each is a safe integer, without
+coercion; `null` is invalid. Validation has two passes. First, the document
+contract in the published schema: types, unknown keys, and a minimum of 1.
+Second, the register built at the explicit settings: each hard minimum and
+maximum, each joint maximum, `limit:packet.bytes` at or above
+`limit:packet.floorBytes`, every derived value finite, and the
+`excerptFiles` count against `limit:context.maxSourceCandidates`. A failure
+has category `limits` and names the field, the broken register id and the
+settings that share it, never a value. A success returns only the explicit
+settings, with provenance, and the register built from them; defaults are
+never written into the result. `limit:config.maxBytes` and the reads that
+load the file use the default register. Register-evaluated bounds are
+outside JSON Schema document validation, like the raw byte cap, and the
+agreement fixtures cover only the document contract.
+
+Amended (L11, area 2; approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:snapshot.maxBlobBytes` is now itself the decoded bytes one GitHub blob
+response carries base64, so it equals `limit:snapshot.maxReadableBlobBytes`
+and no longer sits above it. The config and Dependabot file caps keep their
+value.
 
 Each named verdict accepts only `merge`, `merge_with_followups`, or
 `do_not_merge`. Preserve which rules were explicitly overridden so C3 can

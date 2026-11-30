@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vite-plus/test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, test, vi } from 'vite-plus/test';
 import { analysisDocument } from '../tests/parity/analysis.js';
 import { HEAD, NEXT, eventFile, mockGithub } from '../tests/parity/startup-github.js';
 import { upstreamScenario } from '../tests/parity/upstream.js';
@@ -14,6 +16,7 @@ import {
   MODEL_FAILURE_CATEGORIES,
   createTestClaimStore,
 } from './review.js';
+import { limit } from './limits.js';
 import type { StartupDependencies } from './startup.js';
 import {
   MAX_EVENT_BYTES,
@@ -410,14 +413,17 @@ test('records a head that moved during a late model step as stale, not as a fail
   ]);
 });
 
+/** When the PR file list is read: 230,000 ms into the job, inside the evidence deadline. */
+const FILES_READ_AT = limit('job.preStartupAllowance') + 230_000;
+
 /**
- * A job that spent the whole pre-startup allowance (60,000 ms on the runner clock) before
+ * A job that spent the whole pre-startup allowance (limit:job.preStartupAllowance on the runner clock) before
  * `runStartup` took its job start. Evidence time passes first, so the publication reserve, not
- * the 600,000 ms analysis cap, sets the model's deadline; the model then runs to just before it.
+ * the analysis cap, sets the model's deadline; the model then runs to just before it.
  */
 async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
   const github = mockGithub({ changes: await upstreamScenario() });
-  const clock = { now: 60_000 };
+  const clock = { now: limit('job.preStartupAllowance') };
   const base = dependenciesFor(github, { now: () => clock.now });
   const analyze = base.model?.analyze;
   if (!analyze) throw new Error('fixture must configure a model');
@@ -439,7 +445,7 @@ async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
     },
     fetch: async (url, init) => {
       const path = new URL(url).pathname;
-      if (path.includes('/pulls/42/files')) clock.now = Math.max(clock.now, 290_000);
+      if (path.includes('/pulls/42/files')) clock.now = Math.max(clock.now, FILES_READ_AT);
       const response = await github.fetch(url, init);
       if (modelEnded) {
         // Each final read takes the full request timeout, as a slow GitHub would make it.
@@ -459,17 +465,30 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   // The reads of the final freshness check ran, and their stderr matches the control.
   expect(late.finalReadEnds.length).toBeGreaterThan(0);
   expect(late.stderr).not.toEqual(control.stderr);
-  expect(late.stderr[0]).toContain('analysis 1 call (504999 ms), max split depth 0');
-  // 900,000 ms runner timeout less the 60,000 ms publication reserve, as a literal.
-  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(840_000);
+  // The call runs from the files read at FILES_READ_AT to the analysis deadline (job start at the
+  // pre-startup allowance + window − freshness allowance) less the publication reserve, ending 1 ms
+  // before it.
+  const callMs =
+    limit('job.preStartupAllowance') +
+    limit('job.window') -
+    limit('job.freshnessAllowance') -
+    limit('analysis.publicationReserveMs') -
+    FILES_READ_AT -
+    1;
+  expect(late.stderr[0]).toContain(`analysis 1 call (${callMs} ms), max split depth 0`);
+  // 900,000 ms runner timeout less the 58,195 ms publication reserve, as a literal.
+  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(841_805);
 });
 
 test('hands analysis a deadline inside the job window, not the full job budget', async () => {
   vi.mocked(assessmentModule.reviewPacket).mockClear();
   await runWithPreStartupTime(false);
-  // Job start 60,000 + job window 840,000 - freshness allowance 45,000.
+  // Job start at the pre-startup allowance + job window - freshness allowance.
   expect(assessmentModule.reviewPacket).toHaveBeenCalledWith(
-    expect.objectContaining({ deadlineMs: 855_000 }),
+    expect.objectContaining({
+      // 7,402 + 892,598 − 34,917, as a literal.
+      deadlineMs: 865_083,
+    }),
   );
 });
 
@@ -742,8 +761,107 @@ test.each([
   }
 });
 
+test('sizes the event read buffer from the file, not the cap', async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'startup-event-'));
+  const alloc = vi.spyOn(Buffer, 'alloc');
+  try {
+    const path = join(directory, 'event.json');
+    await fs.writeFile(path, eventFile);
+    await expect(readBoundedEvent(path)).resolves.toBe(eventFile);
+    // The file's own length and one probe byte, never the 25,000,001 bytes of the cap.
+    expect(alloc).toHaveBeenCalledWith(Buffer.byteLength(eventFile) + 1);
+    expect(alloc).not.toHaveBeenCalledWith(MAX_EVENT_BYTES + 1);
+  } finally {
+    alloc.mockRestore();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('fails closed on an event file that grows past its stated size while read', async () => {
+  const content = Buffer.from('{"action":"completed"}');
+  const open = vi.spyOn(fs, 'open').mockResolvedValue({
+    stat: async () => ({ size: 4 }),
+    read: async (buffer: Buffer, offset: number, length: number, position: number) => ({
+      bytesRead: content.copy(buffer, offset, position, position + length),
+      buffer,
+    }),
+    close: async () => undefined,
+  } as never);
+  try {
+    await expect(readBoundedEvent('/event.json')).rejects.toThrow('event changed while read');
+  } finally {
+    open.mockRestore();
+  }
+});
+
+describe('an event at the webhook payload cap', { timeout: 60_000 }, () => {
+  test('an event near startup.maxEventBytes is read, parsed and verified end to end', async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), 'startup-event-'));
+    try {
+      // The fixture's event with dense padding the verifier ignores, to one byte under the cap.
+      const head = eventFile.slice(0, -1) + ',"padding":[';
+      const room = MAX_EVENT_BYTES - 1 - head.length - ']}'.length;
+      const padding = Array.from({ length: Math.floor((room + 1) / 2) }, () => '0').join(',');
+      const text = head + padding + ']}';
+      const file = text + ' '.repeat(MAX_EVENT_BYTES - 1 - text.length);
+      expect(Buffer.byteLength(file)).toBe(MAX_EVENT_BYTES - 1);
+      const path = join(directory, 'event.json');
+      await fs.writeFile(path, file);
+      const github = mockGithub();
+      const { code, stderr } = await start(
+        github,
+        { GITHUB_EVENT_PATH: path },
+        { readEvent: readBoundedEvent },
+      );
+      expect(stderr).toEqual([
+        'dependabot-review: no-write rehearsal recorded complete; analysis 0 calls, max split depth 0; nothing was published.',
+      ]);
+      expect(code).toBe(NOT_WIRED_EXIT_CODE);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 test('rejects a missing event file', async () => {
   await expect(
     readBoundedEvent(join(tmpdir(), 'startup-event-missing', 'event.json')),
   ).rejects.toThrow();
+});
+
+test('the raw event is unreachable once verification is done, before the first tree read', async () => {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  const github = mockGithub();
+  // A plain wrapper, not a spy: a spy would keep every parsed value in its call record.
+  const parse = JSON.parse;
+  let parsed: WeakRef<object> | undefined;
+  JSON.parse = function (text: string, reviver?: Parameters<typeof parse>[1]) {
+    const value: unknown = parse(text, reviver);
+    if (text === eventFile && value && typeof value === 'object') parsed = new WeakRef(value);
+    return value;
+  } as typeof JSON.parse;
+  let reachable: boolean | undefined;
+  try {
+    const { code } = await start(
+      github,
+      {},
+      {
+        fetch: async (url, init) => {
+          if (reachable === undefined && url.includes('/git/trees/')) {
+            // A new task, so the WeakRef's creation no longer keeps its target alive.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            gc();
+            reachable = parsed?.deref() !== undefined;
+          }
+          return github.fetch(url, init);
+        },
+      },
+    );
+    expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  } finally {
+    JSON.parse = parse;
+  }
+  expect(parsed).toBeDefined();
+  expect(reachable).toBe(false);
 });

@@ -4,6 +4,9 @@ import { createResearchCache } from './research-cache.js';
 import type { PacketChange, NpmSide } from '../schema.js';
 import type { NpmNode } from './npm.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 const integrity = 'sha512-' + Buffer.alloc(64, 7).toString('base64');
 const request = {
@@ -244,18 +247,20 @@ test('registry JSON entries at the cap parse and one more entry is a budget fail
   // Root has six values (_id, name, version, dist, scripts, pad), dist and scripts one each,
   // and the pad array one per element.
   const withEntries = (entries: number) => document({ pad: Array(entries - 8).fill(0) });
+  // The cap is the CPU harm point (L11, 2026-11-28), above what a document at the byte caps can
+  // hold, so they are lifted to reach it: each padding entry takes 2 bytes.
   const roomy = {
     maxJsonEntries: cap,
-    maxResponseBytes: 1 << 20,
-    maxTotalBytes: 1 << 20,
-    maxRetainedBytes: 1 << 20,
+    maxResponseBytes: 4 * cap,
+    maxTotalBytes: 8 * cap,
+    maxRetainedBytes: 4 * cap,
   };
   expect(await reader(withEntries(cap), roomy).read(request)).toMatchObject({ kind: 'metadata' });
   expect(await reader(withEntries(cap + 1), roomy).read(request)).toMatchObject({
     kind: 'unavailable',
     reason: 'budget',
   });
-});
+}, 60_000);
 
 test('registry JSON nesting at the depth cap parses and one level deeper is a budget failure', async () => {
   const cap = limit('w2.registry.maxJsonDepth');
@@ -651,5 +656,25 @@ describe('run-scoped research cache', () => {
       reason: 'budget',
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the byte share the
+// run gives the reader is the setting, and the reader stops there with budget.
+test('limits.evidenceBytes.registry below its default: the collection registry reader stops at the setting with budget', async () => {
+  const total = 2 * 1024 * 1024;
+  expect(total).toBeLessThan(limit('evidence.allocation.registry.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.registry': total }, async () => {
+    expect(w2EvidenceLimits().registry.maxTotalBytes).toBe(total);
+    await expectByteShare(w2EvidenceLimits().registry.maxTotalBytes);
+  });
+});
+test('limits.evidenceBytes.registrySignal below its default: the signals registry reader stops at the setting with budget', async () => {
+  const total = 1024 * 1024;
+  expect(total).toBeLessThan(limit('evidence.allocation.signals.readers.registry.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.registrySignal': total }, async () => {
+    const share = researchShares(LARGE_CHANGE).signals.readers.registry.maxTotalBytes;
+    expect(share).toBe(total);
+    await expectByteShare(share);
   });
 });

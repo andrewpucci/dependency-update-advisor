@@ -39,7 +39,6 @@
       "properties": {
         "sourceRoots": {
           "type": "array",
-          "maxItems": 16,
           "items": {
             "$ref": "#/definitions/relativePath"
           },
@@ -51,7 +50,6 @@
         },
         "excerptFiles": {
           "type": "array",
-          "maxItems": 128,
           "uniqueItems": true,
           "default": [],
           "items": {
@@ -160,8 +158,237 @@
         "minimumReleaseAgeDays": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 30,
+          "maximum": 100000000,
           "default": 1
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Adopter settings of the configurable register entries (SPEC-review-config, Amended L12). An omitted field uses the register default.",
+      "properties": {
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadlineMs": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 240000,
+              "description": "Register entry evidence.envelope.totalTimeoutMs (milliseconds); its hard bounds are evaluated at the file's settings."
+            }
+          }
+        },
+        "githubRequests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshot": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 200,
+              "description": "Register entry evidence.allocation.transport.snapshot.maxRequests (count); its hard bounds are evaluated at the file's settings."
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 160,
+              "description": "Register entry evidence.allocation.session.maxRequests (count); its hard bounds are evaluated at the file's settings."
+            },
+            "upstream": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 240,
+              "description": "Register entry evidence.allocation.upstream.maxRequests (count); its hard bounds are evaluated at the file's settings."
+            },
+            "signalsUpstream": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 16,
+              "description": "Register entry evidence.allocation.signals.readers.upstream.maxRequests (count); its hard bounds are evaluated at the file's settings."
+            }
+          }
+        },
+        "evidenceBytes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshot": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 9437184,
+              "description": "Register entry evidence.allocation.transport.snapshot.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 12582912,
+              "description": "Register entry evidence.allocation.session.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "registry": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 4194304,
+              "description": "Register entry evidence.allocation.registry.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "advisory": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 5242880,
+              "description": "Register entry evidence.allocation.advisory.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "malwareSignal": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1572864,
+              "description": "Register entry evidence.allocation.signals.readers.malware.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "publishTimeSignal": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 24310282,
+              "description": "Register entry evidence.allocation.signals.readers.publishTimes.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings. Left unset, it follows its hard maximum (signals.publishTimes.maxTotalBytesMax) at the file's settings; the default shown is that maximum at the defaults, and writing it explicitly pins the value, so it no longer follows."
+            },
+            "registrySignal": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2097152,
+              "description": "Register entry evidence.allocation.signals.readers.registry.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "upstreamSignal": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1048576,
+              "description": "Register entry evidence.allocation.signals.readers.upstream.maxTotalBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "sessionRetained": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2000000,
+              "description": "Register entry w2.session.maxRetainedBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "npmRetained": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2000000,
+              "description": "Register entry w2.npm.maxRetainedBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "actionsRetained": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2000000,
+              "description": "Register entry w2.actions.maxRetainedBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "uvRetained": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000000,
+              "description": "Register entry w2.uv.maxRetainedBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "graphRetained": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2000000,
+              "description": "Register entry w2.graph.maxRetainedBytes (bytes); its hard bounds are evaluated at the file's settings."
+            }
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pipSpellings": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 243,
+              "description": "Register entry advisory.discovery.spellingCeiling (count); its hard bounds are evaluated at the file's settings."
+            },
+            "npmRoots": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10,
+              "description": "Register entry w2.npm.maxRoots (count); its hard bounds are evaluated at the file's settings."
+            },
+            "uvRoots": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 20,
+              "description": "Register entry w2.uv.maxRoots (count); its hard bounds are evaluated at the file's settings."
+            },
+            "sourceFileBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 65536,
+              "description": "Register entry context.maxSourceFileBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "sourceReadBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1048576,
+              "description": "Register entry context.maxTotalSourceReadBytes (bytes); its hard bounds are evaluated at the file's settings."
+            },
+            "tagCandidates": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 100,
+              "description": "Register entry research.maxTagCandidates (count); its hard bounds are evaluated at the file's settings."
+            },
+            "packetChanges": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 128,
+              "description": "Register entry packet.changes (count); its hard bounds are evaluated at the file's settings."
+            },
+            "excerptCodeUnits": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 500,
+              "description": "Register entry packet.excerptCodeUnits (code units); its hard bounds are evaluated at the file's settings."
+            },
+            "workflows": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 20,
+              "description": "Register entry w2.actions.maxWorkflows (count); its hard bounds are evaluated at the file's settings."
+            }
+          }
+        },
+        "analysis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxUnits": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 8,
+              "description": "Register entry analysis.maxUnits (count); its hard bounds are evaluated at the file's settings."
+            },
+            "completionTokens": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 16384,
+              "description": "Register entry analysis.completionTokens (tokens); its hard bounds are evaluated at the file's settings."
+            },
+            "requestTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 240000,
+              "description": "Register entry analysis.requestTimeoutMs (milliseconds); its hard bounds are evaluated at the file's settings."
+            },
+            "maxCalls": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 32,
+              "description": "Register entry analysis.maxCalls (count); its hard bounds are evaluated at the file's settings."
+            },
+            "maxConcurrentCalls": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2,
+              "description": "Register entry analysis.maxConcurrentCalls (count); its hard bounds are evaluated at the file's settings."
+            }
+          }
         }
       }
     }

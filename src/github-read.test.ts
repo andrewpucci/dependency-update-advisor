@@ -1,6 +1,8 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createGithubReadSession, type GithubReadLimits } from './github-read.js';
-import { blobContentBytes, limit } from './limits.js';
+import { blobContentBytes, limit, WORKFLOW_SESSION_READS } from './limits.js';
+import { openEvidenceSession } from './collection.js';
+import { atSettings } from '../tests/support/settings.js';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -563,6 +565,44 @@ test('resolves nested hidden companions and literal percent names through nonrec
   ).toBe(true);
 });
 
+test('a later workflow on the same side costs one blob read, reusing the commit and trees', async () => {
+  // Distinct trees on each side, so nothing carries across sides.
+  const side = (sha: string, root: string, c: string) => {
+    const [github, workflows, first, second] = [1, 2, 3, 4].map((n) => `${c}${n}`.repeat(20));
+    return [
+      json(commit(sha, root)),
+      json(tree([entry('.github', '040000', 'tree', github)], root)),
+      json(tree([entry('workflows', '040000', 'tree', workflows)], github)),
+      json(
+        tree(
+          [entry('a.yml', '100644', 'blob', first), entry('b.yml', '100644', 'blob', second)],
+          workflows,
+        ),
+      ),
+      json(blob(new TextEncoder().encode('a'), first)),
+      json(blob(new TextEncoder().encode('b'), second)),
+    ];
+  };
+  const f = fixture([json(pr()), ...side(BASE, TREE, '1'), ...side(HEAD, '5'.repeat(40), '2')]);
+  const session = await ready(f);
+  const reads = { base: [] as number[], head: [] as number[] };
+  for (const s of ['base', 'head'] as const) {
+    for (const name of ['a.yml', 'b.yml']) {
+      const before = f.fetch.mock.calls.length;
+      expect(await session.readFile({ side: s, path: `.github/workflows/${name}` })).toMatchObject({
+        kind: 'available',
+      });
+      reads[s].push(f.fetch.mock.calls.length - before);
+    }
+  }
+  const { firstPerSide, laterPerSide } = WORKFLOW_SESSION_READS;
+  expect(reads).toEqual({
+    base: [firstPerSide, laterPerSide],
+    head: [firstPerSide, laterPerSide],
+  });
+  expect([firstPerSide, laterPerSide]).toEqual([5, 1]);
+});
+
 test('keeps zero bytes, proven absence, and failed tree lookup distinct', async () => {
   const empty = fixture([
     json(pr()),
@@ -720,6 +760,62 @@ test.each([3, 4])(
     if (maxFileBytes === 3) expect(result).toMatchObject({ reason: 'budget' });
   },
 );
+
+/** A Get a blob response in GitHub's shape: base64 wrapped at 60 characters, an envelope of exactly
+ * github.blobEnvelopeBytes. */
+function githubBlobResponse(bytes: Uint8Array): Response {
+  const content = (
+    Buffer.from(bytes)
+      .toString('base64')
+      .match(/.{1,60}/gu) ?? []
+  )
+    .map((line) => `${line}\n`)
+    .join('');
+  const body = (nodeId: string) =>
+    JSON.stringify({
+      sha: BLOB,
+      node_id: nodeId,
+      size: bytes.byteLength,
+      url: `https://api.github.com/repos/example/consumer/git/blobs/${BLOB}`,
+      content,
+      encoding: 'base64',
+    });
+  const envelope = Buffer.byteLength(body('')) - Buffer.byteLength(JSON.stringify(content)) + 2;
+  return new Response(body('B'.repeat(limit('github.blobEnvelopeBytes') - envelope)));
+}
+
+test('a blob at w2.session.maxFileBytes fits one session response and one byte more is refused before decoding', async () => {
+  const cap = limit('w2.session.maxFileBytes');
+  // About (1 MiB − 512) × 45 ÷ 62: what one base64 blob response carries inside the response cap.
+  expect(cap).toBe(760_689);
+  // The npm and uv readers inherit the session's cap; the Actions reader keeps GitHub's lower
+  // workflow limit.
+  expect(limit('w2.npm.maxFileBytes')).toBe(cap);
+  expect(limit('w2.uv.maxFileBytes')).toBe(cap);
+  expect(limit('w2.actions.maxFileBytes')).toBe(500_000);
+  const session = {
+    maxResponseBytes: limit('w2.session.maxResponseBytes'),
+    maxFileBytes: cap,
+    maxTotalBytes: limit('w2.session.maxTotalBytes'),
+  };
+  const read = async (size: number, overrides: Partial<GithubReadLimits> = {}) => {
+    const bytes = new Uint8Array(size).fill(120);
+    const f = fixture(
+      [json(pr()), json(commit()), json(tree([entry()])), githubBlobResponse(bytes)],
+      { ...session, ...overrides },
+    );
+    return (await ready(f)).readFile({ side: 'base', path: 'uv.lock' });
+  };
+  const atCap = await read(cap);
+  expect(atCap.kind === 'available' && atCap.bytes.byteLength).toBe(cap);
+  // One byte more: its response crosses the response cap first.
+  expect(await read(cap + 1)).toMatchObject({ kind: 'unavailable', reason: 'budget' });
+  // With the response cap lifted, the file cap itself refuses it.
+  expect(await read(cap + 1, { maxResponseBytes: 2 * session.maxResponseBytes })).toMatchObject({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+});
 
 test('the registered file cap fits one GitHub blob response and one byte more is refused', async () => {
   const cap = limit('w2.session.maxFileBytes');
@@ -1288,23 +1384,40 @@ test('discovery reads exactly w2.session.maxPages pages and keeps the rows it re
     maxPages,
   );
 
+  // At the register cap the pages hold every row GitHub lists, so a full list ends truncated by
+  // GitHub, never cut by the cap.
   const fullTotal = maxPages * pageSize;
+  expect(fullTotal).toBe(limit('github.treeMaxFiles'));
+  const fullList = fixture(
+    [
+      json(pr(fullTotal + 1)),
+      json(pr(fullTotal + 1)),
+      ...Array.from({ length: maxPages }, (_, p) => page(p * pageSize, pageSize)),
+      json(pr(fullTotal + 1)),
+    ],
+    { maxPages },
+  );
+  const truncated = await (await ready(fullList)).discoverFiles();
+  expect(truncated).toMatchObject({ kind: 'partial', complete: false });
+  expect(truncated.reasons).toEqual(['truncated']);
+  expect(truncated.files).toHaveLength(fullTotal);
+
+  // A cap below GitHub's list stops with budget after exactly its pages and keeps their rows.
+  const fewer = maxPages - 1;
   const pastLimit = fixture(
     [
       json(pr(fullTotal)),
       json(pr(fullTotal)),
-      ...Array.from({ length: maxPages }, (_, p) => page(p * pageSize, pageSize)),
+      ...Array.from({ length: fewer }, (_, p) => page(p * pageSize, pageSize)),
       json(pr(fullTotal)),
     ],
-    { maxPages },
+    { maxPages: fewer },
   );
   const partial = await (await ready(pastLimit)).discoverFiles();
   expect(partial).toMatchObject({ kind: 'partial', complete: false });
   expect(partial.reasons).toContain('budget');
-  expect(partial.files).toHaveLength(fullTotal);
-  expect(pastLimit.fetch.mock.calls.filter(([url]) => url.includes('/files?'))).toHaveLength(
-    maxPages,
-  );
+  expect(partial.files).toHaveLength(fewer * pageSize);
+  expect(pastLimit.fetch.mock.calls.filter(([url]) => url.includes('/files?'))).toHaveLength(fewer);
 });
 
 test('a page of exactly github.pageSize rows is accepted and a longer page is malformed', async () => {
@@ -1333,4 +1446,84 @@ test('a page of exactly github.pageSize rows is accepted and a longer page is ma
   const result = await (await ready(pastLimit)).discoverFiles();
   expect(result).toMatchObject({ kind: 'unavailable', complete: false, files: [] });
   expect(result.reasons).toEqual(['malformed']);
+});
+
+// Test 1 for the session settings (SPEC-limit-register Verification, Amended L12): the run opens
+// its session with the limits the config sets, and the session stops there with budget.
+async function runSession(responses: Response[]) {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => {
+    const response = responses.shift();
+    if (!response) throw new Error('unexpected request');
+    return response;
+  });
+  const opened = await openEvidenceSession({
+    binding: structuredClone(binding) as never,
+    fetch,
+    now: () => 0,
+    deadline: 10 ** 6,
+  });
+  if (opened.kind !== 'ready') throw new Error('expected ready session');
+  return { session: opened.session, fetch };
+}
+
+test('limits.githubRequests.session below its default: the session stops at the setting with budget', async () => {
+  const share = 100;
+  expect(share).toBeLessThan(limit('evidence.allocation.session.maxRequests'));
+  await atSettings({ 'limits.githubRequests.session': share }, async () => {
+    const { session, fetch } = await runSession([
+      json(pr()),
+      ...Array.from({ length: share }, () => json([])),
+    ]);
+    for (let attempt = 1; attempt < share; attempt++)
+      expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({
+      kind: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(fetch).toHaveBeenCalledTimes(share);
+    session.close();
+  });
+});
+
+test('limits.evidenceBytes.session below its default: the session refuses the read past the setting', async () => {
+  // At least the session's response cap: below it the session refuses its own limits (reported).
+  const total = 1_500_000;
+  expect(total).toBeGreaterThanOrEqual(limit('w2.session.maxResponseBytes'));
+  expect(total).toBeLessThan(limit('evidence.allocation.session.maxTotalBytes'));
+  await atSettings({ 'limits.evidenceBytes.session': total }, async () => {
+    const initial = Buffer.byteLength(JSON.stringify(pr()));
+    const empty = Buffer.byteLength(JSON.stringify([{ pad: '' }]));
+    const half = Math.floor((total - initial) / 2);
+    const body = (bytes: number) => JSON.stringify([{ pad: 'x'.repeat(bytes - empty) }]);
+    const { session } = await runSession([
+      json(pr()),
+      new Response(body(half)),
+      new Response(body(total - initial - half)),
+      new Response('0'),
+    ]);
+    expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({ kind: 'available' });
+    expect(await session.readComparison()).toMatchObject({
+      kind: 'unavailable',
+      reasons: ['budget'],
+    });
+    session.close();
+  });
+});
+
+test('limits.evidenceBytes.sessionRetained below its default: a result past the setting is refused with budget', async () => {
+  const sample = fixture([json(pr()), json([dependency('é😀')])]);
+  const output = await (await ready(sample)).readComparison();
+  const exact =
+    Buffer.byteLength(JSON.stringify({ binding }), 'utf8') +
+    Buffer.byteLength(JSON.stringify(output), 'utf8');
+  expect(exact).toBeLessThan(limit('w2.session.maxRetainedBytes'));
+  for (const delta of [0, -1])
+    await atSettings({ 'limits.evidenceBytes.sessionRetained': exact + delta }, async () => {
+      const { session } = await runSession([json(pr()), json([dependency('é😀')])]);
+      const first = await session.readComparison();
+      expect(first.kind).toBe(delta === 0 ? 'available' : 'unavailable');
+      if (delta < 0) expect(first).toMatchObject({ reasons: ['budget'] });
+      session.close();
+    });
 });

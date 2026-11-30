@@ -4,18 +4,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import type { ConfigResult, ReviewConfig } from './config.js';
 import { limit } from './limits.js';
 
-const MAX_CONTEXT_DEPENDENCIES = limit('context.maxDependencies');
 const MAX_CONTEXT_ID_CODE_UNITS = limit('context.maxIdCodeUnits');
 const MAX_CONTEXT_PATH_BYTES = limit('context.maxPathBytes');
-const MAX_SOURCE_ROOTS = limit('context.maxSourceRoots');
-const MAX_SOURCE_CONTEXT_BYTES = limit('context.maxSourceContextBytes');
-const MAX_TRACKED_PATH_ENTRIES = limit('context.maxTrackedPathEntries');
-const MAX_SOURCE_CANDIDATES = limit('context.maxSourceCandidates');
-export const MAX_SOURCE_FILE_BYTES = limit('context.maxSourceFileBytes');
-export const MAX_TOTAL_SOURCE_READ_BYTES = limit('context.maxTotalSourceReadBytes');
-const MAX_SOURCE_EXCERPT_CODE_UNITS = limit('context.maxSourceExcerptCodeUnits');
-const MAX_SOURCE_FACTS_PER_DEPENDENCY = limit('context.maxSourceFactsPerDependency');
-const GENERATED_MARKER_SCAN_LINES = limit('context.generatedMarkerScanLines');
 const REASONS = [
   'no-match',
   'missing-source',
@@ -30,6 +20,7 @@ const REASONS = [
   'excerpt-limit',
   'fact-limit',
   'context-byte-limit',
+  'budget',
 ] as const;
 
 type ContextReason = (typeof REASONS)[number];
@@ -67,6 +58,11 @@ export type SourceContextInput = {
   visibility: unknown;
   dependencies: readonly DependencyIdentity[];
   trackedFiles: AsyncIterable<string>;
+  /**
+   * Configured paths the snapshot could not read before its request share ran out. They are
+   * reported as budget, never as missing source, and a placeholder left for one is never read.
+   */
+  unread?: ReadonlySet<string>;
 };
 type SourceContextValidation =
   | SourceContextFailure
@@ -209,13 +205,15 @@ function fitsContextBudget(result: SourceContextSuccess): boolean {
       reasons: REASONS,
     })),
   };
-  return Buffer.byteLength(JSON.stringify(reserved), 'utf8') <= MAX_SOURCE_CONTEXT_BYTES;
+  return (
+    Buffer.byteLength(JSON.stringify(reserved), 'utf8') <= limit('context.maxSourceContextBytes')
+  );
 }
 
 function validDependencies(dependencies: readonly DependencyIdentity[]): boolean {
   if (
     !Array.isArray(dependencies) ||
-    dependencies.length > MAX_CONTEXT_DEPENDENCIES ||
+    dependencies.length > limit('context.maxDependencies') ||
     Array.from(dependencies).some(
       (dependency) =>
         !dependency ||
@@ -238,11 +236,11 @@ function validateContextConfig(
   context: ReviewConfig['context'],
   visibility: unknown,
 ): SourceContextFailure | { ok: true; roots: string[]; files: string[] } {
-  if (!Array.isArray(context.sourceRoots) || context.sourceRoots.length > MAX_SOURCE_ROOTS)
-    return failure('config', 'context.sourceRoots');
+  // A root only filters paths already listed, so the root count has no bound of its own (L11).
+  if (!Array.isArray(context.sourceRoots)) return failure('config', 'context.sourceRoots');
   if (
     !Array.isArray(context.excerptFiles) ||
-    context.excerptFiles.length > MAX_SOURCE_CANDIDATES ||
+    context.excerptFiles.length > limit('context.maxSourceCandidates') ||
     new Set(context.excerptFiles).size !== context.excerptFiles.length
   )
     return failure('config', 'context.excerptFiles');
@@ -262,6 +260,7 @@ async function checkConfiguredPaths(
   checkoutRoot: string,
   roots: string[],
   files: string[],
+  unread: ReadonlySet<string>,
 ): Promise<
   | SourceContextFailure
   | { ok: true; existingRoots: string[]; existingFiles: string[]; reasons: ContextReason[] }
@@ -276,8 +275,9 @@ async function checkConfiguredPaths(
     for (const path of paths) {
       const checked = await checkPath(checkoutRoot, path, directory, field);
       if (!checked.ok) return checked;
-      if (checked.exists) existing.push(path);
-      else if (!reasons.includes('missing-source')) reasons.push('missing-source');
+      const reason: ContextReason = unread.has(path) ? 'budget' : 'missing-source';
+      if (checked.exists && !(unread.has(path) && !directory)) existing.push(path);
+      else if (!reasons.includes(reason)) reasons.push(reason);
     }
   }
   return { ok: true, existingRoots, existingFiles, reasons };
@@ -305,7 +305,7 @@ export async function validateSourceContextInput(
   }
   // Missing-file defaults configure no boundary, so only an existing file's paths are checked.
   if (input.config.origin === 'missing') return { ok: true, state: 'disabled' };
-  const checked = await checkConfiguredPaths(checkoutRoot, roots, files);
+  const checked = await checkConfiguredPaths(checkoutRoot, roots, files, input.unread ?? new Set());
   if (!checked.ok) return checked;
   const { existingRoots, existingFiles, reasons } = checked;
   if (!context.sendSourceExcerptsToModel) return { ok: true, state: 'disabled' };
@@ -445,11 +445,69 @@ function suspiciousLine(line: string): boolean {
   );
 }
 
+const BLOCK_COMMENTS = [
+  ['/*', '*/'],
+  ['<!--', '-->'],
+] as const;
+
+/**
+ * The comment text of a file's leading comment block, where generators write their markers:
+ * everything before the first text that is neither whitespace nor a comment. A comment is a `//`
+ * comment, a `/* … *\/` or `<!-- … -->` block (which may close and reopen on one line), or a `#!`
+ * first line. Code after a closing comment ends the block, and that code is not part of it. Like
+ * Go's "Code generated … DO NOT EDIT." rule, it has no line count; the file byte cap bounds it.
+ */
+function leadingCommentBlock(lines: readonly string[]): string[] {
+  const comments: string[] = [];
+  let close: string | undefined;
+  for (const [index, line] of lines.entries()) {
+    const open = lineComments(line, index === 0, close, comments);
+    if (open === null) return comments;
+    close = open;
+  }
+  return comments;
+}
+
+/**
+ * Adds one line's comment text to `comments`, given the block comment still `open` from the line
+ * before. Returns the block comment still open at the line's end, or null when code ends the block.
+ */
+function lineComments(
+  line: string,
+  first: boolean,
+  open: string | undefined,
+  comments: string[],
+): string | undefined | null {
+  let rest = line;
+  let close = open;
+  for (;;) {
+    if (close !== undefined) {
+      const end = rest.indexOf(close);
+      if (end === -1) {
+        comments.push(rest);
+        return close;
+      }
+      comments.push(rest.slice(0, end));
+      rest = rest.slice(end + close.length);
+    }
+    const trimmed = rest.trimStart();
+    if (trimmed === '') return undefined;
+    if (trimmed.startsWith('//') || (first && rest === line && trimmed.startsWith('#!'))) {
+      comments.push(trimmed);
+      return undefined;
+    }
+    const opener = BLOCK_COMMENTS.find(([start]) => trimmed.startsWith(start));
+    if (opener === undefined) return null;
+    rest = trimmed.slice(opener[0].length);
+    close = opener[1];
+  }
+}
+
 function blockedFile(lines: string[]): ContextReason | undefined {
   if (
-    lines
-      .slice(0, GENERATED_MARKER_SCAN_LINES)
-      .some((line) => /@generated|auto-generated|autogenerated|generated file/i.test(line))
+    leadingCommentBlock(lines).some((comment) =>
+      /@generated|auto-generated|autogenerated|generated file/i.test(comment),
+    )
   )
     return 'excluded-source';
   if (
@@ -491,7 +549,7 @@ async function readSource(
     try {
       const stat = await handle.stat();
       if (!stat.isFile()) return failure('path', 'context.excerptFiles');
-      const bytes = Buffer.alloc(Math.min(MAX_SOURCE_FILE_BYTES + 1, remaining));
+      const bytes = Buffer.alloc(Math.min(limit('context.maxSourceFileBytes') + 1, remaining));
       let count = 0;
       while (count < bytes.length && count < stat.size) {
         const { bytesRead } = await handle.read({
@@ -503,7 +561,7 @@ async function readSource(
         if (!bytesRead) return failure('read', 'context.excerptFiles');
         count += bytesRead;
       }
-      if (count > MAX_SOURCE_FILE_BYTES)
+      if (count > limit('context.maxSourceFileBytes'))
         return { ok: true, bytes: count, reason: 'file-byte-limit' };
       if (count < stat.size) return { ok: true, bytes: count, reason: 'total-read-limit' };
       if (count !== stat.size) return failure('read', 'context.excerptFiles');
@@ -575,7 +633,7 @@ async function trackedCandidates(
   let entries = 0;
   try {
     for await (const path of trackedFiles) {
-      if (++entries > MAX_TRACKED_PATH_ENTRIES) {
+      if (++entries > limit('context.maxTrackedPathEntries')) {
         addReason(result, 'inventory-limit');
         break;
       }
@@ -583,7 +641,7 @@ async function trackedCandidates(
       // never equal a configured literal path, so they are skipped rather than fatal.
       if (!canonicalPath(path, true, true)) return failure('path');
       if (!selected.has(path) || candidates.has(path)) continue;
-      if (candidates.size >= MAX_SOURCE_CANDIDATES) {
+      if (candidates.size >= limit('context.maxSourceCandidates')) {
         addReason(result, 'candidate-limit');
         break;
       }
@@ -612,7 +670,7 @@ export async function sourceContextCandidates(
 }
 
 function sourceExcerpt(trimmed: string): string {
-  let excerpt = trimmed.slice(0, MAX_SOURCE_EXCERPT_CODE_UNITS);
+  let excerpt = trimmed.slice(0, limit('context.maxSourceExcerptCodeUnits'));
   const last = excerpt.charCodeAt(excerpt.length - 1);
   if (last >= CHAR_CODE.surrogateFirst && last <= CHAR_CODE.highSurrogateLast)
     excerpt = excerpt.slice(0, -1);
@@ -640,7 +698,7 @@ function findSourceFact(
       addReason(result, 'excerpt-limit', entry);
       continue;
     }
-    if (entry.facts.length >= MAX_SOURCE_FACTS_PER_DEPENDENCY) {
+    if (entry.facts.length >= limit('context.maxSourceFactsPerDependency')) {
       addReason(result, 'fact-limit', entry);
       break;
     }
@@ -688,7 +746,7 @@ export async function collectSourceContext(
     const source = await readSource(
       validated.checkoutRoot,
       path,
-      MAX_TOTAL_SOURCE_READ_BYTES - bytesRead,
+      limit('context.maxTotalSourceReadBytes') - bytesRead,
     );
     if (!source.ok) return source;
     bytesRead += source.bytes;

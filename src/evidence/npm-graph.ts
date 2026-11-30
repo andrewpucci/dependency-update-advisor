@@ -2,7 +2,7 @@ import { isDeepStrictEqual, types } from 'node:util';
 import { createHash } from 'node:crypto';
 import { parseReviewBinding } from '../event.js';
 import {
-  PACKET_LIMITS,
+  packetLimits,
   type PacketChange,
   type ReachabilityVerdict,
   type RelationshipProof,
@@ -281,7 +281,7 @@ function proofFor(
   if (!snapshot || snapshot.state !== 'present') return 'snapshot_missing';
   const path = pathTo(snapshot, start, end, spend);
   if (!path) return 'missing_relationship';
-  if (path.length > PACKET_LIMITS.pathInstances) return 'path_limit';
+  if (path.length > packetLimits().pathInstances) return 'path_limit';
   return {
     fromId: anchor.id,
     toId: member.id,
@@ -394,7 +394,7 @@ function reachingProofs(
     const start = claim === 'head' ? candidate.change.to : candidate.change.from;
     const path = closurePath(candidate.closures[claim]!, end.lockPath)!;
     if (!start || start.sourceId !== end.sourceId) blocked = 'source_split';
-    else if (path.length > PACKET_LIMITS.pathInstances) blocked = 'path_limit';
+    else if (path.length > packetLimits().pathInstances) blocked = 'path_limit';
     else
       proofs.push({
         fromId: candidate.change.id,
@@ -594,17 +594,17 @@ function packetBounds(graph: Extract<NpmGraphResult, { kind: 'inventory' }>): Pa
     count,
   });
   const counted = [
-    ['packet.changes', graph.changes.length, PACKET_LIMITS.changes],
-    ['packet.sources', graph.sources.length, PACKET_LIMITS.sources],
-    ['packet.relationships', graph.relationships.length, PACKET_LIMITS.relationships],
-    ['packet.findings', graph.findings.length, PACKET_LIMITS.findings],
+    ['packet.changes', graph.changes.length, packetLimits().changes],
+    ['packet.sources', graph.sources.length, packetLimits().sources],
+    ['packet.relationships', graph.relationships.length, packetLimits().relationships],
+    ['packet.findings', graph.findings.length, packetLimits().findings],
   ] as const;
   const over = counted.find(([, count, cap]) => count > cap);
   if (over) return stop(over[0], over[1]);
   const { changes, sources, relationships, findings } = graph;
   // Serialized only once every count fits, so an oversized inventory is never stringified.
   const bytes = Buffer.byteLength(JSON.stringify({ changes, sources, relationships, findings }));
-  return bytes > PACKET_LIMITS.bytes ? stop('packet.bytes', bytes) : null;
+  return bytes > packetLimits().bytes ? stop('packet.bytes', bytes) : null;
 }
 /** Enriches authentic N1 evidence through one bounded attempt, retaining exact inventory/source identities.
  * Dependencies are trusted transport/clock injection. Invalid or overflowing results expose no partial packet.

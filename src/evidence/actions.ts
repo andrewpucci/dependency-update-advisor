@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding, type RepositoryIdentity } from '../event.js';
 import type { GithubComparison, GithubFileChange, GithubReadSession } from '../github-read.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import type {
   ActionsSide,
   EvidenceReason,
@@ -178,7 +178,13 @@ async function readSideResult(
   need(sha(result.blobSha) && result.bytes instanceof Uint8Array);
   snapshot.blobSha = result.blobSha;
   snapshot.sourceId = identity(state, 'file', [repository, commitSha, path, result.blobSha]);
-  const parsed = readWorkflow(result.bytes, state.limits, state.budget);
+  // What every workflow's extraction holds until the inventory is assembled is charged, as it
+  // grows, against the retained cap the inventory is checked against (L11 exit D8(a)).
+  const parsed = readWorkflow(
+    result.bytes,
+    { ...state.limits, maxHeldBytes: state.limits.maxRetainedBytes },
+    state.budget,
+  );
   const source: PacketSource = {
     id: snapshot.sourceId,
     kind: 'file',
@@ -575,10 +581,10 @@ function splitSource(source: PacketSource, changes: PacketChange[]) {
   if (!members.length)
     return source.provenance.kind === 'upstream' ? [] : [{ ...source, memberIds: [] }];
   const result: PacketSource[] = [];
-  for (let i = 0; i < members.length; i += PACKET_LIMITS.listEntries) {
-    const memberIds = members.slice(i, i + PACKET_LIMITS.listEntries),
+  for (let i = 0; i < members.length; i += packetLimits().listEntries) {
+    const memberIds = members.slice(i, i + packetLimits().listEntries),
       group = new Set(memberIds);
-    const id = i === 0 ? source.id : `${source.id}:${i / PACKET_LIMITS.listEntries}`;
+    const id = i === 0 ? source.id : `${source.id}:${i / packetLimits().listEntries}`;
     const provenance =
       source.provenance.kind === 'upstream'
         ? {

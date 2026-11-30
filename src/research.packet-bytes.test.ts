@@ -3,7 +3,7 @@ import { upstreamScenario } from '../tests/parity/upstream.js';
 import { researchOrder, runResearch } from './research.js';
 import { researchPacketBytes } from './revalidation.js';
 import { limit } from './limits.js';
-import { PACKET_LIMITS, validateReviewPacket, type PacketSource } from './schema.js';
+import { packetLimits, validateReviewPacket, type PacketSource } from './schema.js';
 import type { SignalEnrichment } from './evidence/policy-signals.js';
 
 // The read budget at ten times the register, as a demand measurement runs it (see
@@ -13,11 +13,16 @@ import type { SignalEnrichment } from './evidence/policy-signals.js';
 vi.mock('./limits.js', async (original) => {
   const actual = await original<typeof import('./limits.js')>();
   const { scaledDefinitions } = await import('./measurement/scale.js');
+  // The retained-byte cap is derived (it copies the research cache total, #467), so it is held as
+  // demand runs hold packet.bytes: its formula returns the register value. The packet byte limit
+  // is held at 1 MiB, the size this fixture was sized against (#457): L11 derives it from the
+  // runner heap, far above what the 110 children fill, so without this test-only pin the packet
+  // would never overflow and neither test would reach the bound.
   const fixed: Record<string, number> = {
     'research.maxRetainedBytes': actual.limit('research.maxRetainedBytes'),
     'packet.bytes': 1_048_576,
   };
-  const definitions = scaledDefinitions(actual.REGISTER, 10).map((entry) => {
+  const definitions = scaledDefinitions(actual.REGISTER, 10, actual.buildRegister).map((entry) => {
     const value = fixed[entry.id];
     if (value === undefined) return entry;
     return entry.basis.kind === 'derived'
@@ -48,11 +53,11 @@ vi.mock('./evidence/policy-signals.js', async (original) => {
 const bound = vi.hoisted(() => ({ loose: false }));
 vi.mock('./revalidation.js', async (original) => {
   const actual = await original<typeof import('./revalidation.js')>();
-  const { PACKET_LIMITS } = await import('./schema.js');
+  const { packetLimits } = await import('./schema.js');
   return {
     ...actual,
     researchPacketBytes: (packet: Parameters<typeof actual.researchPacketBytes>[0]) =>
-      bound.loose ? PACKET_LIMITS.bytes : actual.researchPacketBytes(packet),
+      bound.loose ? packetLimits().bytes : actual.researchPacketBytes(packet),
   };
 });
 
@@ -129,11 +134,11 @@ test('research on 110 children passes revalidation with every required check and
   expect(result.packet.retryAfter).toBeNull();
   expect(bytes(result.packet)).toBe(
     packetPart(output) +
-      PACKET_LIMITS.bytes -
+      packetLimits().bytes -
       bound -
       (bytes('1970-01-01T00:00:00Z') - bytes(null)),
   );
-  expect(bytes(result.packet)).toBeLessThanOrEqual(PACKET_LIMITS.bytes);
+  expect(bytes(result.packet)).toBeLessThanOrEqual(packetLimits().bytes);
 
   // Optional signals are cut in research order, and only for want of room: the space left is
   // smaller than what any member that kept its optional signals took for them.
@@ -145,7 +150,7 @@ test('research on 110 children passes revalidation with every required check and
   expect(members.slice(members.length - cut.length)).toEqual(cut);
   for (const member of cut)
     for (const category of OPTIONAL) expect(member.evidence[category]?.reasons).toEqual(['budget']);
-  expect(output.sources.length).toBeLessThan(PACKET_LIMITS.sources);
+  expect(output.sources.length).toBeLessThan(packetLimits().sources);
   const optionalBytes = (id: string) => {
     const own = (output.sources as PacketSource[]).filter(
       (s) => s.id.startsWith('signal:') && s.kind !== 'malware' && s.memberIds.includes(id),
@@ -172,7 +177,7 @@ test('when the assembled packet still overflows, revalidation strips optional si
     for (const member of members)
       for (const category of ['upstream', 'vulnerability', 'malware'] as const)
         expect(member.evidence[category].status, `${member.id} ${category}`).toBe('available');
-    expect(bytes(result.packet)).toBeLessThanOrEqual(PACKET_LIMITS.bytes);
+    expect(bytes(result.packet)).toBeLessThanOrEqual(packetLimits().bytes);
     // Revalidation stripped members whose optional signals the stage had kept, and the members
     // without optional signals are the lowest-priority suffix.
     const output = signals.output as SignalEnrichment;

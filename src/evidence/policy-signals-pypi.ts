@@ -2,7 +2,7 @@ import type { PacketChange, PacketSource, EvidenceReason } from '../schema.js';
 import { isPlainObject } from './common.js';
 import { advisoryCheck, advisoryText, copyAdvisoryData } from './advisory-read.js';
 import { isDeepStrictEqual } from 'node:util';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import {
   readUvArtifacts,
   type LockfileReader,
@@ -295,7 +295,7 @@ export function pypiProvenanceFacts(
           {
             ...reader.limits,
             maxPages: reader.limits.maxRequests,
-            maxFindings: PACKET_LIMITS.findings,
+            maxFindings: packetLimits().findings,
           },
           work,
         );

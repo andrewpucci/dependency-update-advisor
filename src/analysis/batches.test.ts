@@ -2,7 +2,9 @@ import { expect, test, vi } from 'vite-plus/test';
 import { analysisDocument, analysisScenario } from '../../tests/parity/analysis.js';
 import { analyzeMistralBatch } from './mistral.js';
 import { analyzeDecisionUnits } from './batches.js';
-import { limit } from '../limits.js';
+import { limit, runLimits, withRunLimits } from '../limits.js';
+import { configRegister, parseReviewConfig, type ReviewConfig } from '../config.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 test('retains assessments from an owned M1 batch in inventory order', async () => {
   const { input } = await analysisScenario();
@@ -177,6 +179,32 @@ test('completion order does not change dispatched batches, concurrency, or final
     inventory.units.map((unit) => unit.id),
   );
   expect(forward.records.every((record) => record.state.state === 'assessed')).toBe(true);
+});
+
+test('analysis refuses a config whose settings the run does not evaluate, and runs with one it does', async () => {
+  const { input } = await analysisScenario();
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      limits: { analysis: { maxCalls: 3, maxConcurrentCalls: 1 } },
+    }),
+  );
+  if (!config.ok) throw new Error('expected valid config');
+  const analyze = vi.fn(async () => ({ kind: 'unavailable', category: 'http-server' }) as never);
+  const options = { apiKey: 'test-key', deadlineMs: 10 ** 9 };
+  // Outside the run that config's register belongs to, nothing is dispatched.
+  await expect(
+    analyzeDecisionUnits({ ...input, config }, options, { now: () => 0, analyze }),
+  ).resolves.toMatchObject({ ok: false, category: 'configuration' });
+  expect(analyze).not.toHaveBeenCalled();
+  const run = { definitions: runLimits().definitions, register: configRegister(config.config) };
+  const result = await withRunLimits(run, () =>
+    analyzeDecisionUnits({ ...input, config }, options, { now: () => 0, analyze }),
+  );
+  expect(result.ok).toBe(true);
+  expect(analyze.mock.calls.length).toBeGreaterThan(0);
+  expect(analyze.mock.calls.length).toBeLessThanOrEqual(3);
 });
 
 test('options that are not an object are rejected before dispatch', async () => {
@@ -373,7 +401,8 @@ test('expired budget does not dispatch and reports unattempted work', async () =
   const analyze = vi.fn();
   const result = await analyzeDecisionUnits(
     input,
-    { apiKey: 'test-key', deadlineMs: 60_000 },
+    // The caller deadline leaves nothing past the publication reserve.
+    { apiKey: 'test-key', deadlineMs: limit('analysis.publicationReserveMs') },
     { now: () => 0, analyze },
   );
   expect(result.ok).toBe(true);
@@ -831,10 +860,11 @@ test('a call ended by cancellation records the elapsed time at the cutoff', asyn
 test('a call ended by the deadline timer records the elapsed time at the cutoff', async () => {
   const { input } = await analysisScenario();
   let time = 0;
-  // The effective deadline is 60_005 - 60_000 (publication reserve) = 5 ms on the injected clock.
+  // The effective deadline is the caller deadline less the publication reserve: 5 ms on the
+  // injected clock.
   const result = await analyzeDecisionUnits(
     input,
-    { apiKey: 'test-key', deadlineMs: 60_005 },
+    { apiKey: 'test-key', deadlineMs: limit('analysis.publicationReserveMs') + 5 },
     {
       now: () => time,
       analyze: () => {
@@ -991,6 +1021,22 @@ test.each([
   expect(result.diagnostics.maxSplitDepth).toBe(depth);
 });
 
+test('splitting every batch down to single units makes 2 × units − batches calls', async () => {
+  // Two first-level batches (8 and 4 units), each split by truncation down to single units: a
+  // batch of s units makes 2s − 1 calls, the structure limit:analysis.maxCallsMax counts.
+  const units = limit('analysis.maxUnits') + limit('analysis.maxUnits') / 2;
+  const batches = Math.ceil(units / limit('analysis.maxUnits'));
+  expect(2 * units - batches).toBeLessThanOrEqual(limit('analysis.maxCalls'));
+  const result = await runWithTruncation(await inventoryOf(units), (ids) => ids.length > 1);
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error('fixture failed');
+  expect(result.diagnostics.callsDispatched).toBe(2 * units - batches);
+  expect(result.records.every((record) => record.state.state === 'assessed')).toBe(true);
+  expect(limit('analysis.maxCallsMax')).toBe(
+    2 * limit('packet.changes') - Math.ceil(limit('packet.changes') / limit('analysis.maxUnits')),
+  );
+});
+
 test('independent first-level splits in different waves stay at depth 1', async () => {
   const input = await inventoryOf(24);
   const first = input.inventory.units.map((unit) => unit.id);
@@ -1100,22 +1146,26 @@ test('a batch packs exactly the registered unit count and the next unit starts a
   expect(await batchSizes(cap + 1)).toEqual([cap, 1]);
 });
 
-test('no call dispatches at or after the registered analysis time cap from the start', async () => {
-  const cap = limit('analysis.maxAnalysisMs');
-  // Six batches, two calls in flight. The third call is prepared at cap - 1 and sets the clock to the cap;
-  // the next batch must then stay undispatched.
+test('analysis runs past the guaranteed analysis time to the caller deadline less the reserve', async () => {
+  // limit:analysis.maxAnalysisMs is the least analysis gets when evidence uses its whole deadline,
+  // not a cap from its own start (L11, 2026-11-28): with time left on the caller deadline, a call
+  // still dispatches after it, and none dispatches once the deadline less the reserve is reached.
+  const least = limit('analysis.maxAnalysisMs');
+  const deadlineMs = least + 300_000;
+  const cutoff = deadlineMs - limit('analysis.publicationReserveMs');
   const input = await inventoryOf(41);
   let time = 0;
   let dispatched = 0;
   const result = await analyzeDecisionUnits(
     input,
-    { apiKey: 'test-key', deadlineMs: 700_000 },
+    { apiKey: 'test-key', deadlineMs },
     {
       now: () => time,
       analyze: (batch, options) => {
         dispatched++;
-        if (dispatched === 2) time = cap - 1;
-        if (dispatched === 3) time = cap;
+        expect(options.deadlineMs).toBe(cutoff);
+        if (dispatched === 2) time = least + 1;
+        if (dispatched === 3) time = cutoff;
         return analyzeMistralBatch(batch, options, {
           now: () => time,
           fetch: async () => validatedReply(batch),
@@ -1125,4 +1175,120 @@ test('no call dispatches at or after the registered analysis time cap from the s
   );
   expect(result.ok).toBe(true);
   expect(dispatched).toBe(3);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): analysis runs with the register built
+// from the config it is given, so a setting below the default holds. maxCalls stops work with
+// call_budget; maxUnits and maxConcurrentCalls stop none, and the run honours them.
+const ANALYSIS = { analysis: { provider: 'mistral', model: 'synthetic-model' } };
+const withConfig = <T extends { config: unknown }>(input: T, config: ReviewConfig) => ({
+  ...input,
+  config: parseReviewConfig(JSON.stringify(config)),
+});
+
+test('limits.analysis.maxUnits below its default: batches pack at most the setting', async () => {
+  const cap = 4;
+  expect(cap).toBeLessThan(limit('analysis.maxUnits'));
+  const input = await inventoryOf(cap + 1);
+  const batches: number[] = [];
+  const result = await atSettings(
+    { 'limits.analysis.maxUnits': cap },
+    (config) =>
+      analyzeDecisionUnits(
+        withConfig(input, config),
+        { apiKey: 'test-key', deadlineMs: 700_000 },
+        {
+          now: () => 0,
+          analyze: (batch, options) => {
+            batches.push(batch.unitIds.length);
+            return analyzeMistralBatch(batch, options, {
+              now: () => 0,
+              fetch: async () => validatedReply(batch),
+            });
+          },
+        },
+      ),
+    ANALYSIS,
+  );
+  expect(result.ok).toBe(true);
+  expect(batches).toEqual([cap, 1]);
+});
+
+test('limits.analysis.maxCalls below its default: dispatch stops at the setting with call_budget', async () => {
+  const cap = 4;
+  expect(cap).toBeLessThan(limit('analysis.maxCalls'));
+  const { input } = await analysisScenario({ inventory: { children: 20 } });
+  const { formDecisionUnits } = await import('../units.js');
+  const inventory = formDecisionUnits({ ...input.inventory.packet, relationships: [] });
+  let calls = 0;
+  const result = await atSettings(
+    { 'limits.analysis.maxCalls': cap, 'limits.analysis.maxConcurrentCalls': 1 },
+    (config) =>
+      analyzeDecisionUnits(
+        withConfig({ ...input, inventory }, config),
+        { apiKey: 'test-key', deadlineMs: 700_000 },
+        {
+          now: () => 0,
+          analyze: (batch, options) => {
+            calls++;
+            return analyzeMistralBatch(batch, options, {
+              now: () => 0,
+              fetch: async () =>
+                Response.json({
+                  choices: [
+                    {
+                      index: 0,
+                      finish_reason: batch.unitIds.length > 1 ? 'length' : 'stop',
+                      message: {
+                        role: 'assistant',
+                        content: JSON.stringify(analysisDocument(batch)),
+                      },
+                    },
+                  ],
+                }),
+            });
+          },
+        },
+      ),
+    ANALYSIS,
+  );
+  if (!result.ok) throw new Error('fixture failed');
+  expect(calls).toBe(cap);
+  expect(result.diagnostics.callsDispatched).toBe(cap);
+  const unattempted = result.records.filter((record) => record.state.state === 'unattempted');
+  expect(unattempted.length).toBeGreaterThan(0);
+  expect(unattempted.every((record) => record.category === 'call_budget')).toBe(true);
+});
+
+test('limits.analysis.maxConcurrentCalls below its default: no more calls are in flight than the setting', async () => {
+  const input = await inventoryOf(20);
+  const flight = async (settings: Record<string, number>) => {
+    let inFlight = 0;
+    let most = 0;
+    const result = await atSettings(
+      settings,
+      (config) =>
+        analyzeDecisionUnits(
+          withConfig(input, config),
+          { apiKey: 'test-key', deadlineMs: 700_000 },
+          {
+            now: () => 0,
+            analyze: async (batch, options) => {
+              most = Math.max(most, ++inFlight);
+              await new Promise((resolve) => setTimeout(resolve, 0));
+              inFlight--;
+              return analyzeMistralBatch(batch, options, {
+                now: () => 0,
+                fetch: async () => validatedReply(batch),
+              });
+            },
+          },
+        ),
+      ANALYSIS,
+    );
+    expect(result.ok).toBe(true);
+    return most;
+  };
+  expect(await flight({})).toBe(limit('analysis.maxConcurrentCalls'));
+  expect(await flight({ 'limits.analysis.maxConcurrentCalls': 1 })).toBe(1);
 });

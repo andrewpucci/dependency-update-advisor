@@ -3,13 +3,15 @@ import { analysisScenario } from '../../tests/parity/analysis.js';
 import { parseReviewConfig } from '../config.js';
 import { validateReviewPacket } from '../schema.js';
 import { formDecisionUnits } from '../units.js';
-import { ANALYSIS_LIMITS, prepareAnalysisBatch, preparedSnapshot } from './contract.js';
+import { analysisLimits, prepareAnalysisBatch, preparedSnapshot } from './contract.js';
 import { snapshotData } from './projection.js';
-import { limit } from '../limits.js';
+import * as limitsModule from '../limits.js';
+
+const { ANALYSIS_REQUEST_TEXT, limit } = limitsModule;
 
 test('projects actual mixed collector units with short aliases and independent coverage', async () => {
   const { input } = await analysisScenario();
-  const result = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
   expect(result.kind).toBe('prepared');
   if (result.kind !== 'prepared') throw new Error('preparation');
   const { batch } = result;
@@ -63,7 +65,7 @@ test('shortens multibyte upstream text without changing source identity or other
   const result = prepareAnalysisBatch({
     ...input,
     inventory,
-    limits: { ...ANALYSIS_LIMITS, sourceBytes: 5 },
+    limits: { ...analysisLimits(), sourceBytes: 5 },
   });
   expect(result.kind).toBe('prepared');
   if (result.kind !== 'prepared') throw new Error('preparation');
@@ -90,14 +92,14 @@ test('configuration failure, missing selection, and invalid time cannot yield a 
     parseReviewConfig('{"version":1}'),
     parseReviewConfig('{"version":1,"analysis":{"provider":"other","model":"x"}}'),
   ]) {
-    expect(prepareAnalysisBatch({ ...input, config, limits: ANALYSIS_LIMITS })).toMatchObject({
+    expect(prepareAnalysisBatch({ ...input, config, limits: analysisLimits() })).toMatchObject({
       kind: 'unavailable',
       category: 'configuration',
       attempted: false,
     });
   }
   for (const evaluatedAt of [NaN, Infinity, 1.5])
-    expect(prepareAnalysisBatch({ ...input, evaluatedAt, limits: ANALYSIS_LIMITS }).kind).toBe(
+    expect(prepareAnalysisBatch({ ...input, evaluatedAt, limits: analysisLimits() }).kind).toBe(
       'invalid',
     );
 });
@@ -107,14 +109,14 @@ test('rejects an out-of-order or caller-forged inventory instead of trusting sup
   expect(
     prepareAnalysisBatch({
       ...input,
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
       unitIds: [...input.unitIds].reverse(),
     }),
   ).toMatchObject({ kind: 'invalid', attempted: false });
   expect(
     prepareAnalysisBatch({
       ...input,
-      limits: ANALYSIS_LIMITS,
+      limits: analysisLimits(),
       policy: { effectiveCeiling: 'merge' },
     }),
   ).toMatchObject({ kind: 'invalid', attempted: false });
@@ -122,18 +124,18 @@ test('rejects an out-of-order or caller-forged inventory instead of trusting sup
     ...structuredClone(input.inventory),
     units: [...input.inventory.units].reverse(),
   };
-  expect(prepareAnalysisBatch({ ...input, inventory, limits: ANALYSIS_LIMITS })).toMatchObject({
+  expect(prepareAnalysisBatch({ ...input, inventory, limits: analysisLimits() })).toMatchObject({
     kind: 'invalid',
   });
 });
 
 test('binds config and evaluation time locally without placing the binding in the request', async () => {
   const { input } = await analysisScenario();
-  const first = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+  const first = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
   const second = prepareAnalysisBatch({
     ...input,
     evaluatedAt: input.evaluatedAt + 1,
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   expect(first.kind).toBe('prepared');
   expect(second.kind).toBe('prepared');
@@ -146,7 +148,7 @@ test.each(['malware', 'security-fix', 'optional-failed', 'recent'] as const)(
   'preserves actual C3 evaluation and lookup distinctions for %s',
   async (mode) => {
     const { input } = await analysisScenario({ mode });
-    const result = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+    const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
     expect(result.kind).toBe('prepared');
     if (result.kind !== 'prepared') throw new Error('preparation');
     const snapshot = preparedSnapshot(result.batch)!;
@@ -179,7 +181,7 @@ test('exposes no unrelated members through shared source subjects in a subset', 
   const result = prepareAnalysisBatch({
     ...input,
     unitIds: [input.unitIds[0]],
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   expect(result.kind).toBe('prepared');
   if (result.kind !== 'prepared') throw new Error('preparation');
@@ -238,7 +240,7 @@ test('retains a partial coverage reference without disclosing unrelated upstream
     ...input,
     inventory,
     unitIds: [npm.id],
-    limits: ANALYSIS_LIMITS,
+    limits: analysisLimits(),
   });
   if (prepared.kind !== 'prepared') throw new Error('preparation: ' + JSON.stringify(prepared));
   const wire = JSON.parse(prepared.batch.request.messages[1].content);
@@ -266,12 +268,12 @@ test('enforces the final escaped UTF-8 request boundary, and truncates only sour
   const { input } = await analysisScenario();
   const result = prepareAnalysisBatch({
     ...input,
-    limits: { ...ANALYSIS_LIMITS, sourceBytes: 20 },
+    limits: { ...analysisLimits(), sourceBytes: 20 },
   });
   expect(result.kind).toBe('prepared');
   if (result.kind !== 'prepared') throw new Error('preparation');
   const n = result.batch.requestBytes;
-  const exact = { ...ANALYSIS_LIMITS, sourceBytes: 20, requestBytes: n };
+  const exact = { ...analysisLimits(), sourceBytes: 20, requestBytes: n };
   expect(prepareAnalysisBatch({ ...input, limits: exact }).kind).toBe('prepared');
   expect(prepareAnalysisBatch({ ...input, limits: { ...exact, requestBytes: n - 1 } })).toEqual({
     kind: 'invalid',
@@ -290,26 +292,26 @@ test('enforces the final escaped UTF-8 request boundary, and truncates only sour
   for (const source of upstream)
     expect(Buffer.byteLength(source.provenance.excerpt)).toBeLessThanOrEqual(20);
   expect(
-    prepareAnalysisBatch({ ...input, limits: { ...ANALYSIS_LIMITS, unitBytes: 1 } }).kind,
+    prepareAnalysisBatch({ ...input, limits: { ...analysisLimits(), unitBytes: 1 } }).kind,
   ).toBe('invalid');
 });
 
 test('does not execute supplied accessors or accept invalid limits, duplicate or empty units', async () => {
   const { input } = await analysisScenario();
   const getter = vi.fn(() => input.inventory);
-  const candidate = { ...input, limits: ANALYSIS_LIMITS };
+  const candidate = { ...input, limits: analysisLimits() };
   Object.defineProperty(candidate, 'inventory', { get: getter, enumerable: true });
   expect(prepareAnalysisBatch(candidate).kind).toBe('invalid');
   expect(getter).not.toHaveBeenCalled();
   for (const unitIds of [[], [input.unitIds[0], input.unitIds[0]], ['unknown']])
-    expect(prepareAnalysisBatch({ ...input, unitIds, limits: ANALYSIS_LIMITS }).kind).toBe(
+    expect(prepareAnalysisBatch({ ...input, unitIds, limits: analysisLimits() }).kind).toBe(
       'invalid',
     );
   for (const maxUnits of [0, -1, 9, NaN, Infinity, 1.5])
-    expect(prepareAnalysisBatch({ ...input, limits: { ...ANALYSIS_LIMITS, maxUnits } }).kind).toBe(
+    expect(prepareAnalysisBatch({ ...input, limits: { ...analysisLimits(), maxUnits } }).kind).toBe(
       'invalid',
     );
-  const result = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
   if (result.kind !== 'prepared') throw new Error('preparation');
   if (input.config.ok && input.config.config.analysis)
     input.config.config.analysis.model = 'changed';
@@ -319,9 +321,36 @@ test('does not execute supplied accessors or accept invalid limits, duplicate or
   ).toThrow();
 });
 
+test('the fixed request bytes are the skeleton and system prompt the projection sends', async () => {
+  const { input } = await analysisScenario();
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  if (result.kind !== 'prepared') throw new Error('preparation');
+  const { request } = result.batch;
+  const [system, user] = request.messages;
+  const bare = {
+    ...request,
+    model: '',
+    max_tokens: Number.MAX_SAFE_INTEGER,
+    messages: [system, { ...user, content: '' }],
+  };
+  expect(Buffer.byteLength(JSON.stringify(bare))).toBe(ANALYSIS_REQUEST_TEXT.fixedBytes);
+  // The model id and the user message are the only other bytes in the request.
+  expect(result.batch.requestBytes).toBe(
+    ANALYSIS_REQUEST_TEXT.fixedBytes -
+      String(Number.MAX_SAFE_INTEGER).length +
+      String(request.max_tokens).length +
+      Buffer.byteLength(request.model) +
+      Buffer.byteLength(JSON.stringify(user.content)) -
+      2,
+  );
+  expect(limit('analysis.fixedRequestBytes')).toBe(
+    ANALYSIS_REQUEST_TEXT.fixedBytes + limit('config.maxModelCodeUnits'),
+  );
+});
+
 test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoning effort', async () => {
   const { input } = await analysisScenario();
-  const result = prepareAnalysisBatch({ ...input, limits: ANALYSIS_LIMITS });
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
   if (result.kind !== 'prepared') throw new Error('preparation');
   const { messages, ...fixed } = result.batch.request;
   // Mistral rejects temperature 0 without top_p 1 (HTTP 400, code 3054). Reasoning effort is
@@ -332,7 +361,7 @@ test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoni
     top_p: 1,
     n: 1,
     stream: false,
-    max_tokens: ANALYSIS_LIMITS.completionTokens,
+    max_tokens: analysisLimits().completionTokens,
     response_format: { type: 'json_object' },
   });
   expect(Object.keys(result.batch.request)).toEqual([
@@ -349,10 +378,38 @@ test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoni
   expect(messages).toHaveLength(2);
 });
 
-test('the snapshot byte budget admits exactly eight packet caps of input and refuses one byte more', () => {
-  const cap = limit('analysis.projectionBytes');
-  expect(() => snapshotData('a'.repeat(cap))).not.toThrow();
-  expect(() => snapshotData('a'.repeat(cap + 1))).toThrow('budget');
+test('the snapshot byte budget admits exactly its registered string bytes of input and refuses one byte more', () => {
+  // Exercise the default budget wiring without allocating production-sized fixtures.
+  const cap = 11;
+  const lookup = vi
+    .spyOn(limitsModule, 'limit')
+    .mockImplementation((id) => (id === 'analysis.projectionBytes' ? cap : limit(id)));
+  try {
+    expect(() => snapshotData('a'.repeat(cap))).not.toThrow();
+    expect(() => snapshotData('a'.repeat(cap + 1))).toThrow('budget');
+    const multibyte = 'é'.repeat(5) + 'a';
+    expect(Buffer.byteLength(multibyte)).toBe(cap);
+    expect(() => snapshotData(multibyte)).not.toThrow();
+    expect(() => snapshotData(multibyte + 'a')).toThrow('budget');
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+test('the snapshot entry budget admits exactly its registered count of values and refuses one more', () => {
+  const row = [0, 0, 0];
+  // The root, two row visits, and six leaves use nine entries.
+  const lookup = vi
+    .spyOn(limitsModule, 'limit')
+    .mockImplementation((id) => (id === 'analysis.projectionEntries' ? 9 : limit(id)));
+  try {
+    expect(() => snapshotData([row, row])).not.toThrow();
+    expect(() => snapshotData([row, row, 0])).toThrow('budget');
+    expect(() => snapshotData(row, { entries: row.length + 1, bytes: 0 })).not.toThrow();
+    expect(() => snapshotData(row, { entries: row.length, bytes: 0 })).toThrow('budget');
+  } finally {
+    lookup.mockRestore();
+  }
 });
 
 test('the snapshot depth cap admits a leaf at the registered depth and refuses one level deeper', () => {
@@ -364,4 +421,61 @@ test('the snapshot depth cap admits a leaf at the registered depth and refuses o
   };
   expect(() => snapshotData(nested(cap))).not.toThrow();
   expect(() => snapshotData(nested(cap + 1))).toThrow('budget');
+});
+
+test('a packet near its caps with the largest unit expansion passes the projection', async () => {
+  const { expansionPacket } = await import('../../tests/parity/expansion-packet.js');
+  const { packet, config, evaluatedAt } = await expansionPacket();
+  const inventory = formDecisionUnits(packet);
+  const result = prepareAnalysisBatch({
+    inventory,
+    config,
+    evaluatedAt,
+    unitIds: inventory.units.slice(0, limit('analysis.maxUnits')).map((unit) => unit.id),
+    limits: analysisLimits(),
+  });
+  expect(result.kind).toBe('prepared');
+}, 120_000);
+
+test('the batch identity hashes the run once and still binds every run-wide input', async () => {
+  // L11, D1(b) batch identity (approved by the maintainer on 2026-11-29, #383): the run-wide
+  // inputs are hashed once per run and that digest stands in each batch's identity.
+  const { input } = await analysisScenario();
+  const id = (changes: Partial<typeof input> & { limits?: ReturnType<typeof analysisLimits> }) => {
+    const result = prepareAnalysisBatch({ ...input, limits: analysisLimits(), ...changes });
+    if (result.kind !== 'prepared') throw new Error('preparation');
+    return result.batch.batchId;
+  };
+  const base = id({});
+  expect(base).toMatch(/^v2:[0-9a-f]{64}$/u);
+  expect(id({})).toBe(base);
+  const limits = { ...analysisLimits(), maxUnits: analysisLimits().maxUnits - 1 };
+  const [first] = input.unitIds;
+  // A policy-affecting config field, and an inventory whose packet differs only in a run-wide
+  // field the model request never carries, so only the run digest can tell them apart.
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      policy: { minimumReleaseAgeDays: 30 },
+    }),
+  );
+  const inventory = {
+    ...input.inventory,
+    packet: { ...input.inventory.packet, retryAfter: '2026-11-21T00:01:00Z' },
+  };
+  const request = (changes: Partial<typeof input>) => {
+    const result = prepareAnalysisBatch({ ...input, limits: analysisLimits(), ...changes });
+    if (result.kind !== 'prepared') throw new Error('preparation');
+    return result.batch.request;
+  };
+  expect(request({ inventory })).toEqual(request({}));
+  for (const [label, changed] of [
+    ['evaluation time', id({ evaluatedAt: input.evaluatedAt + 1 })],
+    ['limits', id({ limits })],
+    ['selection', id({ unitIds: [first] })],
+    ['config', id({ config })],
+    ['inventory', id({ inventory })],
+  ] as const)
+    expect(changed, label).not.toBe(base);
 });

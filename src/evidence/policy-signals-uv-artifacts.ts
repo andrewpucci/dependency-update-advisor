@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { GithubReadSession } from '../github-read.js';
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import type { AdvisoryInput } from './advisories.js';
 import { readToml, type UvParseLimits } from './uv-toml.js';
 import { advisoryCheck, advisoryText } from './advisory-read.js';
@@ -129,7 +129,7 @@ export async function readUvArtifacts(
     advisoryCheck(entries.length > 0, 'missing');
     advisoryCheck(
       entries.length <=
-        Math.min(limits.maxArtifacts, Math.floor((PACKET_LIMITS.listEntries - 1) / 2)),
+        Math.min(limits.maxArtifacts, Math.floor((packetLimits().listEntries - 1) / 2)),
       'budget',
     );
     const artifacts = entries.map((raw) => {

@@ -6,7 +6,7 @@ import {
   type ReviewBinding,
   type RepositoryIdentity,
 } from './event.js';
-import { PACKET_LIMITS, type EvidenceReason } from './schema.js';
+import { packetLimits, type EvidenceReason } from './schema.js';
 import { limit } from './limits.js';
 
 export type GithubReadLimits = Readonly<{
@@ -103,6 +103,8 @@ const TYPE_FOR_MODE: Readonly<Record<string, string>> = {
   '120000': 'blob',
   '160000': 'commit',
 };
+/** One validated row of a Git tree response. */
+type TreeRow = Readonly<{ path: string; mode: string; type: string; sha: string }>;
 class GithubReadFailure extends Error {
   constructor(
     readonly reason: EvidenceReason,
@@ -188,7 +190,7 @@ function canonicalPath(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
-    Buffer.byteLength(value, 'utf8') <= PACKET_LIMITS.identityBytes &&
+    Buffer.byteLength(value, 'utf8') <= packetLimits().identityBytes &&
     !value.includes('\\') &&
     !Array.from(value).some(
       (c) => c.charCodeAt(0) < CHAR_CODE.firstPrintable || c.charCodeAt(0) === CHAR_CODE.delete,
@@ -310,6 +312,13 @@ class ReadSession implements GithubReadSession {
   private entries = 0;
   private retained = 0;
   private stopped: EvidenceReason | null = null;
+  /**
+   * Commits and trees are immutable by sha, so each is read once per session and later file reads
+   * reuse it (L11 exit D6(a)). Only the validated rows are kept; their bytes were already counted
+   * in the session byte cap when they streamed.
+   */
+  private readonly rootTrees = new Map<string, string>();
+  private readonly trees = new Map<string, readonly TreeRow[]>();
   private active: AbortController | null = null;
   private readonly started: number;
   private lastTime: number;
@@ -656,18 +665,21 @@ class ReadSession implements GithubReadSession {
     }
   }
   private async rootTree(prefix: string, commitSha: string): Promise<string> {
+    const key = `${prefix}@${commitSha}`;
+    const cached = this.rootTrees.get(key);
+    if (cached !== undefined) return cached;
     const { value: commit } = await this.get(`${prefix}/git/commits/${commitSha}`);
     this.consumeEntries(commit);
     requireRead(record(commit) && fullSha(commit.sha) === commitSha && record(commit.tree));
     const root = fullSha(commit.tree.sha);
     requireRead(root);
+    this.rootTrees.set(key, root);
     return root;
   }
-  private async treeEntry(
-    prefix: string,
-    treeSha: string,
-    name: string,
-  ): Promise<{ mode: string; sha: string } | null> {
+  private async treeRows(prefix: string, treeSha: string): Promise<readonly TreeRow[]> {
+    const key = `${prefix}@${treeSha}`;
+    const cached = this.trees.get(key);
+    if (cached !== undefined) return cached;
     const { value: tree } = await this.get(`${prefix}/git/trees/${treeSha}`);
     this.consumeEntries(tree);
     requireRead(
@@ -677,7 +689,7 @@ class ReadSession implements GithubReadSession {
         Array.isArray(tree.tree),
     );
     requireRead(!tree.truncated, 'truncated');
-    let found: { mode: string; sha: string } | null = null;
+    const rows: TreeRow[] = [];
     for (const item of tree.tree) {
       requireRead(
         record(item) &&
@@ -689,12 +701,24 @@ class ReadSession implements GithubReadSession {
       );
       const sha = fullSha(item.sha);
       requireRead(sha);
+      rows.push({ path: item.path, mode: item.mode, type: item.type, sha });
+    }
+    this.trees.set(key, rows);
+    return rows;
+  }
+  private async treeEntry(
+    prefix: string,
+    treeSha: string,
+    name: string,
+  ): Promise<{ mode: string; sha: string } | null> {
+    let found: { mode: string; sha: string } | null = null;
+    for (const item of await this.treeRows(prefix, treeSha)) {
       // Unrequested siblings may carry names or modes D1 never reads.
       if (item.path !== name) continue;
       requireRead(!found, 'conflict');
       requireRead(Object.hasOwn(TYPE_FOR_MODE, item.mode), 'unsupported');
       requireRead(TYPE_FOR_MODE[item.mode] === item.type);
-      found = { mode: item.mode, sha };
+      found = { mode: item.mode, sha: item.sha };
     }
     return found;
   }
@@ -791,7 +815,7 @@ export async function createGithubReadSession(
       binding.headRepository.owner,
       binding.headRepository.name,
     ]) {
-      if (Buffer.byteLength(value, 'utf8') > PACKET_LIMITS.identityBytes)
+      if (Buffer.byteLength(value, 'utf8') > packetLimits().identityBytes)
         return { kind: 'invalid' };
     }
   } catch {

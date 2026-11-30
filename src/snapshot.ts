@@ -2,27 +2,29 @@ import { CHAR_CODE, FILE_MODE } from './format.js';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { loadTrustedReviewConfig, MAX_CONFIG_BYTES, type ConfigResult } from './config.js';
+import {
+  configRegister,
+  loadTrustedReviewConfig,
+  MAX_CONFIG_BYTES,
+  type ConfigResult,
+} from './config.js';
 import {
   collectSourceContext,
-  MAX_SOURCE_FILE_BYTES,
-  MAX_TOTAL_SOURCE_READ_BYTES,
   sourceContextCandidates,
   validateSourceContextInput,
   type SourceContextResult,
 } from './context.js';
 import { record, type RepositoryIdentity } from './event.js';
 import {
-  DEPENDABOT_ROOT_LIMITS,
+  dependabotRootLimits,
   parseDependabotRoots,
   type DependabotRootsOutcome,
 } from './dependabot-roots.js';
 import type { GithubRead, GithubTransport } from './runtime.js';
 import type { EvidenceReason } from './schema.js';
-import { limit } from './limits.js';
+import { limit, runLimits, withRunLimits } from './limits.js';
 
 const MAX_BLOB_BYTES = limit('snapshot.maxBlobBytes');
-const MAX_TREE_ENTRIES = limit('snapshot.maxTreeEntries');
 const CONFIG_PATH = '.github/dependabot-review.json';
 
 type SnapshotRead<T> =
@@ -68,6 +70,11 @@ export type TrustedSnapshot = Readonly<{
     dependencies: readonly { id: string; name: string }[],
   ) => Promise<SourceContextResult>;
   dependabotRoots: () => Promise<DependabotRootsOutcome>;
+  /**
+   * Drops the parsed tree once evidence is collected, so it is not held through analysis (the
+   * heap is shared by phase, SPEC-limit-register section 5). Any later tree read is unavailable.
+   */
+  release: () => void;
 }>;
 export type SnapshotRequest = Readonly<{
   repository: RepositoryIdentity;
@@ -86,6 +93,20 @@ type TreeEntry = SnapshotTreeEntry & { kind: 'tree' | 'file' | 'link' };
 class Unavailable extends Error {
   constructor(readonly reason: EvidenceReason = 'unknown') {
     super(reason);
+  }
+}
+
+/**
+ * Runs one read step; true when it stopped because the snapshot's read share ran out. Any other
+ * failure still makes the snapshot unavailable.
+ */
+async function shareStop(step: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await step();
+    return false;
+  } catch (error) {
+    if (error instanceof Unavailable && error.reason === 'budget') return true;
+    throw error;
   }
 }
 
@@ -247,6 +268,7 @@ class Tree {
   readonly entries = new Map<string, TreeEntry>();
   private readonly listings = new Map<string, Promise<void>>();
   private count = 0;
+  private released = false;
 
   constructor(
     private readonly rootSha: string,
@@ -254,7 +276,15 @@ class Tree {
     private readonly active: () => void,
   ) {}
 
+  /** Frees every entry; the tree can no longer be read. */
+  release(): void {
+    this.released = true;
+    this.entries.clear();
+    this.listings.clear();
+  }
+
   private list(directory: string, sha: string): Promise<void> {
+    if (this.released) throw new Unavailable();
     let listing = this.listings.get(directory);
     if (!listing) {
       listing = this.load(directory, sha);
@@ -269,7 +299,7 @@ class Tree {
     this.active();
     if (result.kind !== 'available') throw new Unavailable(result.reason);
     this.count += result.value.length;
-    if (this.count > MAX_TREE_ENTRIES) throw new Unavailable();
+    if (this.count > limit('snapshot.maxTreeEntries')) throw new Unavailable();
     const names = new Set<string>();
     for (const value of result.value) {
       if (!validName(value.path) || names.has(value.path)) throw new Unavailable();
@@ -392,7 +422,7 @@ class Materializer {
     }
     const bytes =
       content === 'payload'
-        ? await this.payload(entry, options.limit ?? MAX_SOURCE_FILE_BYTES)
+        ? await this.payload(entry, options.limit ?? limit('context.maxSourceFileBytes'))
         : content === 'limit-placeholder'
           ? new Uint8Array((options.limit ?? 0) + 1)
           : new Uint8Array();
@@ -418,18 +448,24 @@ class Materializer {
    * C2 reads at most its aggregate budget. Local placeholders preserve its limit result without
    * downloading a source blob that C2 would never inspect.
    */
-  async materializeSourceFiles(paths: readonly string[]): Promise<void> {
-    let remaining = MAX_TOTAL_SOURCE_READ_BYTES;
-    for (const path of paths) {
+  async materializeSourceFiles(paths: readonly string[], unread: Set<string>): Promise<void> {
+    let remaining = limit('context.maxTotalSourceReadBytes');
+    for (const [index, path] of paths.entries()) {
       if (remaining === 0) return;
       const entry = await this.tree.get(path);
       if (!entry || entry.kind !== 'file') continue;
-      const sourceReadBytes = Math.min(entry.size!, MAX_SOURCE_FILE_BYTES + 1);
+      const sourceReadBytes = Math.min(entry.size!, limit('context.maxSourceFileBytes') + 1);
       if (sourceReadBytes > remaining) {
         await this.materialize(path, 'limit-placeholder', { limit: remaining });
         return;
       }
-      await this.materialize(path, 'payload', { limit: MAX_SOURCE_FILE_BYTES });
+      const stopped = await shareStop(() =>
+        this.materialize(path, 'payload', { limit: limit('context.maxSourceFileBytes') }),
+      );
+      if (stopped) {
+        for (const rest of paths.slice(index)) unread.add(rest);
+        return;
+      }
       remaining -= sourceReadBytes;
     }
   }
@@ -500,7 +536,7 @@ async function readDependabotRoots(
     if (found.length === 0) return Object.freeze({ kind: 'absent', revision });
     const [file] = found;
     if (found.length > 1 || file.kind !== 'file') return unusable('unsupported');
-    if ((file.size ?? Infinity) > DEPENDABOT_ROOT_LIMITS.maxFileBytes) return unusable('budget');
+    if ((file.size ?? Infinity) > dependabotRootLimits().maxFileBytes) return unusable('budget');
     const parsed = parseDependabotRoots(await materializer.bytes(file));
     return Object.freeze(parsed.kind === 'roots' ? { ...parsed, revision } : parsed);
   } catch (error) {
@@ -577,13 +613,22 @@ export async function withTrustedSnapshot<T>(
       config,
       dependabotRoots: () =>
         readDependabotRoots(tree, materializer, snapshot.contextRevision, active),
+      release: () => tree.release(),
       collectContext: async (dependencies) => {
         try {
-          for (const path of [
+          // Running out of the snapshot share stops reading: what was read stays, and every path
+          // not yet read is reported as budget rather than missing (L11, item 8).
+          const unread = new Set<string>();
+          const configured = [
             ...config.config.context.sourceRoots,
             ...config.config.context.excerptFiles,
-          ])
-            await materializer.materializePrefixes(path);
+          ];
+          for (const [index, path] of configured.entries()) {
+            const stopped = await shareStop(() => materializer.materializePrefixes(path));
+            if (!stopped) continue;
+            for (const rest of configured.slice(index)) unread.add(rest);
+            break;
+          }
           active();
           const files = inventory(tree);
           const input = {
@@ -592,6 +637,7 @@ export async function withTrustedSnapshot<T>(
             visibility: repository.value.visibility,
             dependencies,
             trackedFiles: trackedFiles(files),
+            unread,
           };
           const validation = await validateSourceContextInput(input);
           if (!validation.ok || validation.state !== 'ready') return collectSourceContext(input);
@@ -600,7 +646,7 @@ export async function withTrustedSnapshot<T>(
             trackedFiles: trackedFiles(files),
           });
           if (!candidates.ok) return candidates;
-          await materializer.materializeSourceFiles(candidates.paths);
+          await materializer.materializeSourceFiles(candidates.paths, unread);
           active();
           return await collectSourceContext({ ...input, trackedFiles: trackedFiles(files) });
         } catch (error) {
@@ -609,10 +655,16 @@ export async function withTrustedSnapshot<T>(
         }
       },
     };
-    const value = await use(Object.freeze(snapshot)).catch((error: unknown) => {
-      if (!(error instanceof Unavailable)) callbackFailure = { error };
-      throw error;
-    });
+    // The rest of the run uses the register at the file's settings: every read before this one,
+    // the config read among them, used the defaults (SPEC-review-config, Amended L12, #384).
+    const { definitions } = runLimits();
+    const run = { definitions, register: configRegister(config.config, definitions) };
+    const value = await withRunLimits(run, () => use(Object.freeze(snapshot))).catch(
+      (error: unknown) => {
+        if (!(error instanceof Unavailable)) callbackFailure = { error };
+        throw error;
+      },
+    );
     active();
     return { kind: 'ready', value };
   } catch {

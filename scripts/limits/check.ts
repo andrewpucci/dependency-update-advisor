@@ -4,25 +4,60 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type * as Format from '../../src/format.js';
 import type * as Limits from '../../src/limits.js';
+import type * as Guide from './budget-guide.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // Loaded by path, not by a static import: tsc rejects a literal `.ts` specifier, and Node runs
 // the register source directly, as scripts/complexity/report.mjs does.
-const { PENDING_AUDIT, REGISTER, limit } = (await import(
+const { PENDING_AUDIT, REGISTER, settingProblems } = (await import(
   pathToFileURL(join(ROOT, 'src/limits.ts')).href
 )) as typeof Limits;
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
+const { guideProblems, readGuide, registerGuide } = (await import(
+  pathToFileURL(join(ROOT, 'scripts/limits/budget-guide.ts')).href
+)) as typeof Guide;
 type Limit = Limits.Limit;
 
 export type SourceFile = { file: string; text: string };
 export type AllowedSpecLine = { file: string; line: string; values: number[]; reason: string };
+/**
+ * An approved spec line that cites a limit an amendment later deleted. The approved wording stays
+ * as it was; the amendment below it records the change (SPEC-limit-register section 4,
+ * the citations amendment).
+ */
+export type SupersededCitation = { file: string; line: string; id: string; amendment: string };
 
-/** Set to false when migration closes (L11); then every unjustified entry is a problem. */
-export const MIGRATION_OPEN = true;
+/**
+ * False since migration closed (L11 exit, #383): every unjustified entry is a problem, so a new
+ * limit without a basis fails check:limits.
+ */
+export const MIGRATION_OPEN = false;
 
 const WORKFLOW_PREFIX = 'workflow.';
+
+/**
+ * Repository tooling policy outside the register (SPEC-limit-register section 4, register scope,
+ * L11 Q25(a), approved 2026-11-27, #383): no adopter bears these values and no outside constraint
+ * bounds them. This repository's own CI job timeouts are checked against the workflow files here,
+ * as register entries are, so they cannot drift unseen.
+ */
+/* oxlint-disable no-magic-numbers, limits/no-literal-limit -- repository tooling policy outside the register (see above) */
+export const TOOLING_TIMEOUT_MINUTES: Readonly<Record<string, number>> = Object.freeze({
+  'workflow.ci.quality.timeoutMinutes': 10,
+  'workflow.complexity.report.timeoutMinutes': 10,
+  'workflow.complexity.comment.timeoutMinutes': 5,
+});
+/* oxlint-enable no-magic-numbers, limits/no-literal-limit */
+
+/**
+ * Spec lines are checked only for register values above this floor: smaller values match hundreds
+ * of unrelated spec lines, so checking them would make the allowlist unreviewable. Repository
+ * tooling policy outside the register (section 4, register scope, L11 Q25(a), #383).
+ */
+// oxlint-disable-next-line limits/no-literal-limit -- repository tooling policy outside the register (see above)
+export const SPEC_VALUE_FLOOR = 64;
 const TEST_SEPARATOR = ' > ';
 const NUMBER_RUN = /[\w.,]+/g;
 const WHOLE_NUMBER = /^(?:\d+|\d{1,3}(?:[,_]\d{3})+)$/;
@@ -95,11 +130,11 @@ function timeoutProblem(
   // An alias or expression hides the number from this check, so the value must be literal.
   if (isAlias(node) || !isScalar(node) || typeof node.value !== 'number')
     return `${where}: ${label} timeout-minutes must be a literal number`;
-  const entry = register.get(id);
-  if (entry === undefined)
+  const expected = register.get(id)?.value ?? TOOLING_TIMEOUT_MINUTES[id];
+  if (expected === undefined)
     return `${where}: ${label} has timeout-minutes but no register entry ${id}`;
-  if (entry.value !== node.value)
-    return `${where}: ${label} timeout-minutes ${String(node.value)} differs from ${id} (${entry.value})`;
+  if (expected !== node.value)
+    return `${where}: ${label} timeout-minutes ${String(node.value)} differs from ${id} (${expected})`;
   return undefined;
 }
 
@@ -114,12 +149,49 @@ export function workflowProblems(
     const problem = timeoutProblem(register, where, timeout);
     return problem ? [problem] : [];
   });
-  for (const id of register.keys()) {
+  for (const id of [...register.keys(), ...Object.keys(TOOLING_TIMEOUT_MINUTES)]) {
     if (id.startsWith(WORKFLOW_PREFIX) && !found.has(id)) {
       problems.push(`${id}: no job with timeout-minutes in the workflow files`);
     }
   }
   return problems;
+}
+
+/**
+ * A workflow literal that repeats a register value: YAML and inline scripts cannot import the
+ * register, so check:limits compares them, as it does `timeout-minutes`.
+ */
+export type WorkflowLiteral = Readonly<{ file: string; pattern: RegExp; id: string }>;
+
+export const WORKFLOW_LITERALS: readonly WorkflowLiteral[] = Object.freeze([
+  {
+    file: '.github/workflows/complexity.yml',
+    pattern: /\bbody\.length > (\d+)\b/g,
+    id: 'complexity.maxCommentCodeUnits',
+  },
+]);
+
+/** Each listed workflow literal must exist and equal its register entry. */
+export function workflowLiteralProblems(
+  register: ReadonlyMap<string, Limit>,
+  workflows: readonly SourceFile[],
+  literals: readonly WorkflowLiteral[] = WORKFLOW_LITERALS,
+): string[] {
+  return literals.flatMap(({ file, pattern, id }): string[] => {
+    const entry = register.get(id);
+    if (entry === undefined)
+      return [`${file}: maps a literal to ${id}, which is not in the register`];
+    const workflow = workflows.find((candidate) => candidate.file === file);
+    const matches = workflow ? [...workflow.text.matchAll(pattern)] : [];
+    if (matches.length === 0) return [`${file}: no literal for ${id} matches ${String(pattern)}`];
+    return matches.flatMap((match) =>
+      Number(match[1]) === entry.value
+        ? []
+        : [
+            `${file}:${lineOf(workflow?.text ?? '', match.index ?? 0)}: literal ${match[1]} differs from ${id} (${entry.value})`,
+          ],
+    );
+  });
 }
 
 /** A number followed by a size or duration unit (`16 KiB`, `1.5 MiB`, `240 seconds`). */
@@ -214,10 +286,6 @@ export function specProblems(
 export const SCHEMA_BOUNDS: Readonly<Record<string, string>> = Object.freeze({
   'schemas/review-config-v1.json#/properties/analysis/properties/model/maxLength':
     'config.maxModelCodeUnits',
-  'schemas/review-config-v1.json#/properties/context/properties/sourceRoots/maxItems':
-    'context.maxSourceRoots',
-  'schemas/review-config-v1.json#/properties/context/properties/excerptFiles/maxItems':
-    'context.maxSourceCandidates',
   'schemas/review-config-v1.json#/properties/policy/properties/minimumReleaseAgeDays/maximum':
     'config.maxReleaseAgeDays',
 });
@@ -274,18 +342,41 @@ export function schemaProblems(
   return problems;
 }
 
-/** Every `limit:<id>` citation in the docs must name an id in the register. */
+/**
+ * Every `limit:<id>` citation in the docs must name an id in the register, unless the line is an
+ * approved line listed as superseded for that id. A superseded entry is stale when its id is back
+ * in the register or no doc line has its text and citation.
+ */
 export function citationProblems(
   register: ReadonlyMap<string, Limit>,
   docs: readonly SourceFile[],
+  superseded: readonly SupersededCitation[] = [],
 ): string[] {
-  return docs.flatMap(({ file, text }) =>
-    [...text.matchAll(CITATION)].flatMap((match) => {
+  const listed = new Set(
+    superseded.map((entry) => specKey(entry.file, `${entry.id} ${entry.line}`)),
+  );
+  const seen = new Set<string>();
+  const problems = docs.flatMap(({ file, text }) => {
+    const lines = text.split('\n');
+    return [...text.matchAll(CITATION)].flatMap((match) => {
       const id = match[1] ?? '';
       if (register.has(id)) return [];
-      return [`${file}:${lineOf(text, match.index ?? 0)}: limit:${id} is not in the register`];
-    }),
-  );
+      const at = lineOf(text, match.index ?? 0);
+      const key = specKey(file, `${id} ${(lines[at - 1] ?? '').trim()}`);
+      if (listed.has(key)) {
+        seen.add(key);
+        return [];
+      }
+      return [`${file}:${at}: limit:${id} is not in the register`];
+    });
+  });
+  for (const entry of superseded) {
+    if (register.has(entry.id))
+      problems.push(`${entry.file}: superseded citation limit:${entry.id} is in the register`);
+    else if (!seen.has(specKey(entry.file, `${entry.id} ${entry.line}`)))
+      problems.push(`${entry.file}: superseded citation matches no doc line: "${entry.line}"`);
+  }
+  return problems;
 }
 
 function testReferences(entry: Limit): string[] {
@@ -321,6 +412,22 @@ function namesTest(line: string, title: string): boolean {
   );
 }
 
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether the source opens the named test with its title on a later line than the call: a formatter
+ * wraps `test(` and the quoted title apart when the call takes options, as does `test.each(...)(`.
+ */
+function namesWrappedTest(source: string, title: string): boolean {
+  return QUOTES.some((quote) => {
+    const quoted = `${quote}${escapeRegExp(title)}${quote}`;
+    return (
+      new RegExp(`(?:^|\\n)[ \\t]*test\\(\\s*${quoted}`).test(source) ||
+      (/[%$]/.test(title) && new RegExp(`\\)\\(\\s*${quoted}`).test(source))
+    );
+  });
+}
+
 function referenceProblems(
   id: string,
   reference: string,
@@ -334,7 +441,9 @@ function referenceProblems(
   if (source === null) return [`${id}: test file ${file} does not exist`];
   if (SKIPPING.test(source))
     return [`${id}: ${file} skips or narrows tests, so the named test might not run`];
-  const live = source.split('\n').some((line) => namesTest(line.trimStart(), title));
+  const live =
+    source.split('\n').some((line) => namesTest(line.trimStart(), title)) ||
+    namesWrappedTest(source, title);
   return live ? [] : [`${id}: no test('${title}' in ${file}`];
 }
 
@@ -398,8 +507,8 @@ function readRepoFile(path: string): string | null {
   }
 }
 
-function main(): void {
-  const floor = limit('checkLimits.specValueFloor');
+async function main(): Promise<void> {
+  const floor = SPEC_VALUE_FLOOR;
   const specs = readdirSync(join(ROOT, 'docs/specs'))
     .filter((name) => name.endsWith('.md'))
     .map((name) => repoFile(`docs/specs/${name}`));
@@ -415,13 +524,19 @@ function main(): void {
   const allowlist = JSON.parse(
     readFileSync(join(ROOT, 'scripts/limits/spec-allowlist.json'), 'utf8'),
   ) as AllowedSpecLine[];
+  const superseded = JSON.parse(
+    readFileSync(join(ROOT, 'scripts/limits/superseded-citations.json'), 'utf8'),
+  ) as SupersededCitation[];
   const problems = [
     ...workflowProblems(REGISTER, workflows),
+    ...workflowLiteralProblems(REGISTER, workflows),
     ...specProblems(REGISTER, floor, specs, allowlist),
-    ...citationProblems(REGISTER, docs),
+    ...citationProblems(REGISTER, docs, superseded),
     ...schemaProblems(REGISTER, schemas),
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
+    ...settingProblems(REGISTER),
+    ...guideProblems(await registerGuide(), readGuide()),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
@@ -430,10 +545,10 @@ function main(): void {
     return;
   }
   console.log(
-    `check:limits passed: ${REGISTER.size} limits, ${specs.length} spec files, ${docs.length} docs, ${workflows.length} workflows, ${schemas.length} schemas, ${allowlist.length} allowlisted spec lines`,
+    `check:limits passed: ${REGISTER.size} limits, ${specs.length} spec files, ${docs.length} docs, ${workflows.length} workflows, ${schemas.length} schemas, ${allowlist.length} allowlisted spec lines, ${superseded.length} superseded citations`,
   );
 }
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  main();
+  await main();
 }

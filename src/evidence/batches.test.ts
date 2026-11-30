@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import { limit } from '../limits.js';
 import {
-  BATCH_FIRST_URL_BYTES,
+  BATCH_URL_BYTES,
   advisoryBatches,
   batchUrl,
   splitBatches,
@@ -35,14 +35,13 @@ test('a batch maximum below one is refused', () => {
   expect(() => splitBatches([1], 0, () => true)).toThrow(RangeError);
 });
 
-test('a batch first URL of exactly the cap less the cursor headroom fits; one byte longer does not', () => {
-  expect(BATCH_FIRST_URL_BYTES).toBe(
-    limit('advisory.batch.urlBytes') - limit('advisory.batch.cursorHeadroomBytes'),
-  );
-  const fit = exactly(BATCH_FIRST_URL_BYTES);
-  expect(batchUrl('npm', [fit], 'reviewed')).toHaveLength(BATCH_FIRST_URL_BYTES);
+test('a batch first URL of exactly the cap fits; one byte longer does not', () => {
+  // No room is reserved for a cursor (L11 exit D4(a)): a continuation that overflows is resplit.
+  expect(BATCH_URL_BYTES).toBe(limit('advisory.batch.urlBytes'));
+  const fit = exactly(BATCH_URL_BYTES);
+  expect(batchUrl('npm', [fit], 'reviewed')).toHaveLength(BATCH_URL_BYTES);
   expect(advisoryBatches('npm', [fit], 'reviewed')).toEqual({ batches: [[fit]], unbatched: [] });
-  const over = exactly(BATCH_FIRST_URL_BYTES + 1);
+  const over = exactly(BATCH_URL_BYTES + 1);
   expect(advisoryBatches('npm', [over], 'reviewed')).toEqual({ batches: [], unbatched: [over] });
 });
 
@@ -52,18 +51,16 @@ test('targets fill a batch up to the URL cap and the next target starts another'
   expect(unbatched).toEqual([]);
   expect(batches.flat()).toEqual(affects);
   for (const [i, batch] of batches.entries()) {
-    expect(batchUrl('npm', batch, 'reviewed').length).toBeLessThanOrEqual(BATCH_FIRST_URL_BYTES);
+    expect(batchUrl('npm', batch, 'reviewed').length).toBeLessThanOrEqual(BATCH_URL_BYTES);
     const next = batches[i + 1]?.[0];
     if (next !== undefined)
-      expect(batchUrl('npm', [...batch, next], 'reviewed').length).toBeGreaterThan(
-        BATCH_FIRST_URL_BYTES,
-      );
+      expect(batchUrl('npm', [...batch, next], 'reviewed').length).toBeGreaterThan(BATCH_URL_BYTES);
   }
   expect(batches.length).toBeGreaterThan(1);
 });
 
 test('a target too long to batch alone is left to its singleton and the others still batch', () => {
-  const over = exactly(BATCH_FIRST_URL_BYTES + 1);
+  const over = exactly(BATCH_URL_BYTES + 1);
   const result = advisoryBatches('npm', ['a@1', over, 'b@2'], 'reviewed');
   expect(result).toEqual({ batches: [['a@1', 'b@2']], unbatched: [over] });
 });

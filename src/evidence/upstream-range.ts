@@ -1,4 +1,4 @@
-import { PACKET_LIMITS } from '../schema.js';
+import { packetLimits } from '../schema.js';
 import { isPlainObject } from './common.js';
 import {
   requireUpstream,
@@ -65,7 +65,7 @@ async function intermediate(
   if (compareUpstreamVersions(after.ecosystem, version, after.version) === 0) return;
   const url = 'https://github.com/' + repo.repository + '/releases/tag/' + encodeURIComponent(tag);
   try {
-    requireUpstream(result.sources.length < PACKET_LIMITS.listEntries, 'budget');
+    requireUpstream(result.sources.length < packetLimits().listEntries, 'budget');
     const resolved = await resolveUpstreamRef(repo.repository, 'tags/' + tag, reader);
     requireUpstream(
       resolved.status === 'available',

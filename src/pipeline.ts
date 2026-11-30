@@ -1,9 +1,9 @@
 import { reviewPacket, type AssessmentInput } from './assessment.js';
 import {
-  EVIDENCE_READ_ENVELOPE,
+  evidenceReadEnvelope,
   FRESHNESS_ALLOWANCE_MS,
   JOB_WINDOW_MS,
-  RESEARCH_CACHE_LIMITS,
+  researchCacheLimits,
 } from './budget.js';
 import { createResearchCache } from './evidence/research-cache.js';
 import {
@@ -35,13 +35,20 @@ import {
   type ReviewOutcomeKind,
 } from './review.js';
 import { withTrustedSnapshot, type SnapshotReads } from './snapshot.js';
-import { limit } from './limits.js';
 
-/** How often a pending request is checked against ownership; shorter than any request timeout. */
-const OWNERSHIP_WATCH_MS = limit('pipeline.ownershipWatchMs');
+/**
+ * How often a pending request is checked against ownership. Its only rule is to stay shorter than
+ * any request timeout, so lost work stops before a request it started could finish; no adopter
+ * bears it and the claim store has no production backend to bound it. It is an internal constant
+ * outside the limit register (SPEC-limit-register section 4, register scope, approved 2026-11-27,
+ * #383); src/pipeline.test.ts pins it below `limit:github.requestTimeoutMs`. Revisit it when the
+ * claim store has a backend.
+ */
+// oxlint-disable-next-line limits/no-literal-limit -- an internal constant outside the register (see above)
+export const OWNERSHIP_WATCH_MS = 2_000;
 
 export type PipelineInput = Readonly<{
-  /** The trusted workflow_run event with its expected repository and workflow. */
+  /** The trusted workflow_run event with its expected repository and workflow, or a holder of it. */
   event: unknown;
   repository: RepositoryIdentity;
   /** Null means no model is configured; no collector or model request is made. */
@@ -101,6 +108,11 @@ type HandedOff = Readonly<{
   handoff: ReviewHandoff;
   /** A comment-ready body, only for a complete or accurately rendered incomplete review. */
   body: string | null;
+  /**
+   * The full review for the step summary, set only when `body` is the decision digest. Like the
+   * body, it is published only when publication is wired (D4).
+   */
+  summary?: string;
   recorded: boolean;
   /** Which freshness check failed and why; present only for a `freshness` internal failure. */
   detail?: FreshnessDetail;
@@ -112,6 +124,8 @@ type HandedOff = Readonly<{
 
 type OutcomeDetail = Readonly<{
   body: string | null;
+  /** The full review when `body` is the decision digest. */
+  summary?: string;
   /** Sources that gave no usable evidence, when no packet could be rendered. */
   gaps?: readonly PacketGap[];
   /** Optional evidence that fit the packet only after a conservative budget drop. */
@@ -208,9 +222,38 @@ export function dependencyIdentities(changes: readonly unknown[]): { id: string;
  * collect and research evidence, assess, and record a redacted publication handoff. Nothing is
  * published; the App token never enters this function.
  */
+const HELD_EVENTS = new WeakSet<object>();
+/** A raw event that verification takes once; afterwards the holder keeps nothing. */
+export type HeldEvent = Readonly<{ take: () => unknown }>;
+
+/**
+ * Holds a raw event for one handoff to verification, so nothing that keeps the pipeline input,
+ * such as the startup frame, holds the parsed event through the evidence phase (L11, item 11):
+ * only the bounded binding verification returns outlives it.
+ */
+export function holdEvent(event: unknown): HeldEvent {
+  let held: { value: unknown } | null = { value: event };
+  const holder = Object.freeze({
+    take: () => {
+      if (!held) throw new Error('event already taken');
+      const { value } = held;
+      held = null;
+      return value;
+    },
+  });
+  HELD_EVENTS.add(holder);
+  return holder;
+}
+
+function takeEvent(event: unknown): unknown {
+  return typeof event === 'object' && event !== null && HELD_EVENTS.has(event)
+    ? (event as HeldEvent).take()
+    : event;
+}
+
 export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   const started = input.jobStartedAt ?? input.now();
-  const verified = await verifyCiEvent(input.event, input.eventReads);
+  const verified = await verifyCiEvent(takeEvent(input.event), input.eventReads);
   if (verified.kind === 'skip') return { kind: 'skipped', reason: verified.reason };
   if (verified.kind === 'error') return { kind: 'not-eligible', reason: 'verification' };
   const binding = verified.binding;
@@ -315,6 +358,7 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
       body: outcome.body !== null,
       gaps: outcome.gaps ?? [],
       droppedOptional: outcome.droppedOptional ?? [],
+      ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
       ...(outcome.kind === 'internal-failure' ? { stage: outcome.stage } : {}),
     });
     if (handoff.kind !== 'ready') return { kind: 'not-eligible', reason: 'ownership' };
@@ -342,6 +386,7 @@ function handedOff(
     kind: 'handed-off' as const,
     handoff,
     body: outcome.body,
+    ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
     recorded: sink.record(handoff, recordDetail, outcome.analysisTiming),
     ...(freshness ? { detail: freshness } : {}),
     ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
@@ -389,6 +434,7 @@ function assessedOutcome(
   return {
     kind: reviewed.kind,
     body: reviewed.body,
+    ...(reviewed.summary === undefined ? {} : { summary: reviewed.summary }),
     ...(reviewed.gaps ? { gaps: reviewed.gaps } : {}),
     droppedOptional,
     ...(reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}),
@@ -409,7 +455,6 @@ async function evaluateEvidence(
   const isCurrent = () => state() === 'current';
   let evidenceSession: EvidenceSessionResult['kind'] = 'ready';
   let npmInventory: unknown = null;
-  const evidenceDeadline = started + EVIDENCE_READ_ENVELOPE.totalTimeoutMs;
   let snapshot: Awaited<ReturnType<typeof withTrustedSnapshot<Outcome>>>;
   try {
     snapshot = await withTrustedSnapshot(
@@ -421,8 +466,11 @@ async function evaluateEvidence(
         temporaryRoot: input.temporaryRoot,
       },
       async (trusted): Promise<Outcome> => {
+        // The snapshot runs this with the register at the config's settings, so the evidence
+        // deadline is the adopter's (SPEC-review-config, Amended L12, #384).
+        const evidenceDeadline = started + evidenceReadEnvelope().totalTimeoutMs;
         // Public registry and research reads share one cache for this run; GitHub reads never do.
-        const researchCache = createResearchCache(RESEARCH_CACHE_LIMITS);
+        const researchCache = createResearchCache(researchCacheLimits());
         const collectors = createEvidenceCollectors({
           binding,
           dependabot: await trusted.dependabotRoots(),
@@ -438,26 +486,28 @@ async function evaluateEvidence(
           baseSha: binding.baseSha,
           contextRevision: trusted.contextRevision,
         };
-        const assembled = await inStage('packet', () =>
-          assembleReviewPacket({
-            trusted: base,
-            collectContext: (changes) =>
-              inStage('snapshot', () => trusted.collectContext(dependencyIdentities(changes))),
-            isCurrent,
-            openSession: async () => {
-              const opened = await openEvidenceSession({
-                binding,
-                fetch: input.githubFetch,
-                now: input.now,
-                deadline: evidenceDeadline,
-              });
-              evidenceSession = opened.kind;
-              if (opened.kind !== 'ready') throw new Error('no evidence session');
-              return opened.session;
-            },
-            collectors,
-            inventorySource: null,
-          }),
+        let assembled: Awaited<ReturnType<typeof assembleReviewPacket>> | undefined = await inStage(
+          'packet',
+          () =>
+            assembleReviewPacket({
+              trusted: base,
+              collectContext: (changes) =>
+                inStage('snapshot', () => trusted.collectContext(dependencyIdentities(changes))),
+              isCurrent,
+              openSession: async () => {
+                const opened = await openEvidenceSession({
+                  binding,
+                  fetch: input.githubFetch,
+                  now: input.now,
+                  deadline: evidenceDeadline,
+                });
+                evidenceSession = opened.kind;
+                if (opened.kind !== 'ready') throw new Error('no evidence session');
+                return opened.session;
+              },
+              collectors,
+              inventorySource: null,
+            }),
         );
         if (assembled.kind === 'context-failure')
           // A consumer configuration fault stops the review; a failed or limited read is incomplete.
@@ -479,24 +529,36 @@ async function evaluateEvidence(
         // Public research is only worth starting while this attempt still owns the current head.
         const beforeResearch = await recheck();
         if (beforeResearch !== 'current') return halted(beforeResearch);
-        const researched = await inStage('research', () =>
-          runResearch({
-            packet: assembled.packet,
-            trusted: { ...base, context: assembled.packet.context as never },
-            npmInventory: npmInventory as never,
-            comparison: null,
-            fetch: input.publicFetch,
-            ...(input.publicFetch.githubToken ? { githubToken: true } : {}),
-            cache: researchCache,
-            now: input.now,
-            deadline: evidenceDeadline,
-            evaluationTime: input.evaluationTime,
-            ...(input.wallNow ? { wallNow: input.wallNow } : {}),
-            signal,
-          }),
-        );
+        const { droppedOptional } = assembled;
+        // Research builds the packet analysis reads (src/research.ts), so the assembled packet is
+        // held only by research's input, and both are dropped once research returns: the analysis
+        // phase holds one packet, as limit:packet.bytes assumes (SPEC-limit-register section 5,
+        // heap by phase). Each is cleared explicitly, since a suspended async function can keep a
+        // local alive past its last use.
+        let research: (() => ReturnType<typeof runResearch>) | undefined = runResearch.bind(null, {
+          packet: assembled.packet,
+          trusted: { ...base, context: assembled.packet.context as never },
+          npmInventory: npmInventory as never,
+          comparison: null,
+          fetch: input.publicFetch,
+          ...(input.publicFetch.githubToken ? { githubToken: true } : {}),
+          cache: researchCache,
+          now: input.now,
+          deadline: evidenceDeadline,
+          evaluationTime: input.evaluationTime,
+          ...(input.wallNow ? { wallNow: input.wallNow } : {}),
+          signal,
+        });
+        assembled = undefined;
+        const researched = await inStage('research', research);
+        research = undefined;
         if (researched.kind !== 'ready')
           return { kind: 'internal-failure', stage: 'research', body: null };
+        // Evidence state analysis never reads is dropped first, so the analysis phase holds only
+        // the packet and the model replies (SPEC-limit-register section 5, heap by phase).
+        trusted.release();
+        researchCache.clear();
+        npmInventory = null;
         // The model is only called while the attempt is still the owner's.
         const beforeModel = await recheck();
         if (beforeModel !== 'current') return halted(beforeModel);
@@ -515,7 +577,7 @@ async function evaluateEvidence(
             model: input.model,
           }),
         );
-        return assessedOutcome(reviewed, assembled.droppedOptional);
+        return assessedOutcome(reviewed, droppedOptional);
       },
     );
   } catch (error) {

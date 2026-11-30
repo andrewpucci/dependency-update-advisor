@@ -4,6 +4,8 @@ import type { GithubReadSession, GithubDiscovery } from '../github-read.js';
 import type { ReviewBinding } from '../event.js';
 import { validateReviewPacket } from '../schema.js';
 import { limit } from '../limits.js';
+import { w2EvidenceLimits } from '../collection.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
 const BASE = 'b'.repeat(40),
@@ -783,7 +785,9 @@ test('the cumulative JSON entry cap admits exactly the registered count and refu
   const cap = limit('w2.npm.maxJsonEntries');
   const padded = (extra: number) => {
     const f = fixture();
-    f.input.limits.maxFileBytes = 500_000;
+    // The cap is the CPU harm point (L11, 2026-11-28), above what one file at the byte cap can
+    // hold, so the file cap is lifted to reach it: each padding entry takes 2 bytes.
+    f.input.limits.maxFileBytes = 4 * cap;
     f.input.limits.maxJsonEntries = cap;
     const others = ['base:package.json', 'head:package.json', 'base:package-lock.json'].reduce(
       (n, key) => n + jsonEntries(f.files[key]),
@@ -802,7 +806,7 @@ test('the cumulative JSON entry cap admits exactly the registered count and refu
   const refused = inventory(await collectNpmInventory(over.input, { session: over.session }));
   expect(refused.coverage.status).not.toBe('complete');
   expect(refused.coverage.reasons).toContain('budget');
-});
+}, 60_000);
 
 test('the changed npm root cap reads exactly the registered number of roots and records a budget gap for the rest', async () => {
   const cap = limit('w2.npm.maxRoots');
@@ -853,4 +857,47 @@ test('the retained inventory cap keeps a whole inventory at its exact serialized
   expect(trimmed.coverage.status).not.toBe('complete');
   expect(trimmed.coverage.reasons).toContain('budget');
   expect(Buffer.byteLength(JSON.stringify(trimmed))).toBeLessThanOrEqual(size - 1);
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): the collector hands the reader the run's
+// npm limits (src/collection.ts), so a setting below the default stops it there with budget.
+test('limits.coverage.npmRoots below its default: roots past the setting are not read and a budget gap is recorded', async () => {
+  const cap = 5;
+  expect(cap).toBeLessThan(limit('w2.npm.maxRoots'));
+  await atSettings({ 'limits.coverage.npmRoots': cap }, async () => {
+    const f = fixture();
+    f.input.limits = { ...f.input.limits, maxRoots: w2EvidenceLimits().npm.maxRoots };
+    const roots = Array.from({ length: cap + 1 }, (_, i) => `r${String(i).padStart(2, '0')}`);
+    f.discovery.files = roots.map((root) => ({
+      path: `${root}/package-lock.json`,
+      previousPath: null,
+      status: 'modified',
+      blobSha: null,
+    }));
+    const trimmed = inventory(await collectNpmInventory(f.input, { session: f.session }));
+    expect(f.calls).toContain(`head:${roots[cap - 1]}/package-lock.json`);
+    expect(f.calls).not.toContain(`head:${roots[cap]}/package-lock.json`);
+    expect(trimmed.gaps).toContainEqual({ root: '.', side: null, path: null, reason: 'budget' });
+  });
+});
+
+test('limits.evidenceBytes.npmRetained below its default: the inventory is trimmed to the setting with budget', async () => {
+  const withChildren = () => {
+    const f = fixture();
+    for (let i = 0; i < 25; i++)
+      lock(f, 'head').packages[`node_modules/child-${i}`] = pkg('1.0.0', `child-${i}`);
+    return f;
+  };
+  const whole = withChildren();
+  const size = Buffer.byteLength(
+    JSON.stringify(inventory(await collectNpmInventory(whole.input, { session: whole.session }))),
+  );
+  expect(size - 1).toBeLessThan(limit('w2.npm.maxRetainedBytes'));
+  await atSettings({ 'limits.evidenceBytes.npmRetained': size - 1 }, async () => {
+    const tight = withChildren();
+    tight.input.limits.maxRetainedBytes = w2EvidenceLimits().npm.maxRetainedBytes;
+    const trimmed = inventory(await collectNpmInventory(tight.input, { session: tight.session }));
+    expect(trimmed.coverage.reasons).toContain('budget');
+    expect(Buffer.byteLength(JSON.stringify(trimmed))).toBeLessThanOrEqual(size - 1);
+  });
 });

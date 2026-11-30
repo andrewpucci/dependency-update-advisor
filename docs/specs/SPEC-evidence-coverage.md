@@ -893,6 +893,17 @@ amendment.
 5. **Ceilings.** The allocation entries stay the ceilings, unchanged except
    for the collection registry share (F3).
 
+Amended (#480; approved by the maintainer on 2026-11-30,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+item 2's censoring also applies per share and per member. A share's demand
+counts only as a lower bound when any member's coverage on that share is cut
+by `budget`, `timeout` or `rate_limit`, even when every stage ends
+`enriched`. `truncated` does not censor: in research it marks a platform or
+packet cut after a full read, never a read-budget cut. The corpus report
+(`src/measurement/corpus.ts`) names the cutting reasons for each censored
+row, and the fit uses only uncensored rows. The #397 run at `d6ec786`
+(2026-11-30) had none of these reasons on any of its 14 PRs.
+
 ### F2. Request values
 
 For these shares this replaces A1.6's starting entries (a `derived` base
@@ -910,6 +921,11 @@ but the four cost-sized advisory and malware rates below cite this corpus:
 - The npm registry policy, PyPI metadata, and Actions upstream signals
   readers made no requests in the corpus. Their request shares, and every
   share's byte dimension, keep the base at the ceiling with every rate at 0.
+  Amended (L11; approved by the maintainer on 2026-11-27,
+  [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+  such a dimension has no rate entries in the register. Its base is a
+  `derived` copy of its ceiling, and the share function reads only the rates
+  a dimension has.
   The [uv Share Sizing Amendment](#uv-share-sizing-amendment) later sizes
   the PyPI metadata share and the upstream byte share instead.
   The byte limit that binds is the packet limit
@@ -1057,26 +1073,34 @@ register entry; this section cites ids only.
 1. **Function.** The metadata reader's request and byte shares scale on its
    eligible members, the uv members, as A1 states. Its role rates add
    nothing.
-2. **Values.** The bases keep the former flat share:
-   `limit:research.share.signals.metadata.requests.base` and
-   `limit:research.share.signals.metadata.bytes.base`. The eligible rates,
+2. **Values.** Amended (L11; approved by the maintainer on 2026-11-27,
+   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+   the bases are `derived` from one uv member's reads, its base and head
+   metadata reads, so a one-member change can always finish them. The
+   request base, `limit:research.share.signals.metadata.requests.base`, is
+   those 2 reads, pinned by a structural test. The byte base,
+   `limit:research.share.signals.metadata.bytes.base`, is 2 ×
+   `limit:evidence.envelope.maxResponseBytes`. They replace the former flat
+   share the bases first kept. The eligible rates,
    `limit:research.share.signals.metadata.requests.rate.eligible` and
    `limit:research.share.signals.metadata.bytes.rate.eligible`, give 1.25 ×
    the per-member demand measured for #462, rounded up. The rates are
-   `measured` entries. The bases have no basis of their own yet, so they
-   stay `unjustified`, awaiting L8 measurement
-   ([#380](https://github.com/andrewpucci/dependency-update-advisor/issues/380)).
+   `measured` entries.
 3. **Ceilings.** Both are `derived` from `limit:packet.changes`.
    `limit:evidence.allocation.signals.readers.metadata.maxRequests` is two
    reads, base and head, per change.
    `limit:evidence.allocation.signals.readers.metadata.maxTotalBytes` is the
    byte base plus the eligible byte rate for every change, the largest share
    the formula gives.
-4. **Floor.** The byte base is below the per-response cap, so under A1.5 a
-   change with few uv members gets one full response.
-5. **Measurement.** Under F4, a demand run scales the bases and rates, and
-   so the byte ceiling. The request ceiling depends only on
-   `limit:packet.changes`, so it stays unscaled; no change can need more.
+4. **Floor.** The byte base is two full responses, above the one-response
+   floor of A1.5, so the floor never raises this share. (Amended in L11:
+   the former flat byte base was below the per-response cap, and the floor
+   raised it to one response.)
+5. **Measurement.** Under F4, a demand run scales the eligible rates and
+   the response cap, so the byte base and the byte ceiling scale through
+   them. The request base is a structural count of 2 reads and the request
+   ceiling depends only on `limit:packet.changes`, so neither scales; no
+   change can need more.
 
 ### U3. Research JSON entries
 
@@ -1125,6 +1149,15 @@ reaching its ceiling. Both ceilings are derived from
 the signals stage totals, `limit:research.cache.maxTotalBytes`, and
 `limit:research.githubQuota.researchCeiling` stay derived sums, so they grow
 with the new ceilings. A run's computed shares may total less.
+
+Amended (#480; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time reader no longer uses the research cache, so
+`limit:research.cache.maxTotalBytes`, and with it
+`limit:research.maxRetainedBytes`, sums the registry, upstream and advisory
+byte shares and the signals readers' byte shares other than the publish-time
+share. The signals stage total and `limit:evidence.envelope.maxTotalBytes`
+still include it.
 
 ### uv share sizing verification
 

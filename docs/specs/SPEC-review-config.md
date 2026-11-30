@@ -24,6 +24,40 @@ Amendment approved 2026-10-11:
   `limit:config.maxReleaseAgeDays` that defaults to 1.
 - Treat `maliciousPackage` as a fixed hold, not a configurable rule.
 
+Amended (L11, E18 and Q24(b); approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:config.maxReleaseAgeDays` is no longer a policy ceiling. No platform or
+Dependabot document gives one, so the window's only maximum is structural: the
+days ECMAScript time values span on each side of the epoch, past which the
+window cannot end at a time a `Date` can represent.
+
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): the v1 file gains an optional
+`limits` object. Its fields are the adopter settings of the register entries
+that set `configurable` (SPEC-limit-register section 5). Each is an integer;
+an omitted field uses the register default. The register holds each default
+and bound, cited by id, and `docs/budget-guide.md` lists them. The reviewer
+evaluates the register at the adopter's settings and never goes past a
+setting. A run that reaches one stops that work as the entry's `effect`
+states and keeps completed results. A value outside its hard bounds, or a
+combination that breaks a joint bound or the packet floor, is invalid config
+under requirement 8 and is never clamped. Settings do not apply to the reads
+that load this file. A default change reaches only adopters who left that
+field unset. The job timeout is a workflow input, not a field. Parse-safety
+bounds, platform limits, schema and identity bounds, and freshness allowances
+are never fields.
+
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+the L11 exit decisions D1(a), D2(a) and D6(a), approved by the maintainer on
+2026-11-28, `limits/l11-exit-proposal.md`): three more register entries are
+adopter configuration, which extends the approved 29 fields to 32. They are
+`limits.coverage.packetChanges` (`limit:packet.changes`, at most
+`limit:packet.changesMax`), `limits.coverage.excerptCodeUnits`
+(`limit:packet.excerptCodeUnits`, at most `limit:packet.excerptCodeUnitsMax`)
+and `limits.coverage.workflows` (`limit:w2.actions.maxWorkflows`, at most
+`limit:w2.actions.maxWorkflowsMax`, which follows the session request share).
+They follow every rule of the note above.
+
 The [C3 policy contract](SPEC-advisory-policy.md) defines applicability.
 
 ## Objective
@@ -178,6 +212,15 @@ from 1 through `limit:config.maxReleaseAgeDays` days and defaults to 1. A
 verified malware advisory always holds the update with `do_not_merge`; no
 configuration can relax it.
 
+Amended (L11, E18 and Q24(b); approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the window has no policy maximum. No platform or Dependabot document gives one
+(Dependabot's `cooldown` days have none), and a chosen ceiling is not a basis.
+`limit:config.maxReleaseAgeDays` is now the days ECMAScript time values span on
+each side of the epoch: a structural bound, not a policy cap. A longer window
+cannot end at any time a `Date` can represent, and within it the window's
+milliseconds stay a safe integer.
+
 `incompleteEvidence` applies to an assessed decision unit with a visible
 evidence gap. It cannot turn an unassessed unit's `decision_incomplete` state
 into a merge recommendation or a successful review execution status.
@@ -242,6 +285,32 @@ used as the protection for payloads; [GitHub does not guarantee that redaction](
    exclusions. A private repository with `sendSourceExcerptsToModel: true` must
    provide a nonempty `excerptFiles` list; otherwise it sends no excerpts and
    fails configuration validation.
+
+   Amended (L11, item 9(a); approved by the maintainer on 2026-11-28,
+   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+   the source-root count bound, formerly `context.maxSourceRoots` (16), is
+   deleted. A root only filters paths the snapshot has already listed, so it
+   costs no read beyond its own prefixes, and no constraint bounds the count;
+   any number of roots is accepted, and the schema sets no `maxItems` for
+   `context.sourceRoots`. `limit:config.maxBytes` becomes a parse bound and
+   never an adopter setting: the largest legitimate config is about 594 KB,
+   and the packet cap stays positive below about 77.6 MB of config. Since
+   the item 9 review follow-up (2026-11-28) it copies
+   `limit:snapshot.maxReadableBlobBytes`, the largest blob one GitHub blob
+   response carries base64 (about 760,700 bytes, below
+   `limit:snapshot.maxBlobBytes`), so a larger config gets its size failure
+   from its tree size, unfetched, instead of stopping the snapshot read. The
+   approved lines that cite the deleted bound keep their wording;
+   check:limits lists them as superseded citations
+   (`scripts/limits/superseded-citations.json`).
+
+   Amended (L11, area 2; approved by the maintainer on 2026-11-27,
+   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+   `limit:snapshot.maxBlobBytes` is now itself the decoded bytes one GitHub blob
+   response carries base64, so it equals `limit:snapshot.maxReadableBlobBytes`
+   and no longer sits above it. The config and Dependabot file caps keep their
+   value.
+
 5. Allow local overrides of only the ten named advisory verdict rules above.
    Apply an override before combining independent findings. Local policy can
    be more or less restrictive than the default, but cannot delete findings,

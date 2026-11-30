@@ -10,9 +10,11 @@ import {
   type TagCandidate,
   type UpstreamReader,
 } from './upstream-read.js';
-import { EVIDENCE_READ_ALLOCATION } from '../budget.js';
+import { evidenceReadAllocation } from '../budget.js';
 import { createGithubQuotaGuard } from './github-quota.js';
 import { limit } from '../limits.js';
+import { researchShares } from '../budget.js';
+import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 
 /** Runs a read under fake timers, firing every timer it sets, so a retry wait costs no real time. */
 async function settled<T>(read: () => Promise<T>): Promise<T> {
@@ -435,10 +437,10 @@ async function expectRequestShare(share: number) {
   reader.close();
 }
 test('upstream reader spends exactly its request share and refuses the request past it', async () => {
-  await expectRequestShare(EVIDENCE_READ_ALLOCATION.upstream.maxRequests);
+  await expectRequestShare(evidenceReadAllocation().upstream.maxRequests);
 });
 test('signals upstream reader spends exactly its request share and refuses the request past it', async () => {
-  await expectRequestShare(EVIDENCE_READ_ALLOCATION.signals.readers.upstream.maxRequests);
+  await expectRequestShare(evidenceReadAllocation().signals.readers.upstream.maxRequests);
 });
 /** Two npm reads whose bodies total `total + overflow` bytes; each body alone fits the share. */
 function byteShareReader(total: number, overflow: number) {
@@ -454,7 +456,7 @@ function byteShareReader(total: number, overflow: number) {
   );
 }
 test('upstream reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.upstream.maxTotalBytes;
+  const total = evidenceReadAllocation().upstream.maxTotalBytes;
   const exact = byteShareReader(total, 0);
   await exact.reader.read(versionTarget('1.0.0'));
   expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });
@@ -472,7 +474,7 @@ test('upstream reader accepts a byte share exactly and refuses the byte past it'
   over.reader.close();
 });
 test('signals upstream reader accepts a byte share exactly and refuses the byte past it', async () => {
-  const total = EVIDENCE_READ_ALLOCATION.signals.readers.upstream.maxTotalBytes;
+  const total = evidenceReadAllocation().signals.readers.upstream.maxTotalBytes;
   const exact = byteShareReader(total, 0);
   await exact.reader.read(versionTarget('1.0.0'));
   expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });
@@ -496,7 +498,7 @@ describe('waiting for a GitHub rate-limit reset', () => {
     kind: 'github',
     repository: 'fixture/action',
     resource: 'releases',
-    perPage: 16,
+    perPage: 25,
     page,
   });
   const limited = (retryAfter: string) =>
@@ -617,7 +619,7 @@ test('a GitHub rate limit when no time is left ends rate_limit with its retry ti
     kind: 'github',
     repository: 'fixture/action',
     resource: 'releases',
-    perPage: 16,
+    perPage: 25,
     page: 1,
   };
   const result = await opened.reader.read(releases);
@@ -634,7 +636,7 @@ describe('waiting is bounded per reader, by time, by abort, and to GitHub', () =
     kind: 'github',
     repository: 'fixture/action',
     resource: 'releases',
-    perPage: 16,
+    perPage: 25,
     page,
   });
   const limited = (retryAfter: string) =>
@@ -778,6 +780,49 @@ describe('the stop limit names which cumulative limit stopped the reader (#431)'
     expect(reader.stopped?.()).toBe('budget');
     expect(reader.stopLimit?.()).toBe(name);
     reader.close();
+  });
+});
+
+// Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the share the run
+// gives the reader is the setting, and the reader stops there with budget.
+test('limits.githubRequests.upstream below its default: the upstream reader stops at the setting with budget', async () => {
+  const share = 120;
+  expect(share).toBeLessThan(limit('evidence.allocation.upstream.maxRequests'));
+  await atSettings({ 'limits.githubRequests.upstream': share }, async () => {
+    expect(researchShares(LARGE_CHANGE).upstream.maxRequests).toBe(share);
+    await expectRequestShare(researchShares(LARGE_CHANGE).upstream.maxRequests);
+  });
+});
+test('limits.githubRequests.signalsUpstream below its default: the signals upstream reader stops at the setting with budget', async () => {
+  const share = 8;
+  expect(share).toBeLessThan(limit('evidence.allocation.signals.readers.upstream.maxRequests'));
+  await atSettings({ 'limits.githubRequests.signalsUpstream': share }, async () => {
+    const readers = researchShares(LARGE_CHANGE).signals.readers;
+    expect(readers.upstream.maxRequests).toBe(share);
+    await expectRequestShare(readers.upstream.maxRequests);
+  });
+});
+// Its default is its hard minimum, the response cap, so no setting below it parses: the test sets
+// it explicitly at the default and feeds the reader more than that (L12 review, #384).
+test('limits.evidenceBytes.upstreamSignal at its default: the signals upstream reader stops at the setting with budget', async () => {
+  const total = limit('evidence.allocation.signals.readers.upstream.maxTotalBytes');
+  expect(total).toBe(limit('evidence.envelope.maxResponseBytes'));
+  await atSettings({ 'limits.evidenceBytes.upstreamSignal': total }, async (config) => {
+    expect(config.limits?.evidenceBytes?.upstreamSignal).toBe(total);
+    const share = researchShares(LARGE_CHANGE).signals.readers.upstream.maxTotalBytes;
+    expect(share).toBe(total);
+    const exact = byteShareReader(share, 0);
+    await exact.reader.read(versionTarget('1.0.0'));
+    expect(await exact.reader.read(versionTarget('1.0.1'))).toMatchObject({ status: 'available' });
+    exact.reader.close();
+    const over = byteShareReader(share, 1);
+    await over.reader.read(versionTarget('1.0.0'));
+    expect(await over.reader.read(versionTarget('1.0.1'))).toMatchObject({
+      status: 'unavailable',
+      reasons: ['budget'],
+    });
+    expect(over.reader.stopLimit?.()).toBe('maxTotalBytes');
+    over.reader.close();
   });
 });
 

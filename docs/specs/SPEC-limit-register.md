@@ -116,6 +116,9 @@ One module, `src/limits.ts`, defines every limit. Each entry has:
   - `safety`: why this number protects the named resource. For a guard on
     untrusted input, that is the margin above the largest legitimate value
     observed and below the point where harm begins;
+  - `config`: an adopter setting that section 5 admits. The value is its
+    default, and the basis names who bears the trade-off and the approval
+    that admitted it. The entry's `configurable` field holds the rest;
   - `unjustified`: an explicit, visible marker for a value with no basis yet,
     with a pending note. It exists only during migration, and none may
     remain after phase 2.
@@ -125,7 +128,18 @@ One module, `src/limits.ts`, defines every limit. Each entry has:
 - `test`: the test that pins the at-limit and over-limit behavior, or `none`
   with a reason.
 - `configurable`: absent, or the adopter setting with its default and hard
-  maximum (section 5).
+  maximum (section 5). It is set exactly when the basis is `config`. The hard
+  maximum, and a hard minimum where one exists, name register entries rather
+  than numbers, so a bound derived from other entries moves with them. A
+  joint maximum bounds the sum of every setting that names it.
+
+Amended (L11): the `config` kind and the shape of `configurable` were
+approved by the maintainer on 2026-11-27
+([#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)),
+with the configurable categories in section 5. L12
+([#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384))
+adds each setting to the config contract, the published schema, and the
+parser; until then a run uses the default.
 
 Dependents come from the `derived` formulas, so the register can list every
 entry that a change would move.
@@ -204,6 +218,31 @@ covers everything else. They fail when:
 - **Tests:** an entry names a test that doesn't exist.
 - **Migration:** after phase 2, any entry is still `unjustified`.
 
+Amended (L11, item 9(a) follow-up, 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+when an approved amendment deletes a limit, the approved spec lines that cite
+it keep their wording. `scripts/limits/superseded-citations.json` lists each
+such line by its trimmed text, with the deleted id and the amendment that
+deleted it, and the citation check accepts that id on that line only. An entry
+is a problem when its id is back in the register or no doc line has its text.
+
+**Register scope** (L11, Q5 and Q25; approved by the maintainer on
+2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+Two kinds of value sit outside the register's basis rule, because no adopter
+bears them and no outside constraint bounds them:
+
+- repository tooling policy, such as this repository's own CI and probe
+  timeouts and check:limits settings;
+- an internal constant whose only rule is an invariant against a register
+  entry, such as the pipeline's ownership watch interval, which must stay
+  below every request timeout while the claim store has no production
+  backend.
+
+Each one stays a named constant beside the code that reads it, with a
+lint exception that gives its reason and a test that pins its invariant.
+Revisit the ownership watch interval when the claim store has a backend.
+
 Small values such as 1, 2, and 15 also appear in specs with unrelated
 meanings. The plan measures how many spec lines the check matches before
 choosing how to scope it, so the allowlist stays reviewable.
@@ -243,6 +282,18 @@ an integer from 1 through `limit:config.maxReleaseAgeDays` that defaults
 to 1. It becomes the first entry with `configurable` set. Its bounds, 1 and
 `limit:config.maxReleaseAgeDays`, need a stated basis like any other limit.
 
+Amended (L11, E18 and Q24(b); approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the window has no policy maximum, so it is not a `configurable` entry. No
+platform or Dependabot document gives a maximum (Dependabot's `cooldown` days
+have none), and a chosen ceiling is not a basis.
+`limit:config.maxReleaseAgeDays` is now a structural bound, not a policy cap:
+the days ECMAScript time values span on each side of the epoch. A longer
+window cannot end at any time a `Date` can represent, and within it the
+window's milliseconds (at most 8.64 × 10^15) stay a safe integer, so the
+recheck time is exact. The lower bound of 1 is a positivity check, not a
+limit.
+
 Configuration is read only from the trusted default-branch file, as today. The
 v1 parser rejects unknown keys, so a new `limits` section needs a parser
 change. Consumers pin the reviewer by SHA, so an older reviewer never sees the
@@ -252,6 +303,18 @@ separate decision.
 
 Under the review-config spec's boundaries, adding a configurable category is
 Ask-first.
+
+**Derived entries follow the settings they derive from** (L11, Q1; approved
+by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+An entry derived from an adopter setting takes the value its formula gives
+at the run's setting, not at the setting's hard maximum. The register shows
+each derived value at the defaults. `npm run check:limits` evaluates the
+register at the defaults and again with each setting at its hard maximum,
+and fails when a setting leaves its bounds or a derived value is not finite.
+A freshness allowance stays never configurable in its own right, but it may
+follow a setting it derives from. L12 adds the run-time code path that
+builds the register at the adopter's settings.
 
 The user approved these as adopter configuration on 2026-11-17. Each keeps
 today's value as its default, and each needs a cited hard maximum before
@@ -265,14 +328,414 @@ phase 3:
   (`limit:analysis.maxConcurrentCalls`), and analysis time
   (`limit:analysis.maxAnalysisMs`). Hard maximum: the provider's documented
   limits and the job window.
+  - Amended (L11, Q17(a); approved by the maintainer on 2026-11-27,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    Mistral documents no call limit, so the call cap's hard maximum is
+    structural, `limit:analysis.maxCallsMax`: the calls a run at
+    `limit:packet.changes` units needs when every batch splits down to single
+    units.
+  - Amended (L11; approved by the maintainer on 2026-11-28,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    analysis time is not an adopter setting. Analysis runs to the job time
+    that actually remains: the caller deadline, which leaves the final
+    freshness allowance, less `limit:analysis.publicationReserveMs`. No cap
+    from the start of analysis shortens it, so time evidence leaves unspent
+    goes to analysis. `limit:analysis.maxAnalysisMs` is derived, a copy of
+    `limit:job.maxAnalysisTimeMs`: the least analysis time a run gets, when
+    evidence uses its whole deadline. It falls as the evidence deadline
+    rises, to one model call at `limit:job.maxEvidenceDeadlineMs`.
 - **Completion tokens:** `limit:analysis.completionTokens`. Hard maximum: the
   provider's maximum output tokens.
 - **Job budget and evidence deadline:** `limit:job.budget` and
   `limit:evidence.envelope.totalTimeoutMs`. Hard maximum: the
-  `limit:github.hostedJobMaxMinutes` hosted-job limit. This needs a new
+  `limit:github.hostedJobMaxMinutes` hosted-job limit for the job budget.
+  This needs a new
   reusable-workflow
   input, because `timeout-minutes` lives in the shared workflow. The pipeline
   must derive its job window from that input.
+  - Amended (L11, Q4(a); approved by the maintainer on 2026-11-27,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    the evidence deadline's hard maximum is
+    `limit:job.maxEvidenceDeadlineMs`, derived from the job window less what
+    must follow evidence: the before-model recheck, one model call, the
+    publication reserve, and the final freshness allowance. The hosted-job
+    limit bounds it only through the job budget. So an adopter's deadline
+    always leaves analysis time for one full model call.
+
+These were approved as adopter configuration on 2026-11-27 (L11,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)),
+each with today's value as its default and the hard maximum named here:
+
+- **GitHub request cap, extended** (Q6(a)): the snapshot, session, and
+  signals-upstream request shares join the research requests in the GitHub
+  request cap. Tree reads grow with path depth, so these shares have no
+  structural bound. Hard maximum, joint over every share in the cap:
+  `limit:github.token.requestCapMax`, the documented `GITHUB_TOKEN` rate
+  limit less the freshness reads every run makes. It counts GitHub reads
+  only, so `limit:research.githubQuota.researchCeiling`, which sums every
+  host, cannot serve as it.
+- **Coverage bounds** (Q9(a)): limits that bound how much of a change the
+  reviewer covers, where the adopter bears the coverage they give up and
+  the quota and time a larger setting spends: `limit:w2.npm.maxRoots`,
+  `limit:w2.uv.maxRoots`, `limit:w2.actions.maxWorkflows`,
+  `limit:research.maxTagCandidates`, `limit:context.maxSourceFileBytes`, and
+  `limit:context.maxTotalSourceReadBytes`. Each keeps today's value as its
+  default; each register entry names its hard maximum. The npm and uv root
+  counts are bounded by the roots Dependabot's file may name,
+  `limit:dependabot.maxRoots`.
+  - Amended (L11, item 4(a); approved by the maintainer on 2026-11-28,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    `limit:advisory.discovery.spellingCeiling` joins the coverage bounds,
+    with today's value as its default. Its hard maximum,
+    `limit:advisory.discovery.spellingCeilingMax`, is the largest power of
+    three whose spellings of the shortest name fit the advisory request
+    share for both query kinds.
+- **Units per model call** (Q16(a)): `limit:analysis.maxUnits`. The adopter
+  bears the call count and cost a smaller batch spends, and the truncation
+  risk of a larger one. Hard maximum: `limit:packet.changes`, since a unit
+  holds at least one change. It was also the reply's row-count bound, a
+  schema bound shared with model projection, which the list above bars; that
+  bound is now structural instead: a reply may have no more rows than the
+  units in its request.
+- **Model request timeout** (Q18(a)): `limit:analysis.requestTimeoutMs`. The
+  model is consumer configuration, so its speed is not a fixed platform
+  property, and the adopter bears the run time of their chosen model. Hard
+  maximum: `limit:job.maxAnalysisTimeMs`, the analysis time the job window
+  leaves after the evidence deadline, the recheck, the publication reserve and
+  the final freshness allowance.
+- **Response cap** (Q3(a)): `limit:evidence.envelope.maxResponseBytes`. It
+  is a parse-safety bound on untrusted responses, which the list above bars;
+  this amendment admits it by name, because the cap binds legitimate
+  responses (such as the compare page of
+  [#472](https://github.com/andrewpucci/dependency-update-advisor/issues/472))
+  and no constraint gives its value. Hard maximum: the runner heap divided
+  by the responses in flight at once times their parse amplification, pinned
+  by a structural test. The request timeout derives from the cap, not the
+  reverse. Revisit this when #472 lands.
+  - Amended (L11; approved by the maintainer on 2026-11-27,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    the runner heap here is the evidence phase's share,
+    `limit:runner.evidenceHeapBytes`, and the hard maximum is
+    `limit:runner.maxEvidenceResponseBytes`: that share divided by
+    `limit:evidence.readsInFlight` times the measured
+    `limit:runner.heapBytesPerEvidenceByte`. A structural test pins the
+    responses in flight.
+
+#### Runner heap by phase
+
+Amended (L11; approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+A review runs in two heap phases. Snapshot, collection and research make up
+the evidence phase. Model analysis and rendering make up the analysis phase,
+which starts only once research has returned. Research readers are locals of
+research that close when it ends, and cached research bodies are byte arrays
+outside the V8 heap. Each phase gets the whole of `limit:runner.heapBytes`
+less what it holds, so the two phases' budgets are not added together.
+
+- **Analysis phase:** the model replies in flight
+  (`limit:analysis.replyHeapBytes`), the decision-unit expansion
+  (`limit:runner.unitExpansionHeapBytes`), and the packet at its analysis rate
+  (`limit:runner.heapBytesPerPacketByte`). That rate is measured on the
+  densest valid packet shape. `limit:packet.bytes` is derived from this phase.
+- **Evidence phase:** the packet at its evidence rate
+  (`limit:runner.evidenceHeapBytesPerPacketByte`), which covers assembly,
+  validation and revalidation, plus the responses being parsed and the
+  evidence readers retain (`limit:runner.evidenceRetainedHeapBytes`).
+  `limit:runner.evidenceHeapBytes` is what is left for responses in flight.
+- **State that spans both phases** counts in each phase's budget. The
+  pipeline releases the snapshot tree, the research cache and the npm
+  inventory once research returns, before analysis starts, so they count in
+  the evidence phase only.
+- Each rate is measured with its own probe (`npm run measure:heap`), never
+  borrowed from the other phase.
+
+Amended (L11; approved by the maintainer on 2026-11-28, "Raise heap to
+runner memory",
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+The heap is no longer V8's default. `limit:runner.heapBytes` is the smallest
+runner's memory less what is not old generation:
+
+- the young generation;
+- the off-heap buffers the register bounds;
+- the runtime baseline, measured with a recorded command;
+- what the runner OS and agent keep.
+
+The result is rounded down to whole MiB, because `--max-old-space-size` takes
+whole MiB. The relaunch then sets exactly the heap the caps are sized for.
+
+The action relaunches itself once with an old-generation size from the same
+formula, using the memory of the runner it runs on: the cgroup limit when one
+is set, otherwise physical memory. A relaunched process never relaunches
+again.
+
+The relaunch fails closed. The action stops with a fixed error message and
+exit code 80, and never runs at V8's default heap, in each of these cases:
+
+- the child process cannot be started;
+- the runner's memory leaves no heap for the review;
+- the process that runs the review has a V8 heap limit below
+  `limit:runner.heapBytes` plus `limit:runner.youngGenerationBytes`. This
+  covers both the relaunched child and a process started with its own
+  old-generation size.
+
+A runner therefore needs at least `limit:runner.memoryBytes` of memory, the
+smallest supported runner's. A smaller runner stops with exit code 80. This
+includes GitHub-hosted `macos-latest` (7 GB), which is not supported.
+
+Amended (L11, item 11(b); approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+The raw event is state of neither phase. Startup parses it into a one-shot
+holder that verification takes; the pipeline keeps only the bounded binding
+verification returns, so the parsed event is unreachable before the first
+tree read, and a test collects garbage there and checks that it is gone. Its
+parse peak falls at startup, before either phase holds anything, inside
+`limit:runner.heapBytes`, so `limit:startup.maxEventBytes` takes GitHub's
+webhook payload cap as an `external` value. The read buffer, the cap plus one
+probe byte, is outside the V8 heap and counts in `limit:runner.offHeapBytes`.
+
+Amended (L11, item 11 review follow-up, 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+The read buffer is sized from the file, one probe byte past its length and at
+most the cap plus that byte, so the off-heap term keeps its worst case; a file
+that grows past its stated length while read fails closed. A recorded probe,
+`npm run probe:parse-cost -- event`, replaces the parse-peak estimate: an event
+at the cap in its densest shape allocates at most about 533 MB of heap. It
+also shows that V8 keeps an ASCII event's decoded text outside its heap, as an
+external string, so `limit:runner.offHeapBytes` counts the cap a second time
+for it. A test reads, parses and verifies an event one byte under the cap end
+to end.
+
+#### Projection caps
+
+Amended (L11; approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+`limit:analysis.projectionBytes` and `limit:analysis.projectionEntries` are
+derived, not chosen. They are the packet, its copies in the decision units,
+the strings and values the unit expansion derives (fixed by the packet's
+count caps), and the config. Every packet T4 accepts then passes the
+projection. A structural test pins the fixed unit text sizes to the code that
+writes them.
+
+#### Hard maxima that move with their setting
+
+Amended (L11; approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+A hard maximum is read from the register evaluated at the settings. When it
+falls as its own setting rises, the hard maximum is the largest setting that
+still holds. The response cap's maximum behaves this way, because a larger cap
+adds off-heap buffers. `npm run check:limits` evaluates the register there.
+
+#### Packet floor
+
+Amended (L11, A1; approved by the maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+`limit:packet.floorBytes` is the largest required-only packet T4 accepts with
+`limit:packet.changes` changes, so any valid PR at the change cap fits. It is
+derived and pinned by an offline test that builds and validates that packet.
+Below it, some valid change at the change cap cannot produce its packet, so it
+is a structural floor, not demand.
+
+- Amended (L11, A1 review follow-up, 2026-11-28): the floor was first the
+  smallest valid packet, about 27 KB. It is now the largest. Every change is
+  an update with both sides and only its required evidence categories, each
+  unavailable for every reason. Every id, path, version and identity is at
+  `limit:packet.idCodeUnits` or `limit:packet.identityBytes`, and so are the
+  binding's strings.
+- The uv shape binds, at about 16.7 MB: its extras and groups each hold
+  `limit:packet.listEntries` names. For context, the npm shape is about
+  4.2 MB and the Actions shape about 3.4 MB. The proposal's estimate of 1 to
+  10 MB was not part of the definition. The test fails if any field of the
+  floor packet can grow by one character or entry and still be accepted, so a
+  cap that grows without the floor following is caught.
+- A setting that spends heap has a hard maximum: the largest value at which
+  `limit:packet.bytes` stays at or above `limit:packet.floorBytes`, with the
+  other settings at their defaults. This replaces the Q14(a) text, which was
+  never written.
+- `limit:analysis.maxConcurrentCalls` and `limit:analysis.completionTokens`
+  are adopter settings under this rule. Their hard maxima are
+  `limit:analysis.maxConcurrentCallsMax`, which also stays at or below
+  `limit:analysis.maxCalls`, and `limit:analysis.completionTokensMax`, which
+  also stays at or below the Q14(a) bound.
+- `limit:runner.maxEvidenceRetainedBytes` is sized beside a packet at the
+  floor, not at today's packet cap.
+- The settings share one heap, so a setting at its maximum leaves the packet
+  cap at the floor. L12 must evaluate the register at the adopter's actual
+  settings and require `limit:packet.bytes` at or above the floor.
+  `npm run check:limits` already rejects a register that falls below it, at
+  the defaults or with any setting at its hard maximum.
+
+#### Retained evidence
+
+Amended (L11, Q10(a); approved by the maintainer on 2026-11-27,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)).
+The evidence the readers keep after a parse is priced at its own measured
+rate (`limit:runner.heapBytesPerRetainedByte`), not at the parse peak. Only the
+responses in flight are priced at the parse peak
+(`limit:runner.heapBytesPerEvidenceByte`).
+
+- The thirteen byte shares and retained caps Q10 names are adopter settings.
+  Their defaults are today's values, under one joint hard maximum
+  (`limit:runner.maxEvidenceRetainedBytes`). The registry byte share and the
+  signals upstream reader's byte share
+  (`limit:evidence.allocation.signals.readers.upstream.maxTotalBytes`) have a
+  hard minimum of the response cap, so one response at the cap always fits.
+  The upstream share is the one exception to "default equals today's value":
+  its default rises to the response cap (L11, Q11(a)).
+- They are held beside `limit:research.maxRetainedBytes` and the trusted
+  config for the whole evidence phase. Together these make up
+  `limit:runner.evidenceRetainedHeapBytes`.
+- `limit:packet.bytes` is the smaller of its analysis-phase and
+  evidence-phase values. The evidence phase binds on the smallest runner, so
+  the packet cap takes the heap the defaults leave. A setting raised above its
+  default would lower the packet cap. The joint maximum and the response cap's
+  hard maximum are therefore their defaults until the heap is shared out
+  differently.
+  - Amended (L11, A1; approved by the maintainer on 2026-11-28,
+    [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+    the joint maximum no longer equals the sum of the defaults. It is sized
+    beside a packet at `limit:packet.floorBytes` (see
+    [Packet floor](#packet-floor)), so a share may rise until the packet cap
+    reaches the floor. The response cap's hard maximum still follows
+    `limit:packet.bytes` through `limit:runner.evidenceHeapBytes`, so it stays
+    its default.
+- A demand measurement (`npm run measure:demand`) holds `limit:packet.bytes`
+  at its production value. Its scaled read budget would otherwise spend the
+  packet's heap.
+
+Amended (L12 review, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384),
+2026-11-28): the heap is held at the relaunch. The relaunch sets the old
+generation before the review config is read, so it is always sized at the
+defaults. That size is `limit:runner.relaunchHeapBytes`, and a run register
+holds it at its default-register value whatever the adopter sets. The run's
+`limit:runner.heapBytes` is the same formula at the run's settings, capped
+at `limit:runner.relaunchHeapBytes`:
+
+- A setting that lowers the off-heap buffers, such as fewer concurrent calls
+  or fewer completion tokens, leaves that memory unused. It does not raise
+  the heap, so `limit:packet.bytes`, `limit:runner.maxEvidenceRetainedBytes`
+  and `limit:runner.maxEvidenceResponseBytes` keep their default-run values.
+- A setting that raises the off-heap buffers lowers the run heap, as before.
+- A lower evidence deadline also shrinks what research keeps
+  (`limit:research.maxRetainedBytes`) and the composed workflow heap
+  (`limit:runner.actionsComposedHeapBytes`), whose node cap follows the
+  deadline. The evidence phase then holds less, so the caps sized from the
+  evidence-phase heap rise by what those no longer keep, within the held
+  heap.
+
+Amended (#480; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time byte share
+(`limit:evidence.allocation.signals.readers.publishTimes.maxTotalBytes`)
+leaves the Q10 retained state, so twelve byte shares and retained caps share
+`limit:runner.maxEvidenceRetainedBytes`. Its reader streams each packument
+through its token parser, keeps only the times it asked for (inside
+`limit:research.maxRetainedBytes`), and no longer stores packuments in the
+research cache, so the share holds no heap or cache memory:
+
+- The share is time, not memory. Its hard maximum,
+  `limit:signals.publishTimes.maxTotalBytesMax`, is
+  `limit:research.maxWork` divided by a measured parser tokens per decoded
+  packument byte (`npm run probe:parse-cost -- packument`), rounded down.
+  The rate is the lowest probed one, `limit:npm.packumentMinTokensPerByte`,
+  as amended below (2026-11-30 at 01:06Z).
+- It stays an adopter setting
+  (`limits.evidenceBytes.publishTimeSignal`). Left unset it follows its hard
+  maximum at the run's settings (`followsMaximum` in `configurable`), so a
+  shorter evidence deadline lowers the unset share with the work cap instead
+  of leaving it above its bound. Its listed default is that maximum at the
+  defaults. An explicit setting is kept, and one above the maximum is
+  rejected as before. Following the maximum when unset was approved by the
+  maintainer on 2026-11-30 at 01:06Z, choosing "Follow the maximum when
+  unset"; the rest of this note was approved on 2026-11-29.
+
+Amended (#480, per-response cap; approved by the maintainer on 2026-11-29,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the npm publish-time reader's per-response cap is its byte share, not
+`min(limit:evidence.envelope.maxResponseBytes, share)`. Every other reader
+keeps the envelope's response cap.
+
+- The envelope cap guards a response that is buffered before its size is
+  checked. This reader buffers none: it streams the body through its token
+  parser, keeps only the times it asked for, and bypasses the research
+  cache.
+- It still charges every chunk, as it arrives, against both the response cap
+  (now the share) and the share's total.
+- `limit:research.maxWork` still bounds its parse work, one unit per parser
+  token, so a packument larger than the envelope cap is read only while the
+  work cap allows.
+
+Amended (#480, lowest probe rate; decided by the maintainer on 2026-11-30 at
+01:06Z,
+[#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
+the publish-time byte cap's hard maximum is `limit:research.maxWork`
+divided by the lowest probed tokens per decoded packument byte,
+`limit:npm.packumentMinTokensPerByte`, rounded down to 4 significant figures,
+in place of the largest rate. The largest rate's cap was below what the work
+cap lets the reader parse: a probed packument was over that byte cap and
+under the work cap.
+
+- The work cap binds first on any packument at or above the lowest probed
+  rate, to within one network chunk plus parser lag. The reader charges each
+  chunk's bytes to the share before it parses that chunk's tokens, so at the
+  boundary the byte cap can trip up to one chunk early. A packument below
+  that rate can still stop on the byte cap.
+- The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the
+  work-cap stops: members past the cap, in research priority order, get
+  publish-time coverage `unavailable` with reason `budget`.
+
+Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
+maintainer on 2026-11-28,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:packet.changes` and `limit:packet.excerptCodeUnits` are adopter
+configuration, an exception to "schema and identity bounds shared with model
+projection" above. The adopter bears the PR size they accept and the excerpt
+disclosure; T4 still rejects anything past the setting, never trimming. Their
+hard maxima are `limit:packet.changesMax`, the change count at which
+`limit:runner.unitExpansionHeapBytes` was measured, so for now an adopter can
+only lower the change setting, and `limit:packet.excerptCodeUnitsMax`, the
+longest excerpt of three-byte characters that fits `limit:packet.textBytes`.
+
+Amended (L11, D1(b); approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the unit expansion heap is measured against the change count, so
+`limit:packet.changesMax` is no longer the count it was measured at.
+`npm run measure:heap -- expansion` measures the largest-expansion shape at
+change counts up to `limit:runner.unitExpansionMaxChanges`. The fit has a
+measured rate per relationship limit
+(`limit:runner.unitExpansionHeapBytesPerLimit`) and per change
+(`limit:runner.unitExpansionHeapBytesPerChange`), and its bound is at or above
+every measured packet. `limit:runner.unitExpansionHeapBytes` is derived from
+the change setting. It charges the rate per limit at the structural maximum of
+relationship limits, which grows with the square of the count, plus the rate
+per change. `limit:packet.changesMax` is the largest change count at which
+`limit:packet.bytes` stays at or above `limit:packet.floorBytes`, with every
+other setting at its default (the floor rule). It never exceeds
+`limit:runner.unitExpansionMaxChanges`, so the measured bound is never
+extrapolated. The default of `limit:packet.changes` is unchanged. An adopter
+may now raise the change setting up to that maximum.
+
+Amended (L11, D1(b) time maximum; approved by the maintainer on 2026-11-29,
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+`limit:packet.changesMax` is also never above `limit:packet.changesTimeMax`.
+That is the largest change count whose deterministic analysis CPU, on the
+cost curve `npm run measure:analysis-time` fits, takes at most
+`limit:analysis.maxAnalysisMs` on a runner 10 times slower (the allowance of
+#467). The whole analysis time is the budget, with no share of it reserved.
+The fit follows the harm-fit rule, and its costliest shape is the all-npm
+structural shape, whose relationship limits reach the structural maximum. The
+expansion heap series also measures that shape, at the largest of 3
+bisections per point. So the maximum is the smallest of three terms: the
+floor rule, `limit:runner.unitExpansionMaxChanges` and the time maximum.
+
+Amended (L11, D1(b) time maximum review; approved by the maintainer on
+2026-11-29, [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
+the time maximum is never above `limit:runner.analysisCountChanges`, the
+largest change count timed, so the cost curve is never extrapolated, as the
+expansion heap is not. Of the measured shapes, the one whose time maximum is
+the smaller is fitted. No share of the analysis time is reserved for model
+calls, so at a large change setting the CPU takes much of it. Units the
+analysis deadline stops before are recorded unattempted, and the review fails
+closed on them.
 
 ### 6. Changing a limit
 
@@ -332,6 +795,20 @@ cite the id, so no spec changes with the value.
   - a value above the hard maximum is a config validation failure;
   - an explicit setting equal to the old default survives a default change in
     a test that changes the default.
+
+Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
+approved by the maintainer on 2026-11-28): the first test checks the stop the
+entry's `effect` names, which is `budget` for most settings and another
+category for some (`call_budget`, `deadline`, a truncated reply,
+`file-byte-limit`, `total-read-limit`, `unsupported`). For a setting that
+stops no work (`limit:analysis.maxUnits` packs batches,
+`limit:analysis.maxConcurrentCalls` bounds calls in flight), it checks that
+the run honours the setting. The second test reads each hard maximum from
+the register evaluated at the test's settings, tests a joint maximum on the
+sum of its settings, and adds a two-setting case for each joint maximum, a
+packet floor case and a lowered-setting case. The third test changes a
+default in a copy of the register definitions and parses twice: an unset
+setting gets the new default, and one set to the old default keeps it.
 
 ## Boundaries
 
