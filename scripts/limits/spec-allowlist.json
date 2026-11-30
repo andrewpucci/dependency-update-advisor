@@ -268,5 +268,11 @@
     "line": "Checkpoint B's 92-member criterion depends on packet bytes, attempts, and",
     "values": [92],
     "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-review-packet.md",
+    "line": "[scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)",
+    "values": [115],
+    "reason": "name: a link anchor naming the scenario's pull request numbers (115 to 118 and 120), not a register value"
   }
 ]
