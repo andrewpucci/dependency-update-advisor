@@ -82,6 +82,20 @@ test('rejects malformed action configuration without echoing input values', asyn
   expect(stderr.join('\n')).not.toContain('sentinel-token');
 });
 
+test.each([
+  ['malformed', '20.5'],
+  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['below the floor', String(limit('job.timeoutFloorMinutes') - 1)],
+])('names a job-timeout-minutes input that is %s, without echoing it', async (_name, value) => {
+  // Code review of #494: the generic message did not point at the new input.
+  const stderr: string[] = [];
+  await expect(
+    runStartup((line) => stderr.push(line), { ...environment, INPUT_JOB_TIMEOUT_MINUTES: value }),
+  ).resolves.toBe(NOT_WIRED_EXIT_CODE);
+  expect(stderr).toEqual(['dependabot-review: job-timeout-minutes input invalid; no review ran.']);
+  expect(stderr.join('\n')).not.toContain(value);
+});
+
 test('uses exit codes that differ from a Node load failure', () => {
   expect([NOT_WIRED_EXIT_CODE, SELF_CHECK_EXIT_CODE]).not.toContain(1);
   expect(NOT_WIRED_EXIT_CODE).not.toBe(SELF_CHECK_EXIT_CODE);

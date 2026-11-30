@@ -23,7 +23,7 @@ import {
 import { createTestClaimStore, type AnalysisTiming, type ClaimStore } from './review.js';
 import { createGithubTransport, parseRuntime, resolveWorkflow, type Runtime } from './runtime.js';
 import { limit, withRunLimits } from './limits.js';
-import { runAtJobTimeout } from './budget.js';
+import { JOB_TIMEOUT_ID, runAtJobTimeout } from './budget.js';
 import { createGithubSnapshotReads } from './snapshot.js';
 
 /** Distinct from 1, which Node uses when the bundle itself fails to load. */
@@ -190,7 +190,19 @@ export async function runStartup(
   const jobStartedAt = dependencies.now();
   const runtime = parseRuntime(environment);
   if (!runtime) {
-    writeError('dependabot-review: runtime configuration invalid; no review ran.');
+    // When every other input is valid, the job timeout input is the cause: name it, never its
+    // value (code review of #494).
+    const onlyJobTimeout =
+      parseRuntime({
+        ...environment,
+        'INPUT_JOB-TIMEOUT-MINUTES': undefined,
+        INPUT_JOB_TIMEOUT_MINUTES: String(limit(JOB_TIMEOUT_ID)),
+      }) !== null;
+    writeError(
+      onlyJobTimeout
+        ? 'dependabot-review: job-timeout-minutes input invalid; no review ran.'
+        : 'dependabot-review: runtime configuration invalid; no review ran.',
+    );
     return NOT_WIRED_EXIT_CODE;
   }
   // From here on every deadline follows the job timeout input (SPEC-limit-register, Job Timeout

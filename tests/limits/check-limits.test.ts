@@ -317,7 +317,13 @@ function inputRegister(
 }
 
 const inputWorkflow = (
-  options: { default?: number; job?: string; step?: string; appToken?: string } = {},
+  options: {
+    default?: number;
+    job?: string;
+    step?: string;
+    appToken?: string;
+    passes?: string | null;
+  } = {},
 ) => ({
   file: '.github/workflows/dependabot-review.yml',
   text: [
@@ -335,6 +341,12 @@ const inputWorkflow = (
     `        timeout-minutes: ${options.appToken ?? '3'}`,
     '      - uses: review',
     `        timeout-minutes: ${options.step ?? '${{ inputs.job_timeout_minutes }}'}`,
+    ...(options.passes === null
+      ? []
+      : [
+          '        with:',
+          `          job-timeout-minutes: ${options.passes ?? '${{ inputs.job_timeout_minutes }}'}`,
+        ]),
     '',
   ].join('\n'),
 });
@@ -343,6 +355,35 @@ test('a job and review step timeout that read the job timeout input pass', () =>
   expect(
     workflowProblems(inputRegister(), [inputWorkflow(), CLEAN_WORKFLOWS[1], CLEAN_WORKFLOWS[2]]),
   ).toEqual([]);
+});
+
+// Code review of #494: the action derives its job budget from the value the review step passes,
+// so that value must be the same input the job's timeout reads.
+test.each([
+  ['a literal', '30', 'passes job-timeout-minutes 30, not ${{ inputs.job_timeout_minutes }}'],
+  [
+    'another input',
+    '${{ inputs.other_minutes }}',
+    'passes job-timeout-minutes ${{ inputs.other_minutes }}, not ${{ inputs.job_timeout_minutes }}',
+  ],
+])('a step that passes %s as job-timeout-minutes is a problem', (_name, passes, message) => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ passes }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([expect.stringContaining(message)]);
+});
+
+test('a workflow whose timeout reads an input no step passes on is a problem', () => {
+  const problems = workflowProblems(inputRegister(), [
+    inputWorkflow({ passes: null }),
+    CLEAN_WORKFLOWS[1],
+    CLEAN_WORKFLOWS[2],
+  ]);
+  expect(problems).toEqual([
+    expect.stringContaining('no step passes inputs.job_timeout_minutes as job-timeout-minutes'),
+  ]);
 });
 
 test('a job timeout input default that differs from its register entry is a problem', () => {
@@ -369,10 +410,12 @@ test('a review step that reads another input than the job is a problem', () => {
     CLEAN_WORKFLOWS[1],
     CLEAN_WORKFLOWS[2],
   ]);
+  // It also passes no such input to the action, which the with check reports.
   expect(problems).toEqual([
     expect.stringMatching(
       /job review step 1 .*inputs\.other_minutes, which sets no register entry/,
     ),
+    expect.stringContaining('no step passes inputs.other_minutes as other-minutes'),
   ]);
 });
 

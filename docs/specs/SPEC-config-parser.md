@@ -204,9 +204,11 @@ Amended (L13; approved by the user on 2026-11-30,
 [#385](https://github.com/andrewpucci/dependency-update-advisor/issues/385),
 [Job Timeout Input Amendment](SPEC-limit-register.md#job-timeout-input-amendment)):
 the second pass builds the register at one settings map: the explicit
-settings and the job timeout input, `inputs.job_timeout_minutes`, where it
-differs from its default. The input's own bounds are checked before any
-other, and a failure there names the input instead of a field. The reads
+settings and the job timeout input, `inputs.job_timeout_minutes`. GitHub
+fills in the input's default, so the input is always set, even at its
+default. The input's own bounds are checked before any other, and a failure
+there names the input, with the calling workflow as its file, instead of a
+field. The reads
 that load the file use the register at the input, not the default register.
 A missing file runs the same second pass on the input alone, so the input's
 minimum holds with or without a file.

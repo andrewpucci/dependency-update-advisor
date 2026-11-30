@@ -118,7 +118,12 @@ function jobTimeouts(file: string, jobId: string, job: unknown): Timeout[] {
   return timeouts;
 }
 
-type WorkflowTimeout = { where: string; timeout: Timeout; inputs: ReadonlyMap<string, unknown> };
+type WorkflowTimeout = {
+  file: string;
+  where: string;
+  timeout: Timeout;
+  inputs: ReadonlyMap<string, unknown>;
+};
 
 /** The `default` of each `on.workflow_call` input, by input name. */
 function inputDefaults(document: ReturnType<typeof parseDocument>): Map<string, unknown> {
@@ -142,7 +147,7 @@ function workflowTimeouts({ file, text }: SourceFile): WorkflowTimeout[] {
     const jobId = String(isScalar(pair.key) ? pair.key.value : pair.key);
     return jobTimeouts(file, jobId, pair.value).map((timeout) => {
       const range = (timeout.node as { range?: [number] }).range;
-      return { where: `${file}:${lineOf(text, range?.[0] ?? 0)}`, timeout, inputs };
+      return { file, where: `${file}:${lineOf(text, range?.[0] ?? 0)}`, timeout, inputs };
     });
   });
 }
@@ -215,6 +220,39 @@ function timeoutProblem(
   return undefined;
 }
 
+/**
+ * A workflow whose timeout reads an input must pass that same input on to the action under the
+ * input's hyphenated name, since the action derives its job budget from the value it receives
+ * (SPEC-limit-register, Job Timeout Input Amendment J4; code review of #494).
+ */
+function inputPassProblems({ file, text }: SourceFile, input: string): string[] {
+  const key = input.replaceAll('_', '-');
+  const expected = `\${{ inputs.${input} }}`;
+  const jobs = parseDocument(text).get('jobs', true);
+  const problems: string[] = [];
+  let passed = false;
+  if (isMap(jobs))
+    for (const pair of jobs.items) {
+      const jobId = String(isScalar(pair.key) ? pair.key.value : pair.key);
+      const steps = isMap(pair.value) ? pair.value.get('steps', true) : undefined;
+      if (!isSeq(steps)) continue;
+      steps.items.forEach((step, index) => {
+        const values = isMap(step) ? step.get('with', true) : undefined;
+        const node = isMap(values) ? values.get(key, true) : undefined;
+        if (node === undefined) return;
+        passed = true;
+        const value = isScalar(node) ? node.value : undefined;
+        if (value === expected) return;
+        const range = (node as { range?: [number] }).range;
+        problems.push(
+          `${file}:${lineOf(text, range?.[0] ?? 0)}: job ${jobId} step ${index} passes ${key} ${String(value)}, not ${expected}`,
+        );
+      });
+    }
+  if (!passed) problems.push(`${file}: no step passes inputs.${input} as ${key}`);
+  return problems;
+}
+
 /** Each job's `timeout-minutes` must match its register entry, and each entry must have a job. */
 export function workflowProblems(
   register: ReadonlyMap<string, Limit>,
@@ -226,6 +264,18 @@ export function workflowProblems(
     const problem = timeoutProblem(register, found);
     return problem ? [problem] : [];
   });
+  for (const workflow of workflows) {
+    const read = new Set(
+      timeouts.flatMap(({ file, timeout: { node } }) => {
+        const match =
+          file === workflow.file && isScalar(node) && typeof node.value === 'string'
+            ? INPUT_EXPRESSION.exec(node.value)
+            : null;
+        return match ? [match[1]] : [];
+      }),
+    );
+    for (const input of read) problems.push(...inputPassProblems(workflow, input));
+  }
   for (const id of [...register.keys(), ...Object.keys(TOOLING_TIMEOUT_MINUTES)]) {
     if (id.startsWith(WORKFLOW_PREFIX) && !found.has(id)) {
       problems.push(`${id}: no job with timeout-minutes in the workflow files`);

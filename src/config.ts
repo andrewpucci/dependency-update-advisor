@@ -261,10 +261,10 @@ function explicitSettings(
 }
 
 /**
- * The settings a reusable-workflow input sets, at the current run's values, where they differ
- * from the default: startup builds the run register at the job timeout input, and the config
- * joins it there (SPEC-limit-register, Job Timeout Input Amendment J3, #385). An input at its
- * default adds nothing, so a run that leaves it unset checks exactly what it did before.
+ * The settings a reusable-workflow input sets, at the current run's values: startup builds the
+ * run register at the job timeout input, and the config joins it there (SPEC-limit-register, Job
+ * Timeout Input Amendment J3, #385). GitHub fills in an input's default, so the action always
+ * receives an explicit value and an input at its default is set like any other.
  */
 function inputSettings(definitions: readonly LimitDefinition[]): Map<string, number> {
   const { register } = runLimits();
@@ -273,10 +273,13 @@ function inputSettings(definitions: readonly LimitDefinition[]): Map<string, num
     const setting = entry.configurable;
     if (setting?.setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX) !== true) continue;
     const value = register.get(entry.id)?.value;
-    if (value !== undefined && value !== setting.default) settings.set(entry.id, value);
+    if (value !== undefined) settings.set(entry.id, value);
   }
   return settings;
 }
+
+/** Where a workflow input is set, which a `limits` error naming one reports as its file. */
+const INPUT_SOURCE = 'the calling workflow';
 
 /** One settings map: the run's workflow inputs and the file's explicit settings. */
 function runSettings(
@@ -309,6 +312,7 @@ function limitsFailure(
   register: ReadonlyMap<string, Limit>,
   explicit: ReadonlyMap<string, number>,
   fields: ReadonlyMap<string, string>,
+  inputs: ReadonlyMap<string, number> = new Map(),
 ): Extract<ConfigResult, { ok: false }> {
   const named = (ids: readonly string[]) => ids.filter((id) => fields.has(id));
   const set = named(problem.shares).filter((id) => explicit.has(id));
@@ -329,7 +333,9 @@ function limitsFailure(
   return {
     ok: false,
     error: {
-      file: CONFIG_FILE,
+      // A workflow input is set in the caller's workflow, not the config file, which may not
+      // exist (code review of #494).
+      file: first !== undefined && inputs.has(first) ? INPUT_SOURCE : CONFIG_FILE,
       category: 'limits',
       field: first === undefined ? LIMITS_FIELD : fields.get(first)!,
       bound: problem.bound,
@@ -382,7 +388,7 @@ function invalidSettings(
   const { register, problems } = checkSettings(definitions, explicit);
   const rank = (problem: BoundProblem) => problemRank(problem, explicit, inputs);
   const [first] = [...problems].sort((a, b) => rank(a) - rank(b));
-  if (first) return limitsFailure(first, register, explicit, fields);
+  if (first) return limitsFailure(first, register, explicit, fields, inputs);
   const bound = 'context.maxSourceCandidates';
   if (excerptFiles <= (register.get(bound)?.value ?? 0)) return undefined;
   const shares = sharedSettings(register, bound).filter((id) => fields.has(id));

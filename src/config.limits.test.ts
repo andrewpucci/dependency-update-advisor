@@ -200,6 +200,22 @@ test.each(SETTINGS.map((entry) => ({ entry, name: field(entry) })))(
     expect(at.ok).toBe(true);
     expect(validateSchema(JSON.parse(document({ [name]: maximum + 1 })))).toBe(true);
     const above = parseReviewConfig(document({ [name]: maximum + 1 }));
+    // The model timeout's maximum is the analysis time the default job leaves, so one more
+    // millisecond also raises the job timeout's minimum past the default input, whose bound is
+    // checked first and names the input (Job Timeout Input Amendment J3, #385).
+    if (entry.id === 'analysis.requestTimeoutMs') {
+      expect(above).toEqual({
+        ok: false,
+        error: {
+          file: 'the calling workflow',
+          category: 'limits',
+          field: 'inputs.job_timeout_minutes',
+          bound: 'job.timeoutMinMinutes',
+          with: [name],
+        },
+      });
+      return;
+    }
     expect(above).toMatchObject({ ok: false, error: { category: 'limits', field: name } });
     if (above.ok) return;
     // The bound is the setting's own maximum, or the joint maximum it shares; the evidence
@@ -510,8 +526,9 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
   expect(register.get('packet.bytes')!.value).toBeGreaterThanOrEqual(
     register.get('packet.floorBytes')!.value,
   );
+  // The change maximum follows the job timeout through the analysis time, so the input shares it.
   expect(parseReviewConfig(document({ [name]: maximum + 1 }))).toEqual(
-    limitsError(name, 'packet.changesMax'),
+    limitsError(name, 'packet.changesMax', ['inputs.job_timeout_minutes']),
   );
   // More changes lower what the other heap settings may take, as checkSettings evaluates them:
   // the retained-bytes joint maximum, the concurrency and token maxima, and the packet cap.
@@ -542,7 +559,12 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
   expect(top[1]).toBe(limit('analysis.maxConcurrentCalls'));
   expect(
     parseReviewConfig(document({ [name]: 160, 'limits.analysis.maxConcurrentCalls': base[1] })),
-  ).toEqual(limitsError(name, 'packet.changesMax', ['limits.analysis.maxConcurrentCalls']));
+  ).toEqual(
+    limitsError(name, 'packet.changesMax', [
+      'inputs.job_timeout_minutes',
+      'limits.analysis.maxConcurrentCalls',
+    ]),
+  );
 });
 
 // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): the job timeout input and the file's
@@ -550,6 +572,8 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
 // every run, with or without a config file.
 const JOB_TIMEOUT = 'workflow.dependabotReview.review.timeoutMinutes';
 const INPUT = 'inputs.job_timeout_minutes';
+/** Where a workflow input is set: the caller's workflow, not the config file (code review of #494). */
+const INPUT_SOURCE = 'the calling workflow';
 const minimum = limit('job.timeoutMinMinutes');
 
 test('a job timeout input below its minimum fails the config with limits, naming the input', () => {
@@ -558,7 +582,7 @@ test('a job timeout input below its minimum fails the config with limits, naming
   );
   expect(below).toMatchObject({
     ok: false,
-    error: { file: FILE, category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+    error: { file: INPUT_SOURCE, category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
   });
   const at = withRunLimits(runAtJobTimeout(minimum), () =>
     parseReviewConfig(document({ 'limits.analysis.maxCalls': 5 })),
@@ -581,15 +605,37 @@ test('a job timeout input below its minimum is named before a file setting past 
   });
 });
 
+test('a job timeout input at its default is named when file settings raise its minimum', () => {
+  // GitHub fills in the workflow default, so an input of the default value is still the job's
+  // timeout and is checked first (code review of #494).
+  const raised = {
+    'limits.evidence.deadlineMs': 468_101,
+    'limits.analysis.requestTimeoutMs': 330_000,
+  };
+  const result = withRunLimits(runAtJobTimeout(limit(JOB_TIMEOUT)), () =>
+    parseReviewConfig(document(raised)),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+  });
+});
+
 test('a job timeout input below its minimum fails a run with no config file', async () => {
   const root = await fs.mkdtemp(join(tmpdir(), 'no-config-'));
   try {
     const below = await withRunLimits(runAtJobTimeout(minimum - 1), () =>
       loadTrustedReviewConfig(root),
     );
+    // No config file exists, so the error names the calling workflow, never the missing file.
     expect(below).toMatchObject({
       ok: false,
-      error: { category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+      error: {
+        file: INPUT_SOURCE,
+        category: 'limits',
+        field: INPUT,
+        bound: 'job.timeoutMinMinutes',
+      },
     });
     const at = await withRunLimits(runAtJobTimeout(minimum), () => loadTrustedReviewConfig(root));
     expect(at).toMatchObject({ ok: true, origin: 'missing' });

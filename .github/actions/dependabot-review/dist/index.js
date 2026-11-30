@@ -26706,22 +26706,23 @@ function explicitSettings(limits, fields) {
 	return settings;
 }
 /**
-* The settings a reusable-workflow input sets, at the current run's values, where they differ
-* from the default: startup builds the run register at the job timeout input, and the config
-* joins it there (SPEC-limit-register, Job Timeout Input Amendment J3, #385). An input at its
-* default adds nothing, so a run that leaves it unset checks exactly what it did before.
+* The settings a reusable-workflow input sets, at the current run's values: startup builds the
+* run register at the job timeout input, and the config joins it there (SPEC-limit-register, Job
+* Timeout Input Amendment J3, #385). GitHub fills in an input's default, so the action always
+* receives an explicit value and an input at its default is set like any other.
 */
 function inputSettings(definitions) {
 	const { register } = runLimits();
 	const settings = /* @__PURE__ */ new Map();
 	for (const entry of definitions) {
-		const setting = entry.configurable;
-		if (setting?.setting.startsWith("inputs.") !== true) continue;
+		if (entry.configurable?.setting.startsWith("inputs.") !== true) continue;
 		const value = register.get(entry.id)?.value;
-		if (value !== void 0 && value !== setting.default) settings.set(entry.id, value);
+		if (value !== void 0) settings.set(entry.id, value);
 	}
 	return settings;
 }
+/** Where a workflow input is set, which a `limits` error naming one reports as its file. */
+const INPUT_SOURCE = "the calling workflow";
 /** One settings map: the run's workflow inputs and the file's explicit settings. */
 function runSettings(explicit, definitions) {
 	return new Map([...inputSettings(definitions), ...explicit]);
@@ -26738,7 +26739,7 @@ function settingNames(definitions, settings) {
 * explicit settings that share it, an unset default the explicit ones pushed out of bounds, and
 * for a joint maximum each unset member, marked `(default)`.
 */
-function limitsFailure(problem, register, explicit, fields) {
+function limitsFailure(problem, register, explicit, fields, inputs = /* @__PURE__ */ new Map()) {
 	const named = (ids) => ids.filter((id) => fields.has(id));
 	const set = named(problem.shares).filter((id) => explicit.has(id));
 	const own = problem.setting !== void 0 && explicit.has(problem.setting);
@@ -26748,7 +26749,7 @@ function limitsFailure(problem, register, explicit, fields) {
 	return {
 		ok: false,
 		error: {
-			file: CONFIG_FILE,
+			file: first !== void 0 && inputs.has(first) ? INPUT_SOURCE : CONFIG_FILE,
 			category: "limits",
 			field: first === void 0 ? LIMITS_FIELD : fields.get(first),
 			bound: problem.bound,
@@ -26783,7 +26784,7 @@ function invalidSettings(fileSettings, excerptFiles, definitions) {
 	const { register, problems } = checkSettings(definitions, explicit);
 	const rank = (problem) => problemRank(problem, explicit, inputs);
 	const [first] = [...problems].sort((a, b) => rank(a) - rank(b));
-	if (first) return limitsFailure(first, register, explicit, fields);
+	if (first) return limitsFailure(first, register, explicit, fields, inputs);
 	const bound = "context.maxSourceCandidates";
 	if (excerptFiles <= (register.get(bound)?.value ?? 0)) return void 0;
 	const shares = sharedSettings(register, bound).filter((id) => fields.has(id));
@@ -39068,7 +39069,11 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 	const jobStartedAt = dependencies.now();
 	const runtime = parseRuntime(environment);
 	if (!runtime) {
-		writeError("dependabot-review: runtime configuration invalid; no review ran.");
+		writeError(parseRuntime({
+			...environment,
+			"INPUT_JOB-TIMEOUT-MINUTES": void 0,
+			INPUT_JOB_TIMEOUT_MINUTES: String(limit("workflow.dependabotReview.review.timeoutMinutes"))
+		}) !== null ? "dependabot-review: job-timeout-minutes input invalid; no review ran." : "dependabot-review: runtime configuration invalid; no review ran.");
 		return NOT_WIRED_EXIT_CODE;
 	}
 	return withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes), () => review(writeError, environment, dependencies, runtime, jobStartedAt));
