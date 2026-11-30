@@ -3200,6 +3200,71 @@ export const DEFINITIONS = [
     },
   ),
   derived(
+    'job.timeoutFloorMinutes',
+    'minutes',
+    [
+      'freshness.startupReads',
+      'freshness.entryReads',
+      'freshness.readsPerCheck',
+      'snapshot.preConfigReads',
+      'github.requestTimeoutMs',
+      'job.preStartupAllowance',
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes',
+    ],
+    (startup, entry, recheck, snapshot, requestMs, preStartup, appToken) =>
+      Math.ceil(((startup + entry + recheck + snapshot) * requestMs + preStartup) / 60_000) +
+      appToken,
+    "The least job timeout that holds every GitHub read before the config is parsed, which no adopter setting can shorten: startup's workflow resolve (limit:freshness.startupReads), event verification (limit:freshness.entryReads), the entry recheck (limit:freshness.readsPerCheck) and the snapshot reads up to the config blob (limit:snapshot.preConfigReads), each at limit:github.requestTimeoutMs, with limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385).",
+    {
+      protects:
+        'Keeps a job timeout input from ending the job, or refusing its freshness reads, before the config is read, so a run with too small a value is rejected at the input instead of failing verification.',
+      effect:
+        'parseRuntime rejects a job-timeout-minutes input below it and the run fails closed before any read (L13, #385).',
+      test: 'src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup',
+    },
+  ),
+  derived(
+    'job.timeoutMinMinutes',
+    'minutes',
+    [
+      'evidence.envelope.totalTimeoutMs',
+      'freshness.readsPerCheck',
+      'github.requestTimeoutMs',
+      'analysis.requestTimeoutMs',
+      'analysis.publicationReserveMs',
+      'job.freshnessAllowance',
+      'job.preStartupAllowance',
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes',
+    ],
+    (
+      evidenceMs,
+      recheckReads,
+      requestMs,
+      modelCallMs,
+      publicationMs,
+      freshnessMs,
+      preStartup,
+      appToken,
+    ) =>
+      Math.ceil(
+        (evidenceMs +
+          recheckReads * requestMs +
+          modelCallMs +
+          publicationMs +
+          freshnessMs +
+          preStartup) /
+          60_000,
+      ) + appToken,
+    "The least job timeout at the run's settings that holds the evidence deadline (limit:evidence.envelope.totalTimeoutMs), the before-model recheck (limit:freshness.readsPerCheck reads of limit:github.requestTimeoutMs), one model call (limit:analysis.requestTimeoutMs), the publication reserve (limit:analysis.publicationReserveMs), the final freshness allowance (limit:job.freshnessAllowance) and limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout. It mirrors limit:job.maxEvidenceDeadlineMs: at it, the evidence deadline is at or below its maximum and limit:job.maxAnalysisTimeMs holds one model call. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385).",
+    {
+      protects:
+        'Keeps a job timeout input from leaving less than one model call after the evidence deadline, so a run whose adopter left the deadline and the model timeout unset fails on the input it set instead of on them.',
+      effect:
+        'A job-timeout-minutes input below it, at the run settings, fails the review config with category limits naming the input (L13, #385).',
+      test: 'src/limits.test.ts > the job timeout minimum holds the evidence deadline, one model call and what follows',
+    },
+  ),
+  derived(
     'job.freshnessAllowance',
     'milliseconds',
     ['freshness.readsPerCheck', 'github.requestTimeoutMs'],
@@ -5265,6 +5330,19 @@ export const DEFINITIONS = [
       test: 'src/snapshot.test.ts > a single-directory layout reads exactly the snapshot share for the excerpt file cap',
     },
   ),
+  derived(
+    'snapshot.preConfigReads',
+    'count',
+    [],
+    () => 5,
+    'The snapshot reads before the config is parsed: the repository, the commit, the root listing, the .github listing and the config blob (src/snapshot.ts), fixed call sites and a prefix of limit:snapshot.fixedReads. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385).',
+    {
+      protects:
+        'Counts the snapshot reads made before the config is parsed, so the job timeout floor holds them before any adopter setting is known.',
+      effect: 'Not enforced: it sizes limit:job.timeoutFloorMinutes.',
+      test: 'src/snapshot.test.ts > the config is parsed after exactly snapshot.preConfigReads snapshot reads',
+    },
+  ),
   {
     id: 'context.maxSourceCandidates',
     unit: 'count',
@@ -6606,11 +6684,11 @@ export const DEFINITIONS = [
       checked: '2026-11-22',
       platformValue: 360,
       margin:
-        'none: this is the platform figure itself (6 hours); a job that reaches it is terminated and fails. L12 and L13 state the headroom below it.',
+        "none: the job timeout input is the job's timeout itself, and GitHub ends the job at this figure either way; the pipeline's own window ends earlier, by the app-token step's timeout and limit:job.preStartupAllowance (approved by the user on 2026-11-30, SPEC-limit-register, Job Timeout Input Amendment J2, #385).",
     },
     effect:
-      'Not enforced yet; L13 makes it the hard maximum of the job budget input. Each workflow sets its own timeout-minutes far below it.',
-    test: 'none: platform figure; L12 and L13 make it the hard maximum of the job budget',
+      'The hard maximum of the job timeout input: parseRuntime rejects a job-timeout-minutes input above it and the run fails closed (L13, #385).',
+    test: 'src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup',
   },
   derived(
     'upstream.releasePageSize',

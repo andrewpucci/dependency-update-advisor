@@ -322,6 +322,83 @@ test('the job budget is derived from the dependabot review workflow timeout', ()
   expect(limit('workflow.dependabotReview.review.timeoutMinutes')).toBe(18);
 });
 
+const MINUTE_MS = 60_000;
+
+test('the job timeout floor holds every read before the config and the time before startup', () => {
+  // SPEC-limit-register, Job Timeout Input Amendment J3: the freshness reads at startup and entry,
+  // the entry recheck and the snapshot reads up to the config blob, each at the request timeout.
+  const reads =
+    limit('freshness.startupReads') +
+    limit('freshness.entryReads') +
+    limit('freshness.readsPerCheck') +
+    limit('snapshot.preConfigReads');
+  const milliseconds = reads * limit('github.requestTimeoutMs') + limit('job.preStartupAllowance');
+  expect(limit('job.timeoutFloorMinutes')).toBe(
+    Math.ceil(milliseconds / MINUTE_MS) +
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes'),
+  );
+});
+
+test('the job timeout floor counts every read before the config, one minute each at a minute per read', () => {
+  // At the defaults the rounding can hide a dropped term, so the formula is evaluated with each
+  // read taking exactly a minute and nothing else in it.
+  const definition = runLimits().definitions.find(
+    (entry) => entry.id === 'job.timeoutFloorMinutes',
+  );
+  if (definition?.basis.kind !== 'derived') throw new Error('job.timeoutFloorMinutes');
+  const inputs: Record<string, number> = {
+    'freshness.startupReads': 1,
+    'freshness.entryReads': 10,
+    'freshness.readsPerCheck': 100,
+    'snapshot.preConfigReads': 1_000,
+    'github.requestTimeoutMs': MINUTE_MS,
+    'job.preStartupAllowance': 0,
+    'workflow.dependabotReview.review.steps.0.timeoutMinutes': 10_000,
+  };
+  expect(definition.basis.formula(...definition.basis.inputs.map((id) => inputs[id]))).toBe(11_111);
+});
+
+test('the job timeout minimum holds the evidence deadline, one model call and what follows', () => {
+  // J2: summed in milliseconds and rounded up once, plus the app-token step's minutes.
+  const milliseconds =
+    limit('evidence.envelope.totalTimeoutMs') +
+    limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs') +
+    limit('analysis.requestTimeoutMs') +
+    limit('analysis.publicationReserveMs') +
+    limit('job.freshnessAllowance') +
+    limit('job.preStartupAllowance');
+  expect(limit('job.timeoutMinMinutes')).toBe(
+    Math.ceil(milliseconds / MINUTE_MS) +
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes'),
+  );
+  expect(limit('job.timeoutFloorMinutes')).toBeLessThanOrEqual(limit('job.timeoutMinMinutes'));
+});
+
+test('the job timeout minimum rounds once, so the evidence deadline maximum fits the default job', () => {
+  // With the deadline at its hard maximum the terms fill the job window exactly; rounding each
+  // term up on its own would put the minimum above the default job timeout.
+  // Other bounds (the packet heap) fail at this deadline; only the minimum's value is checked here.
+  const register = buildRegister(
+    runLimits().definitions,
+    new Map([['evidence.envelope.totalTimeoutMs', limit('job.maxEvidenceDeadlineMs')]]),
+  );
+  expect(register.get('job.timeoutMinMinutes')?.value).toBe(
+    limit('workflow.dependabotReview.review.timeoutMinutes'),
+  );
+});
+
+test('the job timeout minimum follows the evidence deadline and model timeout settings', () => {
+  const lower = checkSettings(
+    runLimits().definitions,
+    new Map([
+      ['evidence.envelope.totalTimeoutMs', limit('evidence.envelope.totalTimeoutMs') / 4],
+      ['analysis.requestTimeoutMs', limit('analysis.requestTimeoutMs') / 4],
+    ]),
+  ).register;
+  expect(lower.get('job.timeoutMinMinutes')?.value).toBeLessThan(limit('job.timeoutMinMinutes'));
+  expect(lower.get('job.timeoutFloorMinutes')?.value).toBe(limit('job.timeoutFloorMinutes'));
+});
+
 /** Each copy of a packet limit, paired with the packet entry whose value it mirrors. */
 const PACKET_COPIES: readonly [LimitId, LimitId][] = [
   ['context.maxDependencies', 'packet.changes'],
