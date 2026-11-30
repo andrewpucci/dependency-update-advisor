@@ -1,15 +1,26 @@
 import type { Limit, LimitDefinition } from '../limits.js';
 
-const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxRetainedBytes']);
+/**
+ * The derived entries a demand run keeps at their production value; see scaledDefinitions. The
+ * session file cap is the blob one response carries (#467), which a scaled response cap would
+ * lift, but it is a parse bound, not a read budget, so the files a run parses stay the ones
+ * production parses, and the uv and npm file caps that copy it stay with it.
+ */
+const HELD = new Set(['w2.session.maxFileBytes']);
+const SCALED_RESEARCH = new Set(['research.maxAttempts', 'research.maxJsonEntries']);
 /** Scaled-share bases and rates, so a share lifts with its ceiling and the run sees uncut demand. */
 const SHARE_PREFIXES = ['research.share.', 'collection.share.'];
 
 /**
  * The hand-set read budget a demand measurement lifts: every evidence share and envelope value,
- * every scaled-share base and rate, the research attempt cap, and the research retained-byte cap.
- * The retained-byte cap is a memory guard awaiting measurement (#431), so a run shows retained
+ * every scaled-share base and rate, the research attempt cap, and the research JSON entry cap.
+ * The entry cap stopped upstream on every real uv change measured for #462, so a run shows that
  * demand while production keeps the register value. Derived entries are left for `buildRegister`
- * to recompute, so totals and copies of these values scale with them.
+ * to recompute, so totals and copies of these values scale with them: the retained-byte cap
+ * follows the research cache total (#467), and the advisory and upstream byte ceilings follow the
+ * evidence deadline. A ceiling derived only from `packet.changes` stays unscaled, since no change
+ * can need more. The PyPI metadata request ceiling, two reads per change (#467), is one such
+ * ceiling.
  */
 export function isReadBudget(entry: Limit): boolean {
   if (entry.basis.kind === 'derived') return false;
@@ -43,6 +54,8 @@ export function scaledDefinitions(
   if (!Number.isSafeInteger(factor) || factor < 1)
     throw new Error(`measurement scale must be a positive integer, got ${factor}`);
   return [...register.values()].map(({ value, ...entry }) => {
+    if (HELD.has(entry.id) && entry.basis.kind === 'derived')
+      return { ...entry, basis: { ...entry.basis, inputs: [], formula: () => value } };
     // A built register carries each derived entry's resolved value; a definition must not.
     if (entry.basis.kind === 'derived') return entry;
     return { ...entry, value: isReadBudget({ ...entry, value }) ? times(value, factor) : value };

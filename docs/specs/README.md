@@ -72,6 +72,10 @@ gaps and an introduced vulnerability before parity is claimed.
 
 ## Spec index
 
+By convention, specs are value-free: they cite a register entry as
+`limit:<id>` instead of stating its value, as the
+[limit register](SPEC-limit-register.md) defines.
+
 - [Review configuration](SPEC-review-config.md) — approved for planning.
 - [Trusted config parser](SPEC-config-parser.md) — implemented on `main`
   for C1 #5, with the approved C3 amendment in #49.
@@ -95,7 +99,9 @@ gaps and an introduced vulnerability before parity is claimed.
   retains live transport, workflow diagnostics/budgets, downstream analysis,
   publication, packaging, adoption, parity, and cutover gates. A
   [batched tag existence amendment](SPEC-upstream-evidence.md#batched-tag-existence-amendment)
-  is approved for planning (#380, 2026-11-19).
+  is approved for planning (#380, 2026-11-19). A
+  [compare page-size ladder amendment](SPEC-upstream-evidence.md#compare-page-size-ladder-amendment)
+  is approved and implemented (2026-11-27).
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
@@ -293,7 +299,15 @@ gaps and an introduced vulnerability before parity is claimed.
   [quota counter amendment](SPEC-evidence-coverage.md#quota-counter-amendment)
   ([#447](https://github.com/andrewpucci/dependency-update-advisor/issues/447)),
   approved for execution 2026-11-26, keeps one guard estimate per GitHub
-  quota counter.
+  quota counter. A
+  [uv share sizing amendment](SPEC-evidence-coverage.md#uv-share-sizing-amendment)
+  ([#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)),
+  approved by the maintainer 2026-11-27, scales the upstream byte share and
+  the PyPI metadata share with members, derives the upstream byte base from
+  one member's release-stage reads, the advisory ceiling from the evidence
+  deadline, the malware ceiling from the packet change limit, and the
+  retained-byte cap from the research cache total, and gives the research
+  JSON entry cap a safety basis.
 - [Limit register](SPEC-limit-register.md) — approved for planning,
   2026-11-17; its plan was approved for execution the same day. One
   register for every limit (maxima, minima, defaults, timeouts, thresholds),

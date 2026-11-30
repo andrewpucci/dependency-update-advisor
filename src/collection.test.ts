@@ -5,12 +5,15 @@ import * as npmGraphModule from './evidence/npm-graph.js';
 import * as uvGraphModule from './evidence/uv-graph.js';
 import * as readModule from './github-read.js';
 import { npmScenario } from '../tests/parity/npm-inventory.js';
+import { leaves } from '../tests/parity/shares.js';
 import { collectionRegistryRequests } from './budget.js';
 import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
 import { createEvidenceCollectors, openEvidenceSession, W2_EVIDENCE_LIMITS } from './collection.js';
 import type { DependabotRootsOutcome } from './dependabot-roots.js';
 import type { GithubReadSession } from './github-read.js';
-import { REGISTER } from './limits.js';
+import { readWorkflow } from './evidence/actions-yaml.js';
+import { readToml } from './evidence/uv-toml.js';
+import { REGISTER, limit } from './limits.js';
 import { assembleReviewPacket } from './packet.js';
 import { parseRuntime } from './runtime.js';
 
@@ -577,14 +580,47 @@ test('opens the evidence session with a request timeout no longer than the time 
 test('wires every W2 reader limit to its own register entry', () => {
   // Each value's path under W2_EVIDENCE_LIMITS names its register id: session.maxPages is
   // w2.session.maxPages. The values are read from the register, never from a production constant.
-  const leaves = (value: unknown, prefix: string): [string, unknown][] =>
-    typeof value === 'object' && value !== null
-      ? Object.entries(value).flatMap(([key, child]) => leaves(child, `${prefix}.${key}`))
-      : [[prefix, value]];
   const wired = leaves(W2_EVIDENCE_LIMITS, 'w2');
   for (const [id, value] of wired) expect(value, id).toBe(REGISTER.get(id)?.value);
   // Every w2 register entry is wired, so none is left to a hard-coded value.
   expect(wired.map(([id]) => id).sort()).toEqual(
     [...REGISTER.keys()].filter((id) => id.startsWith('w2.')).sort(),
   );
+});
+
+test('the npm, uv and Actions readers inherit or override the session file cap', () => {
+  const session = W2_EVIDENCE_LIMITS.session.maxFileBytes;
+  expect(session).toBe(limit('w2.session.maxFileBytes'));
+  // Every reader takes its bytes from the session, so a file over the session cap never reaches
+  // it; each reader's own cap can only lower the bound.
+  const padded = (prefix: string, size: number) =>
+    new TextEncoder().encode(`${prefix}#${'x'.repeat(size - prefix.length - 2)}\n`);
+  // uv inherits: its cap is a copy of the session cap, so the two refuse at the same byte.
+  expect(REGISTER.get('w2.uv.maxFileBytes')?.basis).toMatchObject({
+    kind: 'derived',
+    inputs: ['w2.session.maxFileBytes'],
+  });
+  expect(W2_EVIDENCE_LIMITS.uv.maxFileBytes).toBe(session);
+  expect(readToml(padded('a = 1\n', session), W2_EVIDENCE_LIMITS.uv)).toMatchObject({
+    kind: 'parsed',
+  });
+  expect(readToml(padded('a = 1\n', session + 1), W2_EVIDENCE_LIMITS.uv)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // npm and Actions override with their own, lower caps, so a file the session returns whole can
+  // still be refused by the reader (src/evidence/npm.test.ts pins the npm reader's boundary).
+  for (const id of ['w2.npm.maxFileBytes', 'w2.actions.maxFileBytes'] as const) {
+    expect(REGISTER.get(id)?.basis.kind, id).not.toBe('derived');
+    expect(limit(id), id).toBeLessThan(session);
+  }
+  expect(W2_EVIDENCE_LIMITS.npm.maxFileBytes).toBe(limit('w2.npm.maxFileBytes'));
+  const actions = W2_EVIDENCE_LIMITS.actions.maxFileBytes;
+  expect(readWorkflow(padded('jobs: {}\n', actions), W2_EVIDENCE_LIMITS.actions)).toMatchObject({
+    kind: 'parsed',
+  });
+  expect(readWorkflow(padded('jobs: {}\n', actions + 1), W2_EVIDENCE_LIMITS.actions)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
 });

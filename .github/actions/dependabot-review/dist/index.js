@@ -8825,8 +8825,47 @@ function buildRegister(definitions) {
 	})]));
 }
 const MiB = 1048576;
+/**
+* Tags a package's target-release stage tries: `v<version>` and `<version>`, or one
+* `<name>@<version>` in a monorepo (`packageTags`, src/evidence/upstream-github.ts:508).
+*/
+const UPSTREAM_TAG_CANDIDATES = 2;
+/**
+* The slowest OSV `v1/query` response measured for #467, which sizes the advisory ceiling. It is a
+* measurement, not a register entry, so check:limits cannot see that the ceiling depends on it: the
+* ceiling's description names it, and src/budget.test.ts pins the value it gives.
+*/
+const SLOWEST_OSV_RESPONSE_MS = 541;
+/**
+* The upstream read throughput measured on the #462 uv PRs (#467), 0.64 MB/s, which sizes the
+* upstream byte ceiling. Like SLOWEST_OSV_RESPONSE_MS, it is a measurement that check:limits cannot
+* see; the ceiling's description names it, and src/budget.test.ts pins the value it gives.
+*/
+const UPSTREAM_THROUGHPUT_BYTES_PER_SECOND = 64e4;
 const sum = (...values) => values.reduce((total, value) => total + value, 0);
 const copy = (value) => value;
+/** GitHub wraps blob content at 60 base64 characters (the Get a blob response, docs.github.com). */
+const BLOB_BASE64_LINE = 60;
+/**
+* The JSON bytes GitHub's Get a blob response spends on `n` decoded bytes beyond its envelope: the
+* base64 text, 4 characters per 3 bytes, and an escaped line break (`\n`, 2 bytes) per line of
+* BLOB_BASE64_LINE characters, the last line counted whole.
+*/
+const blobContentBytes = (decoded) => {
+	const text = 4 * Math.ceil(decoded / 3);
+	return text + 2 * Math.ceil(text / BLOB_BASE64_LINE);
+};
+/**
+* The most decoded bytes one Get a blob response of at most `responseBytes`, with an envelope of
+* `envelopeBytes`, can carry: the largest n with envelope + blobContentBytes(n) <= response. About
+* (response - envelope) × 45 / 62, since 45 bytes take one 60-character line and its `\n`.
+*/
+const blobDecodedCapacity = (responseBytes, envelopeBytes) => {
+	const room = responseBytes - envelopeBytes;
+	let decoded = Math.max(0, Math.floor(room * 45 / 62) - 64);
+	while (blobContentBytes(decoded + 1) <= room) decoded += 1;
+	return decoded;
+};
 /** A hand-picked value with no recorded basis yet; `note` says what would supply one. */
 function unjustified(id, value, unit, audit = {}) {
 	return {
@@ -8897,6 +8936,7 @@ const ROLE_UNITS$1 = [
 const SHARE_FORMULA_TEST = "src/budget.test.ts > a share is its base plus each rate times its count, rounded up, under its ceiling";
 const SHARE_CEILING_TEST = "src/budget.test.ts > shares the fit keeps at their ceilings stay there for any change";
 const SHARE_FIT_TEST = "src/budget.test.ts > the fitted values give a one-member change a smaller share than R1 #276";
+const SHARE_SIZED_TEST = "src/budget.test.ts > the upstream byte and PyPI metadata shares grow with uv members up to their ceilings";
 /** The B12 demand fit, approved by the user on 2026-11-26 (#370 comment 7197038235). */
 const B12_FIT = {
 	command: "npm run measure:demand (MEASURE_SCALE=10)",
@@ -8982,6 +9022,73 @@ const COST_SIZED = {
 		}
 	}
 };
+/** The #462 measurement of four real uv changes, which sized the #467 values. */
+const UV_MEASURE = {
+	command: "npm run measure:demand (MEASURE_SCALE=10, with research.maxJsonEntries scaled)",
+	corpus: "four uv Dependabot PRs with 29–34 uv members each, from one of the maintainer's own projects (#462 measurement comment); approved by the maintainer on 2026-11-27, #467",
+	measured: "2026-11-27"
+};
+/** A base kept from the former flat share: it has no basis of its own yet. */
+const UV_KEPT_BASE = { note: "the former flat share, kept as the base for a change with no uv members (approved by the maintainer on 2026-11-27, #467); the eligible rate adds the per-member demand. Awaiting L8 measurement (#380)" };
+const UV_ZERO = {
+	role: {
+		statistic: FIT_ZERO_STATISTIC.role,
+		headroom: "none: this rate adds nothing"
+	},
+	signals: {
+		statistic: "the rate is 0: the PyPI metadata reader scales with its eligible (uv) members alone",
+		headroom: "none: this rate adds nothing"
+	}
+};
+/**
+* Share dimensions sized for uv changes from the #462 measurement, approved by the maintainer on
+* 2026-11-27 (#467). A sized dimension's other rates are 0. Its ceiling is the allocation entry.
+*/
+const UV_SIZED = {
+	"upstream.bytes": {
+		base: {
+			inputs: ["research.maxTagDepth", "evidence.envelope.maxResponseBytes"],
+			formula: (depth, response) => (1 + 2 * (depth + 4)) * response,
+			description: "The most GitHub reads one member's target-release stage can make, each a full response: 1 repository read, then for each of the 2 candidate tags (src/evidence/upstream-github.ts:508) 1 ref, up to limit:research.maxTagDepth annotated-tag reads, 1 contents, 1 release, and 1 recheck ref (src/evidence/upstream-github.ts:252-296). With the register's tag depth that is 29 reads × limit:evidence.envelope.maxResponseBytes, about 29 MiB, so a one-member change can always finish its release stage. It covers those GitHub reads only. A member's base and head metadata reads (src/evidence/upstream.ts:839-842) are charged to the shared PyPI metadata reader for uv, but to this share for npm on a collection-cache miss, or for uv when the metadata reader failed to open. Approved by the maintainer on 2026-11-27, #467."
+		},
+		rates: Object.fromEntries(["direct", "transitive"].map((unit) => [unit, {
+			value: 75e4,
+			basis: {
+				statistic: "about 0.6 MB of upstream reads per uv member: 17.9–19.9 MB over 29–34 members; 1.25 × 600,000 = 750,000. Direct and transitive take the same rate, the members the upstream request share rates",
+				headroom: "1.25× the measured per-member demand, the margin the fitted shares carry"
+			}
+		}])),
+		zero: UV_ZERO.role
+	},
+	"signals.metadata.requests": {
+		base: {
+			value: 16,
+			basis: UV_KEPT_BASE
+		},
+		rates: { eligible: {
+			value: 2.5,
+			basis: {
+				statistic: "about 1.94 PyPI requests per uv member: 56–66 requests over 29–34 members; 1.25 × 1.94 = 2.425, rounded up to the next 0.1",
+				headroom: "1.25× the measured per-member demand"
+			}
+		} },
+		zero: UV_ZERO.signals
+	},
+	"signals.metadata.bytes": {
+		base: {
+			value: .5 * MiB,
+			basis: UV_KEPT_BASE
+		},
+		rates: { eligible: {
+			value: 7e4,
+			basis: {
+				statistic: "about 54 KB of PyPI metadata per uv member: 1.43–1.84 MB over 29–34 members; 1.25 × 54,000 = 67,500, rounded up to 70,000",
+				headroom: "1.25× the measured per-member demand"
+			}
+		} },
+		zero: UV_ZERO.signals
+	}
+};
 /** A value fitted to the B12 demand corpus, or sized with it; `basis` says how this one was. */
 function fitted(id, value, unit, basis, audit) {
 	return {
@@ -9011,13 +9118,51 @@ function rateBasis(share, unit, rate) {
 	if (rate > 0) return FIT_RATE_STATISTIC;
 	return share.startsWith("signals.") ? FIT_ZERO_STATISTIC.signals : FIT_ZERO_STATISTIC.role;
 }
+const rateAudit = (share, dimension, unit) => ({
+	protects: `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
+	effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base."
+});
+/** A sized base as its register entry: derived, kept (`unjustified`), or measured. */
+function sizedBase(id, base, unit, audit) {
+	if ("inputs" in base) return derived(id, unit, base.inputs, base.formula, base.description, audit);
+	if ("note" in base.basis) return unjustified(id, base.value, unit, {
+		...audit,
+		note: base.basis.note
+	});
+	return fitted(id, base.value, unit, {
+		...UV_MEASURE,
+		...base.basis
+	}, audit);
+}
+/** A #467 sized dimension's base and rate entries: `measured` entries citing #462, or a kept base. */
+function sizedShareEntries(share, dimension, sized, unit, units) {
+	const baseId = `research.share.${share}.${dimension}.base`;
+	const baseAudit = {
+		protects: "Sets the share a change of no counted members gets, before any per-member rate is added.",
+		effect: "The computed share starts here; each rate adds to it, rounded up and capped at the ceiling.",
+		test: SHARE_SIZED_TEST
+	};
+	return [sizedBase(baseId, sized.base, unit, baseAudit), ...units.map((rateUnit) => {
+		const id = `research.share.${share}.${dimension}.rate.${rateUnit}`;
+		const rate = sized.rates[rateUnit];
+		return fitted(id, rate?.value ?? 0, unit, {
+			...UV_MEASURE,
+			...rate?.basis ?? sized.zero
+		}, {
+			...rateAudit(share, dimension, rateUnit),
+			test: rate ? SHARE_SIZED_TEST : SHARE_FORMULA_TEST
+		});
+	})];
+}
 /** One scaled share's base and rate entries for one dimension; its ceiling is the allocation entry. */
 function scaledShareEntries(share, dimension) {
 	const ceiling = `${SCALED_SHARES[share]}.${SHARE_DIMENSIONS[dimension]}`;
 	const unit = dimension === "bytes" ? "bytes" : "count";
 	const units = share.startsWith("signals.") ? [...ROLE_UNITS$1, "eligible"] : ROLE_UNITS$1;
-	const fit = dimension === "requests" ? FITTED_REQUESTS[share] : void 0;
 	const baseId = `research.share.${share}.${dimension}.base`;
+	const sized = UV_SIZED[`${share}.${dimension}`];
+	if (sized) return sizedShareEntries(share, dimension, sized, unit, units);
+	const fit = dimension === "requests" ? FITTED_REQUESTS[share] : void 0;
 	const baseAudit = {
 		protects: "Sets the share a change of no counted members gets, before any per-member rate is added.",
 		effect: fit ? "The computed share starts here; each rate adds to it, rounded up and capped at the ceiling." : "The computed share starts here; with every rate at zero it equals the ceiling.",
@@ -9027,8 +9172,7 @@ function scaledShareEntries(share, dimension) {
 		const id = `research.share.${share}.${dimension}.rate.${rateUnit}`;
 		const rate = fit?.rates[rateUnit] ?? 0;
 		const audit = {
-			protects: `Grows the ${share} ${dimension} share with each ${rateUnit} member, so a larger change gets more and a small one fails faster.`,
-			effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base.",
+			...rateAudit(share, dimension, rateUnit),
 			test: rate > 0 ? SHARE_FIT_TEST : SHARE_FORMULA_TEST
 		};
 		return fit ? fitted(id, rate, unit, rateBasis(share, rateUnit, rate), audit) : unjustified(id, 0, unit, {
@@ -9376,16 +9520,14 @@ const DEFINITIONS = [
 		note: "awaiting L8 measurement",
 		test: "src/evidence/upstream-read.test.ts > upstream reader spends exactly its request share and refuses the request past it"
 	}),
-	unjustified("evidence.allocation.upstream.maxTotalBytes", 15 * MiB, "bytes", {
-		protects: "Caps response bytes of upstream research reads so they cannot exhaust runner memory.",
-		effect: "A response past the share's remaining bytes is refused with budget and the upstream reader stops.",
-		note: "awaiting L8 measurement",
+	derived("evidence.allocation.upstream.maxTotalBytes", "bytes", ["evidence.envelope.totalTimeoutMs"], (totalMs) => Math.floor(totalMs / 1e3 * UPSTREAM_THROUGHPUT_BYTES_PER_SECOND / 2), "Half of what the upstream reader can read in the evidence window at the measured upstream throughput (UPSTREAM_THROUGHPUT_BYTES_PER_SECOND, 640,000 bytes/s on the #462 uv PRs): limit:evidence.envelope.totalTimeoutMs ÷ 1,000 × 640,000 ÷ 2 = 240 × 640,000 ÷ 2 = 76,800,000 bytes, rounded down, about 120 s of upstream reads; the halving leaves a margin for slower responses. Research runs upstream, then advisories, then signals, one after another, on the one limit:evidence.envelope.totalTimeoutMs deadline: this ceiling and the advisory ceiling (limit:evidence.allocation.advisory.maxRequests) each take half the window at the measured throughput and latency, so together they use the whole window at worst, and signals relies on neither reaching its ceiling. With the derived base of about 29 MiB, the per-member rate reaches it at 62 members ((76,800,000 − 30,408,704) ÷ 750,000 ≈ 61.9). Approved by the maintainer on 2026-11-27, #467; derived rather than written as a value on review of #468.", {
+		protects: "Caps response bytes of upstream research reads, the ceiling of the per-member upstream byte share, so they cannot take more of the evidence time or runner memory than the evidence window can read.",
+		effect: "The ceiling of the scaled upstream byte share; a response past the share's remaining bytes is refused with budget and the upstream reader stops.",
 		test: "src/evidence/upstream-read.test.ts > upstream reader accepts a byte share exactly and refuses the byte past it"
 	}),
-	unjustified("evidence.allocation.advisory.maxRequests", 80, "count", {
-		protects: "Caps advisory lookups per changed package so a large group cannot take the shared evidence time.",
-		effect: "Requests past the cap return budget; the stage keeps the advisory evidence already read.",
-		note: "awaiting L8 measurement",
+	derived("evidence.allocation.advisory.maxRequests", "count", ["evidence.envelope.totalTimeoutMs"], (totalMs) => Math.floor(totalMs / SLOWEST_OSV_RESPONSE_MS / 2), "The evidence window, limit:evidence.envelope.totalTimeoutMs, divided by the slowest measured OSV response (SLOWEST_OSV_RESPONSE_MS, 541 ms), halved for margin and rounded down: 240,000 ÷ 541 = 443.6, halved 221.8, so 221 sequential lookups fit in half the window, about 120 s of OSV. Research runs upstream, then advisories, then signals, one after another, on the one limit:evidence.envelope.totalTimeoutMs deadline: this ceiling and the upstream byte ceiling (limit:evidence.allocation.upstream.maxTotalBytes) each take half the window at the measured throughput and latency, so together they use the whole window at worst, and signals relies on neither reaching its ceiling. Approved by the maintainer on 2026-11-27, #467.", {
+		protects: "Caps advisory lookups, the ceiling of the per-member advisory share, so a large group cannot take more of the shared evidence time than its lookups can use.",
+		effect: "The ceiling of the scaled advisory request share; requests past the share return budget, and the stage keeps the advisory evidence already read.",
 		test: "src/evidence/advisory-read.test.ts > advisory reader spends exactly its request share and refuses the lookup past it"
 	}),
 	unjustified("evidence.allocation.advisory.maxTotalBytes", 5 * MiB, "bytes", {
@@ -9416,10 +9558,9 @@ const DEFINITIONS = [
 		effect: "Reached only when all five readers' byte caps are spent; each then returns budget.",
 		test: "none: sum of the five signal reader byte shares (src/budget.ts:71); the signals stage passes it to enrichPolicySignals (src/research.ts:275), which reads only maxFindings and maxRetainedBytes (src/evidence/policy-signals-evidence.ts:192-194), and each reader stops at its own byte share"
 	}),
-	unjustified("evidence.allocation.signals.readers.malware.maxRequests", 40, "count", {
-		protects: "Caps malware-signal lookups at one per extra changed package, so the signals stage cannot exhaust the envelope.",
-		effect: "The lookup past the cap returns budget and the malware reader stops, keeping results already read.",
-		note: "awaiting L8 measurement",
+	derived("evidence.allocation.signals.readers.malware.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "An unpaginated, single-URL malware lookup takes 2 requests per change (an Actions or pip stored-name discovery, then the versioned query; npm takes 1), for at most limit:packet.changes changes: 2 × 128 = 256. A long pip spelling set that overflows the discovery URL cap, or a lookup that paginates, can take more; the fitted malware share binds long before this ceiling. Approved by the maintainer on 2026-11-27, #467.", {
+		protects: "Caps malware-signal lookups, the ceiling of the per-member malware share, so the signals stage cannot exhaust the envelope.",
+		effect: "The ceiling of the scaled malware request share; the lookup past the share returns budget and the malware reader stops, keeping results already read.",
 		test: "src/evidence/advisory-read.test.ts > malware reader spends exactly its request share and refuses the lookup past it"
 	}),
 	unjustified("evidence.allocation.signals.readers.malware.maxTotalBytes", 1.5 * MiB, "bytes", {
@@ -9522,16 +9663,18 @@ const DEFINITIONS = [
 		note: "awaiting L8 measurement",
 		test: "src/evidence/npm-registry.test.ts > the signals registry byte share allows exactly its total and refuses the read that exceeds it"
 	}),
-	unjustified("evidence.allocation.signals.readers.metadata.maxRequests", 16, "count", {
-		protects: "Caps PyPI metadata requests in the signals stage so the stage stays inside the envelope.",
-		effect: "The request past the cap returns budget and the metadata reader stops.",
-		note: "awaiting L8 measurement",
+	derived("evidence.allocation.signals.readers.metadata.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "Two PyPI reads (base and head) per change, for at most limit:packet.changes changes: 2 × 128 = 256. Approved by the maintainer on 2026-11-27, #467.", {
+		protects: "Caps PyPI metadata requests in the signals stage, the ceiling of the per-member metadata share, so the stage stays inside the envelope.",
+		effect: "The ceiling of the scaled metadata request share; the request past the share returns budget and the metadata reader stops.",
 		test: "src/evidence/policy-signals-read.test.ts > metadata reader spends exactly its request share and refuses the request past it"
 	}),
-	unjustified("evidence.allocation.signals.readers.metadata.maxTotalBytes", .5 * MiB, "bytes", {
-		protects: "Caps PyPI metadata response bytes so they cannot exhaust runner memory.",
-		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
-		note: "awaiting L8 measurement",
+	derived("evidence.allocation.signals.readers.metadata.maxTotalBytes", "bytes", [
+		"research.share.signals.metadata.bytes.base",
+		"research.share.signals.metadata.bytes.rate.eligible",
+		"packet.changes"
+	], (base, rate, changes) => base + rate * changes, "The largest share the metadata byte formula gives: its base plus its eligible rate for limit:packet.changes uv members, 524,288 + 70,000 × 128 = 9,484,288 bytes. Approved by the maintainer on 2026-11-27, #467.", {
+		protects: "Caps PyPI metadata response bytes, the ceiling of the per-member metadata byte share, so they cannot exhaust runner memory.",
+		effect: "The ceiling of the scaled metadata byte share; a response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/policy-signals-read.test.ts > metadata reader accepts a byte share exactly and refuses the byte past it"
 	}),
 	unjustified("evidence.allocation.signals.readers.upstream.maxRequests", 16, "count", {
@@ -9589,11 +9732,22 @@ const DEFINITIONS = [
 		effect: "The body stream is aborted and the read throws budget on the first chunk that crosses the cap, with the session marked stopped.",
 		test: "src/github-read.test.ts > counts UTF-8 streamed bytes at exact %s boundary"
 	}),
-	unjustified("w2.session.maxFileBytes", 5e5, "bytes", {
+	{
+		id: "github.blobEnvelopeBytes",
+		value: 512,
+		unit: "bytes",
+		protects: "Bounds the JSON a Get a blob response spends outside its content, so the decoded bytes one response of limit:w2.session.maxResponseBytes carries can be derived.",
+		basis: {
+			kind: "safety",
+			reason: "Largest legitimate use: the response holds sha, node_id, size, url, content and encoding (https://docs.github.com/en/rest/git/blobs#get-a-blob, read 2026-11-28), written compactly. Outside the content and the node id that is 75 bytes of keys and punctuation, a 40-character sha, at most 7 size digits for a blob the response cap admits, the 8 characters of base64, and a url of https://api.github.com/repos/{owner}/{repo}/git/blobs/{sha}, at most 220 bytes with GitHub's 39-character account and 100-character repository names: 350 bytes, which leaves 162 for the node id, more than either node id format GitHub writes. Harm: none at run time; a larger envelope would make a blob at limit:w2.session.maxFileBytes fail its response cap with budget, which stops the session, instead of the file's own size failure. No recorded blob response pins it yet (#467 review, 2026-11-28)."
+		},
+		effect: "Not enforced: limit:w2.session.maxFileBytes is derived from it.",
+		test: "src/github-read.test.ts > the registered file cap fits one GitHub blob response and one byte more is refused"
+	},
+	derived("w2.session.maxFileBytes", "bytes", ["w2.session.maxResponseBytes", "github.blobEnvelopeBytes"], blobDecodedCapacity, "The largest file one Get a blob response of limit:w2.session.maxResponseBytes carries with an envelope of limit:github.blobEnvelopeBytes. GitHub returns blob content base64, wrapped at 60 characters, and each line break is written as an escaped \\n, so 45 decoded bytes cost 62 response bytes (blobDecodedCapacity in src/limits.ts): about (1,048,576 − 512) × 45 ÷ 62. A larger file could never arrive in one blob response, so a higher cap would only move its failure from the size check to the response cap. It was 500,000 with no recorded basis; the derivation is the #467 reviewer's calculation of the decoded bytes the response budget fits (2026-11-28). limit:w2.uv.maxFileBytes copies it; limit:w2.npm.maxFileBytes and limit:w2.actions.maxFileBytes keep their own, lower caps.", {
 		protects: "Caps the decoded bytes of one immutable file the session returns, so a PR's lockfile or workflow blob cannot make the reader decode and retain unbounded content.",
 		effect: "A blob whose decoded size exceeds the cap throws budget before the content is decoded, and the session is marked stopped.",
-		test: "src/github-read.test.ts > accepts exact decoded file budget and rejects overflow at %s bytes",
-		note: "awaiting L8 measurement"
+		test: "src/github-read.test.ts > the registered file cap fits one GitHub blob response and one byte more is refused"
 	}),
 	derived("w2.session.maxTotalBytes", "bytes", ["evidence.allocation.session.maxTotalBytes"], copy, "The session reader's byte cap is its allocation share's byte cap.", {
 		protects: "Caps streamed response bytes plus decoded file bytes for the session, so PR-driven reads cannot exceed the session's share of the evidence envelope.",
@@ -9683,11 +9837,10 @@ const DEFINITIONS = [
 		test: "src/evidence/actions.test.ts > retention bounds preserve explicit incompleteness, valid packet references and a detached immutable result",
 		note: "awaiting L8 measurement"
 	}),
-	unjustified("w2.uv.maxFileBytes", 1e5, "bytes", {
+	derived("w2.uv.maxFileBytes", "bytes", ["w2.session.maxFileBytes"], copy, "A uv.lock or pyproject.toml may be as large as any file the session reader returns, as a package-lock.json may (approved by the maintainer on 2026-11-27, #462).", {
 		protects: "Caps bytes of one PR-controlled uv.lock or pyproject.toml before fatal UTF-8 decoding and TOML parsing.",
 		effect: "A file over the cap throws budget before decoding, and the side yields a budget gap for that file.",
-		test: "src/evidence/uv.test.ts > enforces file, edge, marker and selected-root caps at boundaries",
-		note: "awaiting L8 measurement"
+		test: "src/evidence/uv.test.ts > enforces file, edge, marker and selected-root caps at boundaries"
 	}),
 	unjustified("w2.uv.maxTomlDepth", 32, "count", {
 		protects: "Caps TOML nesting depth in PR-controlled files, so recursive inline parsing cannot exhaust the stack.",
@@ -9798,22 +9951,27 @@ const DEFINITIONS = [
 		effect: "Each reader gets the smaller of this value and the time left before the deadline; when the envelope runs out, reads stop with reason timeout and partial evidence is kept.",
 		test: "src/collection.test.ts > limits the session to %s"
 	}),
-	unjustified("research.maxJsonEntries", 2e5, "count", {
+	{
+		id: "research.maxJsonEntries",
+		value: 1e6,
+		unit: "count",
 		protects: "Untrusted upstream JSON cannot make a research reader parse an unbounded number of entries (CPU and memory).",
+		basis: {
+			kind: "safety",
+			reason: "The largest legitimate use is limit:packet.changes members at the highest cumulative upstream entries per member measured on the #462 uv PRs. Those PRs used, in PR order, 251,223 entries for 34 members, 246,140 for 32, 240,318 for 31, and 225,529 for 29; the highest per member is 7,777 (the 29-member PR), so 128 × 7,777 = 995,456, under the cap. In practice the upstream byte ceiling stops reading at about 62 members, about 482,000 entries at 7,777 per member, so the practical margin is about 2×. Harm begins near 18 million: a bench on the development Mac on 2026-11-27 (#467) measured JSON copying at 33 ms per 100,000 entries, and with a 10× allowance for a slower runner, 18 million entries would spend a quarter of limit:evidence.envelope.totalTimeoutMs on JSON copy alone. The cap sits above the first and far below the second. The same value also caps TOML entries in upstream pyproject reads (src/evidence/upstream-github.ts:175) and license expression tokens (src/evidence/policy-signals-licenses.ts:64); there the per-response byte caps bound the input first. Approved by the maintainer on 2026-11-27, #467."
+		},
 		effect: "Exceeding the cap fails that reader's read with reason budget; the stage stops and is recorded unavailable with its reason.",
-		note: "awaiting L8 measurement",
 		test: "src/research.test.ts > the npm registry reader counts exactly research.maxJsonEntries entries and refuses one more"
-	}),
+	},
 	unjustified("research.maxJsonDepth", 32, "count", {
 		protects: "Untrusted upstream JSON cannot nest deeper than the cap, so parsing cannot exhaust the stack or CPU.",
 		effect: "Input nested deeper than the cap fails that reader's read with reason budget; the stage is recorded unavailable.",
 		note: "no recorded reason",
 		test: "src/evidence/advisory-read.test.ts > advisory JSON depth accepts the register depth exactly and refuses one level deeper"
 	}),
-	unjustified("research.maxRetainedBytes", 2e6, "bytes", {
+	derived("research.maxRetainedBytes", "bytes", ["research.cache.maxTotalBytes"], copy, "A research reader may keep what research may read: the registry, upstream, advisory, and signals byte shares that bound the run's research cache. That is about 102 MB of raw cached bodies; parsed copies and V8 object overhead make the worst-case heap a few hundred MB to about 1 GB, still within the default Node heap on the smallest standard GitHub-hosted Linux runner (2 CPUs and 8 GB for private repositories, https://docs.github.com/en/actions/reference/runners/github-hosted-runners, checked 2026-11-27). Approved by the maintainer on 2026-11-27, #467.", {
 		protects: "Bytes a research stage keeps from untrusted responses are bounded, so retained evidence cannot exhaust memory.",
 		effect: "Exceeding the cap sets the stage stop to budget; the stage stops, keeps the members it already retained, and records the stop.",
-		note: "awaiting L8 measurement",
 		test: "src/research.test.ts > the npm registry reader retains exactly research.maxRetainedBytes and refuses one byte more"
 	}),
 	{
@@ -10363,6 +10521,11 @@ const DEFINITIONS = [
 		test: "src/evidence/upstream-releases.test.ts > halves the page until it fits and keeps reading from the same release",
 		note: "no recorded reason"
 	}),
+	derived("upstream.comparePageSize", "count", ["github.pageSize"], copy, "The compare ladder starts at GitHub's per_page maximum, limit:github.pageSize, the size the compare read asked for before it had a ladder, so a comparison that fits reads in the fewest pages.", {
+		protects: "The start size of the compare page-size ladder is bounded, so a compare page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).",
+		effect: "A compare page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.",
+		test: "src/evidence/upstream-github.test.ts > a compare page over the response cap is halved until it fits"
+	}),
 	unjustified("uv.maxCorroborationCodeUnits", 4096, "code units", {
 		protects: "Lines over the cap are skipped before the claim regex runs, so untrusted changelog text cannot make the matcher do unbounded work (CPU).",
 		effect: "A longer line is skipped and yields no claim; the remaining lines are still read.",
@@ -10397,7 +10560,7 @@ const DEFINITIONS = [
 		"evidence.allocation.upstream.maxRequests",
 		"evidence.allocation.advisory.maxRequests",
 		"evidence.allocation.signals.maxRequests"
-	], sum, "Research's GitHub requests can be no more than the three research stages' request ceilings together.", {
+	], sum, "The requests research may make on every host, the three research stages' request ceilings together, including the PyPI metadata and npm registry readers' requests: a loose upper bound on research's GitHub requests, not a count of GitHub requests alone.", {
 		protects: "States the approved ceiling for research's GitHub requests that the R1 demand measurement is judged against, so a measured run that exceeds its shares is visible.",
 		effect: "No runtime check: the demand measurement reports research GitHub requests beside it; each stage is still capped by its own share and the quota guard.",
 		test: "src/measurement/demand.test.ts > the R1 ceiling is the sum of the research request ceilings and scales with them"
@@ -10979,7 +11142,10 @@ function actor(value) {
 		type: value.type
 	};
 }
-/** Whether an actor is the Dependabot bot account. */
+/**
+* Whether an actor is the Dependabot bot account. Exported for the measurement scripts
+* (src/measurement/demand.ts), so an unused-export cleanup must keep it.
+*/
 function isDependabot(value) {
 	return value.login === "dependabot[bot]" && value.type === "Bot";
 }
@@ -13128,6 +13294,8 @@ const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQu
 /**
 * Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
 * An item `fits` rejects on its own can be in no batch, so it is returned as `unbatched`.
+* Each item re-checks the whole open batch, so a URL-length `fits` is O(n²) in serialized URL
+* length; it is meant for once-per-stage pre-passes, not per-request work.
 */
 function splitBatches(items, max, fits) {
 	if (!Number.isSafeInteger(max) || max < 1) throw new RangeError("batch maximum must be positive");
@@ -13165,9 +13333,14 @@ function batchUrl(ecosystem, affects, kind) {
 function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_FIRST_URL_BYTES) {
 	return splitBatches(affects, BATCH_MAX_TARGETS, fits);
 }
-/** Tag existence candidates split into GraphQL queries of at most the approved size. */
+/**
+* Tag existence candidates split into GraphQL queries of at most the approved size. Every
+* candidate lands in a query: `fits` accepts any batch, so `unbatched` is always empty.
+*/
 function tagQueryBatches(candidates) {
-	return splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true).batches;
+	const { batches, unbatched } = splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true);
+	if (unbatched.length) throw new Error("tagQueryBatches: a candidate fit no query");
+	return batches;
 }
 
 // src/evidence/advisory-read.ts
@@ -15760,13 +15933,23 @@ function interpretNpmLifecycle(change, input) {
 }
 
 // src/evidence/upstream-read.ts
-/** Each halving of the register's release page size down to 1, for the page-size retry ladder. */
-function halvingFrom(start) {
-	const sizes = [];
-	for (let size = start; size >= 1; size = Math.floor(size / 2)) sizes.push(size);
+/**
+* A page-size retry ladder from a register page size down to 1: each size is the one above divided
+* by its smallest prime factor, so every size divides every larger one. From a power of two this is
+* plain halving.
+*/
+function divisorChain(start) {
+	const sizes = [start];
+	for (let size = start; size > 1; sizes.push(size)) {
+		let factor = 2;
+		while (size % factor !== 0) factor++;
+		size /= factor;
+	}
 	return sizes;
 }
-const RELEASE_PAGE_SIZES = Object.freeze(halvingFrom(limit("upstream.releasePageSize")));
+const RELEASE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.releasePageSize")));
+/** The compare commit page sizes, a divisor chain from the register's compare page size to 1. */
+const COMPARE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.comparePageSize")));
 var UpstreamFailure = class extends Error {
 	reason;
 	constructor(reason) {
@@ -15871,7 +16054,7 @@ function githubTarget(value) {
 	if (value.resource === "contents") requireUpstream(isEvidencePath(value.path), "unsupported");
 	if (value.resource === "compare") requireUpstream([value.base, value.head].every((sha) => typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha)), "unsupported");
 	if (["compare", "releases"].includes(String(value.resource))) requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, "unsupported");
-	if (value.resource === "releases") requireUpstream(RELEASE_PAGE_SIZES.includes(value.perPage), "unsupported");
+	if (["compare", "releases"].includes(String(value.resource))) requireUpstream((value.resource === "compare" ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(value.perPage), "unsupported");
 	return value;
 }
 function githubNext(link, original) {
@@ -15894,7 +16077,7 @@ function upstreamGithubUrl(t) {
 		case "commit": return base + "/commits/" + t.sha;
 		case "release": return base + "/releases/tags/" + encodeURIComponent(t.ref);
 		case "contents": return base + "/contents/" + t.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + t.sha;
-		case "compare": return base + "/compare/" + t.base + "..." + t.head + "?per_page=100&page=" + t.page;
+		case "compare": return base + "/compare/" + t.base + "..." + t.head + "?per_page=" + t.perPage + "&page=" + t.page;
 		case "releases": return base + "/releases?per_page=" + t.perPage + "&page=" + t.page;
 	}
 }
@@ -17838,6 +18021,61 @@ function readToml(bytes, limits, budget = newBudget()) {
 	}
 }
 
+// src/evidence/upstream-releases.ts
+/**
+* Reads a paged GitHub resource in order, in pages that fit the per-response cap (coverage §1.6).
+* `sizes` is a divisor chain ending at 1: each size divides every larger one. A page refused with
+* `budget` while the reader can still read is too large for the cap, so it is retried at the next
+* smaller size whose page boundary falls on the offset already reached. With `grow`, each page that
+* claims a next page is followed at the largest size whose boundary falls on the new offset, so
+* one heavy page does not leave the rest of the list in small pages. Every read, retries included,
+* counts against `maxPages` and is charged by the reader as an ordinary request. `visit` checks one
+* page and returns how many items it held; a page that claims a next page must hold exactly
+* `perPage`.
+*/
+async function forEachLadderPage(reader, sizes, target, visit, options = {}) {
+	let perPage = sizes[0];
+	let offset = 0;
+	let requests = 0;
+	for (;;) {
+		requireUpstream(++requests <= reader.limits.maxPages, "budget");
+		const lookup = await reader.read(target(offset / perPage + 1, perPage));
+		const tooLarge = lookup.status === "unavailable" && lookup.reasons[0] === "budget";
+		const smaller = sizes.find((size) => size < perPage && offset % size === 0);
+		if (tooLarge && smaller !== void 0 && (reader.stopped?.() ?? null) === null) {
+			perPage = smaller;
+			continue;
+		}
+		requireUpstream(lookup.status === "available" && lookup.data, lookup.reasons[0] ?? "unknown");
+		const count = await visit({
+			data: lookup.data,
+			offset
+		});
+		offset += count;
+		if (!lookup.nextPage) return;
+		requireUpstream(count === perPage, "conflict");
+		if (options.grow) perPage = sizes.find((size) => offset % size === 0) ?? perPage;
+	}
+}
+/**
+* Visits a repository's releases in order. Release sizes are powers of two, so each halving
+* starts on a boundary already read. Releases do not grow back: a release list is uniformly
+* heavy, so a page that needed a smaller size predicts that the next one does too.
+*/
+async function forEachRelease(reader, repository, visit) {
+	await forEachLadderPage(reader, RELEASE_PAGE_SIZES, (page, perPage) => ({
+		kind: "github",
+		repository,
+		resource: "releases",
+		page,
+		perPage
+	}), async ({ data }) => {
+		requireUpstream(Array.isArray(data.items));
+		for (const item of data.items) await visit(item);
+		return data.items.length;
+	});
+}
+
 // src/evidence/upstream-github.ts
 async function githubData(reader, target) {
 	const result = await reader.read({
@@ -18157,29 +18395,27 @@ async function comparisonPages(repository, base, head, reader) {
 		filesComplete: false,
 		reasons: /* @__PURE__ */ new Set()
 	};
-	for (let page = 1; page <= reader.limits.maxPages; page++) try {
-		const result = await reader.read({
+	try {
+		await forEachLadderPage(reader, COMPARE_PAGE_SIZES, (page, perPage) => ({
 			kind: "github",
 			repository,
 			resource: "compare",
 			base: base.sha,
 			head: head.sha,
-			page
-		});
-		requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
-		comparisonIdentity$2(result.data, base, state);
-		comparisonCommits(result.data, state);
-		if (page === 1) comparisonFiles(result.data, state);
-		state.valid = true;
-		if (!result.nextPage) {
-			if (state.messages.size !== state.total) state.reasons.add("truncated");
-			if (state.forward && [...state.messages.keys()].at(-1) !== head.sha) state.reasons.add("conflict");
-			return state;
-		}
-		requireUpstream(page < reader.limits.maxPages, "budget");
+			page,
+			perPage
+		}), async ({ data, offset }) => {
+			const before = state.messages.size;
+			comparisonIdentity$2(data, base, state);
+			comparisonCommits(data, state);
+			if (offset === 0) comparisonFiles(data, state);
+			state.valid = true;
+			return state.messages.size - before;
+		}, { grow: true });
+		if (state.messages.size !== state.total) state.reasons.add("truncated");
+		if (state.forward && [...state.messages.keys()].at(-1) !== head.sha) state.reasons.add("conflict");
 	} catch (error) {
 		state.reasons.add(upstreamFailureReason(error));
-		return state;
 	}
 	return state;
 }
@@ -20279,37 +20515,6 @@ function withinUpstreamRange(ecosystem, candidate, from, to) {
 	const upper = compareUpstreamVersions(ecosystem, candidate, to);
 	if (lower === null || upper === null) return null;
 	return lower < 0 && upper <= 0;
-}
-
-// src/evidence/upstream-releases.ts
-/**
-* Visits a repository's releases in order, in pages that fit the per-response cap (coverage §1.6).
-* Sizes are powers of two, so a smaller page always starts on a boundary already read.
-*/
-async function forEachRelease(reader, repository, visit) {
-	let perPage = RELEASE_PAGE_SIZES[0];
-	let offset = 0;
-	let requests = 0;
-	for (;;) {
-		requireUpstream(++requests <= reader.limits.maxPages, "budget");
-		const lookup = await reader.read({
-			kind: "github",
-			repository,
-			resource: "releases",
-			page: offset / perPage + 1,
-			perPage
-		});
-		if (lookup.status === "unavailable" && lookup.reasons[0] === "budget" && perPage > 1 && (reader.stopped?.() ?? null) === null) {
-			perPage /= 2;
-			continue;
-		}
-		requireUpstream(lookup.status === "available" && lookup.data, lookup.reasons[0] ?? "unknown");
-		requireUpstream(Array.isArray(lookup.data.items));
-		for (const item of lookup.data.items) await visit(item);
-		offset += lookup.data.items.length;
-		if (!lookup.nextPage) return;
-		requireUpstream(lookup.data.items.length === perPage, "conflict");
-	}
 }
 
 // src/evidence/upstream-actions.ts
@@ -26734,7 +26939,7 @@ const COLLECTION_REGISTRY_SHARE_PARAMETERS = Object.freeze({
 * stays fixed. These reads go to the npm registry, never to the GitHub quota.
 */
 function collectionRegistryRequests(npmMembers, parameters = COLLECTION_REGISTRY_SHARE_PARAMETERS) {
-	if (!Number.isSafeInteger(npmMembers) || npmMembers < 0) throw new Error("invalid npm member count");
+	if (!Number.isSafeInteger(npmMembers) || npmMembers < 0) throw new Error("collectionRegistryRequests: invalid npm member count");
 	const total = exactShare(parameters.base, [{
 		name: "npm",
 		rate: parameters.rates.npm,

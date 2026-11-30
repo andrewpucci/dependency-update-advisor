@@ -13,11 +13,17 @@ import type { SignalEnrichment } from './evidence/policy-signals.js';
 vi.mock('./limits.js', async (original) => {
   const actual = await original<typeof import('./limits.js')>();
   const { scaledDefinitions } = await import('./measurement/scale.js');
-  const definitions = scaledDefinitions(actual.REGISTER, 10).map((entry) =>
-    entry.id === 'research.maxRetainedBytes'
-      ? { ...entry, value: actual.limit('research.maxRetainedBytes') }
-      : entry,
-  );
+  const fixed: Record<string, number> = {
+    'research.maxRetainedBytes': actual.limit('research.maxRetainedBytes'),
+    'packet.bytes': 1_048_576,
+  };
+  const definitions = scaledDefinitions(actual.REGISTER, 10).map((entry) => {
+    const value = fixed[entry.id];
+    if (value === undefined) return entry;
+    return entry.basis.kind === 'derived'
+      ? { ...entry, basis: { ...entry.basis, inputs: [], formula: () => value } }
+      : { ...entry, value };
+  });
   const register = actual.buildRegister(definitions);
   const limitEntry = (id: string) => {
     const entry = register.get(id);

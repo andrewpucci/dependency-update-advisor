@@ -299,6 +299,23 @@ exceed file bytes. The counters and units are:
 | `maxRequirementTokens`, `maxMarkerDepth`     | Per requirement's lexical tokens and marker parenthesis nesting.                                                                                         |
 | `maxRetainedBytes`                           | Entire serialized metadata result, including sources, diagnostics, and comparison availability.                                                          |
 
+The collector's per-file cap, `limit:w2.uv.maxFileBytes`, equals the session
+reader's per-file cap, `limit:w2.session.maxFileBytes`, as the npm lockfile cap
+does. Real uv projects' Dependabot locks measured for #462 were all over the
+earlier, smaller cap, so the reviewer found no uv members on them. Status:
+approved by the maintainer on 2026-11-27.
+
+Amended (#467, 2026-11-28): `limit:w2.session.maxFileBytes` is now derived, not
+hand-picked: it is the most decoded bytes one Get a blob response of
+`limit:w2.session.maxResponseBytes` carries after GitHub's base64 expansion
+(4 characters per 3 bytes, wrapped at 60 characters with an escaped line break)
+and an envelope of `limit:github.blobEnvelopeBytes`, as the #467 reviewer
+calculated. The uv cap still copies it, so it follows the derivation. The npm
+lockfile cap, `limit:w2.npm.maxFileBytes`, keeps its own value on this revision,
+which is now below the session cap, so the sentence above that the npm cap is
+equal no longer holds until the npm cap is derived from the session cap too. Status:
+approved by the maintainer on 2026-11-28.
+
 Retention uses a deterministic sorted prefix of whole roots. Every omitted file
 keeps a scoped budget gap; omitted sources are removed. If the remaining envelope
 cannot fit, return fixed `unavailable: budget` instead of a metadata payload.

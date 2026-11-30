@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createGithubReadSession, type GithubReadLimits } from './github-read.js';
-import { limit } from './limits.js';
+import { blobContentBytes, limit } from './limits.js';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -720,6 +720,43 @@ test.each([3, 4])(
     if (maxFileBytes === 3) expect(result).toMatchObject({ reason: 'budget' });
   },
 );
+
+test('the registered file cap fits one GitHub blob response and one byte more is refused', async () => {
+  const cap = limit('w2.session.maxFileBytes');
+  const response = limit('w2.session.maxResponseBytes');
+  const envelope = limit('github.blobEnvelopeBytes');
+  // 45 decoded bytes take one 60-character base64 line and its escaped line break.
+  expect(cap).toBe(760_689);
+  expect(envelope + blobContentBytes(cap)).toBeLessThanOrEqual(response);
+  expect(envelope + blobContentBytes(cap + 1)).toBeGreaterThan(response);
+  // GitHub's shape: base64 wrapped at 60 characters, each line ending in a line break.
+  const github = (size: number) => {
+    const value = blob(new Uint8Array(size).fill(120));
+    value.content = value.content.replace(/.{1,60}/gu, '$&\n');
+    return value;
+  };
+  for (const size of [cap, cap + 1]) {
+    const body = JSON.stringify(github(size));
+    expect(blobContentBytes(size)).toBe(JSON.stringify(github(size).content).length - 2);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(response);
+  }
+  const read = async (size: number) =>
+    (
+      await ready(
+        fixture([json(pr()), json(commit()), json(tree([entry()])), json(github(size))], {
+          maxResponseBytes: response,
+          maxFileBytes: cap,
+          maxTotalBytes: limit('w2.session.maxTotalBytes'),
+          maxRetainedBytes: limit('w2.session.maxRetainedBytes'),
+        }),
+      )
+    ).readFile({ side: 'base', path: 'uv.lock' });
+  const at = await read(cap);
+  expect(at.kind === 'available' && at.bytes.byteLength).toBe(cap);
+  // The fixture's envelope is smaller than the register's, so one byte more still arrives whole
+  // and is refused by the file cap itself.
+  expect(await read(cap + 1)).toMatchObject({ kind: 'unavailable', reason: 'budget' });
+});
 
 test('accepts GitHub newline-wrapped base64 without trimming arbitrary characters', async () => {
   const value = blob(new TextEncoder().encode('four'));
