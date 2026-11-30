@@ -11,7 +11,13 @@ import {
 import type { Finding } from '../policy.js';
 import type { NpmInventoryResult, NpmNode } from './npm.js';
 import type { PublicPackageIdentity, ActionVersionMapping } from './advisories.js';
-import { freeze, isPlainObject, isEvidencePath } from './common.js';
+import {
+  freeze,
+  isPlainObject,
+  isEvidencePath,
+  packetBytesOf,
+  validPacketBytes,
+} from './common.js';
 import { publicRegistry } from './advisory-evidence.js';
 import { collectActionResearch, type ActionMappingDraft } from './upstream-actions.js';
 import { collectRangeFallback, collectChangelog } from './upstream-range.js';
@@ -48,6 +54,11 @@ export type UpstreamInput = Readonly<{
   findings: readonly ReadonlyData<Finding>[];
   limits: UpstreamLimits;
   npmInventory?: ReadonlyData<Inventory>;
+  /**
+   * The bytes changes, sources, and findings may take in the review packet: the packet limit less
+   * what the packet carries outside them. Absent, the whole packet limit.
+   */
+  packetBytes?: number;
 }>;
 export type UpstreamAttempt = Readonly<{
   memberId: string;
@@ -161,6 +172,7 @@ function prepare(value: unknown, limits: UpstreamLimits): UpstreamInput {
   requireUpstream(isPlainObject(cloned));
   const input = cloned as unknown as UpstreamInput;
   requireUpstream(isDeepStrictEqual(parseReviewBinding(input.binding), input.binding));
+  requireUpstream(validPacketBytes(input.packetBytes));
   requireUpstream(Array.isArray(input.changes) && input.changes.length <= packetLimits().changes);
   requireUpstream(Array.isArray(input.sources) && input.sources.length <= packetLimits().sources);
   requireUpstream(
@@ -339,13 +351,36 @@ function outputBytes(output: UpstreamEnrichment, current?: PacketChange) {
     lists.reduce((total, list) => total + arrayBytes(list), 0)
   );
 }
-function bounds(output: UpstreamEnrichment, limits: UpstreamLimits, current?: PacketChange) {
+const PACKET_PART_SHELL = Buffer.byteLength(
+  JSON.stringify({ changes: [], sources: [], findings: [] }),
+);
+/** Exactly `Buffer.byteLength(JSON.stringify({ changes, sources, findings }))`, the packet part. */
+function packetPartBytes(output: UpstreamEnrichment, current?: PacketChange) {
+  const lists = [output.sources, output.findings];
+  return (
+    PACKET_PART_SHELL -
+    2 * (lists.length + 1) +
+    arrayBytes(output.changes, current) +
+    lists.reduce((total, list) => total + arrayBytes(list), 0)
+  );
+}
+/**
+ * The packet part fits the research byte bound, and the whole output, with the attempts,
+ * identities, and mappings that never enter the packet, fits the retained-byte limit.
+ */
+function bounds(
+  output: UpstreamEnrichment,
+  input: Pick<UpstreamInput, 'limits' | 'packetBytes'>,
+  current?: PacketChange,
+) {
+  const { limits } = input;
   requireUpstream(
     output.sources.length <= packetLimits().sources && output.attempts.length <= limits.maxAttempts,
     'budget',
   );
   requireUpstream(
-    outputBytes(output, current) <= Math.min(limits.maxRetainedBytes, packetLimits().bytes),
+    packetPartBytes(output, current) <= packetBytesOf(input) &&
+      outputBytes(output, current) <= limits.maxRetainedBytes,
     'budget',
   );
 }
@@ -863,7 +898,7 @@ async function prefetchMetadata(
         const lookup = await metadataLookup(input, change, side, reader, pypiReader);
         sides.set(side, { lookup });
         metadata(input, scratch, scratch.changes[index], side, lookup);
-        bounds(scratch, input.limits, scratch.changes[index]);
+        bounds(scratch, input, scratch.changes[index]);
       } catch (error) {
         // A failed read ends the member here; a failed bound ends it at the next side. Either
         // way the scratch drops the member's metadata, as the member loop's rollback does.
@@ -892,7 +927,7 @@ function attachMetadata(
     const lookup = read?.lookup;
     metadata(input, output, change, side, lookup);
     if (lookup) lookups.set(side, lookup);
-    bounds(output, input.limits, change);
+    bounds(output, input, change);
   }
   return lookups;
 }
@@ -986,14 +1021,14 @@ async function enrichChange(
     const result = await collectActionResearch(change, reader);
     attachActionMappings(input, output, change, result.mappings);
     attachUpstreamResearch(input, output, change, result.research);
-    bounds(output, input.limits, change);
+    bounds(output, input, change);
     return;
   }
   mark(checkpoint(output, index));
   const lookups = attachMetadata(input, output, change, prefetched);
   mark(checkpoint(output, index));
   await packageResearch(input, output, change, lookups, reader);
-  bounds(output, input.limits, change);
+  bounds(output, input, change);
 }
 /** Researches each member in order, from its read-ahead metadata, until the reader stops. */
 async function researchMembers(
@@ -1056,7 +1091,7 @@ export async function enrichUpstream(
     actionVersions: [],
   };
   try {
-    bounds(output, input.limits);
+    bounds(output, input);
     const { reader, pypiReader } = dependencies;
     const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
     if (stop) stopAfterPrefetch(input, output, members, stop.index, stop.reason);
