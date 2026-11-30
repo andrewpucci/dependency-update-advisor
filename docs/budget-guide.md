@@ -66,9 +66,8 @@ when the two differ.
 - Minimum: 1.
 - Maximum: `limit:advisory.discovery.spellingCeilingMax`: 19,683 with every
   other setting at its default.
-- What happens when the review reaches it: A name with more spellings than the
-  setting (more than 5 separators at the default) is unsupported before any
-  request.
+- What happens when the review reaches it: A name whose separators give more
+  spellings than the setting allows is unsupported before any request.
 
 ### `limits.coverage.npmRoots`
 
@@ -100,8 +99,8 @@ when the two differ.
 - Maximum: `limit:dependabot.maxRoots`: 256 with every other setting at its
   default.
 - What happens when the review reaches it: Configured roots above the cap make
-  the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are
-  not read and each adds a budget gap.
+  the uv reader's input invalid; discovered roots past the cap are not read and
+  each adds a budget gap.
 
 ### `limits.coverage.sourceFileBytes`
 
@@ -121,9 +120,9 @@ when the two differ.
 - Minimum: 1.
 - Maximum: `limit:evidence.allocation.transport.snapshot.maxTotalBytes`:
   9,437,184 bytes (9 MiB) with every other setting at its default.
-- What happens when the review reaches it: When the 1 MiB budget is spent, later
-  files are not read. Reason total-read-limit is recorded and collection stops;
-  facts already found are kept (partial).
+- What happens when the review reaches it: When the setting's budget is spent,
+  later files are not read. Reason total-read-limit is recorded and collection
+  stops; facts already found are kept (partial).
 
 ### `limits.coverage.tagCandidates`
 

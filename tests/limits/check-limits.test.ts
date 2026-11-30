@@ -5,6 +5,8 @@ import { expect, test } from 'vite-plus/test';
 import {
   type AllowedSpecLine,
   PENDING_AMENDMENT,
+  adopterSettings,
+  valueProblems,
   citationProblems,
   MIGRATION_OPEN,
   migrationProblems,
@@ -772,4 +774,59 @@ test('the budget guide lists every setting with its register entry, default, bou
   // Each joint maximum names every setting it bounds.
   for (const entry of settings.filter((e) => e.configurable!.joint === true))
     expect(flat).toContain(`\`limit:${entry.configurable!.maximum}\``);
+});
+
+function withEffect(id: string, effect: string): Map<string, Limit> {
+  return new Map(
+    [...REGISTER].map(([key, entry]): [string, Limit] => [
+      key,
+      key === id ? { ...entry, effect } : entry,
+    ]),
+  );
+}
+
+test('the adopter settings are the 32 limits fields and the job timeout input', () => {
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
+  expect(
+    settings.filter((entry) => entry.configurable!.setting.startsWith('limits.')),
+  ).toHaveLength(32);
+  expect(settings.map((entry) => entry.configurable!.setting)).toContain(
+    'inputs.job_timeout_minutes',
+  );
+  expect(settings.map((entry) => entry.id)).not.toContain('evidence.envelope.maxResponseBytes');
+});
+
+test('no adopter setting effect states a value or source path by hand', () => {
+  expect(valueProblems(REGISTER)).toEqual([]);
+});
+
+test.each([
+  [
+    'advisory.discovery.spellingCeiling',
+    'A name with more spellings than the setting (more than 5 separators at the default) is unsupported before any request.',
+  ],
+  [
+    'context.maxTotalSourceReadBytes',
+    'When the 1 MiB budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).',
+  ],
+  [
+    'w2.uv.maxRoots',
+    'Configured roots above the cap make the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are not read and each adds a budget gap.',
+  ],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See src/analysis.ts.`],
+])('an effect that states a value or source path by hand is a problem (%s)', (id, effect) => {
+  const problems = valueProblems(withEffect(id, effect));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain(`limit:${id}: effect`);
+});
+
+test('a limit citation may carry digits in an effect', () => {
+  const effect = `Calls above the cap are refused, as limit:w2.uv.maxRoots roots are.`;
+  expect(valueProblems(withEffect('analysis.maxCalls', effect))).toEqual([]);
+});
+
+test('an internal setting is not checked for hand-written values', () => {
+  const effect = 'Responses above 1 MiB are refused.';
+  expect(valueProblems(withEffect('evidence.envelope.maxResponseBytes', effect))).toEqual([]);
 });

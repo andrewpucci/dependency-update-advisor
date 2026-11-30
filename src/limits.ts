@@ -3819,7 +3819,7 @@ export const DEFINITIONS = [
       protects:
         'A pip name with many separators cannot fan out into an unbounded number of discovery requests.',
       effect:
-        'A name with more spellings than the setting (more than 5 separators at the default) is unsupported before any request.',
+        'A name whose separators give more spellings than the setting allows is unsupported before any request.',
       test: 'src/evidence/advisory-read.name-forms.test.ts > a name over the spelling ceiling sends no request',
     },
     L11_STOPS_APPROVAL,
@@ -4808,7 +4808,7 @@ export const DEFINITIONS = [
       protects:
         'Caps the number of selected uv roots read, so many changed directories cannot multiply file reads beyond the session budget.',
       effect:
-        'Configured roots above the cap make the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are not read and each adds a budget gap.',
+        "Configured roots above the cap make the uv reader's input invalid; discovered roots past the cap are not read and each adds a budget gap.",
       test: 'src/evidence/uv.test.ts > enforces file, edge, marker and selected-root caps at boundaries',
     },
   ),
@@ -5404,7 +5404,7 @@ export const DEFINITIONS = [
       protects:
         'Total content read per run is capped, so many medium files cannot together read an unbounded amount.',
       effect:
-        'When the 1 MiB budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).',
+        "When the setting's budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).",
       test: 'src/context.test.ts > total returned bytes, including overflow probes, never exceed one MiB',
     },
   ),

@@ -506,6 +506,37 @@ export function citationProblems(
   return problems;
 }
 
+/**
+ * An adopter setting: a register entry whose `setting` an adopter can set, a `limits.*` config
+ * field or an `inputs.*` reusable-workflow input. The check selects them itself, not through the
+ * generator's `settingsOf` (SPEC-limit-register Budget Guide Amendment G4, L14, #386).
+ */
+export function adopterSettings(register: ReadonlyMap<string, Limit>): Limit[] {
+  return [...register.values()].filter((entry) => {
+    const setting = entry.configurable?.setting ?? '';
+    return setting.startsWith('limits.') || setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX);
+  });
+}
+
+/** A source path under `src/`, `scripts/` or `tests/`, not part of a longer path. */
+const SOURCE_PATH = /(?<![\w./-])(?:src|scripts|tests)\//;
+
+/**
+ * An adopter setting's register text must not state a value or source path by hand: a digit or a
+ * path outside a `limit:<id>` citation is a problem. The citation names the value instead
+ * (SPEC-limit-register Budget Guide Amendment G4, L14, #386).
+ */
+export function valueProblems(register: ReadonlyMap<string, Limit>): string[] {
+  return adopterSettings(register).flatMap((entry) =>
+    ([['effect', entry.effect]] as const).flatMap(([label, text]) => {
+      const bare = text.replace(CITATION, '');
+      return /\d/.test(bare) || SOURCE_PATH.test(bare)
+        ? [`limit:${entry.id}: ${label} states a value or source path by hand: "${text}"`]
+        : [];
+    }),
+  );
+}
+
 function testReferences(entry: Limit): string[] {
   const structural = entry.basis.kind === 'derived' ? entry.basis.structuralTest : undefined;
   return [entry.test, structural].filter(
@@ -663,6 +694,7 @@ async function main(): Promise<void> {
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
+    ...valueProblems(REGISTER),
     ...guideProblems(await registerGuide(), readGuide()),
   ];
   if (problems.length > 0) {
