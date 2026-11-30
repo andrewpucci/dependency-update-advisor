@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import { buildRegister, checkSettings, definitionsOf, REGISTER } from '../limits.js';
 import {
   effectiveSettings,
+  aboveScaledMaximum,
   measuredLimits,
   measuredSettingsCheck,
   parseMeasureSettings,
@@ -10,10 +11,10 @@ import {
 } from './scale.js';
 
 const valueAt = (factor: number, id: string) =>
-  buildRegister(scaledDefinitions(REGISTER, factor)).get(id)?.value;
+  buildRegister(scaledDefinitions(REGISTER, factor, buildRegister)).get(id)?.value;
 
 test('scale 1 leaves every register value unchanged', () => {
-  const scaled = buildRegister(scaledDefinitions(REGISTER, 1));
+  const scaled = buildRegister(scaledDefinitions(REGISTER, 1, buildRegister));
   expect([...scaled].map(([id, entry]) => [id, entry.value])).toEqual(
     [...REGISTER].map(([id, entry]) => [id, entry.value]),
   );
@@ -78,8 +79,6 @@ test('recomputes derived entries from the scaled inputs', () => {
   );
   for (const id of [
     'evidence.allocation.transport.maxTotalBytes',
-    'evidence.allocation.signals.maxTotalBytes',
-    'evidence.envelope.maxTotalBytes',
     // The retained-byte cap copies the research cache total (#467), so it scales through it.
     'research.maxRetainedBytes',
     'w2.session.maxRequests',
@@ -87,6 +86,13 @@ test('recomputes derived entries from the scaled inputs', () => {
     'research.maxJsonEntries',
   ])
     expect(valueAt(10, id), id).toBe(10 * (REGISTER.get(id)?.value ?? 0));
+  // The publish-time share follows its scaled maximum (#480), not 10 times its value, so the
+  // signals and envelope byte totals scale by the other shares and that maximum.
+  const share = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const lift = valueAt(10, share)! - 10 * (REGISTER.get(share)?.value ?? 0);
+  expect(lift).toBeLessThan(0);
+  for (const id of ['evidence.allocation.signals.maxTotalBytes', 'evidence.envelope.maxTotalBytes'])
+    expect(valueAt(10, id), id).toBe(10 * (REGISTER.get(id)?.value ?? 0) + lift);
 });
 
 test('the advisory ceiling follows the scaled evidence deadline', () => {
@@ -122,7 +128,7 @@ test('leaves limits outside the read budget unchanged', () => {
 test('the packet byte limit stays at its production value while the heap terms scale', () => {
   // The off-heap buffers and the retained evidence grow with the read budget, which would lower
   // the packet cap; a demand run holds it, so it admits every packet production admits.
-  const scaled = buildRegister(scaledDefinitions(REGISTER, 10));
+  const scaled = buildRegister(scaledDefinitions(REGISTER, 10, buildRegister));
   const at = (id: string) => scaled.get(id)?.value ?? 0;
   for (const id of ['runner.offHeapBytes', 'runner.evidenceRetainedHeapBytes'])
     expect(at(id), id).toBeGreaterThan(REGISTER.get(id)?.value ?? 0);
@@ -138,7 +144,9 @@ test('the packet byte limit stays at its production value while the heap terms s
 
 test('rejects a scale that is not a positive integer', () => {
   for (const factor of [0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
-    expect(() => scaledDefinitions(REGISTER, factor), String(factor)).toThrow(/positive integer/);
+    expect(() => scaledDefinitions(REGISTER, factor, buildRegister), String(factor)).toThrow(
+      /positive integer/,
+    );
 });
 
 test('the snapshot blob cap follows the scaled response cap; the session file cap is held', () => {
@@ -154,7 +162,7 @@ test('the snapshot blob cap follows the scaled response cap; the session file ca
 
 test('a scaled run holds the adopter settings to the production bounds', () => {
   const production = definitionsOf(REGISTER);
-  const scaled = scaledDefinitions(REGISTER, 10);
+  const scaled = scaledDefinitions(REGISTER, 10, buildRegister);
   // The scaled defaults break the production joint maxima by design (the GitHub request shares
   // pass the token quota), so checking the scaled register would reject every config.
   expect(checkSettings(scaled, new Map()).problems).not.toEqual([]);
@@ -217,7 +225,7 @@ test('a run at measured settings uses the production register at them, scaled, a
     [...register].map(([id, entry]) => [id, entry.value]);
   expect(
     values(measuredLimits(production, 10, new Map(), checkSettings, buildRegister).register),
-  ).toEqual(values(buildRegister(scaledDefinitions(REGISTER, 10))));
+  ).toEqual(values(buildRegister(scaledDefinitions(REGISTER, 10, buildRegister))));
   const max = REGISTER.get('packet.changesMax')?.value ?? 0;
   expect(() =>
     measuredLimits(
@@ -241,7 +249,7 @@ test('a config read at measured settings is checked together with them', () => {
     buildRegister,
     new Map([['packet.changes', 160]]),
   );
-  const { problems } = check(scaledDefinitions(REGISTER, 1), calls);
+  const { problems } = check(scaledDefinitions(REGISTER, 1, buildRegister), calls);
   expect(problems).toEqual(
     checkSettings(production, new Map([['packet.changes', 160], ...calls])).problems,
   );
@@ -262,15 +270,47 @@ test('the effective settings are the run register values, read budgets at their 
   });
 });
 
-test('a scaled share that follows its maximum is fixed at its scaled value (#480)', () => {
+test('an unset share that follows its maximum follows its scaled maximum (#480)', () => {
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
-  const definitions = scaledDefinitions(REGISTER, 10);
-  const entry = definitions.find((definition) => definition.id === id)!;
-  expect(entry.configurable).not.toHaveProperty('followsMaximum');
-  expect(buildRegister(definitions).get(id)?.value).toBe(10 * REGISTER.get(id)!.value);
-  // At factor 1 nothing scales, so the setting still follows its maximum.
-  const unscaled = scaledDefinitions(REGISTER, 1).find((definition) => definition.id === id)!;
-  expect(unscaled.configurable).toMatchObject({ followsMaximum: true });
+  const maximum = 'signals.publishTimes.maxTotalBytesMax';
+  const definitions = scaledDefinitions(REGISTER, 10, buildRegister);
+  expect(definitions.find((definition) => definition.id === id)?.configurable).toMatchObject({
+    followsMaximum: true,
+  });
+  const scaled = buildRegister(definitions);
+  // The work cap grows slower than the deadline, so the scaled maximum is under 10 times the
+  // production share; the share takes the maximum, never 10 times its production value.
+  expect(scaled.get(maximum)!.value).toBeGreaterThan(REGISTER.get(id)!.value);
+  expect(scaled.get(maximum)!.value).toBeLessThan(10 * REGISTER.get(id)!.value);
+  expect(scaled.get(id)!.value).toBe(scaled.get(maximum)!.value);
+  expect(aboveScaledMaximum(scaled, new Set([id]))).toEqual([]);
+  // At factor 1 nothing scales, and the setting still follows its maximum.
+  expect(buildRegister(scaledDefinitions(REGISTER, 1, buildRegister)).get(id)!.value).toBe(
+    REGISTER.get(id)!.value,
+  );
+});
+
+test('a measured setting of a following share stays pinned, and one above its scaled maximum is refused', () => {
+  const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
+  const production = definitionsOf(REGISTER);
+  const run = (factor: number, value: number) =>
+    measuredLimits(production, factor, new Map([[id, value]]), checkSettings, buildRegister);
+  // Pinned and scaled by the factor, as every measured read budget is.
+  expect(run(10, 1_000_000).register.get(id)?.value).toBe(10_000_000);
+  expect(
+    run(10, 1_000_000).definitions.find((entry) => entry.id === id)?.configurable,
+  ).not.toHaveProperty('followsMaximum');
+  // The production maximum, scaled by 10, passes the scaled maximum: the run is refused.
+  expect(() => run(10, REGISTER.get(id)!.value)).toThrow(
+    /MEASURE_SETTINGS passes a scaled maximum/u,
+  );
+  // A config read in the run whose own setting passes the scaled maximum is refused too.
+  const { definitions } = measuredLimits(production, 10, new Map(), checkSettings, buildRegister);
+  const check = measuredSettingsCheck(checkSettings, production, buildRegister);
+  expect(() => check(definitions, new Map([[id, Number.MAX_SAFE_INTEGER]]))).toThrow(
+    /A config read in a measured run passes a scaled maximum/u,
+  );
+  expect(check(definitions, new Map([[id, 1_000]])).register.get(id)?.value).toBe(1_000);
 });
 
 test('at factor 1 a measured setting of a share that follows its maximum is kept, not the maximum', () => {

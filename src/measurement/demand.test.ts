@@ -475,7 +475,7 @@ test('the R1 ceiling is the sum of the research request ceilings and scales with
       'evidence.allocation.signals.maxRequests',
     ].reduce((total, id) => total + (register.get(id)?.value ?? Number.NaN), 0);
   expect(limit('research.githubQuota.researchCeiling')).toBe(sum(REGISTER));
-  const scaled = buildRegister(scaledDefinitions(REGISTER, 10));
+  const scaled = buildRegister(scaledDefinitions(REGISTER, 10, buildRegister));
   expect(scaled.get('research.githubQuota.researchCeiling')?.value).toBe(sum(scaled));
   expect(sum(scaled)).toBeGreaterThan(sum(REGISTER));
 });

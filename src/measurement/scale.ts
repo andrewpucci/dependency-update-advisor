@@ -52,10 +52,12 @@ function times(value: number, factor: number): number {
 export function scaledDefinitions(
   register: ReadonlyMap<string, Limit>,
   factor: number,
+  build: BuildRegister,
+  explicit: ReadonlySet<string> = new Set(),
 ): LimitDefinition[] {
   if (!Number.isSafeInteger(factor) || factor < 1)
     throw new Error(`measurement scale must be a positive integer, got ${factor}`);
-  return [...register.values()].map(({ value, ...entry }) => {
+  const definitions = [...register.values()].map(({ value, ...entry }): LimitDefinition => {
     // The packet cap is held at its production value: it is the runner heap left beside the
     // retained evidence, which a scaled read budget would spend, and a demand run measures reads,
     // not heap, so it must still admit every packet production admits.
@@ -65,12 +67,13 @@ export function scaledDefinitions(
     if (entry.basis.kind === 'derived') return entry;
     const scaled = isReadBudget({ ...entry, value }) ? times(value, factor) : value;
     // An adopter setting's default is its value, so the two scale together. A setting that follows
-    // its maximum (#480) keeps following it only while unscaled and at the maximum, as
-    // definitionsOf keeps it; otherwise it is fixed at its value, so a measured setting below the
-    // maximum stays, and a scaled share lifts by the factor, not by what its maximum gains.
+    // its maximum (#480) and was left unset keeps following it, so it takes its maximum at the
+    // scaled register: a share scaled by the factor could pass a maximum that grows by less (the
+    // work cap grows slower than the deadline). A measured setting (`explicit`), or one below its
+    // maximum, is fixed at its value, scaled as any other.
     const follows =
       entry.configurable?.followsMaximum === true &&
-      scaled === value &&
+      !explicit.has(entry.id) &&
       value === register.get(entry.configurable.maximum)?.value;
     const { followsMaximum: _follows, ...bound } = entry.configurable ?? {
       setting: '',
@@ -82,6 +85,59 @@ export function scaledDefinitions(
     };
     return { ...entry, value: scaled, ...(setting && { configurable: setting }) };
   });
+  return relistFollowing(definitions, build);
+}
+
+/**
+ * The definitions with each setting that follows its maximum listing that maximum at their
+ * defaults, as buildRegister requires: the maximums resolve with those settings given explicitly,
+ * which skips the listing check.
+ */
+function relistFollowing(definitions: LimitDefinition[], build: BuildRegister): LimitDefinition[] {
+  const following = definitions.filter((entry) => entry.configurable?.followsMaximum === true);
+  if (following.length === 0) return definitions;
+  const register = build(definitions, new Map(following.map((entry) => [entry.id, 1])));
+  return definitions.map((entry): LimitDefinition => {
+    if (entry.configurable?.followsMaximum !== true) return entry;
+    const value = register.get(entry.configurable.maximum)?.value ?? Number.NaN;
+    return { ...entry, value, configurable: { ...entry.configurable, default: value } };
+  });
+}
+
+/**
+ * Each setting that follows its maximum in production (#480, `following`) whose value passes that
+ * maximum in a measured register. A scaled run passes the heap and quota maxima by design (see
+ * measuredSettingsCheck), but this maximum is the work cap the share is sized from, scaled with
+ * the run, so a value above it is a share the reader can never spend: measured runs refuse it.
+ */
+export function aboveScaledMaximum(
+  register: ReadonlyMap<string, Limit>,
+  following: ReadonlySet<string>,
+): { id: string; value: number; maximum: string; maximumValue: number }[] {
+  return [...following].flatMap((id) => {
+    const entry = register.get(id);
+    const maximum = entry?.configurable?.maximum;
+    if (entry === undefined || maximum === undefined) return [];
+    const maximumValue = register.get(maximum)?.value ?? Number.NaN;
+    return entry.value > maximumValue ? [{ id, value: entry.value, maximum, maximumValue }] : [];
+  });
+}
+
+/** The settings of these definitions that follow their maximum. */
+function followingIds(definitions: readonly LimitDefinition[]): Set<string> {
+  return new Set(
+    definitions.filter((entry) => entry.configurable?.followsMaximum === true).map((e) => e.id),
+  );
+}
+
+function refuseAboveScaledMaximum(
+  register: ReadonlyMap<string, Limit>,
+  following: ReadonlySet<string>,
+  where: string,
+): void {
+  const above = aboveScaledMaximum(register, following);
+  if (above.length > 0)
+    throw new Error(`${where} passes a scaled maximum: ${JSON.stringify(above, null, 1)}`);
 }
 
 type CheckSettings = (
@@ -105,10 +161,13 @@ export function measuredSettingsCheck(
 ): CheckSettings {
   // The measured settings stand in the adopter's config (see measuredLimits), so a config the run
   // reads is checked with them, and its own settings take their place where both set one.
-  return (definitions, settings) => ({
-    register: build(definitions, settings),
-    problems: check(production, new Map([...applied, ...settings])).problems,
-  });
+  const following = followingIds(production);
+  return (definitions, settings) => {
+    const register = build(definitions, settings);
+    // A config's own setting of a following share is checked against its scaled maximum too.
+    refuseAboveScaledMaximum(register, following, 'A config read in a measured run');
+    return { register, problems: check(production, new Map([...applied, ...settings])).problems };
+  };
 }
 
 type BuildRegister = (
@@ -198,6 +257,8 @@ export function measuredLimits(
     throw new Error(
       `MEASURE_SETTINGS breaks a production bound: ${JSON.stringify(problems, null, 1)}`,
     );
-  const definitions = scaledDefinitions(atSettings, factor);
-  return { definitions, register: build(definitions, new Map()) };
+  const definitions = scaledDefinitions(atSettings, factor, build, new Set(applied.keys()));
+  const register = build(definitions, new Map());
+  refuseAboveScaledMaximum(register, followingIds(production), 'MEASURE_SETTINGS');
+  return { definitions, register };
 }
