@@ -2,7 +2,9 @@
  * Measures research read demand for one Dependabot PR, open or closed, with no model call and no
  * write. A closed PR is measured as if open (see `reopenPullRequest`); the report counts the
  * reads that shim changed in `reopenedPullReads`. The run fails, after writing its report, when
- * research does not complete. Usage: MEASURE_PR=276 GITHUB_TOKEN=... npm run measure:demand
+ * research does not complete; when a collector stopped at a packet cap, such as `packet.changes`,
+ * its gap in `result` and the error name the cap and the count it measured.
+ * Usage: MEASURE_PR=276 GITHUB_TOKEN=... npm run measure:demand
  * Optional: MEASURE_REPO (default andrewpucci/dependency-update-advisor), MEASURE_CI_WORKFLOW
  * (default .github/workflows/ci.yml), MEASURE_OUT (write the JSON report to this path),
  * MEASURE_SCALE (a positive integer; multiplies the read budget, see `isReadBudget`, so the run
@@ -71,6 +73,7 @@ import { limit, REGISTER, runLimits } from '../../src/limits.js';
 import {
   coverageCounts,
   createDemandRecorder,
+  incompleteRunMessage,
   labelShare,
   newestDependabotRun,
   type DemandCoverage,
@@ -294,7 +297,10 @@ function observeRequests(
 
 async function api(token: string, path: string): Promise<any> {
   const response = await fetch(`https://api.github.com/${path}`, {
-    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+    },
   });
   if (!response.ok) throw new Error(`binding read failed: ${response.status}`);
   return response.json();
@@ -341,7 +347,7 @@ async function binding(token: string, pr: number) {
   };
   const parsed = parseReviewBinding(value);
   if (!parsed) throw new Error('binding invalid');
-  return { binding: parsed, repository: { id: repo.id, owner, name } };
+  return { binding: parsed, repository: parsed.repository };
 }
 
 function units(packet: any): Record<string, number> {
@@ -383,7 +389,9 @@ async function measurePr(
   hooks.sides.clear();
   hooks.config = new Map();
   const now = () => performance.now();
-  const recorder = createDemandRecorder(now, { trace: env.MEASURE_QUOTA_TRACE === '1' });
+  const recorder = createDemandRecorder(now, {
+    trace: env.MEASURE_QUOTA_TRACE === '1',
+  });
   hooks.phase = recorder.phase;
   const observed: Observed[] = [];
   const base = recorder.wrap(observeRequests(observed, (url, init) => fetch(url, init)));
@@ -552,6 +560,6 @@ if (env.MEASURE_CORPUS) {
       mkdirSync(dirname(targetsOut), { recursive: true });
       writeFileSync(targetsOut, JSON.stringify(targets, null, 2) + '\n');
     }
-    if (!completed) throw new Error(`research did not complete: ${JSON.stringify(snapshot)}`);
+    if (!completed) throw new Error(incompleteRunMessage(snapshot));
   });
 }
