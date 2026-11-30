@@ -5,10 +5,12 @@ import * as npmGraphModule from './evidence/npm-graph.js';
 import * as uvGraphModule from './evidence/uv-graph.js';
 import * as readModule from './github-read.js';
 import { npmScenario } from '../tests/parity/npm-inventory.js';
+import { collectionRegistryRequests } from './budget.js';
 import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
 import { createEvidenceCollectors, openEvidenceSession, W2_EVIDENCE_LIMITS } from './collection.js';
 import type { DependabotRootsOutcome } from './dependabot-roots.js';
 import type { GithubReadSession } from './github-read.js';
+import { REGISTER } from './limits.js';
 import { assembleReviewPacket } from './packet.js';
 
 vi.mock('./evidence/npm.js', async (original) => {
@@ -430,7 +432,7 @@ test.each([
   ['the time left before the deadline', 100_000, 40_000, 60_000],
   ['the full 240,000 ms when more than that remains', 900_000, 0, 240_000],
 ])(
-  'limits registry enrichment to %s and the registry allocation',
+  'limits registry enrichment to %s and the registry share scaled from npm members',
   async (_label, deadline, now, expected) => {
     const fixture = npmScenario(2, false, 'empty', true);
     const opened = await openEvidenceSession({
@@ -441,20 +443,27 @@ test.each([
     });
     if (opened.kind !== 'ready') throw new Error('expected a D1 session');
     const configRevision = fixture.expected.contextRevision;
+    const seen: { changes: { ecosystem: string; basis?: unknown }[] }[] = [];
     const collectors = createEvidenceCollectors({
       binding: fixture.binding,
       dependabot: configured(configRevision),
       registryFetch: async () => new Response('{}'),
+      onNpmInventory: (inventory) => seen.push(inventory as never),
       now: () => now,
       deadline,
     });
     vi.mocked(npmGraphModule.enrichNpmEvidence).mockClear();
     await collectors.npm(opened.session);
+    // The share counts the trusted inventory's npm members; declaration records are not members.
+    const members = seen[0]?.changes.filter((c) => c.ecosystem === 'npm' && !('basis' in c));
+    expect(members?.length).toBeGreaterThan(0);
+    const share = collectionRegistryRequests(members?.length ?? 0);
+    expect(share).toBeLessThan(W2_EVIDENCE_LIMITS.registry.maxRequests);
     expect(npmGraphModule.enrichNpmEvidence).toHaveBeenCalledWith(
       expect.objectContaining({
         limits: expect.objectContaining({
           totalTimeoutMs: expected,
-          maxRequests: 64,
+          maxRequests: share,
           maxTotalBytes: 4 * 1024 * 1024,
         }),
       }),
@@ -462,6 +471,37 @@ test.each([
     );
   },
 );
+
+test('counts only npm members of the inventory for the registry share, not declarations or other ecosystems', async () => {
+  const { session, collectors } = await readySession();
+  const change = (id: string, ecosystem: string, role: string, kind: string, extra = {}) => ({
+    id,
+    ecosystem,
+    role,
+    kind,
+    ...extra,
+  });
+  // Two npm members, one npm declaration record, and an Actions and a uv member: 5 records.
+  vi.mocked(npmModule.collectNpmInventory).mockResolvedValueOnce({
+    kind: 'inventory',
+    changes: [
+      change('a', 'npm', 'direct', 'update'),
+      change('b', 'npm', 'transitive', 'addition'),
+      change('decl', 'npm', 'direct', 'update', { basis: 'declaration' }),
+      change('c', 'actions', 'direct', 'update'),
+      change('d', 'uv', 'direct', 'update'),
+    ],
+  } as never);
+  vi.mocked(npmGraphModule.enrichNpmEvidence).mockClear();
+  vi.mocked(npmGraphModule.enrichNpmEvidence).mockResolvedValueOnce({ kind: 'invalid' } as never);
+  await collectors.npm(session);
+  // 5 + 2.5 × 2 = 10. Counting all 5 records would give 18, and all 4 members (malware's
+  // eligible count) 15.
+  expect(npmGraphModule.enrichNpmEvidence).toHaveBeenCalledWith(
+    expect.objectContaining({ limits: expect.objectContaining({ maxRequests: 10 }) }),
+    expect.anything(),
+  );
+});
 
 test('hands the authentic npm inventory to the caller for upstream research', async () => {
   const fixture = npmScenario(2, false, 'empty', true);
@@ -502,5 +542,20 @@ test('opens the evidence session with a request timeout no longer than the time 
       limits: expect.objectContaining({ totalTimeoutMs: 5_000, requestTimeoutMs: 5_000 }),
     }),
     expect.anything(),
+  );
+});
+
+test('wires every W2 reader limit to its own register entry', () => {
+  // Each value's path under W2_EVIDENCE_LIMITS names its register id: session.maxPages is
+  // w2.session.maxPages. The values are read from the register, never from a production constant.
+  const leaves = (value: unknown, prefix: string): [string, unknown][] =>
+    typeof value === 'object' && value !== null
+      ? Object.entries(value).flatMap(([key, child]) => leaves(child, `${prefix}.${key}`))
+      : [[prefix, value]];
+  const wired = leaves(W2_EVIDENCE_LIMITS, 'w2');
+  for (const [id, value] of wired) expect(value, id).toBe(REGISTER.get(id)?.value);
+  // Every w2 register entry is wired, so none is left to a hard-coded value.
+  expect(wired.map(([id]) => id).sort()).toEqual(
+    [...REGISTER.keys()].filter((id) => id.startsWith('w2.')).sort(),
   );
 });

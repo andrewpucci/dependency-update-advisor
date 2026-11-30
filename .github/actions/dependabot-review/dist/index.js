@@ -8895,22 +8895,147 @@ const ROLE_UNITS$1 = [
 	"removed"
 ];
 const SHARE_FORMULA_TEST = "src/budget.test.ts > a share is its base plus each rate times its count, rounded up, under its ceiling";
-const SHARE_START_TEST = "src/budget.test.ts > starting parameters reproduce the current research shares for any change";
+const SHARE_CEILING_TEST = "src/budget.test.ts > shares the fit keeps at their ceilings stay there for any change";
+const SHARE_FIT_TEST = "src/budget.test.ts > the fitted values give a one-member change a smaller share than R1 #276";
+/** The B12 demand fit, approved by the user on 2026-11-26 (#370 comment 7197038235). */
+const B12_FIT = {
+	command: "npm run measure:demand (MEASURE_SCALE=10)",
+	corpus: "this repository's Dependabot PRs at 66a21f8, C10 remeasure (#397)",
+	headroom: "1.25× measured demand on every uncensored PR",
+	measured: "2026-11-26"
+};
+const FIT_NOTE = "the B12 fit approved 2026-11-26 (#370) keeps this dimension at its ceiling with every rate at 0";
+const FIT_BASE_STATISTIC = "1.25 × the highest measured demand among the one-to-three-member PRs (#123 and #172), rounded up";
+const FIT_RATE_STATISTIC = "the smallest rate giving every uncensored PR 1.25 × its measured demand, rounded up to the next 0.1; upstream gives direct and transitive the same rate";
+const FIT_ZERO_STATISTIC = {
+	role: "the fit sets this rate to 0: every member is direct or transitive, so those rates carry the scaling and added and removed add nothing",
+	signals: "the fit sets this rate to 0: a signals reader scales with its own eligible members, and malware also with its direct members"
+};
+/**
+* The B12 fit's request bases and non-zero rates. A fitted share's other rates are 0. Every share
+* and dimension not listed keeps its base at its ceiling with every rate at 0. The advisory and
+* malware rates are sized from request costs instead (`COST_SIZED`).
+*/
+const FITTED_REQUESTS = {
+	upstream: {
+		base: 9,
+		rates: {
+			direct: 5.9,
+			transitive: 5.9
+		}
+	},
+	advisory: {
+		base: 3,
+		rates: {
+			direct: 3,
+			transitive: 2
+		}
+	},
+	"signals.malware": {
+		base: 2,
+		rates: {
+			direct: 2,
+			eligible: 1
+		}
+	},
+	"signals.publishTimes": {
+		base: 2,
+		rates: { eligible: 1.2 }
+	}
+};
+const COSTS_TEST = "npx vp test run src/evidence/advisory-read.costs.test.ts";
+const PER_TARGET = "per-target lookup in src/evidence/advisory-read.ts (`query`: OSV for pip reviewed, else `discover` for non-npm targets, then `versioned`)";
+/**
+* Advisory and malware rates sized from the unbatched per-target request cost rather than fitted
+* from the corpus, so a change whose batches fail, or are not used, still fits its share. Approved
+* by the user on 2026-11-26 in the B12 thread (#370). An incomplete batch settles nothing, so its
+* targets fall back to these per-target lookups (`settle`, `discoveryBatch`); pip reviewed lookups
+* always go to OSV one target at a time. Actions and pip members are direct.
+*/
+const COST_SIZED = {
+	advisory: {
+		direct: {
+			command: COSTS_TEST,
+			corpus: `one Actions update (base and head) in the costs test, read through the ${PER_TARGET}, whose discovery reads base and head share; S1's Group capacity statement`,
+			statistic: "an Actions reviewed lookup takes 3 requests per update: one stored-name discovery, then a versioned query for each of base and head",
+			headroom: "none beyond the per-update cost"
+		},
+		transitive: {
+			command: COSTS_TEST,
+			corpus: `one npm and one pip update (base and head) in the costs test, read through the ${PER_TARGET}`,
+			statistic: "an unbatched npm or pip reviewed lookup takes 2 requests per member: one versioned GitHub query or one OSV query for each of base and head",
+			headroom: "none beyond the per-member cost; a paged response takes more"
+		}
+	},
+	"signals.malware": {
+		direct: {
+			command: COSTS_TEST,
+			corpus: `one Actions update in the costs test, read through the ${PER_TARGET}, which reads the proposed side only; Actions malware is never batched`,
+			statistic: "an Actions or pip malware lookup takes 2 requests: one stored-name discovery, then the versioned query",
+			headroom: "none beyond the per-member cost; the eligible rate adds to it"
+		},
+		eligible: {
+			command: COSTS_TEST,
+			corpus: `one npm update in the costs test, read through the ${PER_TARGET}, which reads the proposed side only`,
+			statistic: "an unbatched npm malware lookup takes 1 request per member: the versioned query for the proposed side; the direct rate covers the second request of an Actions or pip lookup",
+			headroom: "none beyond the per-member cost; a paged response takes more"
+		}
+	}
+};
+/** A value fitted to the B12 demand corpus, or sized with it; `basis` says how this one was. */
+function fitted(id, value, unit, basis, audit) {
+	return {
+		id,
+		value,
+		unit,
+		protects: audit.protects,
+		effect: audit.effect,
+		basis: typeof basis === "string" ? {
+			kind: "measured",
+			...B12_FIT,
+			statistic: basis
+		} : {
+			kind: "measured",
+			...basis
+		},
+		test: audit.test
+	};
+}
+/** Why a fitted share's rate has its value: its request cost, the measured rate, or why it is 0. */
+function rateBasis(share, unit, rate) {
+	const cost = COST_SIZED[share]?.[unit];
+	if (cost) return {
+		...cost,
+		measured: B12_FIT.measured
+	};
+	if (rate > 0) return FIT_RATE_STATISTIC;
+	return share.startsWith("signals.") ? FIT_ZERO_STATISTIC.signals : FIT_ZERO_STATISTIC.role;
+}
 /** One scaled share's base and rate entries for one dimension; its ceiling is the allocation entry. */
 function scaledShareEntries(share, dimension) {
 	const ceiling = `${SCALED_SHARES[share]}.${SHARE_DIMENSIONS[dimension]}`;
 	const unit = dimension === "bytes" ? "bytes" : "count";
 	const units = share.startsWith("signals.") ? [...ROLE_UNITS$1, "eligible"] : ROLE_UNITS$1;
-	return [derived(`research.share.${share}.${dimension}.base`, unit, [ceiling], copy, `The ${share} ${dimension} share starts at its ceiling until B12 fits a smaller base.`, {
+	const fit = dimension === "requests" ? FITTED_REQUESTS[share] : void 0;
+	const baseId = `research.share.${share}.${dimension}.base`;
+	const baseAudit = {
 		protects: "Sets the share a change of no counted members gets, before any per-member rate is added.",
-		effect: "The computed share starts here; with every rate at zero it equals the ceiling, as before scaling.",
-		test: SHARE_START_TEST
-	}), ...units.map((rateUnit) => unjustified(`research.share.${share}.${dimension}.rate.${rateUnit}`, 0, unit, {
-		protects: `Grows the ${share} ${dimension} share with each ${rateUnit} member, so a larger change gets more and a small one fails faster.`,
-		effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base.",
-		note: "awaiting B12/L8 measurement",
-		test: SHARE_FORMULA_TEST
-	}))];
+		effect: fit ? "The computed share starts here; each rate adds to it, rounded up and capped at the ceiling." : "The computed share starts here; with every rate at zero it equals the ceiling.",
+		test: fit ? SHARE_FIT_TEST : SHARE_CEILING_TEST
+	};
+	return [fit ? fitted(baseId, fit.base, unit, FIT_BASE_STATISTIC, baseAudit) : derived(baseId, unit, [ceiling], copy, `The B12 fit (approved 2026-11-26, #370) keeps the ${share} ${dimension} share at its ceiling.`, baseAudit), ...units.map((rateUnit) => {
+		const id = `research.share.${share}.${dimension}.rate.${rateUnit}`;
+		const rate = fit?.rates[rateUnit] ?? 0;
+		const audit = {
+			protects: `Grows the ${share} ${dimension} share with each ${rateUnit} member, so a larger change gets more and a small one fails faster.`,
+			effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base.",
+			test: rate > 0 ? SHARE_FIT_TEST : SHARE_FORMULA_TEST
+		};
+		return fit ? fitted(id, rate, unit, rateBasis(share, rateUnit, rate), audit) : unjustified(id, 0, unit, {
+			...audit,
+			note: FIT_NOTE
+		});
+	})];
 }
 /** Base and rate entries for every scaled research share and dimension. */
 function allScaledShareEntries() {
@@ -9215,11 +9340,29 @@ const DEFINITIONS = [
 		note: "awaiting L8 measurement",
 		test: "src/github-read.test.ts > the session refuses the read that passes evidence.allocation.session.maxTotalBytes"
 	}),
-	unjustified("evidence.allocation.registry.maxRequests", 64, "count", {
-		protects: "Caps npm registry detail requests for one review so a large dependency set cannot spend the shared evidence time on registry reads.",
-		effect: "The request past the cap returns budget and no request is sent.",
-		note: "awaiting L8 measurement",
+	{
+		id: "evidence.allocation.registry.maxRequests",
+		value: 640,
+		unit: "count",
+		protects: "Caps npm registry detail requests for one review so a large dependency set cannot spend the shared evidence time on registry reads. These go to registry.npmjs.org, never to the GitHub quota.",
+		basis: {
+			kind: "measured",
+			...B12_FIT,
+			statistic: "the ×10 value of the former fixed share, under which every collected corpus PR completed; the largest used 216 reads",
+			headroom: "about 3× the largest measured demand"
+		},
+		effect: "The ceiling of the scaled collection registry share; the request past the computed share returns budget and no request is sent.",
 		test: "src/evidence/npm-registry.test.ts > the registry request share allows exactly its count and refuses the next read unsent"
+	},
+	fitted("collection.share.registry.requests.base", 5, "count", "1.25 × the highest demand among the one-to-three-member PRs (4 reads on #172), rounded up", {
+		protects: "Sets the collection registry share a change with no npm members gets, before the per-member rate is added.",
+		effect: "The share starts here; the npm member rate adds to it, rounded up and capped at limit:evidence.allocation.registry.maxRequests.",
+		test: "src/budget.test.ts > the collection registry share scales with npm members and stops at its ceiling"
+	}),
+	fitted("collection.share.registry.requests.rate.npm", 2.5, "count", "1.25 × the highest measured demand per npm member: 1.6 to 2.0 reads per member across the corpus", {
+		protects: "Grows the collection registry share with each npm member, so a large lockfile change keeps its install-script and vulnerability coverage and a small one fails faster.",
+		effect: "Adds rate times the npm member count to the share, rounded up and capped at the ceiling.",
+		test: "src/budget.test.ts > the collection registry share scales with npm members and stops at its ceiling"
 	}),
 	unjustified("evidence.allocation.registry.maxTotalBytes", 4 * MiB, "bytes", {
 		protects: "Caps response bytes of npm registry detail reads so they cannot exhaust runner memory or the envelope.",
@@ -9618,7 +9761,7 @@ const DEFINITIONS = [
 		test: "src/evidence/npm-graph.test.ts > second proofs are dropped after pair verdicts, and core overflow still fails the result",
 		note: "awaiting L8 measurement"
 	}),
-	derived("w2.registry.maxRequests", "count", ["evidence.allocation.registry.maxRequests"], copy, "The registry reader's request cap is its allocation share's request cap.", {
+	derived("w2.registry.maxRequests", "count", ["evidence.allocation.registry.maxRequests"], copy, "The registry reader's request ceiling is its allocation share's request cap; the reader gets the share scaled from the npm inventory's members, capped here.", {
 		protects: "Caps uncached registry requests per session, so the credential-free registry fetch cannot run past the registry share of the envelope.",
 		effect: "The next uncached request throws budget before dispatch, and later uncached reads return unavailable with reason budget.",
 		test: "src/evidence/npm-registry.test.ts > a request budget stops subsequent uncached reads"
@@ -10032,6 +10175,22 @@ const DEFINITIONS = [
 		},
 		effect: "A reporting or parity test past the allowance fails under vitest's timeout behavior, as any timed-out test does.",
 		test: "none: a test-runner allowance for src/reporting.test.ts and tests/parity/large-inventory.test.ts, which no application code reads"
+	},
+	{
+		id: "tests.largeInventoryPacketHeadroomBytes",
+		value: 4096,
+		unit: "bytes",
+		protects: "Real packets this close to `limit:packet.bytes` would lose members to `budget` gaps; this fails the large-inventory parity test when a source-text change leaves its packet less than this far under the cap.",
+		basis: {
+			kind: "measured",
+			command: "npx vp test --run tests/parity/large-inventory.test.ts -t \"builds 93\", reading Buffer.byteLength(JSON.stringify(packet)) of the scenario packet",
+			corpus: "the synthetic large inventory: 93 npm members plus 2 same-named nested copies, with C6 and C7 batched source text",
+			statistic: "exact packet bytes: 1,043,616 of the 1,048,576-byte cap, 4,960 bytes under it",
+			headroom: "864 bytes between the measured 4,960-byte margin and this 4,096-byte floor, room for a short wording change",
+			measured: "2026-11-26"
+		},
+		effect: "The large-inventory parity test fails when that packet comes within this many bytes of the packet cap.",
+		test: "tests/parity/large-inventory.test.ts > builds 93 members plus two same-named nested copies as standalone npm units"
 	},
 	unjustified("measureDemand.testTimeoutMs", 9e5, "milliseconds", {
 		protects: "A hung review run inside the demand measurement would otherwise run indefinitely; the timeout ends that test. It equals the 15-minute review job limit.",
@@ -12910,6 +13069,63 @@ async function waitForRetry(guard, retryAt, time) {
 	return true;
 }
 
+// src/evidence/batches.ts
+/**
+* Approved batch values (C3, 2026-11-26): S1's Batched Lookup Amendment item 2 and the Batching
+* Reconciliation Amendment D2, and S2's tag existence query size.
+*/
+const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
+const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
+/** A batch's continuation URL over this cap is `budget`. */
+const BATCH_URL_BYTES = limit("advisory.batch.urlBytes");
+/** A batch's first URL leaves room under the URL cap for GitHub's `after` cursor. */
+const BATCH_FIRST_URL_BYTES = BATCH_URL_BYTES - limit("advisory.batch.cursorHeadroomBytes");
+const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQuery");
+/**
+* Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
+* An item `fits` rejects on its own can be in no batch, so it is returned as `unbatched`.
+*/
+function splitBatches(items, max, fits) {
+	if (!Number.isSafeInteger(max) || max < 1) throw new RangeError("batch maximum must be positive");
+	const batches = [];
+	const unbatched = [];
+	let batch = [];
+	for (const item of items) {
+		if (!fits([item])) {
+			unbatched.push(item);
+			continue;
+		}
+		if (batch.length < max && fits([...batch, item])) {
+			batch.push(item);
+			continue;
+		}
+		batches.push(batch);
+		batch = [item];
+	}
+	if (batch.length) batches.push(batch);
+	return {
+		batches,
+		unbatched
+	};
+}
+/** The first URL of one versioned advisory batch, at the approved batch page size. */
+function batchUrl(ecosystem, affects, kind) {
+	return githubUrl(ecosystem, affects, kind, BATCH_PAGE_SIZE);
+}
+/**
+* Versioned `affects` values (`name@version`) split into advisory batches: each holds at most the
+* approved target count and has a first URL within the URL cap less the cursor headroom. A value
+* too long to fit alone is `unbatched`, left to its singleton query. `fits` replaces the URL check
+* only in tests, since on real targets the URL cap binds long before the target count.
+*/
+function advisoryBatches(ecosystem, affects, kind, fits = (batch) => batchUrl(ecosystem, batch, kind).length <= BATCH_FIRST_URL_BYTES) {
+	return splitBatches(affects, BATCH_MAX_TARGETS, fits);
+}
+/** Tag existence candidates split into GraphQL queries of at most the approved size. */
+function tagQueryBatches(candidates) {
+	return splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true).batches;
+}
+
 // src/evidence/advisory-read.ts
 var AdvisoryFailure = class extends Error {
 	reason;
@@ -13108,19 +13324,27 @@ function githubRecordBase(value, kind) {
 	advisoryCheck(Array.isArray(value.vulnerabilities));
 	return value;
 }
-function normalize(value, t, kind) {
+/** A GitHub record's own fields, checked apart from its package entries. */
+function githubRecord(value, kind) {
 	const record = githubRecordBase(value, kind);
 	advisoryCheck(advisoryText(record.summary));
 	advisoryCheck(record.withdrawn_at === null || typeof record.withdrawn_at === "string" && Number.isFinite(Date.parse(record.withdrawn_at)));
+	return {
+		record,
+		title: record.summary,
+		severity: severityOf(record.severity)
+	};
+}
+function normalize(value, t, kind) {
+	const { record, title, severity } = githubRecord(value, kind);
 	const matches = packageEntries(record.vulnerabilities, t);
 	advisoryCheck(matches.length > 0, "conflict");
 	const ranges = matches.map((m) => m.vulnerable_version_range);
 	advisoryCheck(ranges.every(advisoryText), "conflict");
-	const severity = severityOf(record.severity);
 	return {
 		id: String(record.ghsa_id),
 		url: String(record.html_url),
-		title: record.summary,
+		title,
 		range: joinRanges(ranges),
 		withdrawn: record.withdrawn_at !== null,
 		...severity ? { severity } : {}
@@ -13131,6 +13355,24 @@ function storedForms(value, t, kind) {
 	const forms = packageEntries(githubRecordBase(value, kind).vulnerabilities, t).map((v) => v.package.name);
 	advisoryCheck(forms.length > 0 && forms.every(advisoryText));
 	return forms;
+}
+/**
+* The batched targets one batch record names, by key, each with the names its entries give it in
+* the batch's ecosystem, as returned. `key` maps a returned name to its target's key, or undefined
+* for none. Entries in every ecosystem are validated; only the batch's ecosystem names targets. A
+* malformed entry, or a record naming no batched target, makes the batch untrusted.
+*/
+function batchNames(value, ecosystem, kind, key) {
+	const named = /* @__PURE__ */ new Map();
+	for (const entry of githubRecordBase(value, kind).vulnerabilities) {
+		advisoryCheck(isPlainObject(entry) && isPlainObject(entry.package));
+		const { ecosystem: listed, name } = entry.package;
+		advisoryCheck(typeof listed === "string" && advisoryText(name));
+		const k = listed === ecosystem ? key(name) : void 0;
+		if (k !== void 0) named.set(k, [...named.get(k) ?? [], name]);
+	}
+	advisoryCheck(named.size > 0);
+	return named;
 }
 function osvRange(entry) {
 	advisoryCheck(Array.isArray(entry.ranges) && entry.ranges.length === 1, "conflict");
@@ -13241,6 +13483,13 @@ function continuation(link, original, seen) {
 	}
 	return next;
 }
+const targetKey = (t) => JSON.stringify([
+	t.ecosystem,
+	t.name,
+	t.version
+]);
+/** A target's versioned query URL for these stored forms, at the reader's default page size. */
+const versionedUrl = (t, kind, forms = [t.name]) => githubUrl(t.ecosystem, forms.map((f) => `${f}@${t.version}`), kind);
 var Reader$1 = class {
 	limits;
 	deps;
@@ -13263,6 +13512,8 @@ var Reader$1 = class {
 	waits = 0;
 	/** Base and head of one package reuse its discovery reads, including a failed one. */
 	discoveries = /* @__PURE__ */ new Map();
+	/** Lookups `settle` decided, by target; `read` returns them without a request. */
+	settled = /* @__PURE__ */ new Map();
 	constructor(limits, deps, kind) {
 		this.limits = limits;
 		this.deps = deps;
@@ -13458,33 +13709,64 @@ var Reader$1 = class {
 		return [...forms].sort();
 	}
 	async read(value) {
-		let t = {
-			ecosystem: "npm",
-			name: "",
-			version: ""
-		}, url = "", records = [];
 		if (this.busy) return {
-			target: t,
-			url,
+			target: {
+				ecosystem: "npm",
+				name: "",
+				version: ""
+			},
+			url: "",
 			status: "unavailable",
 			complete: false,
-			records,
+			records: [],
 			reasons: ["conflict"]
 		};
 		this.busy = true;
 		try {
-			t = target$1(value);
-			if (t.ecosystem === "pip" && this.kind === "reviewed") {
-				url = OSV_QUERY_URL;
-				await this.osv(t, records);
-			} else {
-				const forms = t.ecosystem === "npm" ? [t.name] : await this.discover(t);
-				const affects = (forms.length ? forms : [t.name]).map((f) => `${f}@${t.version}`);
-				const versioned = githubUrl(t.ecosystem, affects, this.kind);
-				advisoryCheck(versioned.length <= PACKET_LIMITS.identityBytes, "unsupported");
-				url = versioned;
-				await this.github(url, (value) => this.retain(records, normalize(value, t, this.kind)));
+			let t;
+			try {
+				t = target$1(value);
+			} catch (error) {
+				return await this.lookup({
+					ecosystem: "npm",
+					name: "",
+					version: ""
+				}, () => {
+					throw error;
+				});
 			}
+			return this.settled.get(targetKey(t)) ?? await this.query(t);
+		} finally {
+			this.busy = false;
+		}
+	}
+	/** One target's own lookup: OSV for `pip` reviewed, else its GitHub versioned query. */
+	query(t) {
+		return this.lookup(t, async (records, cite) => {
+			if (t.ecosystem === "pip" && this.kind === "reviewed") {
+				cite(OSV_QUERY_URL);
+				await this.osv(t, records);
+				return;
+			}
+			const forms = t.ecosystem === "npm" ? [t.name] : await this.discover(t);
+			await this.versioned(t, forms, records, cite);
+		});
+	}
+	/** The versioned query for these stored forms, or for the target's own name when none. */
+	async versioned(t, forms, records, cite) {
+		const url = versionedUrl(t, this.kind, forms.length ? forms : [t.name]);
+		advisoryCheck(url.length <= PACKET_LIMITS.identityBytes, "unsupported");
+		cite(url);
+		await this.github(url, (value) => this.retain(records, normalize(value, t, this.kind)));
+	}
+	/** The lookup `work` ends in: complete when it returns, else incomplete with its reason. */
+	async lookup(t, work) {
+		let url = "";
+		const records = [];
+		try {
+			await work(records, (cited) => {
+				url = cited;
+			});
 			return freeze$3({
 				target: t,
 				url,
@@ -13502,17 +13784,188 @@ var Reader$1 = class {
 				status: records.length ? "partial" : "unavailable",
 				reasons: [error instanceof AdvisoryFailure ? error.reason : "unknown"]
 			});
+		}
+	}
+	/**
+	* Keeps a complete lookup for `t` from a complete batch: `found` are the records the batch
+	* attributes to it, and `url` the unfetched query whose complete result this equals.
+	*/
+	async fromBatch(t, url, found = []) {
+		const lookup = await this.lookup(t, (records, cite) => {
+			cite(url);
+			for (const record of found) this.retain(records, record);
+		});
+		if (lookup.complete) this.settled.set(targetKey(t), freeze$3({
+			...lookup,
+			batched: true
+		}));
+	}
+	isSettled(value) {
+		try {
+			return this.settled.has(targetKey(target$1(value)));
+		} catch {
+			return false;
+		}
+	}
+	async settle(values) {
+		if (this.busy) return null;
+		this.busy = true;
+		const before = this.settled.size;
+		try {
+			const pending = /* @__PURE__ */ new Map();
+			for (const value of values) {
+				let t;
+				try {
+					t = target$1(value);
+				} catch {
+					continue;
+				}
+				const key = targetKey(t);
+				const long = versionedUrl(t, this.kind).length > PACKET_LIMITS.identityBytes;
+				if (!this.settled.has(key) && !long) pending.set(key, t);
+			}
+			const targets = [...pending.values()];
+			await this.settleNpm(targets.filter((t) => t.ecosystem === "npm"));
+			const discovered = this.kind === "reviewed" ? "actions" : "pip";
+			await this.settleDiscovery(targets.filter((t) => t.ecosystem === discovered));
+			return this.settled.size - before;
 		} finally {
 			this.busy = false;
 		}
 	}
+	/**
+	* npm versioned batches. Targets are layered so that no batch lists two versions of one
+	* package, since a record naming that package could not say which version it affects.
+	*/
+	async settleNpm(targets) {
+		const layers = [];
+		for (const t of targets) {
+			const layer = layers.find((l) => l.every((o) => o.name !== t.name));
+			if (layer) layer.push(t);
+			else layers.push([t]);
+		}
+		for (const layer of layers) {
+			const byAffects = new Map(layer.map((t) => [`${t.name}@${t.version}`, t]));
+			const { batches } = advisoryBatches("npm", [...byAffects.keys()], this.kind);
+			for (const batch of batches) await this.npmBatch(batch.map((a) => byAffects.get(a)));
+		}
+	}
+	/**
+	* One complete npm batch clears the targets no record names and attributes each record that
+	* names exactly one batched package to it; targets named by a record naming several get their
+	* singleton queries at once (S1 Batched Lookup items 3 to 6, as D2 amends them). An incomplete
+	* or untrusted batch settles nothing.
+	*/
+	async npmBatch(batch) {
+		const byName = new Map(batch.map((t) => [t.name, t]));
+		const attributed = /* @__PURE__ */ new Map();
+		const shared = /* @__PURE__ */ new Set();
+		try {
+			const values = [];
+			const affects = batch.map((t) => `${t.name}@${t.version}`);
+			const url = batchUrl("npm", affects, this.kind);
+			await this.github(url, (value) => values.push(value), BATCH_URL_BYTES);
+			for (const value of values) {
+				const named = [...batchNames(value, "npm", this.kind, (n) => byName.has(n) ? n : void 0).keys()];
+				const records = named.map((name) => normalize(value, byName.get(name), this.kind));
+				if (named.length > 1) for (const name of named) shared.add(name);
+				else attributed.set(named[0], [...attributed.get(named[0]) ?? [], records[0]]);
+			}
+		} catch {
+			return;
+		}
+		for (const t of batch) if (!shared.has(t.name)) await this.fromBatch(t, versionedUrl(t, this.kind), attributed.get(t.name));
+		for (const t of batch) if (shared.has(t.name)) this.settled.set(targetKey(t), await this.query(t));
+	}
+	/**
+	* Discovery batches over every spelling of these targets (S1 Batching Reconciliation D3).
+	* Packages share a batch while all their spellings fit one discovery request; a package whose
+	* spellings need several requests is a batch of its own. So one failed or oversized page drops
+	* only its own batch back to per-target discovery.
+	*/
+	async settleDiscovery(targets) {
+		const packages = discoveryPackages(targets, this.kind);
+		if (!packages.size) return;
+		const ecosystem = targets[0].ecosystem;
+		const { batches, unbatched } = splitBatches([...packages], BATCH_MAX_TARGETS, (batch) => {
+			const spellings = batch.flatMap(([, p]) => p.spellings);
+			return spellings.length <= BATCH_MAX_TARGETS && discoveryUrls(ecosystem, spellings, this.kind).length === 1;
+		});
+		for (const batch of [...batches, ...unbatched.map((p) => [p])]) await this.discoveryBatch(ecosystem, new Map(batch));
+	}
+	/**
+	* One discovery batch. A complete batch clears each target no record names, citing its
+	* unfetched versioned URL, and sends each named target its versioned query for the batch's
+	* stored forms; discovery never attributes a record. An incomplete batch settles nothing: a
+	* page failed or did not validate, a record named no batched package, or a spelling of a
+	* batched target was not in a fetched URL.
+	*/
+	async discoveryBatch(ecosystem, packages) {
+		const all = [...packages.values()];
+		const forms = /* @__PURE__ */ new Map();
+		const nameKey = (name) => {
+			const key = canonicalName(ecosystem, name);
+			return packages.has(key) ? key : void 0;
+		};
+		try {
+			const fetched = /* @__PURE__ */ new Set();
+			const planned = discoveryUrls(ecosystem, all.flatMap((p) => p.spellings), this.kind);
+			for (const url of this.deps.discoveryPlan?.(planned) ?? planned) {
+				advisoryCheck(planned.includes(url));
+				const values = [];
+				await this.github(url, (value) => values.push(value), DISCOVERY_URL_CAP);
+				for (const value of values) for (const [key, names] of batchNames(value, ecosystem, this.kind, nameKey)) forms.set(key, /* @__PURE__ */ new Set([...forms.get(key) ?? [], ...names]));
+				for (const s of new URL(url).searchParams.get("affects").split(",")) fetched.add(s);
+			}
+			advisoryCheck(all.every((p) => p.spellings.every((s) => fetched.has(s))));
+		} catch {
+			return;
+		}
+		await this.settleFound(packages, forms);
+	}
+	/** Settles a complete discovery batch's targets from the stored forms it found. */
+	async settleFound(packages, forms) {
+		for (const [key, { targets: named }] of packages) {
+			const stored = [...forms.get(key) ?? []].sort();
+			for (const t of named) if (!stored.length) await this.fromBatch(t, versionedUrl(t, this.kind));
+			else this.settled.set(targetKey(t), await this.lookup(t, (records, cite) => this.versioned(t, stored, records, cite)));
+		}
+	}
 };
+/**
+* Discovery targets by canonical package name, each package with every spelling its targets
+* send. A target per-target discovery would refuse, over the spelling ceiling or the URL cap, is
+* left out for `read` to refuse.
+*/
+function discoveryPackages(targets, kind) {
+	const packages = /* @__PURE__ */ new Map();
+	for (const t of targets) {
+		let spellings;
+		try {
+			spellings = discoverySpellings(t.ecosystem, t.name);
+			discoveryUrls(t.ecosystem, spellings, kind);
+		} catch {
+			continue;
+		}
+		const key = canonicalName(t.ecosystem, t.name);
+		const entry = packages.get(key) ?? {
+			spellings: [],
+			targets: []
+		};
+		entry.spellings.push(...spellings.filter((s) => !entry.spellings.includes(s)));
+		entry.targets.push(t);
+		packages.set(key, entry);
+	}
+	return packages;
+}
 function createReader(limits, dependencies, kind) {
 	try {
 		const reader = new Reader$1(advisoryLimits(limits), dependencies, kind);
 		return Object.freeze({
 			kind: "ready",
 			read: (value) => reader.read(value),
+			settle: (targets) => reader.settle(targets),
+			isSettled: (target) => reader.isSettled(target),
 			close: () => reader.close(),
 			stopped: () => reader.stopReason()
 		});
@@ -15262,48 +15715,6 @@ function interpretNpmLifecycle(change, input) {
 	});
 }
 
-// src/evidence/batches.ts
-/**
-* Approved batch values (C3, 2026-11-26): S1's Batched Lookup Amendment item 2 and the Batching
-* Reconciliation Amendment D2, and S2's tag existence query size.
-*/
-const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
-const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
-/** A batch's first URL leaves room under the URL cap for GitHub's `after` cursor. */
-const BATCH_FIRST_URL_BYTES = limit("advisory.batch.urlBytes") - limit("advisory.batch.cursorHeadroomBytes");
-const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQuery");
-/**
-* Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
-* An item `fits` rejects on its own can be in no batch, so it is returned as `unbatched`.
-*/
-function splitBatches(items, max, fits) {
-	if (!Number.isSafeInteger(max) || max < 1) throw new RangeError("batch maximum must be positive");
-	const batches = [];
-	const unbatched = [];
-	let batch = [];
-	for (const item of items) {
-		if (!fits([item])) {
-			unbatched.push(item);
-			continue;
-		}
-		if (batch.length < max && fits([...batch, item])) {
-			batch.push(item);
-			continue;
-		}
-		batches.push(batch);
-		batch = [item];
-	}
-	if (batch.length) batches.push(batch);
-	return {
-		batches,
-		unbatched
-	};
-}
-/** Tag existence candidates split into GraphQL queries of at most the approved size. */
-function tagQueryBatches(candidates) {
-	return splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true).batches;
-}
-
 // src/evidence/upstream-read.ts
 /** Each halving of the register's release page size down to 1, for the page-size retry ladder. */
 function halvingFrom(start) {
@@ -16349,7 +16760,7 @@ function provenance(change, side, lookup, record) {
 		kind: "upstream",
 		url: record?.url ?? lookup.url,
 		title: record?.title ?? (osv ? "Exact-version OSV reviewed advisory lookup" : "Exact-version reviewed advisory lookup"),
-		excerpt: record ? "Attributable advisory evidence identifies this exact target." : osv ? "The complete exact-version OSV query checked OSV's mirror of GitHub-reviewed advisories for this target." : "The complete exact-version query checked reviewed advisories for this target.",
+		excerpt: record ? "Attributable advisory evidence identifies this exact target." : lookup.batched ? "A complete batched query checked reviewed advisories for this target." : osv ? "The complete exact-version OSV query checked OSV's mirror of GitHub-reviewed advisories for this target." : "The complete exact-version query checked reviewed advisories for this target.",
 		excerptTruncated: false,
 		subjects: [{
 			memberId: change.id,
@@ -16366,7 +16777,21 @@ function provenance(change, side, lookup, record) {
 		} : {}
 	};
 }
-function source$1(change, side, lookup, record) {
+/** Whether a registry source origin is the public registry S1 can look the member up in. */
+function publicRegistry(ecosystem, origin) {
+	return (ecosystem === "npm" ? origin.origin === "https://registry.npmjs.org" : origin.origin === "https://pypi.org" && ["/simple", "/simple/"].includes(origin.pathname)) && !origin.username && !origin.password && !origin.hash && !origin.search;
+}
+/**
+* Why a side has no lookup target. A side whose identity proof upstream tried and lost to a stop
+* carries that stop's reason (`budget`, `timeout`, `rate_limit` or `permission`), as
+* SPEC-evidence-coverage §1.2 requires and §4 gives a next action for. Every other side, where
+* upstream found no identity or none can exist, is `unsupported`.
+*/
+function unresolvedReasons(input, change, side) {
+	const gap = input.identityGaps?.find((g) => g.memberId === change.id && g.side === side);
+	return gap ? [...gap.reasons] : ["unsupported"];
+}
+function source$1(change, side, lookup, record, missing = ["unsupported"]) {
 	const success = !!lookup && (record || lookup.complete);
 	return {
 		id: id([
@@ -16378,7 +16803,7 @@ function source$1(change, side, lookup, record) {
 		ecosystems: [change.ecosystem],
 		memberIds: [change.id],
 		status: success ? "available" : "unavailable",
-		reasons: success ? [] : [...lookup?.reasons ?? ["unsupported"]],
+		reasons: success ? [] : [...lookup?.reasons ?? missing],
 		provenance: success ? provenance(change, side, lookup, record) : { kind: "unavailable" }
 	};
 }
@@ -16438,520 +16863,6 @@ function attachFindings(change, output, base, head) {
 			rationale: "The complete proposed-version check excludes this current-version advisory."
 		});
 	}
-}
-
-// src/evidence/advisories.ts
-function actionTarget(input, change, side) {
-	const instance = side === "head" ? change.to : change.from;
-	if (!instance || !("action" in instance)) return null;
-	const proof = input.actionVersions?.find((p) => p.memberId === change.id && p.side === side);
-	if (!proof || proof.action !== instance.action || proof.ref !== instance.ref || !advisoryText(proof.name) || !advisoryText(proof.version) || !proof.sourceIds.length) return null;
-	const repository = instance.action.split("/").slice(0, 2).join("/");
-	if (proof.name.toLowerCase() !== repository.toLowerCase()) return null;
-	return proof.sourceIds.every((ref) => {
-		const source = input.sources.find((s) => s.id === ref), p = source?.provenance;
-		if (source?.status !== "available" || ![
-			"release",
-			"compare",
-			"metadata"
-		].includes(source.kind) || !source.memberIds.includes(change.id) || !source.ecosystems.includes("actions") || p?.kind !== "upstream") return false;
-		const url = new URL(p.url);
-		return url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash && url.pathname.toLowerCase().startsWith("/" + repository.toLowerCase() + "/") && p.subjects.some((s) => s.memberId === change.id && s.side === side && s.value === instance.ref);
-	}) ? {
-		ecosystem: "actions",
-		name: proof.name,
-		version: proof.version
-	} : null;
-}
-function resolveAdvisoryTarget(input, change, side) {
-	if (change.ecosystem === "actions") return actionTarget(input, change, side);
-	const instance = side === "head" ? change.to : change.from;
-	if (!instance || !("source" in instance) || instance.source.kind !== "registry") return null;
-	const origin = new URL(instance.source.identity);
-	if ((change.ecosystem === "npm" ? origin.origin !== "https://registry.npmjs.org" : origin.origin !== "https://pypi.org" || !["/simple", "/simple/"].includes(origin.pathname)) || origin.username || origin.password || origin.hash || origin.search) return null;
-	const proof = input.publicIdentities.find((p) => p.memberId === change.id && p.side === side);
-	if (!proof || proof.ecosystem !== change.ecosystem || proof.name !== instance.name || proof.version !== instance.version || proof.sourceIdentity !== instance.source.identity || !proof.sourceIds.length) return null;
-	return proof.sourceIds.every((ref) => {
-		const source = input.sources.find((s) => s.id === ref), p = source?.provenance;
-		if (source?.status !== "available" || !["metadata", "install-script"].includes(source.kind) || !source.memberIds.includes(change.id) || !source.ecosystems.includes(change.ecosystem) || p?.kind !== "upstream") return false;
-		const url = new URL(p.url);
-		return url.origin === origin.origin && !url.username && !url.password && !url.hash && !url.search && p.subjects.some((s) => s.memberId === change.id && s.side === side && s.value === instance.version);
-	}) && advisoryText(proof.name) && advisoryText(proof.version) ? {
-		ecosystem: change.ecosystem === "uv" ? "pip" : "npm",
-		name: proof.name,
-		version: proof.version
-	} : null;
-}
-function comparisonManifest(change, side, path) {
-	const instance = side === "head" ? change.to : change.from;
-	if (!instance || !advisoryText(path)) return false;
-	if ("workflow" in instance) return path === instance.workflow;
-	const root = instance.root === "." ? "" : instance.root + "/";
-	return (change.ecosystem === "npm" ? ["package.json", "package-lock.json"] : ["pyproject.toml", "uv.lock"]).some((p) => path === root + p);
-}
-function rowApplies(row, change, side, target) {
-	return row.name === target.name && row.version === target.version && row.ecosystem === target.ecosystem && row.change_type === (side === "head" ? "added" : "removed") && comparisonManifest(change, side, row.manifest);
-}
-function matchingChanges(input, change, side, target, manifest) {
-	return input.changes.filter((c) => {
-		const s = side === "head" ? c.to : c.from;
-		return c.ecosystem === change.ecosystem && s && ("name" in s ? s.name : s.action) === target.name && ("version" in s ? s.version : "ref" in s ? s.ref : "") === target.version && comparisonManifest(c, side, manifest);
-	});
-}
-function appendComparisonRecords(row, target, records) {
-	if (row.package_url !== void 0) {
-		advisoryCheck(advisoryText(row.package_url), "conflict");
-		const ecosystem = {
-			npm: "npm",
-			pip: "pypi",
-			actions: "github"
-		}[target.ecosystem];
-		advisoryCheck(decodeURIComponent(row.package_url) === `pkg:${ecosystem}/${target.name}@${target.version}`, "conflict");
-	}
-	advisoryCheck(Array.isArray(row.vulnerabilities));
-	for (const value of row.vulnerabilities) records.push(comparisonAdvisory(value));
-}
-function comparisonRecords(input, change, side, target) {
-	const records = [], reasons = [];
-	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
-	for (const row of rows) {
-		if (!rowApplies(row, change, side, target)) continue;
-		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
-			reasons.push("conflict");
-			continue;
-		}
-		try {
-			appendComparisonRecords(row, target, records);
-		} catch (error) {
-			reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
-		}
-	}
-	return {
-		records,
-		reasons
-	};
-}
-function withComparison(input, change, side, target, lookup) {
-	const compared = comparisonRecords(input, change, side, target);
-	if (lookup.complete && compared.records.some((r) => !r.withdrawn && !lookup.records.some((other) => other.id === r.id && !other.withdrawn))) compared.reasons.push("conflict");
-	const reconciled = reconcileRecords([...lookup.records, ...compared.records]);
-	const records = reconciled.records;
-	const reasons = [.../* @__PURE__ */ new Set([
-		...lookup.reasons,
-		...compared.reasons,
-		...reconciled.reasons
-	])];
-	return {
-		...lookup,
-		records,
-		reasons,
-		complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
-		status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
-	};
-}
-async function collectSide(input, change, side, output, reader, cache) {
-	const target = resolveAdvisoryTarget(input, change, side);
-	let lookup = null;
-	if (target) {
-		const key = JSON.stringify(target);
-		let checked = cache.get(key);
-		if (!checked) {
-			checked = await reader.read(target);
-			cache.set(key, checked);
-		}
-		lookup = withComparison(input, change, side, target, checked);
-	}
-	const evidence = source$1(change, side, lookup);
-	addSource(output, evidence);
-	if (side === "head" || !change.to) change.evidence.vulnerability = {
-		status: lookup?.complete ? "available" : lookup?.records.length ? "partial" : "unavailable",
-		reasons: lookup?.complete ? [] : [...lookup?.reasons ?? ["unsupported"]],
-		sourceIds: [evidence.id]
-	};
-	output.lookups.push({
-		memberId: change.id,
-		side,
-		lookup,
-		reasons: lookup?.reasons ?? ["unsupported"]
-	});
-	const records = /* @__PURE__ */ new Map();
-	for (const record of lookup?.records ?? []) {
-		const positive = source$1(change, side, lookup, record);
-		addSource(output, positive);
-		records.set(record.id, positive);
-	}
-	return {
-		target,
-		lookup,
-		records
-	};
-}
-function instanceKey(instance) {
-	if ("action" in instance) return JSON.stringify([
-		instance.workflow,
-		instance.jobId,
-		instance.stepIndex,
-		instance.action,
-		instance.ref,
-		instance.refKind
-	]);
-	if ("specifiers" in instance) return JSON.stringify([
-		instance.root,
-		instance.name,
-		Object.entries(instance.specifiers).sort()
-	]);
-	if ("lockPath" in instance) return JSON.stringify([
-		instance.root,
-		instance.lockPath,
-		instance.name,
-		instance.version,
-		instance.source.kind,
-		instance.source.identity
-	]);
-	return JSON.stringify([
-		instance.root,
-		instance.name,
-		instance.version,
-		instance.source.kind,
-		instance.source.identity,
-		instance.marker,
-		instance.extras,
-		instance.groups
-	]);
-}
-function validateChangeShape(c) {
-	advisoryCheck(advisoryText(c.id) && c.id.length <= PACKET_LIMITS.idCodeUnits && [
-		"npm",
-		"uv",
-		"actions"
-	].includes(c.ecosystem));
-	advisoryCheck([
-		"direct",
-		"transitive",
-		"unknown"
-	].includes(c.role) && isPlainObject(c.evidence));
-	advisoryCheck((c.from === null || isPlainObject(c.from)) && (c.to === null || isPlainObject(c.to)));
-	advisoryCheck(c.kind === "update" ? c.from && c.to : c.kind === "addition" ? c.from === null && c.to : c.kind === "removal" && c.from && c.to === null);
-}
-function validateInstance(input, c, side, instance) {
-	const source = input.sources.find((s) => s.id === instance.sourceId), p = source?.provenance;
-	advisoryCheck(source?.kind === "file" && source.status === "available" && source.memberIds.includes(c.id) && source.ecosystems.includes(c.ecosystem));
-	advisoryCheck(p?.kind === "file" && p.revision === side && p.sha === (side === "base" ? input.binding.baseSha : input.binding.headSha) && isEvidencePath(p.path));
-	advisoryCheck(isDeepStrictEqual(p.repository, side === "base" ? input.binding.repository : input.binding.headRepository));
-}
-function validateChanges(input) {
-	const instances = /* @__PURE__ */ new Set();
-	for (const c of input.changes) {
-		validateChangeShape(c);
-		for (const [side, instance] of [["base", c.from], ["head", c.to]]) {
-			if (!instance) continue;
-			validateInstance(input, c, side, instance);
-			const key = JSON.stringify([
-				c.ecosystem,
-				side,
-				instanceKey(instance)
-			]);
-			advisoryCheck(!instances.has(key));
-			instances.add(key);
-		}
-	}
-}
-function validateSources(input) {
-	for (const s of input.sources) {
-		advisoryCheck(advisoryText(s.id) && s.id.length <= PACKET_LIMITS.idCodeUnits);
-		advisoryCheck(Array.isArray(s.ecosystems) && Array.isArray(s.memberIds) && s.memberIds.length <= PACKET_LIMITS.listEntries);
-		advisoryCheck(s.memberIds.every((id) => input.changes.some((c) => c.id === id)));
-		const p = s.provenance;
-		advisoryCheck(isPlainObject(p));
-		if (p.kind !== "upstream") continue;
-		const url = new URL(p.url);
-		advisoryCheck(url.protocol === "https:" && url.hostname && !url.username && !url.password && !/[\p{Cc}\p{Cs}]/u.test(p.url));
-		advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= PACKET_LIMITS.listEntries);
-	}
-	for (const f of input.findings) {
-		advisoryCheck(input.changes.some((c) => c.id === f.memberId));
-		advisoryCheck(Array.isArray(f.references) && f.references.length > 0 && f.references.length <= PACKET_LIMITS.listEntries);
-		advisoryCheck(f.references.every((id) => input.sources.some((s) => s.id === id && s.memberIds.includes(f.memberId))));
-	}
-}
-function validateProofs(input) {
-	const proofs = [...input.publicIdentities, ...input.actionVersions ?? []];
-	advisoryCheck(new Set(proofs.map((p) => JSON.stringify([p.memberId, p.side]))).size === proofs.length);
-	for (const p of proofs) {
-		const change = input.changes.find((c) => c.id === p.memberId);
-		advisoryCheck(change && (p.side === "base" || p.side === "head"));
-		advisoryCheck(p.side === "base" ? change.from : change.to);
-		advisoryCheck(advisoryText(p.name) && advisoryText(p.version));
-		advisoryCheck(Array.isArray(p.sourceIds) && p.sourceIds.length > 0 && p.sourceIds.length <= PACKET_LIMITS.listEntries);
-		advisoryCheck(new Set(p.sourceIds).size === p.sourceIds.length && p.sourceIds.every((id) => input.sources.some((s) => s.id === id)));
-	}
-}
-function validate(input) {
-	advisoryCheck(parseReviewBinding(input.binding));
-	advisoryCheck(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
-	advisoryCheck(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
-	advisoryCheck(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
-	advisoryCheck(Array.isArray(input.publicIdentities) && input.publicIdentities.length <= limit("advisories.maxLookups"));
-	advisoryCheck(new Set(input.changes.map((c) => c.id)).size === input.changes.length);
-	advisoryCheck(new Set(input.sources.map((s) => s.id)).size === input.sources.length);
-	advisoryCheck(input.actionVersions === void 0 || Array.isArray(input.actionVersions) && input.actionVersions.length <= limit("advisories.maxLookups"));
-	advisoryCheck(input.comparisons === void 0 || Array.isArray(input.comparisons) && input.comparisons.length <= PACKET_LIMITS.listEntries);
-	for (const c of input.comparisons ?? []) {
-		const b = input.binding;
-		advisoryCheck(isDeepStrictEqual(c.repository, b.repository) && isDeepStrictEqual(c.headRepository, b.headRepository) && c.baseSha === b.baseSha && c.headSha === b.headSha && c.mergeBaseSha === b.mergeBaseSha);
-		advisoryCheck(Array.isArray(c.records) && c.records.every(isPlainObject));
-	}
-	validateSources(input);
-	validateChanges(input);
-	validateProofs(input);
-}
-function prepareAdvisoryInput(value) {
-	let input;
-	try {
-		advisoryCheck(isPlainObject(value));
-		const limits = advisoryLimits(value.limits);
-		input = copyAdvisoryData(value, limits);
-		validate(input);
-		return {
-			ok: true,
-			input
-		};
-	} catch (error) {
-		return {
-			ok: false,
-			result: error instanceof AdvisoryFailure && error.reason === "budget" ? {
-				kind: "unavailable",
-				reason: "budget"
-			} : { kind: "invalid" }
-		};
-	}
-}
-function failureGap(output, change, reason) {
-	const side = change.to ? "head" : "base", gap = source$1(change, side, null);
-	gap.id += ":" + reason;
-	gap.reasons = [reason];
-	addSource(output, gap);
-	change.evidence.vulnerability = {
-		status: "unavailable",
-		reasons: [reason],
-		sourceIds: [gap.id]
-	};
-	output.lookups.push({
-		memberId: change.id,
-		side,
-		lookup: null,
-		reasons: [reason]
-	});
-	if (change.to && change.from) output.lookups.push({
-		memberId: change.id,
-		side: "base",
-		lookup: null,
-		reasons: [reason]
-	});
-}
-async function enrichMember(input, output, change, reader, cache) {
-	const original = structuredClone(change);
-	const checkpoint = {
-		sources: output.sources.length,
-		findings: output.findings.length,
-		lookups: output.lookups.length
-	};
-	try {
-		const head = change.to ? await collectSide(input, change, "head", output, reader, cache) : null;
-		const base = change.from ? await collectSide(input, change, "base", output, reader, cache) : null;
-		attachFindings(change, output, base, head);
-	} catch (error) {
-		output.sources.length = checkpoint.sources;
-		output.findings.length = checkpoint.findings;
-		output.lookups.length = checkpoint.lookups;
-		Object.assign(change, structuredClone(original));
-		failureGap(output, change, error instanceof AdvisoryFailure ? error.reason : "unknown");
-		advisoryCheck(fits(output, input), "budget");
-		return;
-	}
-	if (fits(output, input)) return;
-	output.sources.length = checkpoint.sources;
-	output.findings.length = checkpoint.findings;
-	output.lookups.length = checkpoint.lookups;
-	failureGap(output, change, "budget");
-	advisoryCheck(fits(output, input), "budget");
-}
-/** A stopped reader refuses every later read, so members after `last` are unresearched. */
-function markUnresearched$1(input, output, last, stopped) {
-	output.stopped = stopped;
-	for (const rest of output.changes.slice(output.changes.indexOf(last) + 1)) if (!("basis" in rest)) failureGap(output, rest, stopped);
-	advisoryCheck(fits(output, input), "budget");
-}
-async function enrichAdvisories(value, dependencies) {
-	const prepared = prepareAdvisoryInput(value);
-	if (!prepared.ok) return prepared.result;
-	const input = prepared.input;
-	const output = {
-		kind: "enriched",
-		binding: input.binding,
-		changes: structuredClone(input.changes),
-		sources: structuredClone(input.sources),
-		findings: [...input.findings],
-		lookups: []
-	};
-	const cache = /* @__PURE__ */ new Map();
-	try {
-		advisoryCheck(fits(output, input), "budget");
-		for (const change of output.changes) {
-			if ("basis" in change) continue;
-			await enrichMember(input, output, change, dependencies.reader, cache);
-			const stopped = dependencies.reader.stopped?.() ?? null;
-			if (stopped) {
-				markUnresearched$1(input, output, change, stopped);
-				break;
-			}
-		}
-		return freeze$3(output);
-	} catch (error) {
-		return {
-			kind: "unavailable",
-			reason: error instanceof AdvisoryFailure ? error.reason : "unknown"
-		};
-	}
-}
-function fits(output, input) {
-	return output.sources.length <= PACKET_LIMITS.sources && output.findings.length <= Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) && Buffer.byteLength(JSON.stringify(output)) <= Math.min(input.limits.maxRetainedBytes, PACKET_LIMITS.bytes);
-}
-
-// src/evidence/policy-signals-malware.ts
-function malwareValue(change, side) {
-	const instance = side === "head" ? change.to : change.from;
-	return instance && ("version" in instance ? instance.version : "ref" in instance ? instance.ref : "");
-}
-function malwareProvenance(change, side, lookup, record) {
-	const value = malwareValue(change, side);
-	return {
-		kind: "upstream",
-		url: record?.url ?? lookup.url,
-		title: record?.title ?? "Exact target malware query",
-		excerpt: change.ecosystem === "actions" ? "GitHub malware advisory result for this exact mapped action; this is not a scan of action code." : "GitHub malware advisory result for this exact target.",
-		excerptTruncated: false,
-		subjects: [{
-			memberId: change.id,
-			side,
-			value
-		}],
-		range: {
-			from: side === "base" ? value : null,
-			to: side === "head" ? value : null
-		},
-		...record ? {
-			advisoryId: record.id,
-			...record.range ? { affectedRange: record.range } : {}
-		} : {}
-	};
-}
-function malwareSource(input, change, side, lookup, record) {
-	const success = !!lookup && (!!record || lookup.complete);
-	return {
-		id: signalId(input.binding.identity, change.id, side, "malware", record ?? {
-			complete: lookup?.complete,
-			reasons: lookup?.reasons
-		}),
-		kind: "malware",
-		ecosystems: [change.ecosystem],
-		memberIds: [change.id],
-		status: success ? "available" : "unavailable",
-		reasons: success ? [] : [...lookup?.reasons ?? ["unsupported"]],
-		provenance: success ? malwareProvenance(change, side, lookup, record) : { kind: "unavailable" }
-	};
-}
-function reconcileMalware(lookup) {
-	const observations = /* @__PURE__ */ new Map();
-	for (const record of lookup.records) {
-		const group = observations.get(record.id) ?? {
-			severities: /* @__PURE__ */ new Set(),
-			ranges: /* @__PURE__ */ new Set()
-		};
-		group.severities.add(record.severity);
-		group.ranges.add(record.range);
-		observations.set(record.id, group);
-	}
-	const reconciled = reconcileRecords(lookup.records.map(({ severity: _severity, range, ...record }) => ({
-		...record,
-		...observations.get(record.id).ranges.size === 1 && range !== void 0 ? { range } : {}
-	})));
-	if ([...observations.values()].some((g) => g.severities.size > 1 || g.ranges.size > 1)) reconciled.reasons.push("conflict");
-	return {
-		...lookup,
-		records: reconciled.records,
-		reasons: [.../* @__PURE__ */ new Set([...lookup.reasons, ...reconciled.reasons])],
-		complete: lookup.complete && !reconciled.reasons.length
-	};
-}
-function priorMalwareClaims(output, change) {
-	return output.findings.filter((f) => f.kind === "malware" && f.memberId === change.id).map((f) => ({
-		finding: f,
-		advisoryId: output.sources.find((s) => f.references.includes(s.id) && s.provenance.kind === "upstream")?.provenance
-	}));
-}
-function checkPriorMalware(lookup, priorClaims) {
-	if (lookup?.complete && priorClaims.some(({ finding, advisoryId: p }) => p?.kind === "upstream" && finding.kind === "malware" && finding.applicability === "affects_proposed" !== lookup.records.some((r) => r.id === p.advisoryId && !r.withdrawn))) return {
-		...lookup,
-		complete: false,
-		reasons: [.../* @__PURE__ */ new Set([...lookup.reasons, "conflict"])]
-	};
-	return lookup;
-}
-function malwareFinding(input, output, change, record, source) {
-	retainSignalFinding(output, {
-		id: signalId(input.binding.identity, change.id, "malware", record.id),
-		memberId: change.id,
-		kind: "malware",
-		applicability: "affects_proposed",
-		...record.range ? { affectedRange: record.range } : {},
-		references: [source.id],
-		rationale: "The cited active malware advisory affects this exact proposed target.",
-		remediation: ["Do not merge this version; select an unaffected version."],
-		validation: ["Re-run the exact malware lookup before reconsidering."]
-	});
-}
-async function collectMemberMalware(input, output, change, reader, cache) {
-	const side = change.to ? "head" : "base";
-	const target = resolveAdvisoryTarget(input, change, side);
-	let lookup = null;
-	if (target) {
-		const key = JSON.stringify(target);
-		lookup = cache.get(key) ?? await reader.read(target);
-		cache.set(key, lookup);
-		lookup = reconcileMalware(lookup);
-	}
-	recordMemberMalware(input, output, change, side, target, lookup);
-}
-function recordMemberMalware(input, output, change, side, target, lookup) {
-	const priorClaims = priorMalwareClaims(output, change);
-	lookup = checkPriorMalware(lookup, priorClaims);
-	const query = malwareSource(input, change, side, lookup);
-	retainSignalSource(output, query);
-	const ids = [query.id];
-	for (const record of lookup?.records ?? []) {
-		const source = malwareSource(input, change, side, lookup, record);
-		retainSignalSource(output, source);
-		ids.push(source.id);
-		if (!change.to || record.withdrawn) continue;
-		if (priorClaims.some(({ advisoryId: p }) => p?.kind === "upstream" && p.advisoryId === record.id)) continue;
-		malwareFinding(input, output, change, record, source);
-	}
-	change.evidence.malware = {
-		status: lookup?.complete ? "available" : ids.length > 1 ? "partial" : "unavailable",
-		sourceIds: ids,
-		reasons: lookup?.complete ? [] : [...lookup?.reasons ?? ["unsupported"]]
-	};
-	output.attempts.push({
-		memberId: change.id,
-		side,
-		category: "malware",
-		url: lookup?.url ?? null,
-		outcome: lookup?.complete ? "available" : target ? "unavailable" : "skipped",
-		reasons: change.evidence.malware.reasons,
-		sourceIds: ids,
-		truncated: false
-	});
 }
 
 // node_modules/smol-toml/dist/error.js
@@ -21586,6 +21497,636 @@ async function enrichUpstream(value, dependencies) {
 		};
 	}
 }
+/**
+* The reasons a lost identity proof carries onto the lookups that needed it: the limit, time, rate
+* and access stops that SPEC-evidence-coverage §1.2 says a member keeps, each with its own next
+* action in §4. Any other upstream reason leaves those lookups `unsupported`.
+*/
+const IDENTITY_LOSS_REASONS = Object.freeze([
+	"budget",
+	"timeout",
+	"rate_limit",
+	"permission"
+]);
+/** Whether upstream tries an identity for this side: an Action, or a public registry package it can read. */
+function identityTried(input, change, side) {
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance) return false;
+	if ("action" in instance) return true;
+	if (!("source" in instance) || instance.source.kind !== "registry" || !URL.canParse(instance.source.identity) || !publicRegistry(change.ecosystem, new URL(instance.source.identity))) return false;
+	try {
+		return metadataTarget(input, change, side) !== null;
+	} catch {
+		return false;
+	}
+}
+/**
+* The side's own identity attempt reasons. When a rollback removed them, the member's upstream
+* evidence stands in, but only if upstream retained nothing for the member.
+*/
+function lostReasons(input, change, side) {
+	const attempts = input.attempts.filter((a) => a.memberId === change.id && a.side === side && (a.stage === "metadata" || a.stage === "mapping"));
+	const upstream = change.evidence.upstream;
+	const reasons = attempts.length ? attempts.flatMap((a) => a.reasons) : upstream.status === "unavailable" && !upstream.sourceIds.length ? upstream.reasons : [];
+	return [...new Set(reasons.filter((reason) => IDENTITY_LOSS_REASONS.includes(reason)))];
+}
+/** Every side whose identity proof upstream tried and lost to an allowlisted reason. */
+function identityGaps(input) {
+	const proven = new Set([...input.publicIdentities, ...input.actionVersions].map((p) => p.memberId + ":" + p.side));
+	return input.changes.flatMap((change) => "basis" in change ? [] : ["base", "head"].flatMap((side) => {
+		if (proven.has(change.id + ":" + side) || !identityTried(input, change, side)) return [];
+		const reasons = lostReasons(input, change, side);
+		return reasons.length ? [{
+			memberId: change.id,
+			side,
+			reasons
+		}] : [];
+	}));
+}
+
+// src/evidence/advisories.ts
+function actionTarget(input, change, side) {
+	const instance = side === "head" ? change.to : change.from;
+	if (!instance || !("action" in instance)) return null;
+	const proof = input.actionVersions?.find((p) => p.memberId === change.id && p.side === side);
+	if (!proof || proof.action !== instance.action || proof.ref !== instance.ref || !advisoryText(proof.name) || !advisoryText(proof.version) || !proof.sourceIds.length) return null;
+	const repository = instance.action.split("/").slice(0, 2).join("/");
+	if (proof.name.toLowerCase() !== repository.toLowerCase()) return null;
+	return proof.sourceIds.every((ref) => {
+		const source = input.sources.find((s) => s.id === ref), p = source?.provenance;
+		if (source?.status !== "available" || ![
+			"release",
+			"compare",
+			"metadata"
+		].includes(source.kind) || !source.memberIds.includes(change.id) || !source.ecosystems.includes("actions") || p?.kind !== "upstream") return false;
+		const url = new URL(p.url);
+		return url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash && url.pathname.toLowerCase().startsWith("/" + repository.toLowerCase() + "/") && p.subjects.some((s) => s.memberId === change.id && s.side === side && s.value === instance.ref);
+	}) ? {
+		ecosystem: "actions",
+		name: proof.name,
+		version: proof.version
+	} : null;
+}
+function resolveAdvisoryTarget(input, change, side) {
+	if (change.ecosystem === "actions") return actionTarget(input, change, side);
+	const instance = side === "head" ? change.to : change.from;
+	if (!instance || !("source" in instance) || instance.source.kind !== "registry") return null;
+	const origin = new URL(instance.source.identity);
+	if (!publicRegistry(change.ecosystem, origin)) return null;
+	const proof = input.publicIdentities.find((p) => p.memberId === change.id && p.side === side);
+	if (!proof || proof.ecosystem !== change.ecosystem || proof.name !== instance.name || proof.version !== instance.version || proof.sourceIdentity !== instance.source.identity || !proof.sourceIds.length) return null;
+	return proof.sourceIds.every((ref) => {
+		const source = input.sources.find((s) => s.id === ref), p = source?.provenance;
+		if (source?.status !== "available" || !["metadata", "install-script"].includes(source.kind) || !source.memberIds.includes(change.id) || !source.ecosystems.includes(change.ecosystem) || p?.kind !== "upstream") return false;
+		const url = new URL(p.url);
+		return url.origin === origin.origin && !url.username && !url.password && !url.hash && !url.search && p.subjects.some((s) => s.memberId === change.id && s.side === side && s.value === instance.version);
+	}) && advisoryText(proof.name) && advisoryText(proof.version) ? {
+		ecosystem: change.ecosystem === "uv" ? "pip" : "npm",
+		name: proof.name,
+		version: proof.version
+	} : null;
+}
+function comparisonManifest(change, side, path) {
+	const instance = side === "head" ? change.to : change.from;
+	if (!instance || !advisoryText(path)) return false;
+	if ("workflow" in instance) return path === instance.workflow;
+	const root = instance.root === "." ? "" : instance.root + "/";
+	return (change.ecosystem === "npm" ? ["package.json", "package-lock.json"] : ["pyproject.toml", "uv.lock"]).some((p) => path === root + p);
+}
+function rowApplies(row, change, side, target) {
+	return row.name === target.name && row.version === target.version && row.ecosystem === target.ecosystem && row.change_type === (side === "head" ? "added" : "removed") && comparisonManifest(change, side, row.manifest);
+}
+function matchingChanges(input, change, side, target, manifest) {
+	return input.changes.filter((c) => {
+		const s = side === "head" ? c.to : c.from;
+		return c.ecosystem === change.ecosystem && s && ("name" in s ? s.name : s.action) === target.name && ("version" in s ? s.version : "ref" in s ? s.ref : "") === target.version && comparisonManifest(c, side, manifest);
+	});
+}
+function appendComparisonRecords(row, target, records) {
+	if (row.package_url !== void 0) {
+		advisoryCheck(advisoryText(row.package_url), "conflict");
+		const ecosystem = {
+			npm: "npm",
+			pip: "pypi",
+			actions: "github"
+		}[target.ecosystem];
+		advisoryCheck(decodeURIComponent(row.package_url) === `pkg:${ecosystem}/${target.name}@${target.version}`, "conflict");
+	}
+	advisoryCheck(Array.isArray(row.vulnerabilities));
+	for (const value of row.vulnerabilities) records.push(comparisonAdvisory(value));
+}
+function comparisonRecords(input, change, side, target) {
+	const records = [], reasons = [];
+	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
+	for (const row of rows) {
+		if (!rowApplies(row, change, side, target)) continue;
+		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
+			reasons.push("conflict");
+			continue;
+		}
+		try {
+			appendComparisonRecords(row, target, records);
+		} catch (error) {
+			reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
+		}
+	}
+	return {
+		records,
+		reasons
+	};
+}
+function withComparison(input, change, side, target, lookup) {
+	const compared = comparisonRecords(input, change, side, target);
+	if (lookup.complete && compared.records.some((r) => !r.withdrawn && !lookup.records.some((other) => other.id === r.id && !other.withdrawn))) compared.reasons.push("conflict");
+	const reconciled = reconcileRecords([...lookup.records, ...compared.records]);
+	const records = reconciled.records;
+	const reasons = [.../* @__PURE__ */ new Set([
+		...lookup.reasons,
+		...compared.reasons,
+		...reconciled.reasons
+	])];
+	return {
+		...lookup,
+		records,
+		reasons,
+		complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
+		status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+	};
+}
+async function collectSide(input, change, side, output, reader, cache) {
+	const target = resolveAdvisoryTarget(input, change, side);
+	let lookup = null;
+	if (target) {
+		const key = JSON.stringify(target);
+		let checked = cache.get(key);
+		if (!checked) {
+			checked = await reader.read(target);
+			cache.set(key, checked);
+		}
+		lookup = withComparison(input, change, side, target, checked);
+	}
+	const missing = unresolvedReasons(input, change, side);
+	const evidence = source$1(change, side, lookup, void 0, missing);
+	addSource(output, evidence);
+	if (side === "head" || !change.to) change.evidence.vulnerability = {
+		status: lookup?.complete ? "available" : lookup?.records.length ? "partial" : "unavailable",
+		reasons: lookup?.complete ? [] : [...lookup?.reasons ?? missing],
+		sourceIds: [evidence.id]
+	};
+	output.lookups.push({
+		memberId: change.id,
+		side,
+		lookup,
+		reasons: lookup?.reasons ?? missing
+	});
+	const records = /* @__PURE__ */ new Map();
+	for (const record of lookup?.records ?? []) {
+		const positive = source$1(change, side, lookup, record);
+		addSource(output, positive);
+		records.set(record.id, positive);
+	}
+	return {
+		target,
+		lookup,
+		records
+	};
+}
+function instanceKey(instance) {
+	if ("action" in instance) return JSON.stringify([
+		instance.workflow,
+		instance.jobId,
+		instance.stepIndex,
+		instance.action,
+		instance.ref,
+		instance.refKind
+	]);
+	if ("specifiers" in instance) return JSON.stringify([
+		instance.root,
+		instance.name,
+		Object.entries(instance.specifiers).sort()
+	]);
+	if ("lockPath" in instance) return JSON.stringify([
+		instance.root,
+		instance.lockPath,
+		instance.name,
+		instance.version,
+		instance.source.kind,
+		instance.source.identity
+	]);
+	return JSON.stringify([
+		instance.root,
+		instance.name,
+		instance.version,
+		instance.source.kind,
+		instance.source.identity,
+		instance.marker,
+		instance.extras,
+		instance.groups
+	]);
+}
+function validateChangeShape(c) {
+	advisoryCheck(advisoryText(c.id) && c.id.length <= PACKET_LIMITS.idCodeUnits && [
+		"npm",
+		"uv",
+		"actions"
+	].includes(c.ecosystem));
+	advisoryCheck([
+		"direct",
+		"transitive",
+		"unknown"
+	].includes(c.role) && isPlainObject(c.evidence));
+	advisoryCheck((c.from === null || isPlainObject(c.from)) && (c.to === null || isPlainObject(c.to)));
+	advisoryCheck(c.kind === "update" ? c.from && c.to : c.kind === "addition" ? c.from === null && c.to : c.kind === "removal" && c.from && c.to === null);
+}
+function validateInstance(input, c, side, instance) {
+	const source = input.sources.find((s) => s.id === instance.sourceId), p = source?.provenance;
+	advisoryCheck(source?.kind === "file" && source.status === "available" && source.memberIds.includes(c.id) && source.ecosystems.includes(c.ecosystem));
+	advisoryCheck(p?.kind === "file" && p.revision === side && p.sha === (side === "base" ? input.binding.baseSha : input.binding.headSha) && isEvidencePath(p.path));
+	advisoryCheck(isDeepStrictEqual(p.repository, side === "base" ? input.binding.repository : input.binding.headRepository));
+}
+function validateChanges(input) {
+	const instances = /* @__PURE__ */ new Set();
+	for (const c of input.changes) {
+		validateChangeShape(c);
+		for (const [side, instance] of [["base", c.from], ["head", c.to]]) {
+			if (!instance) continue;
+			validateInstance(input, c, side, instance);
+			const key = JSON.stringify([
+				c.ecosystem,
+				side,
+				instanceKey(instance)
+			]);
+			advisoryCheck(!instances.has(key));
+			instances.add(key);
+		}
+	}
+}
+function validateSources(input) {
+	for (const s of input.sources) {
+		advisoryCheck(advisoryText(s.id) && s.id.length <= PACKET_LIMITS.idCodeUnits);
+		advisoryCheck(Array.isArray(s.ecosystems) && Array.isArray(s.memberIds) && s.memberIds.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(s.memberIds.every((id) => input.changes.some((c) => c.id === id)));
+		const p = s.provenance;
+		advisoryCheck(isPlainObject(p));
+		if (p.kind !== "upstream") continue;
+		const url = new URL(p.url);
+		advisoryCheck(url.protocol === "https:" && url.hostname && !url.username && !url.password && !/[\p{Cc}\p{Cs}]/u.test(p.url));
+		advisoryCheck(Array.isArray(p.subjects) && p.subjects.length <= PACKET_LIMITS.listEntries);
+	}
+	for (const f of input.findings) {
+		advisoryCheck(input.changes.some((c) => c.id === f.memberId));
+		advisoryCheck(Array.isArray(f.references) && f.references.length > 0 && f.references.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(f.references.every((id) => input.sources.some((s) => s.id === id && s.memberIds.includes(f.memberId))));
+	}
+}
+function validateProofs(input) {
+	const proofs = [...input.publicIdentities, ...input.actionVersions ?? []];
+	advisoryCheck(new Set(proofs.map((p) => JSON.stringify([p.memberId, p.side]))).size === proofs.length);
+	for (const p of proofs) {
+		const change = input.changes.find((c) => c.id === p.memberId);
+		advisoryCheck(change && (p.side === "base" || p.side === "head"));
+		advisoryCheck(p.side === "base" ? change.from : change.to);
+		advisoryCheck(advisoryText(p.name) && advisoryText(p.version));
+		advisoryCheck(Array.isArray(p.sourceIds) && p.sourceIds.length > 0 && p.sourceIds.length <= PACKET_LIMITS.listEntries);
+		advisoryCheck(new Set(p.sourceIds).size === p.sourceIds.length && p.sourceIds.every((id) => input.sources.some((s) => s.id === id)));
+	}
+}
+function validateGaps(input) {
+	if (input.identityGaps === void 0) return;
+	advisoryCheck(Array.isArray(input.identityGaps) && input.identityGaps.length <= 2 * PACKET_LIMITS.changes);
+	const sides = /* @__PURE__ */ new Set();
+	for (const g of input.identityGaps) {
+		const change = input.changes.find((c) => c.id === g.memberId);
+		advisoryCheck(change && !("basis" in change) && (g.side === "base" || g.side === "head") && (g.side === "base" ? change.from : change.to) && !sides.has(g.memberId + ":" + g.side) && Array.isArray(g.reasons) && g.reasons.length > 0 && g.reasons.every((r) => IDENTITY_LOSS_REASONS.includes(r)));
+		sides.add(g.memberId + ":" + g.side);
+	}
+}
+function validate(input) {
+	advisoryCheck(parseReviewBinding(input.binding));
+	advisoryCheck(Array.isArray(input.changes) && input.changes.length <= PACKET_LIMITS.changes);
+	advisoryCheck(Array.isArray(input.sources) && input.sources.length <= PACKET_LIMITS.sources);
+	advisoryCheck(Array.isArray(input.findings) && input.findings.length <= PACKET_LIMITS.findings);
+	advisoryCheck(Array.isArray(input.publicIdentities) && input.publicIdentities.length <= limit("advisories.maxLookups"));
+	advisoryCheck(new Set(input.changes.map((c) => c.id)).size === input.changes.length);
+	advisoryCheck(new Set(input.sources.map((s) => s.id)).size === input.sources.length);
+	advisoryCheck(input.actionVersions === void 0 || Array.isArray(input.actionVersions) && input.actionVersions.length <= limit("advisories.maxLookups"));
+	advisoryCheck(input.comparisons === void 0 || Array.isArray(input.comparisons) && input.comparisons.length <= PACKET_LIMITS.listEntries);
+	for (const c of input.comparisons ?? []) {
+		const b = input.binding;
+		advisoryCheck(isDeepStrictEqual(c.repository, b.repository) && isDeepStrictEqual(c.headRepository, b.headRepository) && c.baseSha === b.baseSha && c.headSha === b.headSha && c.mergeBaseSha === b.mergeBaseSha);
+		advisoryCheck(Array.isArray(c.records) && c.records.every(isPlainObject));
+	}
+	validateSources(input);
+	validateChanges(input);
+	validateProofs(input);
+	validateGaps(input);
+}
+function prepareAdvisoryInput(value) {
+	let input;
+	try {
+		advisoryCheck(isPlainObject(value));
+		const limits = advisoryLimits(value.limits);
+		input = copyAdvisoryData(value, limits);
+		validate(input);
+		return {
+			ok: true,
+			input
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			result: error instanceof AdvisoryFailure && error.reason === "budget" ? {
+				kind: "unavailable",
+				reason: "budget"
+			} : { kind: "invalid" }
+		};
+	}
+}
+function failureGap(output, change, reason) {
+	const side = change.to ? "head" : "base", gap = source$1(change, side, null);
+	gap.id += ":" + reason;
+	gap.reasons = [reason];
+	addSource(output, gap);
+	change.evidence.vulnerability = {
+		status: "unavailable",
+		reasons: [reason],
+		sourceIds: [gap.id]
+	};
+	output.lookups.push({
+		memberId: change.id,
+		side,
+		lookup: null,
+		reasons: [reason]
+	});
+	if (change.to && change.from) output.lookups.push({
+		memberId: change.id,
+		side: "base",
+		lookup: null,
+		reasons: [reason]
+	});
+}
+async function enrichMember(input, output, change, reader, cache) {
+	const original = structuredClone(change);
+	const checkpoint = {
+		sources: output.sources.length,
+		findings: output.findings.length,
+		lookups: output.lookups.length
+	};
+	try {
+		const head = change.to ? await collectSide(input, change, "head", output, reader, cache) : null;
+		const base = change.from ? await collectSide(input, change, "base", output, reader, cache) : null;
+		attachFindings(change, output, base, head);
+	} catch (error) {
+		output.sources.length = checkpoint.sources;
+		output.findings.length = checkpoint.findings;
+		output.lookups.length = checkpoint.lookups;
+		Object.assign(change, structuredClone(original));
+		failureGap(output, change, error instanceof AdvisoryFailure ? error.reason : "unknown");
+		advisoryCheck(fits(output, input), "budget");
+		return;
+	}
+	if (fits(output, input)) return;
+	output.sources.length = checkpoint.sources;
+	output.findings.length = checkpoint.findings;
+	output.lookups.length = checkpoint.lookups;
+	failureGap(output, change, "budget");
+	advisoryCheck(fits(output, input), "budget");
+}
+/** The side's target, or null when it has none; a resolver fault is left to the member's read. */
+function prePassTarget(input, change, side) {
+	if (!(side === "head" ? change.to : change.from)) return null;
+	try {
+		return resolveAdvisoryTarget(input, change, side);
+	} catch {
+		return null;
+	}
+}
+/**
+* The pre-pass (S1 Batched Lookup item 1): settles every eligible target of both sides in batches
+* before the per-member loop, so its requests and bytes count against the stage's reader share
+* rather than any member. `pip` reviewed targets are left to their per-member OSV reads (D1), and
+* a target no batch settles is read alone as before.
+*/
+async function settleTargets(input, output, reader) {
+	if (!reader.settle) return;
+	const targets = output.changes.filter((change) => !("basis" in change)).flatMap((change) => ["head", "base"].map((side) => prePassTarget(input, change, side))).filter((target) => target !== null && target.ecosystem !== "pip");
+	try {
+		if (targets.length) await reader.settle(targets);
+	} catch {}
+}
+/** Whether the pre-pass settled any of the member's targets, which `read` answers unsent. */
+function settledMember(input, change, reader) {
+	return ["head", "base"].some((side) => {
+		const target = prePassTarget(input, change, side);
+		return target !== null && reader.isSettled?.(target) === true;
+	});
+}
+/**
+* A stopped reader refuses every later request (S1 Batched Lookup item 3, per target). A member
+* after `last` with a settled target is still researched: its settled sides take their lookups,
+* and the stopped reader answers each unsettled side with the stop reason without a request. A
+* member with no settled target is unresearched with the stop reason.
+*/
+async function finishStopped(input, output, last, stopped, reader, cache) {
+	output.stopped = stopped;
+	for (const rest of output.changes.slice(output.changes.indexOf(last) + 1)) {
+		if ("basis" in rest) continue;
+		if (settledMember(input, rest, reader)) await enrichMember(input, output, rest, reader, cache);
+		else failureGap(output, rest, stopped);
+	}
+	advisoryCheck(fits(output, input), "budget");
+}
+async function enrichAdvisories(value, dependencies) {
+	const prepared = prepareAdvisoryInput(value);
+	if (!prepared.ok) return prepared.result;
+	const input = prepared.input;
+	const output = {
+		kind: "enriched",
+		binding: input.binding,
+		changes: structuredClone(input.changes),
+		sources: structuredClone(input.sources),
+		findings: [...input.findings],
+		lookups: []
+	};
+	const cache = /* @__PURE__ */ new Map();
+	try {
+		advisoryCheck(fits(output, input), "budget");
+		await settleTargets(input, output, dependencies.reader);
+		for (const change of output.changes) {
+			if ("basis" in change) continue;
+			await enrichMember(input, output, change, dependencies.reader, cache);
+			const stopped = dependencies.reader.stopped?.() ?? null;
+			if (stopped) {
+				await finishStopped(input, output, change, stopped, dependencies.reader, cache);
+				break;
+			}
+		}
+		return freeze$3(output);
+	} catch (error) {
+		return {
+			kind: "unavailable",
+			reason: error instanceof AdvisoryFailure ? error.reason : "unknown"
+		};
+	}
+}
+function fits(output, input) {
+	return output.sources.length <= PACKET_LIMITS.sources && output.findings.length <= Math.min(PACKET_LIMITS.findings, input.findings.length + input.limits.maxFindings) && Buffer.byteLength(JSON.stringify(output)) <= Math.min(input.limits.maxRetainedBytes, PACKET_LIMITS.bytes);
+}
+
+// src/evidence/policy-signals-malware.ts
+function malwareValue(change, side) {
+	const instance = side === "head" ? change.to : change.from;
+	return instance && ("version" in instance ? instance.version : "ref" in instance ? instance.ref : "");
+}
+function malwareProvenance(change, side, lookup, record) {
+	const value = malwareValue(change, side);
+	return {
+		kind: "upstream",
+		url: record?.url ?? lookup.url,
+		title: record?.title ?? "Exact target malware query",
+		excerpt: change.ecosystem === "actions" ? "GitHub malware advisory result for this exact mapped action; this is not a scan of action code." : lookup.batched && !record ? "GitHub malware advisory result for this exact target, checked in a complete batched query." : "GitHub malware advisory result for this exact target.",
+		excerptTruncated: false,
+		subjects: [{
+			memberId: change.id,
+			side,
+			value
+		}],
+		range: {
+			from: side === "base" ? value : null,
+			to: side === "head" ? value : null
+		},
+		...record ? {
+			advisoryId: record.id,
+			...record.range ? { affectedRange: record.range } : {}
+		} : {}
+	};
+}
+function malwareSource(input, change, side, lookup, record) {
+	const success = !!lookup && (!!record || lookup.complete);
+	return {
+		id: signalId(input.binding.identity, change.id, side, "malware", record ?? {
+			complete: lookup?.complete,
+			reasons: lookup?.reasons
+		}),
+		kind: "malware",
+		ecosystems: [change.ecosystem],
+		memberIds: [change.id],
+		status: success ? "available" : "unavailable",
+		reasons: success ? [] : [...lookup?.reasons ?? unresolvedReasons(input, change, side)],
+		provenance: success ? malwareProvenance(change, side, lookup, record) : { kind: "unavailable" }
+	};
+}
+function reconcileMalware(lookup) {
+	const observations = /* @__PURE__ */ new Map();
+	for (const record of lookup.records) {
+		const group = observations.get(record.id) ?? {
+			severities: /* @__PURE__ */ new Set(),
+			ranges: /* @__PURE__ */ new Set()
+		};
+		group.severities.add(record.severity);
+		group.ranges.add(record.range);
+		observations.set(record.id, group);
+	}
+	const reconciled = reconcileRecords(lookup.records.map(({ severity: _severity, range, ...record }) => ({
+		...record,
+		...observations.get(record.id).ranges.size === 1 && range !== void 0 ? { range } : {}
+	})));
+	if ([...observations.values()].some((g) => g.severities.size > 1 || g.ranges.size > 1)) reconciled.reasons.push("conflict");
+	return {
+		...lookup,
+		records: reconciled.records,
+		reasons: [.../* @__PURE__ */ new Set([...lookup.reasons, ...reconciled.reasons])],
+		complete: lookup.complete && !reconciled.reasons.length
+	};
+}
+function priorMalwareClaims(output, change) {
+	return output.findings.filter((f) => f.kind === "malware" && f.memberId === change.id).map((f) => ({
+		finding: f,
+		advisoryId: output.sources.find((s) => f.references.includes(s.id) && s.provenance.kind === "upstream")?.provenance
+	}));
+}
+function checkPriorMalware(lookup, priorClaims) {
+	if (lookup?.complete && priorClaims.some(({ finding, advisoryId: p }) => p?.kind === "upstream" && finding.kind === "malware" && finding.applicability === "affects_proposed" !== lookup.records.some((r) => r.id === p.advisoryId && !r.withdrawn))) return {
+		...lookup,
+		complete: false,
+		reasons: [.../* @__PURE__ */ new Set([...lookup.reasons, "conflict"])]
+	};
+	return lookup;
+}
+function malwareFinding(input, output, change, record, source) {
+	retainSignalFinding(output, {
+		id: signalId(input.binding.identity, change.id, "malware", record.id),
+		memberId: change.id,
+		kind: "malware",
+		applicability: "affects_proposed",
+		...record.range ? { affectedRange: record.range } : {},
+		references: [source.id],
+		rationale: "The cited active malware advisory affects this exact proposed target.",
+		remediation: ["Do not merge this version; select an unaffected version."],
+		validation: ["Re-run the exact malware lookup before reconsidering."]
+	});
+}
+/**
+* The malware pre-pass, run before the per-member loop: the reader settles what complete
+* `type=malware` batches can decide, npm versioned batches and `pip` discovery batches, so `read`
+* returns those lookups without a request. Its requests count against the malware reader's
+* share, not any member's. Actions malware keeps per-target lookups (Approved Batch Values), so
+* its targets are not sent. A reader without `settle`, or one that fails, leaves every target to
+* its own `read`.
+*/
+async function settleMalware(input, changes, reader) {
+	const targets = changes.flatMap((change) => {
+		if ("basis" in change) return [];
+		const target = resolveAdvisoryTarget(input, change, change.to ? "head" : "base");
+		return target && target.ecosystem !== "actions" ? [target] : [];
+	});
+	if (!reader.settle || !targets.length) return;
+	try {
+		await reader.settle(targets);
+	} catch {}
+}
+async function collectMemberMalware(input, output, change, reader, cache) {
+	const side = change.to ? "head" : "base";
+	const target = resolveAdvisoryTarget(input, change, side);
+	let lookup = null;
+	if (target) {
+		const key = JSON.stringify(target);
+		lookup = cache.get(key) ?? await reader.read(target);
+		cache.set(key, lookup);
+		lookup = reconcileMalware(lookup);
+	}
+	recordMemberMalware(input, output, change, side, target, lookup);
+}
+function recordMemberMalware(input, output, change, side, target, lookup) {
+	const priorClaims = priorMalwareClaims(output, change);
+	lookup = checkPriorMalware(lookup, priorClaims);
+	const query = malwareSource(input, change, side, lookup);
+	retainSignalSource(output, query);
+	const ids = [query.id];
+	for (const record of lookup?.records ?? []) {
+		const source = malwareSource(input, change, side, lookup, record);
+		retainSignalSource(output, source);
+		ids.push(source.id);
+		if (!change.to || record.withdrawn) continue;
+		if (priorClaims.some(({ advisoryId: p }) => p?.kind === "upstream" && p.advisoryId === record.id)) continue;
+		malwareFinding(input, output, change, record, source);
+	}
+	change.evidence.malware = {
+		status: lookup?.complete ? "available" : ids.length > 1 ? "partial" : "unavailable",
+		sourceIds: ids,
+		reasons: lookup?.complete ? [] : [...lookup?.reasons ?? unresolvedReasons(input, change, side)]
+	};
+	output.attempts.push({
+		memberId: change.id,
+		side,
+		category: "malware",
+		url: lookup?.url ?? null,
+		outcome: lookup?.complete ? "available" : target ? "unavailable" : "skipped",
+		reasons: change.evidence.malware.reasons,
+		sourceIds: ids,
+		truncated: false
+	});
+}
 
 // src/evidence/policy-signals-npm.ts
 function account(data) {
@@ -21730,8 +22271,11 @@ function comparePublishing(input, output, change, sides, times) {
 	}
 }
 async function npmSide(input, output, change, side, reader) {
-	const target = resolveAdvisoryTarget(input, change, side) ? metadataTarget(input, change, side) : null;
-	const result = reader && target ? await reader.read(target) : {
+	const eligible = resolveAdvisoryTarget(input, change, side), target = eligible ? metadataTarget(input, change, side) : null;
+	const result = !eligible ? {
+		kind: "unavailable",
+		reason: unresolvedReasons(input, change, side)[0]
+	} : reader && target ? await reader.read(target) : {
 		kind: "unavailable",
 		reason: "unsupported"
 	};
@@ -21950,7 +22494,10 @@ function unknownReleaseFacts(reason) {
 }
 async function pypiReleaseSide(input, change, side, instance, reader) {
 	const target = resolveAdvisoryTarget(input, change, side);
-	const result = target && reader ? await reader.read({
+	const result = !target ? {
+		kind: "unavailable",
+		reason: unresolvedReasons(input, change, side)[0]
+	} : reader ? await reader.read({
 		kind: "pypi",
 		name: target.name,
 		version: target.version,
@@ -22337,7 +22884,10 @@ async function collectNpmTimes(input, output, change, reader) {
 		const target = resolveAdvisoryTarget(input, change, side);
 		const versions = target ? npmTimeVersions(change, target.name) : [];
 		const key = JSON.stringify([target?.name, versions]);
-		const result = cache.get(key) ?? (target && reader ? await reader.read({
+		const result = !target ? {
+			kind: "unavailable",
+			reason: unresolvedReasons(input, change, side)[0]
+		} : cache.get(key) ?? (reader ? await reader.read({
 			name: target.name,
 			versions,
 			source: instance.source,
@@ -22448,8 +22998,10 @@ async function runMemberMalware(input, output, change, reader, cache) {
 /**
 * Runs one signals pass over the members, which arrive in research order (coverage §3.5). Once a
 * member crosses a packet limit (`run` returns false), every lower-priority member keeps its
-* `budget` reservation, so the cut is strictly by priority (§1.5) and no read is spent on a
-* result that could not be kept.
+* `budget` reservation, so the cut is strictly by priority (§1.5) and no member read is spent on
+* a result that could not be kept. The malware pre-pass is the exception: its batch reads are
+* charged to the stage's share, and a member below the cut keeps `budget` even when a batch
+* settled its lookup.
 */
 async function inPriorityOrder(changes, run) {
 	for (const change of changes) {
@@ -22475,6 +23027,7 @@ async function enrichPolicySignals(value, dependencies) {
 		signalBounds(input, output);
 		reserveSignals(input, output);
 		const cache = /* @__PURE__ */ new Map();
+		await settleMalware(input, output.changes, dependencies.malwareReader);
 		await inPriorityOrder(output.changes, (change) => runMemberMalware(input, output, change, dependencies.malwareReader, cache));
 		const lockfiles = dependencies.artifactSession && cacheLockfileReads(dependencies.artifactSession);
 		await inPriorityOrder(output.changes, (change) => runOptionalSignals(input, output, change, async () => {
@@ -26068,18 +26621,25 @@ function exactDecimal(name, value) {
 * `base + Σ rate × count`, rounded up, computed on exact decimals so a rate such as 1.1 never
 * picks up a binary rounding error that would push the share over a whole number.
 */
-function scaled(parameters, units, eligible, floor) {
-	const terms = [{
-		...exactDecimal("base", parameters.base),
+function exactShare(base, terms) {
+	const decimals = [{
+		...exactDecimal("base", base),
 		count: 1n
-	}, ...Object.entries(parameters.rates).map(([unit, rate]) => ({
-		...exactDecimal(unit, rate ?? 0),
-		count: BigInt(unit === "eligible" ? eligible : units[unit])
+	}, ...terms.map((term) => ({
+		...exactDecimal(term.name, term.rate),
+		count: BigInt(term.count)
 	}))];
-	const places = Math.max(...terms.map((term) => term.places));
+	const places = Math.max(...decimals.map((term) => term.places));
 	const scale = DECIMAL_BASE ** BigInt(places);
-	const numerator = terms.reduce((sum, term) => sum + term.digits * term.count * DECIMAL_BASE ** BigInt(places - term.places), 0n);
-	const total = Number((numerator + scale - 1n) / scale);
+	const numerator = decimals.reduce((sum, term) => sum + term.digits * term.count * DECIMAL_BASE ** BigInt(places - term.places), 0n);
+	return Number((numerator + scale - 1n) / scale);
+}
+function scaled(parameters, units, eligible, floor) {
+	const total = exactShare(parameters.base, Object.entries(parameters.rates).map(([unit, rate]) => ({
+		name: unit,
+		rate: rate ?? 0,
+		count: unit === "eligible" ? eligible : units[unit]
+	})));
 	return Math.min(parameters.ceiling, Math.max(floor, total));
 }
 function share(parameters, units, eligible = 0) {
@@ -26106,6 +26666,26 @@ function researchShares(units, parameters = RESEARCH_SHARE_PARAMETERS) {
 			readers
 		}
 	};
+}
+/** The register's collection registry request share, capped by the registry allocation. */
+const COLLECTION_REGISTRY_SHARE_PARAMETERS = Object.freeze({
+	base: limit("collection.share.registry.requests.base"),
+	ceiling: EVIDENCE_READ_ALLOCATION.registry.maxRequests,
+	rates: Object.freeze({ npm: limit("collection.share.registry.requests.rate.npm") })
+});
+/**
+* The collection registry reader's request share for a trusted npm inventory of `npmMembers`
+* members: `min(ceiling, base + rate × npmMembers)`, rounded up, and at least 1. Its byte share
+* stays fixed. These reads go to the npm registry, never to the GitHub quota.
+*/
+function collectionRegistryRequests(npmMembers, parameters = COLLECTION_REGISTRY_SHARE_PARAMETERS) {
+	if (!Number.isSafeInteger(npmMembers) || npmMembers < 0) throw new Error("invalid npm member count");
+	const total = exactShare(parameters.base, [{
+		name: "npm",
+		rate: parameters.rates.npm,
+		count: npmMembers
+	}]);
+	return Math.min(parameters.ceiling, Math.max(1, total));
 }
 
 // src/evidence/research-cache.ts
@@ -32188,12 +32768,14 @@ function createEvidenceCollectors(input) {
 		if (inventory.kind !== "inventory") return noInventory(inventory);
 		input.onNpmInventory?.(inventory);
 		const total = remaining$1(input);
+		const npmMembers = researchShareUnits(inventory.changes).eligible.registry;
 		const enriched = await enrichNpmEvidence({
 			inventory,
 			binding,
 			limits: {
 				...W2_EVIDENCE_LIMITS.graph,
 				...W2_EVIDENCE_LIMITS.registry,
+				maxRequests: collectionRegistryRequests(npmMembers),
 				...timeouts(W2_EVIDENCE_LIMITS.registry.requestTimeoutMs, total)
 			}
 		}, {
@@ -33016,6 +33598,7 @@ async function enrichAdvisoryStage(input, dependencies, readers, progress, fail,
 		findings: progress.findings,
 		publicIdentities: progress.publicIdentities,
 		actionVersions: progress.actionVersions,
+		identityGaps: progress.identityGaps,
 		limits: limitsForStage,
 		...input.comparison?.kind === "available" ? { comparisons: [input.comparison] } : {}
 	}, { reader: opened });
@@ -33045,6 +33628,7 @@ async function enrichSignalsStage(input, dependencies, readers, progress, fail, 
 		findings: progress.findings,
 		publicIdentities: progress.publicIdentities,
 		actionVersions: progress.actionVersions,
+		identityGaps: progress.identityGaps,
 		evaluationTime: input.evaluationTime,
 		limits: limitsForStage
 	}, {
@@ -33119,6 +33703,7 @@ async function runResearch(input) {
 			findings: packet.findings,
 			publicIdentities: [],
 			actionVersions: [],
+			identityGaps: [],
 			upstreamAttempts: [],
 			signalAttempts: []
 		};
@@ -33135,6 +33720,15 @@ async function runResearch(input) {
 		const sharedMetadata = metadata.kind === "ready" ? metadata : null;
 		if (sharedMetadata) readers.push(sharedMetadata);
 		await runStage("upstream", () => enrichUpstreamStage(input, upstreamDependencies, readers, progress, fail, shares, sharedMetadata ?? void 0));
+		const gapInput = {
+			changes: progress.changes,
+			sources: progress.sources,
+			...input.npmInventory ? { npmInventory: input.npmInventory } : {},
+			publicIdentities: progress.publicIdentities,
+			actionVersions: progress.actionVersions,
+			attempts: progress.upstreamAttempts
+		};
+		progress.identityGaps = identityGaps(gapInput);
 		await runStage("advisories", () => enrichAdvisoryStage(input, dependencies, readers, progress, fail, shares));
 		await runStage("signals", () => enrichSignalsStage(input, upstreamDependencies, readers, progress, fail, sharedMetadata, shares));
 		restorePacketOrder(progress, packet);

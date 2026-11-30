@@ -15,7 +15,13 @@ import { enrichPolicySignals } from './evidence/policy-signals.js';
 import type { SignalAttempt } from './evidence/policy-signals.js';
 import { createPolicySignalReader } from './evidence/policy-signals-read.js';
 import type { PolicyMetadataReader } from './evidence/policy-signals-read.js';
-import { enrichUpstream, type UpstreamAttempt } from './evidence/upstream.js';
+import {
+  enrichUpstream,
+  identityGaps,
+  type IdentityGap,
+  type IdentityGapInput,
+  type UpstreamAttempt,
+} from './evidence/upstream.js';
 import { createUpstreamReader, type TagExistenceMap } from './evidence/upstream-read.js';
 import { createResearchCache, type ResearchCache } from './evidence/research-cache.js';
 import { createGithubQuotaGuard, type GithubQuotaGuard } from './evidence/github-quota.js';
@@ -34,6 +40,7 @@ type EnrichedEvidence = { changes: unknown; sources: unknown; findings: unknown 
 type ResearchProgress = EnrichedEvidence & {
   publicIdentities: unknown;
   actionVersions: unknown;
+  identityGaps: readonly IdentityGap[];
   upstreamAttempts: readonly UpstreamAttempt[];
   signalAttempts: readonly SignalAttempt[];
 };
@@ -261,6 +268,7 @@ async function enrichAdvisoryStage(
       findings: progress.findings,
       publicIdentities: progress.publicIdentities,
       actionVersions: progress.actionVersions,
+      identityGaps: progress.identityGaps,
       limits: limitsForStage,
       ...(input.comparison?.kind === 'available' ? { comparisons: [input.comparison] } : {}),
     } as never,
@@ -310,6 +318,7 @@ async function enrichSignalsStage(
       findings: progress.findings,
       publicIdentities: progress.publicIdentities,
       actionVersions: progress.actionVersions,
+      identityGaps: progress.identityGaps,
       evaluationTime: input.evaluationTime,
       limits: limitsForStage,
     },
@@ -390,6 +399,7 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
       findings: packet.findings,
       publicIdentities: [],
       actionVersions: [],
+      identityGaps: [],
       upstreamAttempts: [],
       signalAttempts: [],
     };
@@ -417,6 +427,16 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
         sharedMetadata ?? undefined,
       ),
     );
+    // After upstream, including a failed stage's marks: the identities it tried and lost, and why.
+    const gapInput: IdentityGapInput = {
+      changes: progress.changes as readonly PacketChange[],
+      sources: progress.sources as IdentityGapInput['sources'],
+      ...(input.npmInventory ? { npmInventory: input.npmInventory } : {}),
+      publicIdentities: progress.publicIdentities as IdentityGapInput['publicIdentities'],
+      actionVersions: progress.actionVersions as IdentityGapInput['actionVersions'],
+      attempts: progress.upstreamAttempts,
+    };
+    progress.identityGaps = identityGaps(gapInput);
     await runStage('advisories', () =>
       enrichAdvisoryStage(input, dependencies, readers, progress, fail, shares),
     );

@@ -11,9 +11,11 @@ import * as policySignalsModule from './evidence/policy-signals.js';
 import {
   EVIDENCE_READ_ALLOCATION,
   EVIDENCE_READ_ENVELOPE,
+  RESEARCH_SHARE_PARAMETERS,
   researchShareUnits,
   researchShares,
 } from './budget.js';
+import { registered, registerShareParameters } from '../tests/parity/shares.js';
 import { researchOrder, runResearch, type ResearchObservation } from './research.js';
 import { limit } from './limits.js';
 import type { PacketChange } from './schema.js';
@@ -474,26 +476,55 @@ test('caps every reader at its share, so the readers together stay inside the en
   expect(upstream).toHaveLength(2);
   expect(advisory).toHaveLength(1);
   const { readers } = EVIDENCE_READ_ALLOCATION.signals;
+  // Each reader opens with the register's share for this packet, under its allocation ceiling.
+  const shares = researchShares(researchShareUnits(packet.changes));
+  const computed = shares.signals.readers;
   const expected = [
-    ['S2 upstream', upstream[0], EVIDENCE_READ_ALLOCATION.upstream],
-    ['advisory', advisory[0], EVIDENCE_READ_ALLOCATION.advisory],
-    ['malware', calls(advisoryReadModule.createMalwareReader)[0], readers.malware],
-    ['npm registry', registry[1], readers.registry],
+    ['S2 upstream', upstream[0], shares.upstream, EVIDENCE_READ_ALLOCATION.upstream],
+    ['advisory', advisory[0], shares.advisory, EVIDENCE_READ_ALLOCATION.advisory],
+    [
+      'malware',
+      calls(advisoryReadModule.createMalwareReader)[0],
+      computed.malware,
+      readers.malware,
+    ],
+    ['npm registry', registry[1], computed.registry, readers.registry],
     [
       'publish times',
       calls(publishTimesModule.createNpmPublishTimeReader)[0],
+      computed.publishTimes,
       readers.publishTimes,
     ],
-    ['metadata', calls(signalReadModule.createPolicySignalReader)[0], readers.metadata],
-    ['S3 upstream', upstream[1], readers.upstream],
+    [
+      'metadata',
+      calls(signalReadModule.createPolicySignalReader)[0],
+      computed.metadata,
+      readers.metadata,
+    ],
+    ['S3 upstream', upstream[1], computed.upstream, readers.upstream],
   ] as const;
-  for (const [name, actual, share] of expected)
+  for (const [name, actual, share, ceiling] of expected) {
     expect(actual, name).toMatchObject({
       maxRequests: share.maxRequests,
       maxTotalBytes: share.maxTotalBytes,
       maxResponseBytes: Math.min(MiB, share.maxTotalBytes),
     });
+    expect(share.maxRequests, name).toBeLessThanOrEqual(ceiling.maxRequests);
+    expect(share.maxTotalBytes, name).toBe(ceiling.maxTotalBytes);
+  }
+  // Three direct members (npm, Action, uv) and one transitive npm member: upstream
+  // 9 + 5.9 × 4 = 32.6, advisory 3 + 3 × 3 + 2 = 14, malware 2 + 2 × 3 + 1 × 4 = 12, and
+  // publish times 2 + 1.2 × 2 = 4.4, each rounded up and under its ceiling.
+  expect(researchShareUnits(packet.changes)).toMatchObject({ direct: 3, transitive: 1 });
+  expect([
+    shares.upstream.maxRequests,
+    shares.advisory.maxRequests,
+    computed.malware.maxRequests,
+    computed.publishTimes.maxRequests,
+  ]).toEqual([33, 14, 12, 5]);
+  expect(shares.upstream.maxRequests).toBeLessThan(EVIDENCE_READ_ALLOCATION.upstream.maxRequests);
   const used = expected.reduce((sum, [, actual]) => sum + actual.maxRequests, 0);
+  const ceilings = expected.reduce((sum, [, , , ceiling]) => sum + ceiling.maxRequests, 0);
   const bytes = expected.reduce((sum, [, actual]) => sum + actual.maxTotalBytes, 0);
   // The transport, evidence session, and registry shares hold the rest of the envelope.
   const others = [
@@ -501,9 +532,9 @@ test('caps every reader at its share, so the readers together stay inside the en
     EVIDENCE_READ_ALLOCATION.session,
     EVIDENCE_READ_ALLOCATION.registry,
   ];
-  expect(used + others.reduce((sum, share) => sum + share.maxRequests, 0)).toBe(
-    EVIDENCE_READ_ENVELOPE.maxRequests,
-  );
+  const otherRequests = others.reduce((sum, share) => sum + share.maxRequests, 0);
+  expect(ceilings + otherRequests).toBe(EVIDENCE_READ_ENVELOPE.maxRequests);
+  expect(used + otherRequests).toBeLessThan(EVIDENCE_READ_ENVELOPE.maxRequests);
   expect(bytes + others.reduce((sum, share) => sum + share.maxTotalBytes, 0)).toBe(
     EVIDENCE_READ_ENVELOPE.maxTotalBytes,
   );
@@ -574,6 +605,69 @@ test('opens each reader with the share scaled from the packet members', async ()
   expect(pick(stage.limits)).toEqual({
     maxRequests: expected.signals.maxRequests,
     maxTotalBytes: expected.signals.maxTotalBytes,
+  });
+});
+
+test('opens every research reader with its register limits and the share the register computes', async () => {
+  const { fixture, packet } = await scenario();
+  const readerMocks = [
+    upstreamReadModule.createUpstreamReader,
+    advisoryReadModule.createAdvisoryReader,
+    advisoryReadModule.createMalwareReader,
+    npmRegistryModule.createNpmRegistryReader,
+    publishTimesModule.createNpmPublishTimeReader,
+    signalReadModule.createPolicySignalReader,
+    policySignalsModule.enrichPolicySignals,
+  ];
+  for (const mock of readerMocks) vi.mocked(mock).mockClear();
+  // A deadline past the envelope's total time, so both timeouts are the envelope's own.
+  await runResearch({ ...base(fixture, packet), deadline: Number.MAX_SAFE_INTEGER });
+  const calls = (mock: unknown) =>
+    vi.mocked(mock as (value: unknown) => unknown).mock.calls.map(([value]) => value);
+  // Every value is read from the register here, and each share from the register's parameters.
+  const shares = researchShares(researchShareUnits(packet.changes), registerShareParameters());
+  const { readers } = shares.signals;
+  const upstream = calls(upstreamReadModule.createUpstreamReader);
+  // Registry calls are [S2 inner, S3 registry, S3 upstream inner]; only the middle one is research's.
+  const opened = [
+    ['S2 upstream', upstream[0], shares.upstream],
+    ['advisory', calls(advisoryReadModule.createAdvisoryReader)[0], shares.advisory],
+    ['malware', calls(advisoryReadModule.createMalwareReader)[0], readers.malware],
+    ['npm registry', calls(npmRegistryModule.createNpmRegistryReader)[1], readers.registry],
+    [
+      'publish times',
+      calls(publishTimesModule.createNpmPublishTimeReader)[0],
+      readers.publishTimes,
+    ],
+    ['metadata', calls(signalReadModule.createPolicySignalReader)[0], readers.metadata],
+    ['S3 upstream', upstream[1], readers.upstream],
+  ] as const;
+  for (const [name, actual, share] of opened)
+    expect(actual, name).toEqual({
+      maxRequests: share.maxRequests,
+      maxPages: share.maxRequests,
+      maxTagCandidates: registered('research.maxTagCandidates'),
+      maxTagDepth: registered('research.maxTagDepth'),
+      maxResponseBytes: Math.min(
+        registered('evidence.envelope.maxResponseBytes'),
+        share.maxTotalBytes,
+      ),
+      maxTotalBytes: share.maxTotalBytes,
+      maxJsonEntries: registered('research.maxJsonEntries'),
+      maxJsonDepth: registered('research.maxJsonDepth'),
+      maxWork: registered('research.maxWork'),
+      maxRetainedBytes: registered('research.maxRetainedBytes'),
+      maxAttempts: registered('research.maxAttempts'),
+      maxFindings: registered('research.maxFindings'),
+      requestTimeoutMs: registered('evidence.envelope.requestTimeoutMs'),
+      totalTimeoutMs: registered('evidence.envelope.totalTimeoutMs'),
+    });
+  const stage = calls(policySignalsModule.enrichPolicySignals)[0] as {
+    limits: { maxRequests: number; maxTotalBytes: number };
+  };
+  expect(stage.limits).toMatchObject({
+    maxRequests: shares.signals.maxRequests,
+    maxTotalBytes: shares.signals.maxTotalBytes,
   });
 });
 
@@ -716,6 +810,8 @@ test('a run with no GitHub rate-limit stop has no retry time, even when OSV is r
   const { fixture, packet } = await scenario();
   const plain = await runResearch(base(fixture, packet));
   if (plain.kind !== 'ready') throw new Error(plain.kind);
+  // The direct-member rates cover the fixture's Actions and pip lookups under the fitted shares.
+  expect(JSON.stringify(plain.packet)).not.toContain('budget');
   expect(plain.packet.retryAfter).toBeNull();
   const osvLimited = await runResearch({
     ...base(fixture, packet),
@@ -781,36 +877,84 @@ test('still runs, with request timeouts no longer than the time left, near the d
   }
 });
 
-test('researches a group of 32 changed packages without exhausting any reader', async () => {
-  // One npm anchor, one Action, one uv package, and 29 npm children.
-  const { fixture, packet } = await scenario({ children: 29 } as never);
-  expect(packet.changes.length).toBe(32);
-  const counts: Record<string, number> = {};
-  const bump = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
+test.each([true, false])(
+  'researches a group of 32 changed packages without exhausting any reader; batched=%s',
+  async (batched) => {
+    // One npm anchor, one Action, one uv package, and 29 npm children.
+    const { fixture, packet } = await scenario({ children: 29 } as never);
+    expect(packet.changes.length).toBe(32);
+    if (!batched) await dropAdvisoryPrePass();
+    const counts: Record<string, number> = {};
+    const bump = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
+    // The register's shares cover the group batched and unbatched: 3 direct and 29 transitive
+    // members give advisory 3 + 3 × 3 + 2 × 29 = 70 and malware 2 + 2 × 3 + 1 × 32 = 40.
+    expect(researchShares(researchShareUnits(packet.changes))).toMatchObject({
+      advisory: { maxRequests: 70 },
+      signals: { readers: { malware: { maxRequests: 40 } } },
+    });
+    const result = await runResearch({
+      ...base(fixture, packet),
+      fetch: async (url, init) => {
+        const target = new URL(url);
+        if (target.pathname.startsWith('/advisories'))
+          bump(target.searchParams.get('type') === 'malware' ? 'malware' : 'advisory');
+        return fixture.fetch(url, init);
+      },
+    });
+    expect(result.kind).toBe('ready');
+    if (result.kind !== 'ready') return;
+    expect(result.unavailable).toEqual([]);
+    // Every package was looked up, and none was cut short by a share running out. Malware is
+    // settled in batches: one npm batch for all 30 npm packages, one pip discovery batch and the
+    // hit's versioned query, and the Action's own discovery and versioned query.
+    const { readers } = EVIDENCE_READ_ALLOCATION.signals;
+    expect(counts.malware).toBe(5);
+    expect(
+      result.packet.changes.every((c) => 'basis' in c || c.evidence.malware.status === 'available'),
+    ).toBe(true);
+    expect(counts.malware).toBeLessThanOrEqual(readers.malware.maxRequests);
+    // Reviewed advisories take one npm batch per side, and the Action's discovery batch, whose
+    // hit sends both versioned queries. Read alone, they still fit the cost-sized share.
+    if (batched) expect(counts.advisory).toBe(5);
+    else expect(counts.advisory).toBeGreaterThan(50);
+    expect(counts.advisory).toBeLessThanOrEqual(EVIDENCE_READ_ALLOCATION.advisory.maxRequests);
+    for (const change of result.packet.changes)
+      if (!('basis' in change)) expect(change.evidence.vulnerability.status).toBe('available');
+    // No stage of research ran out of any share, in the packet or in its own attempt records.
+    expect(JSON.stringify(result.packet)).not.toContain('budget');
+    expect(JSON.stringify(result.upstreamAttempts)).not.toContain('budget');
+    expect(JSON.stringify(result.signalAttempts)).not.toContain('budget');
+    expect(result.signalAttempts.length).toBeGreaterThan(0);
+    expect(result.upstreamAttempts.length).toBeGreaterThan(0);
+  },
+);
+
+test('a uv change of one direct and seven transitive pip packages keeps every vulnerability check', async () => {
+  const CHILDREN = 7;
+  const { fixture, packet } = await scenario({ uvChildren: CHILDREN });
+  const uv = packet.changes.filter((c) => c.ecosystem === 'uv' && !('basis' in c));
+  expect(uv.map((c) => c.role).sort()).toEqual([
+    'direct',
+    ...Array.from({ length: CHILDREN }, () => 'transitive'),
+  ]);
+  // pip reviewed lookups go to OSV one target at a time, two per member (base and head); the
+  // transitive rate is sized for that: the advisory share is 3 + 3 × 3 + 2 × 8 = 28 for these
+  // 16 OSV lookups and the npm batches and Action. At a transitive rate of 0.2 it would be
+  // 3 + 3 × 3 + 0.2 × 8, rounded up to 14, and pip members would end with `budget`.
+  let osv = 0;
   const result = await runResearch({
     ...base(fixture, packet),
     fetch: async (url, init) => {
-      const target = new URL(url);
-      if (target.pathname.startsWith('/advisories'))
-        bump(target.searchParams.get('type') === 'malware' ? 'malware' : 'advisory');
+      if (new URL(url).host === 'api.osv.dev') osv++;
       return fixture.fetch(url, init);
     },
   });
-  expect(result.kind).toBe('ready');
-  if (result.kind !== 'ready') return;
-  expect(result.unavailable).toEqual([]);
-  // Every package was looked up, and none was cut short by a share running out.
-  const { readers } = EVIDENCE_READ_ALLOCATION.signals;
-  expect(counts.malware).toBeGreaterThan(25);
-  expect(counts.malware).toBeLessThanOrEqual(readers.malware.maxRequests);
-  expect(counts.advisory).toBeGreaterThan(50);
-  expect(counts.advisory).toBeLessThanOrEqual(EVIDENCE_READ_ALLOCATION.advisory.maxRequests);
-  // No stage of research ran out of any share, in the packet or in its own attempt records.
+  if (result.kind !== 'ready') throw new Error(result.kind);
+  expect(osv).toBe(2 * (CHILDREN + 1));
+  for (const change of result.packet.changes)
+    if (change.ecosystem === 'uv' && !('basis' in change))
+      expect(change.evidence.vulnerability, change.id).toMatchObject({ status: 'available' });
   expect(JSON.stringify(result.packet)).not.toContain('budget');
-  expect(JSON.stringify(result.upstreamAttempts)).not.toContain('budget');
-  expect(JSON.stringify(result.signalAttempts)).not.toContain('budget');
-  expect(result.signalAttempts.length).toBeGreaterThan(0);
-  expect(result.upstreamAttempts.length).toBeGreaterThan(0);
 });
 
 const PLACEHOLDER = { status: 'unavailable', reasons: ['missing'], sourceIds: [] };
@@ -855,6 +999,496 @@ test('runs advisory lookups for members with retained identities after an upstre
     .filter((url) => url.includes('/advisories') && url.includes('type=reviewed'))
     .map((url) => decodeURIComponent(new URL(url).search));
   expect(reviewed.some((query) => query.includes('ecosystem=npm&affects=orbit@2.0.0'))).toBe(true);
+});
+
+type ReadyResearch = Extract<Awaited<ReturnType<typeof runResearch>>, { kind: 'ready' }>;
+type ResearchedChange = ReadyResearch['packet']['changes'][number];
+
+/** The members upstream left with nothing retained, with the reasons it recorded for them. */
+function cutMembers(packet: ReadyResearch['packet'], reason: string) {
+  return packet.changes.filter(
+    (change) =>
+      !('basis' in change) &&
+      change.evidence.upstream.status === 'unavailable' &&
+      change.evidence.upstream.sourceIds.length === 0 &&
+      change.evidence.upstream.reasons.includes(reason as never),
+  );
+}
+
+/** Each cut member reports the upstream stop's reason, never `unsupported`, in every lookup category. */
+function expectStopReason(
+  result: ReadyResearch,
+  cut: readonly ResearchedChange[],
+  reason: string,
+  registryCategories: Readonly<Partial<Record<'npm' | 'uv', readonly string[]>>> = {},
+) {
+  for (const change of cut) {
+    const categories = ['vulnerability', 'malware'];
+    if (change.ecosystem === 'npm') categories.push('publishTime');
+    if (change.ecosystem !== 'actions')
+      categories.push(...(registryCategories[change.ecosystem] ?? []));
+    for (const category of categories) {
+      const evidence = (
+        change.evidence as Readonly<Record<string, ResearchedChange['evidence']['upstream']>>
+      )[category];
+      expect(evidence, `${change.id} ${category}`).toMatchObject({
+        status: 'unavailable',
+        reasons: [reason],
+      });
+      expect(evidence?.sourceIds.length, `${change.id} ${category} sources`).toBeGreaterThan(0);
+      for (const id of evidence?.sourceIds ?? []) {
+        const reasons = result.packet.sources.find((s) => s.id === id)?.reasons;
+        expect(reasons, `${change.id} ${category} source ${id}`).toEqual([reason]);
+      }
+    }
+  }
+}
+
+// The #439 reproduction cuts the upstream share, the stage that establishes identity proofs.
+test('a member whose identity proof an exhausted upstream share cut reports budget, not unsupported (#439)', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // A two-request upstream share runs out after the first npm and PyPI identity proofs, between
+  // members, so no member keeps one side's proof and loses the other's.
+  const shareParameters = {
+    ...RESEARCH_SHARE_PARAMETERS,
+    upstream: {
+      ...RESEARCH_SHARE_PARAMETERS.upstream,
+      requests: { base: 2, ceiling: 2, rates: {} },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'budget' });
+  const cut = cutMembers(result.packet, 'budget');
+  // The Action lost its ref mapping to the same stop. Metadata is read ahead for every member, so
+  // the PyPI member and one npm member keep their proofs.
+  expect(cut.map((change) => change.ecosystem).sort()).toEqual([
+    'actions',
+    'npm',
+    'npm',
+    'npm',
+    'npm',
+  ]);
+  // The npm metadata categories share the vulnerability rule.
+  expectStopReason(result, cut, 'budget', { npm: ['trust', 'publisher', 'deprecation'] });
+  // The members that kept their proofs were looked up.
+  const kept = result.packet.changes.filter(
+    (change) => change.evidence.vulnerability.status === 'available',
+  );
+  expect(kept.map((change) => change.ecosystem).sort()).toEqual(['npm', 'uv']);
+});
+
+test('a PyPI member whose identity proof an exhausted upstream share cut reports budget, not unsupported (#439)', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // A one-request upstream share runs out before any identity proof, the PyPI member's included.
+  const shareParameters = {
+    ...RESEARCH_SHARE_PARAMETERS,
+    upstream: {
+      ...RESEARCH_SHARE_PARAMETERS.upstream,
+      requests: { base: 1, ceiling: 1, rates: {} },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'budget' });
+  const cut = cutMembers(result.packet, 'budget');
+  const uv = cut.filter((change) => change.ecosystem === 'uv');
+  expect(uv).toHaveLength(1);
+  // The PyPI metadata categories share the vulnerability rule.
+  expectStopReason(result, uv, 'budget', { uv: ['publishTime', 'deprecation'] });
+});
+
+test('a member whose identity proof a rate-limited upstream read cut reports rate_limit (#439)', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // The registry and GitHub repository reads are throttled, so upstream blocks both origins: the
+  // npm members and the Action lose their identity reads, while uv metadata still arrives.
+  const throttled = (url: URL) =>
+    url.origin === 'https://registry.npmjs.org' ||
+    (url.origin === 'https://api.github.com' && url.pathname.startsWith('/repos/'));
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url, init) =>
+      throttled(new URL(url))
+        ? new Response('{}', { status: 429, headers: { 'content-type': 'application/json' } })
+        : fixture.fetch(url, init),
+  });
+  if (result.kind !== 'ready') throw new Error('research');
+  const cut = cutMembers(result.packet, 'rate_limit');
+  expect(cut.filter((change) => change.ecosystem === 'npm')).toHaveLength(5);
+  expect(cut.filter((change) => change.ecosystem === 'actions')).toHaveLength(1);
+  expectStopReason(result, cut, 'rate_limit');
+});
+
+test('a public registry member whose identity is missing upstream stays unsupported', async () => {
+  const { fixture, packet } = await scenario({ missingPyPI: true });
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready') throw new Error('research');
+  const uv = result.packet.changes.find((change) => change.ecosystem === 'uv');
+  expect(uv?.evidence.upstream.reasons).not.toContain('budget');
+  expect(uv?.evidence.vulnerability.reasons).toEqual(['unsupported']);
+  expect(uv?.evidence.malware.reasons).toEqual(['unsupported']);
+});
+
+test('a side whose own identity read failed carries its reason while the other side keeps its proof (#439)', async () => {
+  const { fixture, packet } = await scenario();
+  // Only orbit's base registry read is refused, so its head proof stands.
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url, init) =>
+      url === 'https://registry.npmjs.org/orbit/1.0.0'
+        ? new Response('{}', { status: 401, headers: { 'content-type': 'application/json' } })
+        : fixture.fetch(url, init),
+  });
+  if (result.kind !== 'ready') throw new Error('research');
+  const orbit = result.packet.changes.find(
+    (change) =>
+      change.ecosystem === 'npm' && change.to && 'name' in change.to && change.to.name === 'orbit',
+  );
+  if (!orbit) throw new Error('orbit');
+  expect(orbit.evidence.vulnerability.status).toBe('available');
+  // Malware reads only the reviewed side; the base advisory lookup is the one the base read cut.
+  const failed = result.packet.sources.filter(
+    (s) => s.kind === 'advisory' && s.memberIds.includes(orbit.id) && s.status === 'unavailable',
+  );
+  expect(failed.map((s) => s.reasons)).toEqual([['permission']]);
+});
+
+/** Collected changes as upstream would leave them after a budget stop, with no proof or attempt. */
+async function budgetCut() {
+  const { fixture, packet } = await scenario();
+  const changes = structuredClone(packet.changes) as PacketChange[];
+  for (const change of changes)
+    change.evidence.upstream = { status: 'unavailable', reasons: ['budget'], sourceIds: [] };
+  const orbit = changes.find(
+    (c) => c.ecosystem === 'npm' && c.to && 'name' in c.to && c.to.name === 'orbit',
+  )!;
+  const input = {
+    changes,
+    sources: packet.sources as never,
+    npmInventory: structuredClone(fixture.npm) as never,
+    publicIdentities: [],
+    actionVersions: [],
+    attempts: [],
+  };
+  const gapsFor = (id: string) =>
+    upstreamModule
+      .identityGaps(input)
+      .filter((g) => g.memberId === id)
+      .map((g) => [g.side, g.reasons]);
+  return { input, orbit, gapsFor };
+}
+
+test('a budget stop gives a public npm member with lock integrity a gap on both sides', async () => {
+  const { orbit, gapsFor } = await budgetCut();
+  expect(gapsFor(orbit.id)).toEqual([
+    ['base', ['budget']],
+    ['head', ['budget']],
+  ]);
+});
+
+test('a private-registry npm member cut by a budget stop stays unsupported', async () => {
+  const { input, orbit, gapsFor } = await budgetCut();
+  // The lockfile node agrees with the change, so only the registry origin rules the member out.
+  const identity = 'https://npm.example.com/';
+  for (const side of ['from', 'to'] as const) {
+    const instance = orbit[side] as {
+      source: { identity: string };
+      root: string;
+      lockPath: string;
+    };
+    instance.source.identity = identity;
+    const root = (
+      input.npmInventory as { roots: { root: string; base: never; head: never }[] }
+    ).roots.find((r) => r.root === instance.root)!;
+    const node = (
+      root[side === 'from' ? 'base' : 'head'] as {
+        packages: Record<string, { instance: { source: { identity: string } } }>;
+      }
+    ).packages[instance.lockPath]!;
+    node.instance.source.identity = identity;
+  }
+  expect(gapsFor(orbit.id)).toEqual([]);
+});
+
+test('an npm member without lock integrity cut by a budget stop stays unsupported', async () => {
+  const { input, orbit, gapsFor } = await budgetCut();
+  const instance = orbit.to as { root: string; lockPath: string };
+  const root = (
+    input.npmInventory as {
+      roots: { root: string; head: { packages: Record<string, { integrity: string | null }> } }[];
+    }
+  ).roots.find((r) => r.root === instance.root)!;
+  root.head.packages[instance.lockPath]!.integrity = null;
+  // Upstream never tries the head identity without integrity; the base side still has a gap.
+  expect(gapsFor(orbit.id)).toEqual([['base', ['budget']]]);
+});
+
+test.each([
+  ['partial with retained sources', 'partial', true],
+  ['unavailable with retained sources', 'unavailable', true],
+  ['partial with nothing retained', 'partial', false],
+] as const)(
+  'a budget-cut member whose upstream is %s and has no proof stays unsupported',
+  async (_name, status, retained) => {
+    const { orbit, gapsFor } = await budgetCut();
+    orbit.evidence.upstream = {
+      status,
+      reasons: ['budget'],
+      sourceIds: retained ? [orbit.to!.sourceId] : [],
+    };
+    expect(gapsFor(orbit.id)).toEqual([]);
+  },
+);
+
+test('only budget, timeout, rate_limit and permission pass from upstream to lookups', async () => {
+  const { orbit, gapsFor } = await budgetCut();
+  orbit.evidence.upstream = {
+    status: 'unavailable',
+    reasons: ['malformed', 'conflict', 'missing', 'unknown', 'timeout'],
+    sourceIds: [],
+  };
+  expect(gapsFor(orbit.id)).toEqual([
+    ['base', ['timeout']],
+    ['head', ['timeout']],
+  ]);
+  orbit.evidence.upstream = {
+    status: 'unavailable',
+    reasons: ['malformed', 'conflict'],
+    sourceIds: [],
+  };
+  expect(gapsFor(orbit.id)).toEqual([]);
+});
+
+/** The advisory and signals stage inputs research built, with members to aim identity gaps at. */
+async function stageInputs() {
+  const { fixture, packet } = await scenario({ declaration: true, extras: true });
+  vi.mocked(advisoryModule.enrichAdvisories).mockClear();
+  vi.mocked(policySignalsModule.enrichPolicySignals).mockClear();
+  await runResearch(base(fixture, packet));
+  const [advisory, advisoryDeps] = vi.mocked(advisoryModule.enrichAdvisories).mock.calls[0]!;
+  const [signals, signalDeps] = vi.mocked(policySignalsModule.enrichPolicySignals).mock.calls[0]!;
+  const find = (match: (change: ResearchedChange) => boolean) => {
+    const change = packet.changes.find(match);
+    if (!change) throw new Error('fixture member');
+    return change.id;
+  };
+  return {
+    advisory: (gaps: unknown) =>
+      advisoryModule.enrichAdvisories(
+        { ...(advisory as object), identityGaps: gaps } as never,
+        advisoryDeps,
+      ),
+    signals: (gaps: unknown) =>
+      policySignalsModule.enrichPolicySignals(
+        { ...(signals as object), identityGaps: gaps } as never,
+        signalDeps,
+      ),
+    updated: find((c) => !('basis' in c) && c.ecosystem === 'npm' && !!c.from && !!c.to),
+    added: find((c) => !('basis' in c) && !c.from && !!c.to),
+    declaration: find((c) => 'basis' in c),
+  };
+}
+type Members = Awaited<ReturnType<typeof stageInputs>>;
+
+test.each([
+  [
+    'an unknown member',
+    (_m: Members) => [{ memberId: 'npm:none', side: 'head', reasons: ['budget'] }],
+  ],
+  ['side x', (m: Members) => [{ memberId: m.updated, side: 'x', reasons: ['budget'] }]],
+  ['empty reasons', (m: Members) => [{ memberId: m.updated, side: 'head', reasons: [] }]],
+  [
+    'a reason outside the allowlist',
+    (m: Members) => [{ memberId: m.updated, side: 'head', reasons: ['malformed'] }],
+  ],
+  [
+    'a non-array input',
+    (m: Members) => ({ memberId: m.updated, side: 'head', reasons: ['budget'] }),
+  ],
+  [
+    'more entries than the length bound',
+    (m: Members) =>
+      Array.from({ length: 2 * schemaModule.PACKET_LIMITS.changes + 1 }, () => ({
+        memberId: m.updated,
+        side: 'head',
+        reasons: ['budget'],
+      })),
+  ],
+  [
+    'a duplicate member and side',
+    (m: Members) => [
+      { memberId: m.updated, side: 'head', reasons: ['budget'] },
+      { memberId: m.updated, side: 'head', reasons: ['timeout'] },
+    ],
+  ],
+  [
+    'a side with no instance',
+    (m: Members) => [{ memberId: m.added, side: 'base', reasons: ['budget'] }],
+  ],
+  [
+    'a declaration-basis change',
+    (m: Members) => [{ memberId: m.declaration, side: 'head', reasons: ['budget'] }],
+  ],
+] as const)('advisory and signals inputs reject identity gaps with %s', async (_name, gaps) => {
+  const inputs = await stageInputs();
+  expect((await inputs.advisory(gaps(inputs))).kind).toBe('invalid');
+  expect((await inputs.signals(gaps(inputs))).kind).toBe('invalid');
+});
+
+test('advisory and signals inputs accept a well-formed identity gap', async () => {
+  const inputs = await stageInputs();
+  const gaps = [
+    { memberId: inputs.updated, side: 'base', reasons: ['budget'] },
+    { memberId: inputs.updated, side: 'head', reasons: ['rate_limit', 'permission'] },
+  ];
+  expect((await inputs.advisory(gaps)).kind).toBe('enriched');
+  expect((await inputs.signals(gaps)).kind).toBe('enriched');
+});
+
+test('a whole-stage upstream failure gives every identity lookup the stage reason (#439)', async () => {
+  const { fixture, packet } = await scenario();
+  vi.mocked(upstreamModule.enrichUpstream).mockResolvedValueOnce({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'budget' });
+  const lookups = result.packet.changes.filter((change) => !('basis' in change));
+  expect(lookups.map((change) => change.ecosystem).sort()).toEqual(['actions', 'npm', 'npm', 'uv']);
+  for (const change of lookups)
+    for (const category of ['vulnerability', 'malware'] as const)
+      expect(change.evidence[category].reasons, `${change.id} ${category}`).toEqual(['budget']);
+});
+
+test('a lock node that disagrees with its change gives no identity gap', async () => {
+  const { input, orbit, gapsFor } = await budgetCut();
+  const instance = orbit.to as { root: string; lockPath: string };
+  const root = (
+    input.npmInventory as {
+      roots: {
+        root: string;
+        head: { packages: Record<string, { instance: { version: string } }> };
+      }[];
+    }
+  ).roots.find((r) => r.root === instance.root)!;
+  // The node check throws on the disagreement; upstream never researches such a side.
+  root.head.packages[instance.lockPath]!.instance.version = '9.9.9';
+  expect(gapsFor(orbit.id)).toEqual([['base', ['budget']]]);
+});
+
+const BATCHED_EXCERPT = 'A complete batched query checked reviewed advisories for this target.';
+const SINGLETON_EXCERPT =
+  'The complete exact-version query checked reviewed advisories for this target.';
+
+/** Makes the next advisory reader one without `settle`, so its stage reads every target alone. */
+async function dropAdvisoryPrePass() {
+  const actual = await vi.importActual<typeof import('./evidence/advisory-read.js')>(
+    './evidence/advisory-read.js',
+  );
+  vi.mocked(advisoryReadModule.createAdvisoryReader).mockImplementationOnce((...args) => {
+    const reader = actual.createAdvisoryReader(...args);
+    return reader.kind === 'ready' ? { ...reader, settle: undefined } : reader;
+  });
+}
+
+/** Runs research once, with or without the advisory pre-pass, counting reviewed GitHub queries. */
+async function advisoryRun(batched: boolean) {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true, children: 3 } as never);
+  if (!batched) await dropAdvisoryPrePass();
+  const sent: string[] = [];
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url, init) => {
+      const target = new URL(url);
+      if (target.pathname === '/advisories' && target.searchParams.get('type') === 'reviewed')
+        sent.push(url);
+      return fixture.fetch(url, init);
+    },
+  });
+  if (result.kind !== 'ready') throw new Error(result.kind);
+  return { packet: result.packet, sent };
+}
+
+test('the advisory pre-pass changes only cleared source text and sends fewer requests', async () => {
+  const unbatched = await advisoryRun(false);
+  const batched = await advisoryRun(true);
+  expect(batched.sent.length).toBeLessThan(unbatched.sent.length);
+  const settled = batched.packet.sources.filter(
+    (s) => s.provenance.kind === 'upstream' && s.provenance.excerpt === BATCHED_EXCERPT,
+  );
+  // Every npm lookup of both sides was settled, the vulnerable head among them. The fixture
+  // stores the Action under its own name, so its discovery batch is a hit and it sends its
+  // versioned query as before.
+  const npm = batched.packet.sources.filter(
+    (s) =>
+      s.kind === 'advisory' &&
+      s.ecosystems.includes('npm') &&
+      s.provenance.kind === 'upstream' &&
+      !s.provenance.advisoryId,
+  );
+  expect(settled).toEqual(npm);
+  const sides = settled.flatMap((s) =>
+    s.provenance.kind === 'upstream' ? s.provenance.subjects.map((subject) => subject.side) : [],
+  );
+  expect(new Set(sides)).toEqual(new Set(['base', 'head']));
+  expect(new Set(settled.flatMap((s) => s.ecosystems))).toEqual(new Set(['npm']));
+  for (const source of settled) {
+    if (source.provenance.kind !== 'upstream') continue;
+    // Each cites the exact-version query the unbatched run fetched, which the batched run did not.
+    const cited = new URL(source.provenance.url);
+    expect(cited.searchParams.get('affects')).toMatch(/^[^,]+@[^,]+$/u);
+    expect(cited.searchParams.get('per_page')).toBe('100');
+    expect(unbatched.sent).toContain(source.provenance.url);
+    expect(batched.sent).not.toContain(source.provenance.url);
+  }
+  expect(batched.packet.findings.some((f) => f.kind === 'vulnerability')).toBe(true);
+  const restored = structuredClone(batched.packet) as unknown as {
+    sources: { provenance: { excerpt?: string } }[];
+  };
+  for (const source of restored.sources)
+    if (source.provenance.excerpt === BATCHED_EXCERPT)
+      source.provenance.excerpt = SINGLETON_EXCERPT;
+  expect(restored).toEqual(unbatched.packet);
+});
+
+test('a discovery batch that names nothing clears the Action without its versioned query', async () => {
+  const { fixture, packet } = await scenario({ stored: () => [] });
+  const sent: string[] = [];
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url, init) => (sent.push(url), fixture.fetch(url, init)),
+  });
+  if (result.kind !== 'ready') throw new Error(result.kind);
+  const actions = sent
+    .map((url) => new URL(url))
+    .filter(
+      (u) =>
+        u.pathname === '/advisories' &&
+        u.searchParams.get('type') === 'reviewed' &&
+        u.searchParams.get('ecosystem') === 'actions',
+    );
+  // Only the package-only discovery query was sent for the Action.
+  expect(actions.length).toBeGreaterThan(0);
+  expect(actions.every((u) => u.searchParams.get('affects') === 'fixture/action')).toBe(true);
+  const cited = result.packet.sources.filter(
+    (s) =>
+      s.kind === 'advisory' &&
+      s.ecosystems.includes('actions') &&
+      s.provenance.kind === 'upstream' &&
+      !s.provenance.advisoryId,
+  );
+  expect(cited.map((s) => (s.provenance.kind === 'upstream' ? s.provenance.excerpt : ''))).toEqual(
+    cited.map(() => BATCHED_EXCERPT),
+  );
+  const urls = cited.map((s) =>
+    s.provenance.kind === 'upstream' ? decodeURIComponent(s.provenance.url) : '',
+  );
+  for (const version of ['1.0.0', '2.0.0'])
+    expect(
+      urls.some((u) => u.includes(`ecosystem=actions&affects=fixture/action@${version}&`)),
+    ).toBe(true);
+  for (const url of urls) expect(sent.map(decodeURIComponent)).not.toContain(url);
 });
 
 const ownedByStage = {

@@ -1327,9 +1327,11 @@ test('checks ownership every pipeline.ownershipWatchMs while a request is pendin
     });
     running.catch(() => undefined);
     await pendingFetch;
+    // Ownership moves before any check runs, so the first check is the one that aborts. A check
+    // at any shorter interval, including one that divides the register interval, aborts too early.
+    await claims.claim([101, 301, 402, 1, 42, NEXT]);
     await vi.advanceTimersByTimeAsync(interval - 1);
     expect(signal?.aborted).toBe(false);
-    await claims.claim([101, 301, 402, 1, 42, NEXT]);
     await vi.advanceTimersByTimeAsync(1);
     expect(signal?.aborted).toBe(true);
   } finally {
@@ -1719,8 +1721,10 @@ test.each([
 });
 
 test('hands a group too large to render off as a failure that says so, never as a defect', async () => {
-  // Model follow-ups are required and never merged, so these push the body over the limit.
-  const { input, sink } = await setup({ evidence: 'changes', children: 100, followupsPerUnit: 8 });
+  // Model follow-ups are required and never merged, so these push the body over the limit. The
+  // collection registry share scales with npm members, so a group this size keeps its
+  // install-script evidence and renders fewer gaps: it takes 110 children, not 100, to overflow.
+  const { input, sink } = await setup({ evidence: 'changes', children: 110, followupsPerUnit: 8 });
   const result = await runReview(input);
   // The brief must not truncate a required unit, so it fails; the prior comment is preserved.
   expect(result).toMatchObject({
