@@ -11,7 +11,7 @@ import type * as Limits from '../../src/limits.js';
  */
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const { BINARY_BYTES, DURATION_MS } = (await import(
+const { BINARY_BYTES, DURATION_MS, RUNTIME_INVALID_LINES } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
 const { WORKFLOW_INPUT_SETTING_PREFIX } = (await import(
@@ -77,7 +77,7 @@ export const INPUT_RULES: readonly string[] = [
   "The input is `job_timeout_minutes`, set under `with:` in the caller's job that uses the reusable workflow, not in `.github/dependabot-review.json`. It works with or without a config file.",
   'Its value must be at or above the larger of two lower bounds: the floor, which holds at any settings, and the minimum, which is worked out at your settings.',
   "The workflow declares the input as a number, so GitHub handles a value that is not one. The workflow passes it to the action as `job-timeout-minutes`, and the action's messages use that name.",
-  'A fraction, or a number above the maximum or below the floor, stops the job before any read.',
+  `A fraction, or a number above the maximum or below the floor, stops the job before any read. The action writes \`${RUNTIME_INVALID_LINES.jobTimeout}\` when the input is the only invalid runtime input, and otherwise \`${RUNTIME_INVALID_LINES.runtime}\`.`,
   'A value below the minimum fails the review config with category `limits`, naming the input. A low input fails on the input, never on a `limits` field left unset.',
   "The reads that load the config file run within the input's job time, unlike the `limits` fields, which do not apply to those reads.",
 ];

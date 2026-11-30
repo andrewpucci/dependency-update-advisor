@@ -595,7 +595,10 @@ own rules, under [Workflow input](#workflow-input).
   not one. The workflow passes it to the action as `job-timeout-minutes`, and
   the action's messages use that name.
 - A fraction, or a number above the maximum or below the floor, stops the job
-  before any read.
+  before any read. The action writes `dependabot-review: job-timeout-minutes
+  input invalid; no review ran.` when the input is the only invalid runtime
+  input, and otherwise `dependabot-review: runtime configuration invalid; no
+  review ran.`.
 - A value below the minimum fails the review config with category `limits`,
   naming the input. A low input fails on the input, never on a `limits` field
   left unset.

@@ -933,6 +933,35 @@ test('the workflow input states its own rules', async () => {
   expect(headings.filter((line) => line.includes('maxResponseBytes'))).toEqual([]);
 });
 
+test('the workflow input quotes the log lines startup writes, as the action writes them', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { runStartup } = await import('../../src/startup.js');
+  // A valid action environment, copied from src/startup.test.ts.
+  const valid = {
+    INPUT_GITHUB_TOKEN: 'read-token',
+    INPUT_APP_TOKEN: 'app-token',
+    INPUT_LLM_API_KEY: '',
+    INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+    INPUT_JOB_TIMEOUT_MINUTES: '18',
+    GITHUB_REPOSITORY: 'example/consumer',
+    GITHUB_REPOSITORY_ID: '101',
+  };
+  const capture = async (environment: Record<string, string>) => {
+    const lines: string[] = [];
+    await runStartup((line) => lines.push(line), environment);
+    return lines;
+  };
+  // Only the job timeout input is invalid, then every input is invalid.
+  const onlyJobTimeout = await capture({ ...valid, INPUT_JOB_TIMEOUT_MINUTES: '20.5' });
+  const runtime = await capture({ INPUT_JOB_TIMEOUT_MINUTES: '20.5' });
+  expect(onlyJobTimeout).toHaveLength(1);
+  expect(runtime).toHaveLength(1);
+  expect(onlyJobTimeout[0]).not.toBe(runtime[0]);
+  const guide = (readGuide() ?? '').replace(/\s+/g, ' ');
+  for (const line of [...onlyJobTimeout, ...runtime])
+    expect(guide).toContain(line.replace(/\s+/g, ' '));
+});
+
 function withEffect(id: string, effect: string): Map<string, Limit> {
   return new Map(
     [...REGISTER].map(([key, entry]): [string, Limit] => [
