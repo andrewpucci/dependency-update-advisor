@@ -1,10 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
   type AllowedSpecLine,
   PENDING_AMENDMENT,
+  adopterSettings,
+  budgetGuideProblems,
+  settingNameProblems,
+  coverageProblems,
+  valueProblems,
   citationProblems,
   MIGRATION_OPEN,
   migrationProblems,
@@ -12,12 +18,14 @@ import {
   specProblems,
   testProblems,
   SPEC_VALUE_FLOOR,
+  tradeoffProblems,
   workflowLiteralProblems,
   workflowProblems,
 } from '../../scripts/limits/check.js';
 import {
   PENDING_AUDIT,
   REGISTER,
+  WORKFLOW_INPUT_SETTING_PREFIX,
   buildRegister,
   definitionsOf,
   limit,
@@ -752,24 +760,740 @@ test('the budget guide lists every setting with its register entry, default, bou
   const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
   const { hardMaximum } = await import('../../src/limits.js');
   const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
-  const settings = [...REGISTER.values()].filter((entry) =>
-    entry.configurable?.setting.startsWith('limits.'),
-  );
-  expect(settings).toHaveLength(32);
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
   const flat = guide.replace(/\n\s*/g, ' ');
   for (const entry of settings) {
-    const start = guide.indexOf(`### \`${entry.configurable!.setting}\``);
-    expect(start).toBeGreaterThan(-1);
-    const section = guide.slice(start, guide.indexOf('\n### ', start + 1)).replace(/\n\s*/g, ' ');
+    const section = sectionOf(guide, `### \`${sectionHeading(entry)}\``).replace(/\n\s*/g, ' ');
     expect(section).toContain(`Register entry: \`limit:${entry.id}\``);
     expect(section).toContain(`Default: ${entry.value.toLocaleString('en-US')}`);
     expect(section).toContain(`Maximum: \`limit:${entry.configurable!.maximum}\``);
     if (entry.configurable!.minimum !== undefined)
       expect(section).toContain(`Minimum: \`limit:${entry.configurable!.minimum}\``);
     expect(section).toContain(hardMaximum(REGISTER, entry.id).toLocaleString('en-US') + ' ');
-    expect(section).toContain(entry.effect.replace(/\s+/g, ' '));
+    // The generator prints names and citations in the effect as code spans.
+    expect(section.replaceAll('`', '')).toContain(
+      entry.effect.replaceAll('`', '').replace(/\s+/g, ' '),
+    );
   }
   // Each joint maximum names every setting it bounds.
   for (const entry of settings.filter((e) => e.configurable!.joint === true))
     expect(flat).toContain(`\`limit:${entry.configurable!.maximum}\``);
+});
+
+/** The `###` section of the guide under a heading line, up to the next heading. */
+function sectionOf(guide: string, heading: string): string {
+  const start = guide.indexOf(heading);
+  expect(start).toBeGreaterThan(-1);
+  const next = guide.slice(start + heading.length).search(/\n#{2,3} /);
+  return guide.slice(start, next === -1 ? guide.length : start + heading.length + next);
+}
+
+/** The register entry of the workflow input's timeout. */
+const INPUT_ENTRY = 'workflow.dependabotReview.review.timeoutMinutes';
+
+/** Whether entry `id` is `from`, or derives from it through the basis inputs of derived entries. */
+function derivesFrom(
+  register: ReadonlyMap<string, Limit>,
+  id: string,
+  from: string,
+  seen = new Set<string>(),
+): boolean {
+  if (id === from) return true;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const entry = register.get(id);
+  if (entry?.basis.kind !== 'derived') return false;
+  return entry.basis.inputs.some((input) => derivesFrom(register, input, from, seen));
+}
+
+/**
+ * The settings the guide links to the workflow input, by a walk the test owns (not the generator's):
+ * `bounds` are the fields whose maximum or minimum derives from the input; `minimum` are the fields
+ * the input's minimum derives from. Each list is the setting names in register order.
+ */
+function linkedLists(register: ReadonlyMap<string, Limit>): {
+  bounds: string[];
+  minimum: string[];
+} {
+  const input = register.get(INPUT_ENTRY)!;
+  const fields = adopterSettings(register).filter(
+    (entry) => entry.id !== INPUT_ENTRY && entry.configurable!.setting.startsWith('limits.'),
+  );
+  const bounds = fields.filter((entry) => {
+    const { maximum, minimum } = entry.configurable!;
+    return (
+      derivesFrom(register, maximum, INPUT_ENTRY) ||
+      (minimum !== undefined && derivesFrom(register, minimum, INPUT_ENTRY))
+    );
+  });
+  const minimumId = input.configurable!.minimum!;
+  const minimum = fields.filter((entry) => derivesFrom(register, minimumId, entry.id));
+  return {
+    bounds: bounds.map((entry) => entry.configurable!.setting),
+    minimum: minimum.map((entry) => entry.configurable!.setting),
+  };
+}
+
+/** A setting's name as the guide's heading writes it: the field path, or the input's name. */
+function sectionHeading(entry: Limit): string {
+  const setting = entry.configurable!.setting;
+  return setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX)
+    ? setting.slice(WORKFLOW_INPUT_SETTING_PREFIX.length)
+    : setting;
+}
+
+/** Each `###` section's bullet labels, in order; a label is the text before a bullet's first colon. */
+function sectionLabels(guide: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  let labels: string[] | undefined;
+  for (const line of guide.split('\n')) {
+    if (line.startsWith('### ')) {
+      labels = [];
+      sections.set(line, labels);
+    } else if (line.startsWith('## ')) {
+      labels = undefined;
+    } else if (labels !== undefined && line.startsWith('- ')) {
+      labels.push(line.slice(2).replace(/:.*$/s, ''));
+    }
+  }
+  return sections;
+}
+
+type GuideBlock = Readonly<{
+  kind: 'heading' | 'bullet' | 'paragraph';
+  h2: string;
+  /** The `###` heading the block sits under, or '' outside a setting section. */
+  h3: string;
+  text: string;
+}>;
+
+/** The guide as logical blocks: a heading, a bullet with its wrapped lines, or a paragraph. */
+function guideBlocks(guide: string): GuideBlock[] {
+  type Raw = { kind: GuideBlock['kind']; h2: string; h3: string; lines: string[] };
+  const raw: Raw[] = [];
+  let h2 = '';
+  let h3 = '';
+  let open: Raw | undefined;
+  for (const line of guide.split('\n')) {
+    if (line === '') {
+      open = undefined;
+    } else if (line.startsWith('#')) {
+      if (line.startsWith('## ')) [h2, h3] = [line, ''];
+      if (line.startsWith('### ')) h3 = line;
+      raw.push({ kind: 'heading', h2, h3, lines: [line] });
+      open = undefined;
+    } else if (line.startsWith('- ')) {
+      open = { kind: 'bullet', h2, h3, lines: [line] };
+      raw.push(open);
+    } else if (open?.kind === 'bullet' && line.startsWith('  ')) {
+      open.lines.push(line);
+    } else if (open?.kind === 'paragraph') {
+      open.lines.push(line);
+    } else {
+      open = { kind: 'paragraph', h2, h3, lines: [line] };
+      raw.push(open);
+    }
+  }
+  return raw.map(({ kind, h2: group, h3: section, lines }) => ({
+    kind,
+    h2: group,
+    h3: section,
+    text: lines.map((line) => line.replace(/^- |^\s+/, '')).join(' '),
+  }));
+}
+
+/** Intro lines that carry a digit by design; each must still appear in the guide. */
+const DIGIT_EXCEPTIONS: readonly Readonly<{ text: string; reason: string }>[] = [
+  {
+    text: 'Every field is a whole number, at least 1.',
+    reason: 'a positivity rule, not a limit (SPEC-limit-register section 5)',
+  },
+];
+
+/** File names the intro links whose digits are part of the name, not a value; intro only. */
+const DIGIT_NAMES: readonly Readonly<{ name: string; reason: string }>[] = [
+  {
+    name: 'review-config-v1.json',
+    reason: "the published schema's file name, which the intro links (G2); its version is no limit",
+  },
+];
+
+test('each setting section prints its tradeoff as the Why change it line, before what happens', async () => {
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
+  for (const entry of settings) {
+    const section = sectionOf(guide, `### \`${sectionHeading(entry)}\``).replace(/\s+/g, ' ');
+    const tradeoff = entry.configurable!.tradeoff!.replaceAll('`', '').replace(/\s+/g, ' ');
+    const why = section.replaceAll('`', '').indexOf(`Why change it: ${tradeoff}`);
+    expect(why, entry.configurable!.setting).toBeGreaterThan(-1);
+    expect(why, entry.configurable!.setting).toBeLessThan(
+      section.replaceAll('`', '').indexOf('What happens when the review reaches it:'),
+    );
+  }
+});
+
+test('the guide prints names and citations in register prose as code (code review of #506)', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const packet = sectionOf(guide, '### `limits.coverage.packetChanges`').replace(/\s+/g, ' ');
+  expect(packet).toContain('Raise `limits.analysis.maxCalls` with it');
+  expect(packet).toContain('at most `limit:analysis.maxUnits` units');
+  // No bullet in a setting section leaves a citation, limits path or the input's name bare.
+  for (const { kind, h3, text } of guideBlocks(guide)) {
+    if (kind !== 'bullet' || h3 === '') continue;
+    const outside = text.replace(/`[^`]*`/g, '');
+    expect({ h3, outside }).not.toEqual({
+      h3,
+      outside: expect.stringMatching(
+        /(?<![\w-])limit:[A-Za-z]|(?<![\w.])limits\.\w|(?<![\w-])job_timeout_minutes(?![\w-])/,
+      ),
+    });
+  }
+});
+
+test('each setting section on disk has exactly the labels the generator writes, in order', async () => {
+  const { INPUT_LABELS, LINKED_SETTING_LABELS, SETTING_LABELS, readGuide } =
+    await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide() ?? '';
+  const labels = sectionLabels(guide);
+  expect(labels.size).toBe(adopterSettings(REGISTER).length);
+  const { bounds, minimum } = linkedLists(REGISTER);
+  const linked = new Set([...bounds, ...minimum]);
+  for (const [heading, found] of labels) {
+    const name = heading.slice('### `'.length, -'`'.length);
+    const expected =
+      name === 'job_timeout_minutes'
+        ? INPUT_LABELS
+        : linked.has(name)
+          ? LINKED_SETTING_LABELS
+          : SETTING_LABELS;
+    expect({ heading, found }).toEqual({ heading, found: [...expected] });
+  }
+});
+
+test('every digit in the guide is cited, sits in a setting name, or is on a computed line', async () => {
+  const { INPUT_LABELS, SETTING_LABELS, readGuide } =
+    await import('../../scripts/limits/budget-guide.js');
+  const computed: readonly string[] = [
+    SETTING_LABELS[1],
+    SETTING_LABELS[2],
+    SETTING_LABELS[3],
+    INPUT_LABELS[2],
+  ];
+  const { hardMaximum } = await import('../../src/limits.js');
+  const value = (id: string) => entryOf(id).value;
+  // Each section's entry, by the heading the adopter reads.
+  const entries = new Map(
+    adopterSettings(REGISTER).map((entry) => {
+      const setting = entry.configurable!.setting;
+      const name = setting.startsWith('limits.') ? setting : setting.slice('inputs.'.length);
+      return [`### \`${name}\``, entry];
+    }),
+  );
+  // The numbers a computed line may print for a section: its default, bounds and floor, each with
+  // the whole binary sizes and durations the generator puts beside it (review of L14, N7).
+  const allowedIn = (h3: string): number[] => {
+    const entry = entries.get(h3)!;
+    const bound = entry.configurable!;
+    return [
+      entry.value,
+      bound.minimum === undefined ? 1 : value(bound.minimum),
+      value(bound.maximum),
+      hardMaximum(REGISTER, entry.id),
+      ...(h3 === '### `job_timeout_minutes`' ? [value('job.timeoutFloorMinutes')] : []),
+    ];
+  };
+  const forms = (numbers: readonly number[]) =>
+    new Set(
+      numbers.flatMap((n) =>
+        [1, 1024, 1024 ** 2, 1000, 60_000].map((size) => n / size).filter(Number.isInteger),
+      ),
+    );
+  // A computed line keeps only the computed numbers; any other digit is hand-written.
+  const handWritten = (text: string, allowed: ReadonlySet<number>) =>
+    text
+      .replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, '')
+      .replace(/\d[\d,]*/g, (token) => (allowed.has(Number(token.replace(/,/g, ''))) ? '' : token));
+  const used = new Set<string>();
+  const usedNames = new Set<string>();
+  const offending: string[] = [];
+  for (const { kind, h2, h3, text } of guideBlocks(readGuide() ?? '')) {
+    if (kind === 'heading') {
+      if (/\d/.test(text.replace(/`[^`]*`/g, ''))) offending.push(text);
+      continue;
+    }
+    const exception = DIGIT_EXCEPTIONS.find((item) => item.text === text);
+    if (exception !== undefined) {
+      used.add(exception.text);
+      continue;
+    }
+    if (kind === 'bullet' && computed.includes(text.replace(/:.*$/s, ''))) {
+      if (/\d/.test(handWritten(text, forms(allowedIn(h3))))) offending.push(text);
+      continue;
+    }
+    if (kind === 'paragraph' && h2 === '## Joint maximums' && text.endsWith('bounds the sum of:')) {
+      const maximum = /`limit:([^`]+)`/.exec(text)![1]!;
+      if (/\d/.test(handWritten(text, forms([value(maximum)])))) offending.push(text);
+      continue;
+    }
+    // A citation is `limit:<id>` in backticks or bare, as check.ts's CITATION matches it.
+    let bare = text.replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, '');
+    // The intro, before the first `## ` heading, may name the listed files.
+    if (h2 === '')
+      for (const { name } of DIGIT_NAMES)
+        if (bare.includes(name)) {
+          usedNames.add(name);
+          bare = bare.replaceAll(name, '');
+        }
+    if (/\d/.test(bare)) offending.push(text);
+  }
+  expect(offending).toEqual([]);
+  expect([...used]).toEqual(DIGIT_EXCEPTIONS.map((item) => item.text));
+  expect([...usedNames]).toEqual(DIGIT_NAMES.map((item) => item.name));
+});
+
+test('the workflow input states its own rules', async () => {
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  // Each `## ` group, from its heading to the next one; `### ` lines do not start a group.
+  const groups = guide.split(/\n(?=## )/);
+  const inputGroup = groups.find((text) => text.startsWith('## Workflow input\n'));
+  expect(inputGroup).toBeDefined();
+  const flat = inputGroup!.replace(/\n\s*/g, ' ');
+  // G2's rules, written here rather than read from the generator, so a rule the generator drops
+  // or gets wrong fails (fresh-context review of L14, B1).
+  for (const phrase of [
+    'set under `with:`',
+    'not in `.github/dependabot-review.json`',
+    'with or without a config file',
+    'at or above the larger of two lower bounds',
+    'GitHub handles a value that is not one',
+    'passes it to the action as `job-timeout-minutes`',
+    'A fraction, or a number above the maximum or below the floor, stops the job before any read.',
+    'fails the review config with category `limits`, naming the input',
+    'never on a `limits` field left unset',
+    "run within the input's job time",
+  ])
+    expect(flat, phrase).toContain(phrase);
+  // The floor and the minimum print their own values, from the register (review of L14, B2).
+  for (const id of ['job.timeoutFloorMinutes', 'job.timeoutMinMinutes']) {
+    const bound = entryOf(id);
+    expect(flat, id).toContain(
+      `\`limit:${id}\`, which is ${bound.value} ${bound.unit} at the defaults`,
+    );
+  }
+  // The input's section appears under its own group only, never under a limits group.
+  const inputHeading = '### `job_timeout_minutes`';
+  for (const text of groups) {
+    if (text.startsWith('## Workflow input\n') || text.startsWith('## Joint maximums\n')) continue;
+    expect(text, inputHeading).not.toContain(inputHeading);
+  }
+  expect(flat).toContain(inputHeading);
+  // The response cap is internal: no heading in the guide names it.
+  const headings = guide.split('\n').filter((line) => line.startsWith('#'));
+  expect(headings.filter((line) => line.includes('maxResponseBytes'))).toEqual([]);
+});
+
+test('the workflow input quotes the log lines startup writes, as the action writes them', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { runStartup } = await import('../../src/startup.js');
+  // A valid action environment, copied from src/startup.test.ts.
+  const valid = {
+    INPUT_GITHUB_TOKEN: 'read-token',
+    INPUT_APP_TOKEN: 'app-token',
+    INPUT_LLM_API_KEY: '',
+    INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
+    INPUT_JOB_TIMEOUT_MINUTES: '18',
+    GITHUB_REPOSITORY: 'example/consumer',
+    GITHUB_REPOSITORY_ID: '101',
+  };
+  const capture = async (environment: Record<string, string>) => {
+    const lines: string[] = [];
+    await runStartup((line) => lines.push(line), environment);
+    return lines;
+  };
+  // Only the job timeout input is invalid, then every input is invalid.
+  const onlyJobTimeout = await capture({ ...valid, INPUT_JOB_TIMEOUT_MINUTES: '20.5' });
+  const runtime = await capture({ INPUT_JOB_TIMEOUT_MINUTES: '20.5' });
+  expect(onlyJobTimeout).toHaveLength(1);
+  expect(runtime).toHaveLength(1);
+  expect(onlyJobTimeout[0]).not.toBe(runtime[0]);
+  const guide = (readGuide() ?? '').replace(/\s+/g, ' ');
+  for (const line of [...onlyJobTimeout, ...runtime])
+    expect(guide).toContain(line.replace(/\s+/g, ' '));
+  // Each line is quoted beside its own case (fresh-context review of L14, B1).
+  expect(guide).toContain(
+    `\`${onlyJobTimeout[0]}\` when the input is the only invalid runtime input, and otherwise \`${runtime[0]}\``,
+  );
+});
+
+test('the guide has a section for every adopter setting and no other', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  expect(coverageProblems(REGISTER, guide)).toEqual([]);
+  // A missing guide is reported by guideProblems, not here.
+  expect(coverageProblems(REGISTER, null)).toEqual([]);
+  // A generator that drops the input's section.
+  const dropped = guide.replace(/### `job_timeout_minutes`[\s\S]*?(?=\n#{2,3} )/g, '');
+  expect(dropped).not.toBe(guide);
+  expect(coverageProblems(REGISTER, dropped)).toEqual([
+    'docs/budget-guide.md: no section for inputs.job_timeout_minutes',
+  ]);
+  // A section for a field that is not an adopter setting.
+  const extra = guide.replace(
+    '## Joint maximums',
+    '### `limits.evidence.maxResponseBytes`\n\n## Joint maximums',
+  );
+  expect(coverageProblems(REGISTER, extra)).toEqual([
+    'docs/budget-guide.md: section limits.evidence.maxResponseBytes is not an adopter setting',
+  ]);
+  // A section the generator writes twice (fresh-context review of L14, N1).
+  const maxCalls = sectionOf(guide, '### `limits.analysis.maxCalls`');
+  const twice = guide.replace(maxCalls, `${maxCalls}\n${maxCalls}`);
+  expect(coverageProblems(REGISTER, twice)).toEqual([
+    'docs/budget-guide.md: section limits.analysis.maxCalls appears more than once',
+  ]);
+  // A heading that is not one code span.
+  const notes = guide.replace('## Joint maximums', '### Notes\n\n## Joint maximums');
+  expect(coverageProblems(REGISTER, notes)).toEqual([
+    'docs/budget-guide.md: heading "Notes" is not one code span',
+  ]);
+});
+
+test('the settings linked to the workflow input are the ones its bounds and minimum derive from', () => {
+  const { bounds, minimum } = linkedLists(REGISTER);
+  expect(bounds).toEqual([
+    'limits.coverage.packetChanges',
+    'limits.evidence.deadlineMs',
+    'limits.analysis.requestTimeoutMs',
+  ]);
+  expect(minimum).toEqual(['limits.evidence.deadlineMs', 'limits.analysis.requestTimeoutMs']);
+});
+
+test('the guide names the linked settings in the input section and marks only their sections', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const { bounds, minimum } = linkedLists(REGISTER);
+  const flat = (text: string) => text.replace(/\n\s*/g, ' ');
+  const inputText = flat(sectionOf(guide, '### `job_timeout_minutes`'));
+  // The code spans between a link line's label and the next line.
+  const spans = (label: RegExp) =>
+    [...(label.exec(inputText)?.[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  // Each link is its own bullet, so a `- ` marker follows the first list's period once flattened.
+  expect(spans(/Settings whose bounds derive from it: (.*?)\. - Fields its minimum/)).toEqual(
+    bounds,
+  );
+  expect(spans(/Fields its minimum derives from: (.*?)\. - Why change it/)).toEqual(minimum);
+  // Every other section that names the input's link is one of the linked settings, and each linked one has the line.
+  const linked = new Set([...bounds, ...minimum]);
+  for (const [, heading] of guide.matchAll(/^### `([^`]+)`$/gm)) {
+    if (heading === 'job_timeout_minutes') continue;
+    const setting = heading.startsWith('limits.') ? heading : `inputs.${heading}`;
+    const section = flat(sectionOf(guide, `### \`${heading}\``));
+    const hasLine = section.includes('Derived from the job timeout: ');
+    expect({ heading, hasLine }).toEqual({ heading, hasLine: linked.has(setting) });
+    // Each clause appears exactly when its list holds the setting (review of L14, N2).
+    const clauses = {
+      bounds: section.includes('its bounds derive from `job_timeout_minutes`'),
+      minimum: section.includes("`job_timeout_minutes`'s minimum derives from it"),
+    };
+    expect({ heading, clauses }).toEqual({
+      heading,
+      clauses: { bounds: bounds.includes(setting), minimum: minimum.includes(setting) },
+    });
+  }
+});
+
+test('the guide intro names both places a setting lives and links the schema and the register', async () => {
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const intro = guide.slice(0, guide.indexOf('## How the settings are checked'));
+  // The checks section says its rules are for the limits fields (G2; review of L14, N6).
+  const checks = guide.slice(
+    guide.indexOf('## How the settings are checked'),
+    guide.indexOf('\n## ', guide.indexOf('## How the settings are checked') + 1),
+  );
+  expect(checks.replace(/\s+/g, ' ')).toContain(
+    'The rules below apply to the fields under `limits`. The workflow input has its own rules, under [Workflow input](#workflow-input).',
+  );
+  for (const text of [
+    '](../schemas/review-config-v1.json)',
+    '](../src/limits.ts)',
+    '](#workflow-input)',
+    '.github/dependabot-review.json',
+    'job_timeout_minutes',
+  ])
+    expect(intro, text).toContain(text);
+  // Each relative link resolves from docs/, where the guide is written.
+  const targets = [...intro.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]!);
+  const relative = targets.filter((target) => !target.startsWith('#'));
+  expect(relative.sort()).toEqual(['../schemas/review-config-v1.json', '../src/limits.ts']);
+  for (const target of relative) expect(existsSync(join(ROOT, 'docs', target)), target).toBe(true);
+});
+
+test('the adoption doc links the budget guide', () => {
+  const adoption = readFileSync(join(ROOT, 'docs/adoption-setup.md'), 'utf8');
+  expect(adoption).toMatch(/\[[^\]]+\]\(budget-guide\.md\)/);
+});
+
+function withEffect(id: string, effect: string): Map<string, Limit> {
+  return new Map(
+    [...REGISTER].map(([key, entry]): [string, Limit] => [
+      key,
+      key === id ? { ...entry, effect } : entry,
+    ]),
+  );
+}
+
+test('the adopter settings are the 32 limits fields and the job timeout input', () => {
+  const settings = adopterSettings(REGISTER);
+  expect(settings).toHaveLength(33);
+  expect(
+    settings.filter((entry) => entry.configurable!.setting.startsWith('limits.')),
+  ).toHaveLength(32);
+  expect(settings.map((entry) => entry.configurable!.setting)).toContain(
+    'inputs.job_timeout_minutes',
+  );
+  expect(settings.map((entry) => entry.id)).not.toContain('evidence.envelope.maxResponseBytes');
+});
+
+test('no adopter setting effect states a value or source path by hand', () => {
+  expect(valueProblems(REGISTER)).toEqual([]);
+});
+
+test.each([
+  [
+    'advisory.discovery.spellingCeiling',
+    'A name with more spellings than the setting (more than 5 separators at the default) is unsupported before any request.',
+  ],
+  [
+    'context.maxTotalSourceReadBytes',
+    'When the 1 MiB budget is spent, later files are not read. Reason total-read-limit is recorded and collection stops; facts already found are kept (partial).',
+  ],
+  [
+    'w2.uv.maxRoots',
+    'Configured roots above the cap make the input invalid (src/evidence/uv.ts:173); discovered roots past the cap are not read and each adds a budget gap.',
+  ],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See src/analysis.ts.`],
+  // Fresh-context review of L14, N3: the rule's reach, pinned.
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See ./src/analysis.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See ../src/analysis.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See scripts/limits/check.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} See tests/limits/x.test.ts.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} A \`20\` call cap.`],
+  ['analysis.maxCalls', `${entryOf('analysis.maxCalls').effect} Replies stay under 4MiB.`],
+  [
+    'analysis.maxCalls',
+    `${entryOf('analysis.maxCalls').effect} See limit:analysis.maxUnits, about 5 units.`,
+  ],
+])('an effect that states a value or source path by hand is a problem (%s)', (id, effect) => {
+  const problems = valueProblems(withEffect(id, effect));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain(`limit:${id}: effect`);
+});
+
+test('a limit citation may carry digits in an effect', () => {
+  const effect = `Calls above the cap are refused, as limit:w2.uv.maxRoots roots are.`;
+  expect(valueProblems(withEffect('analysis.maxCalls', effect))).toEqual([]);
+});
+
+test('an internal setting is not checked for hand-written values', () => {
+  const effect = 'Responses above 1 MiB are refused.';
+  expect(valueProblems(withEffect('evidence.envelope.maxResponseBytes', effect))).toEqual([]);
+});
+
+function withTradeoff(id: string, tradeoff: string | undefined): Map<string, Limit> {
+  return new Map(
+    [...REGISTER].map(([key, entry]): [string, Limit] => {
+      if (key !== id) return [key, entry];
+      const configurable = { ...entry.configurable! };
+      if (tradeoff === undefined) delete configurable.tradeoff;
+      else configurable.tradeoff = tradeoff;
+      return [key, { ...entry, configurable }];
+    }),
+  );
+}
+
+test('every adopter setting has a tradeoff, and none is hand-written', () => {
+  expect(tradeoffProblems(REGISTER)).toEqual([]);
+  expect(valueProblems(REGISTER)).toEqual([]);
+});
+
+test('an adopter setting without a tradeoff is a problem', () => {
+  const problems = tradeoffProblems(withTradeoff('analysis.maxCalls', undefined));
+  expect(problems).toEqual([expect.stringContaining('limit:analysis.maxCalls')]);
+  expect(problems).toHaveLength(1);
+});
+
+test('a blank tradeoff is a problem', () => {
+  const problems = tradeoffProblems(withTradeoff('analysis.maxCalls', '   '));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:analysis.maxCalls');
+});
+
+test('an internal setting may not carry a tradeoff', () => {
+  const problems = tradeoffProblems(
+    withTradeoff('evidence.envelope.maxResponseBytes', 'Lower it to save memory.'),
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:evidence.envelope.maxResponseBytes');
+});
+
+test('a tradeoff that states the default by hand is a problem', () => {
+  const original = entryOf('analysis.maxCalls').configurable!.tradeoff!;
+  const tradeoff = `${original} The default is ${entryOf('analysis.maxCalls').value}.`;
+  const problems = valueProblems(withTradeoff('analysis.maxCalls', tradeoff));
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('limit:analysis.maxCalls: tradeoff');
+});
+
+test('a tradeoff that names a source path is a problem', () => {
+  const original = entryOf('analysis.maxCalls').configurable!.tradeoff!;
+  const problems = valueProblems(
+    withTradeoff('analysis.maxCalls', `${original} See src/analysis.ts.`),
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('tradeoff');
+});
+
+test('check:limits runs every budget guide rule', async () => {
+  // Fresh-context review of L14, N4: dropping a rule from the list main() runs must fail here.
+  const { budgetGuide, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = readGuide()!;
+  const as = () => guide;
+  expect(budgetGuideProblems(REGISTER, as, guide)).toEqual([]);
+  const noTradeoff = withTradeoff('analysis.maxCalls', undefined);
+  expect(budgetGuideProblems(noTradeoff, as, guide)).toEqual([
+    expect.stringContaining('limit:analysis.maxCalls: an adopter setting needs a tradeoff'),
+  ]);
+  // Generated for real, the register without a tradeoff is reported, not thrown (code review of
+  // #506): check:limits generates the guide before it prints any problem.
+  expect(
+    budgetGuideProblems(
+      noTradeoff,
+      () => budgetGuide(noTradeoff, (id) => hardMaximum(REGISTER, id)),
+      guide,
+    ),
+  ).toEqual([
+    expect.stringContaining('limit:analysis.maxCalls: an adopter setting needs a tradeoff'),
+    expect.stringContaining('docs/budget-guide.md: the register cannot be generated into a guide'),
+  ]);
+  const handValue = withEffect('analysis.maxCalls', 'At most 32 calls are sent.');
+  expect(budgetGuideProblems(handValue, as, guide)).toEqual([
+    expect.stringContaining('limit:analysis.maxCalls: effect states a value'),
+  ]);
+  const renamed = withEffect('analysis.maxCalls', 'Raise limits.analysis.calls too.');
+  expect(budgetGuideProblems(renamed, as, guide)).toEqual([
+    'limit:analysis.maxCalls: effect names limits.analysis.calls, which is not an adopter setting',
+  ]);
+  const edited = guide.replace('### `limits.analysis.maxCalls`', '### `limits.analysis.calls`');
+  expect(budgetGuideProblems(REGISTER, as, edited)).toEqual([
+    'docs/budget-guide.md: differs from the register; run npm run limits:guide',
+    'docs/budget-guide.md: section limits.analysis.calls is not an adopter setting',
+    'docs/budget-guide.md: no section for limits.analysis.maxCalls',
+  ]);
+});
+
+test('a setting whose minimum derives from the job timeout is linked to the input', async () => {
+  // Fresh-context review of L14, N5: no register entry has a minimum that derives from the input,
+  // so this fixture gives one setting such a minimum and checks the guide links it.
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  expect(derivesFrom(REGISTER, 'job.budget', INPUT_ENTRY)).toBe(true);
+  const workflows = entryOf('w2.actions.maxWorkflows');
+  const fixture = new Map(REGISTER);
+  fixture.set(workflows.id, {
+    ...workflows,
+    configurable: { ...workflows.configurable!, minimum: 'job.budget' },
+  });
+  const { bounds } = linkedLists(fixture);
+  expect(bounds).toContain('limits.coverage.workflows');
+  const guide = budgetGuide(fixture, (id) => hardMaximum(REGISTER, id)).replace(/\n\s*/g, ' ');
+  const input = sectionOf(guide, '### `job_timeout_minutes`');
+  const listed = /Settings whose bounds derive from it: (.*?)\. - /.exec(input)?.[1] ?? '';
+  expect([...listed.matchAll(/`([^`]+)`/g)].map((m) => m[1])).toEqual(bounds);
+  expect(sectionOf(guide, '### `limits.coverage.workflows`')).toContain(
+    'its bounds derive from `job_timeout_minutes`',
+  );
+});
+
+test('a workflow input the guide has no rules for is a problem, not a borrowed job timeout section', async () => {
+  // Code review of #506: every inputs.* section printed the job timeout's floor, rules and links.
+  const { budgetGuide, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const calls = entryOf('analysis.maxCalls');
+  const fixture = new Map(REGISTER);
+  fixture.set(calls.id, {
+    ...calls,
+    configurable: { ...calls.configurable!, setting: 'inputs.max_calls' },
+  });
+  const guide = readGuide()!;
+  const problems = budgetGuideProblems(
+    fixture,
+    () => budgetGuide(fixture, (id) => hardMaximum(REGISTER, id)),
+    guide,
+  );
+  expect(problems).toContain(
+    'docs/budget-guide.md: the register cannot be generated into a guide: inputs.max_calls: the guide has rules only for the job timeout input; give it rules for this input first',
+  );
+});
+
+test('adopter text names only settings that exist (code review of #506)', () => {
+  expect(settingNameProblems(REGISTER)).toEqual([]);
+  const original = entryOf('packet.changes').configurable!.tradeoff!;
+  const named = (tradeoff: string) => settingNameProblems(withTradeoff('packet.changes', tradeoff));
+  // A renamed field, a group with no setting, and an input that does not exist.
+  expect(named(original.replace('limits.analysis.maxCalls', 'limits.analysis.calls'))).toEqual([
+    'limit:packet.changes: tradeoff names limits.analysis.calls, which is not an adopter setting',
+  ]);
+  expect(named(`${original} See limits.budgets.`)).toEqual([
+    'limit:packet.changes: tradeoff names limits.budgets, which is not an adopter setting',
+  ]);
+  expect(named(`${original} Raise max_reviews too.`)).toEqual([
+    'limit:packet.changes: tradeoff names max_reviews, which is not an adopter setting',
+  ]);
+  // A real group, a real input, a listed term, and a citation are all fine.
+  expect(
+    named(
+      `${original} See limits.githubRequests, job_timeout_minutes, call_budget and limit:w2.session.maxPages.`,
+    ),
+  ).toEqual([]);
+});
+
+test('the request and byte groups state their shared rules once, before their sections', async () => {
+  // Better-documents review of the tradeoff strings: rules every setting in a group shares are
+  // stated once for the group, not repeated in each tradeoff.
+  const { readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide()!;
+  const lead = (title: string) => {
+    const start = guide.indexOf(`## ${title}\n`);
+    expect(start, title).toBeGreaterThan(-1);
+    return guide.slice(start, guide.indexOf('\n### ', start)).replace(/\s+/g, ' ');
+  };
+  expect(lead('GitHub requests')).toContain('They share `limit:github.token.requestCapMax`');
+  expect(lead('Evidence bytes')).toContain("raises the review packet's cap, `limit:packet.bytes`");
+  // No tradeoff repeats a group's shared maximum.
+  for (const entry of adopterSettings(REGISTER))
+    expect(entry.configurable!.tradeoff, entry.id).not.toMatch(
+      /requestCapMax|maxEvidenceRetainedBytes/,
+    );
+  // The terms the tradeoffs rely on are defined.
+  const terms = guide.slice(
+    guide.indexOf('## Terms used below'),
+    guide.indexOf('## How the settings'),
+  );
+  for (const term of [
+    'The review packet',
+    'A reader',
+    'A unit',
+    'Quota',
+    "Not checked within the review's limits",
+  ])
+    expect(terms.replace(/\s+/g, ' '), term).toContain(term);
 });

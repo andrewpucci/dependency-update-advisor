@@ -111,3 +111,6 @@ caller must map each named secret explicitly.
 
 See [Repository adoption](specs/SPEC-repo-adoption.md) for the complete caller,
 current-head, rollback, and live-trial contract.
+
+See the [budget guide](budget-guide.md) for the review budget settings and the
+job timeout input an adopter can change.

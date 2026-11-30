@@ -15,12 +15,13 @@ const {
   WORKFLOW_INPUT_SETTING_PREFIX,
   buildRegister,
   definitionsOf,
+  hardMaximum,
   settingProblems,
 } = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
 const { BINARY_BYTES, DURATION_MS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
-const { guideProblems, readGuide, registerGuide } = (await import(
+const { budgetGuide, guideProblems, readGuide } = (await import(
   pathToFileURL(join(ROOT, 'scripts/limits/budget-guide.ts')).href
 )) as typeof Guide;
 type Limit = Limits.Limit;
@@ -506,6 +507,114 @@ export function citationProblems(
   return problems;
 }
 
+/**
+ * An adopter setting: a register entry whose `setting` an adopter can set, a `limits.*` config
+ * field or an `inputs.*` reusable-workflow input. The check selects them itself, not through the
+ * generator's `settingsOf` (SPEC-limit-register Budget Guide Amendment G4, L14, #386).
+ */
+export function adopterSettings(register: ReadonlyMap<string, Limit>): Limit[] {
+  return [...register.values()].filter((entry) => {
+    const setting = entry.configurable?.setting ?? '';
+    return setting.startsWith('limits.') || setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX);
+  });
+}
+
+/**
+ * A source path under `src/`, `scripts/` or `tests/`, with or without a leading `./` or `../`, but
+ * not part of a longer path such as a URL.
+ */
+const SOURCE_PATH = /(?<![\w./-])(?:\.{1,2}\/)?(?:src|scripts|tests)\//;
+
+/**
+ * An adopter setting's register text must not state a value or source path by hand: a digit or a
+ * path outside a `limit:<id>` citation is a problem. The citation names the value instead
+ * (SPEC-limit-register Budget Guide Amendment G4, L14, #386). The `tradeoff` is checked the same way.
+ */
+export function valueProblems(register: ReadonlyMap<string, Limit>): string[] {
+  return adopterSettings(register).flatMap((entry) => {
+    const pairs: [string, string | undefined][] = [
+      ['effect', entry.effect],
+      ['tradeoff', entry.configurable?.tradeoff],
+    ];
+    return pairs.flatMap(([label, text]) => {
+      if (text === undefined) return [];
+      const bare = text.replace(CITATION, '');
+      return /\d/.test(bare) || SOURCE_PATH.test(bare)
+        ? [`limit:${entry.id}: ${label} states a value or source path by hand: "${text}"`]
+        : [];
+    });
+  });
+}
+
+/**
+ * Snake-case words adopter text may use that are not settings, each with its reason. Any other
+ * snake-case word must be a workflow input an adopter can set.
+ */
+export const NOT_SETTING_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  call_budget: 'the category a review records for units left unattempted at the call cap',
+  finish_reason: 'the field of a model reply that reports why it stopped',
+});
+
+/**
+ * Setting names in an adopter setting's `effect` or `tradeoff` must exist, so advice never points at
+ * a renamed or removed field: each `limits.<group>.<name>` is an adopter setting, each
+ * `limits.<group>` a group that has one, and each snake-case word a workflow input or a listed
+ * non-setting term (code review of #506).
+ */
+export function settingNameProblems(register: ReadonlyMap<string, Limit>): string[] {
+  const settings = adopterSettings(register).map((entry) => entry.configurable!.setting);
+  const fields = new Set(settings.filter((setting) => setting.startsWith('limits.')));
+  const groups = new Set([...fields].map((field) => field.split('.').slice(0, 2).join('.')));
+  const inputs = new Set(
+    settings
+      .filter((setting) => setting.startsWith(WORKFLOW_INPUT_SETTING_PREFIX))
+      .map((setting) => setting.slice(WORKFLOW_INPUT_SETTING_PREFIX.length)),
+  );
+  return adopterSettings(register).flatMap((entry) =>
+    (
+      [
+        ['effect', entry.effect],
+        ['tradeoff', entry.configurable?.tradeoff ?? ''],
+      ] as const
+    ).flatMap(([label, text]) => {
+      const bare = text.replace(CITATION, '');
+      const unknown = [
+        ...[...bare.matchAll(/(?<![\w.])limits\.\w+(?:\.\w+)*/g)]
+          .map((match) => match[0])
+          .filter((name) => !fields.has(name) && !groups.has(name)),
+        ...[...bare.matchAll(/(?<![\w.-])[a-z]+(?:_[a-z]+)+(?![\w-])/g)]
+          .map((match) => match[0])
+          .filter((name) => !inputs.has(name) && !Object.hasOwn(NOT_SETTING_NAMES, name)),
+      ];
+      return unknown.map(
+        (name) => `limit:${entry.id}: ${label} names ${name}, which is not an adopter setting`,
+      );
+    }),
+  );
+}
+
+/**
+ * An adopter setting needs a `tradeoff` saying why to lower or raise it; any other setting must
+ * not carry one, since nothing prints it (SPEC-limit-register Budget Guide Amendment G1, L14, #386).
+ * This rule sits beside `settingProblems`, not in `checkRegister`: a missing tradeoff never fails
+ * the shipped action, and test fixtures that build settings need none.
+ */
+export function tradeoffProblems(register: ReadonlyMap<string, Limit>): string[] {
+  const adopter = new Set(adopterSettings(register).map((entry) => entry.id));
+  return [...register.values()].flatMap((entry) => {
+    if (entry.configurable === undefined) return [];
+    const { tradeoff } = entry.configurable;
+    if (adopter.has(entry.id)) {
+      return tradeoff === undefined || tradeoff.trim() === ''
+        ? [`limit:${entry.id}: an adopter setting needs a tradeoff saying why to lower or raise it`]
+        : [];
+    }
+    return tradeoff === undefined
+      ? []
+      : [`limit:${entry.id}: only an adopter setting may carry a tradeoff; nothing prints it`];
+  });
+}
+
 function testReferences(entry: Limit): string[] {
   const structural = entry.basis.kind === 'derived' ? entry.basis.structuralTest : undefined;
   return [entry.test, structural].filter(
@@ -634,6 +743,81 @@ function readRepoFile(path: string): string | null {
   }
 }
 
+/** The prefix of a guide section heading, which the generator writes for every setting. */
+const GUIDE_HEADING = '### ';
+
+/**
+ * Every adopter setting has a section in the budget guide, and the guide has no other section
+ * (SPEC-limit-register Budget Guide Amendment G4, L14, #386). The drift check only compares the
+ * guide with the generator's own output, so a generator that drops a setting writes a matching
+ * guide without it. This reads the guide text, not the generator, and compares its `###` headings
+ * with the register. A heading must be one code span naming the setting as the adopter writes it.
+ */
+export function coverageProblems(
+  register: ReadonlyMap<string, Limit>,
+  guide: string | null,
+): string[] {
+  if (guide === null) return [];
+  const expected = new Set(adopterSettings(register).map((entry) => entry.configurable!.setting));
+  const problems: string[] = [];
+  const found = new Set<string>();
+  for (const line of guide.split('\n')) {
+    if (!line.startsWith(GUIDE_HEADING)) continue;
+    const span = /^### `([^`]+)`$/.exec(line);
+    if (span === null) {
+      const text = line.slice(GUIDE_HEADING.length);
+      problems.push(`docs/budget-guide.md: heading "${text}" is not one code span`);
+      continue;
+    }
+    const name = span[1]!;
+    const setting = name.startsWith('limits.') ? name : `inputs.${name}`;
+    if (found.has(setting))
+      problems.push(`docs/budget-guide.md: section ${name} appears more than once`);
+    found.add(setting);
+    if (!expected.has(setting))
+      problems.push(`docs/budget-guide.md: section ${name} is not an adopter setting`);
+  }
+  for (const setting of expected)
+    if (!found.has(setting)) problems.push(`docs/budget-guide.md: no section for ${setting}`);
+  return problems;
+}
+
+/**
+ * The budget guide's rules as check:limits runs them: no hand-written value in an adopter setting's
+ * text, a tradeoff on exactly the adopter settings, setting names that exist, the guide on disk as
+ * generated, and a section
+ * for every adopter setting. One function, so a test can see that each rule is wired in
+ * (SPEC-limit-register Budget Guide Amendment G1 and G4, L14, #386). A register the generator
+ * cannot render, such as one missing a tradeoff, is a problem beside the others, not a crash that
+ * hides them (code review of #506).
+ */
+export function budgetGuideProblems(
+  register: ReadonlyMap<string, Limit>,
+  generate: () => string,
+  guide: string | null,
+): string[] {
+  let generated: string;
+  try {
+    generated = generate();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return [
+      ...valueProblems(register),
+      ...tradeoffProblems(register),
+      ...settingNameProblems(register),
+      `docs/budget-guide.md: the register cannot be generated into a guide: ${reason}`,
+      ...coverageProblems(register, guide),
+    ];
+  }
+  return [
+    ...valueProblems(register),
+    ...tradeoffProblems(register),
+    ...settingNameProblems(register),
+    ...guideProblems(generated, guide),
+    ...coverageProblems(register, guide),
+  ];
+}
+
 async function main(): Promise<void> {
   const floor = SPEC_VALUE_FLOOR;
   const specs = readdirSync(join(ROOT, 'docs/specs'))
@@ -663,7 +847,11 @@ async function main(): Promise<void> {
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
-    ...guideProblems(await registerGuide(), readGuide()),
+    ...budgetGuideProblems(
+      REGISTER,
+      () => budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id)),
+      readGuide(),
+    ),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);

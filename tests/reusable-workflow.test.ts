@@ -200,6 +200,7 @@ test('R10 bounds execution without concurrency or ignored failures', () => {
   expect(limitEntry(JOB_TIMEOUT).configurable).toEqual({
     setting: 'inputs.job_timeout_minutes',
     default: 18,
+    tradeoff: expect.any(String),
     maximum: 'github.hostedJobMaxMinutes',
     minimum: 'job.timeoutMinMinutes',
   });
