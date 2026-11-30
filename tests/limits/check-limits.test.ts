@@ -777,6 +777,131 @@ test('the budget guide lists every setting with its register entry, default, bou
     expect(flat).toContain(`\`limit:${entry.configurable!.maximum}\``);
 });
 
+/** The `###` section of the guide under a heading line, up to the next heading. */
+function sectionOf(guide: string, heading: string): string {
+  const start = guide.indexOf(heading);
+  expect(start).toBeGreaterThan(-1);
+  const next = guide.slice(start + heading.length).search(/\n#{2,3} /);
+  return guide.slice(start, next === -1 ? guide.length : start + heading.length + next);
+}
+
+/** Each `###` section's bullet labels, in order; a label is the text before a bullet's first colon. */
+function sectionLabels(guide: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  let labels: string[] | undefined;
+  for (const line of guide.split('\n')) {
+    if (line.startsWith('### ')) {
+      labels = [];
+      sections.set(line, labels);
+    } else if (line.startsWith('## ')) {
+      labels = undefined;
+    } else if (labels !== undefined && line.startsWith('- ')) {
+      labels.push(line.slice(2).replace(/:.*$/s, ''));
+    }
+  }
+  return sections;
+}
+
+/** The adopter settings the guide has a section for: the `limits` fields. */
+function limitSettings(): Limit[] {
+  return [...REGISTER.values()].filter((entry) =>
+    entry.configurable?.setting.startsWith('limits.'),
+  );
+}
+
+type GuideBlock = Readonly<{ kind: 'heading' | 'bullet' | 'paragraph'; h2: string; text: string }>;
+
+/** The guide as logical blocks: a heading, a bullet with its wrapped lines, or a paragraph. */
+function guideBlocks(guide: string): GuideBlock[] {
+  type Raw = { kind: GuideBlock['kind']; h2: string; lines: string[] };
+  const raw: Raw[] = [];
+  let h2 = '';
+  let open: Raw | undefined;
+  for (const line of guide.split('\n')) {
+    if (line === '') {
+      open = undefined;
+    } else if (line.startsWith('#')) {
+      if (line.startsWith('## ')) h2 = line;
+      raw.push({ kind: 'heading', h2, lines: [line] });
+      open = undefined;
+    } else if (line.startsWith('- ')) {
+      open = { kind: 'bullet', h2, lines: [line] };
+      raw.push(open);
+    } else if (open?.kind === 'bullet' && line.startsWith('  ')) {
+      open.lines.push(line);
+    } else if (open?.kind === 'paragraph') {
+      open.lines.push(line);
+    } else {
+      open = { kind: 'paragraph', h2, lines: [line] };
+      raw.push(open);
+    }
+  }
+  return raw.map(({ kind, h2: section, lines }) => ({
+    kind,
+    h2: section,
+    text: lines.map((line) => line.replace(/^- |^\s+/, '')).join(' '),
+  }));
+}
+
+/** Intro lines that carry a digit by design; each must still appear in the guide. */
+const DIGIT_EXCEPTIONS: readonly Readonly<{ text: string; reason: string }>[] = [
+  {
+    text: 'Every field is a whole number, at least 1.',
+    reason: 'a positivity rule, not a limit (SPEC-limit-register section 5)',
+  },
+];
+
+test('each setting section prints its tradeoff as the Why change it line, before what happens', async () => {
+  const { budgetGuide } = await import('../../scripts/limits/budget-guide.js');
+  const { hardMaximum } = await import('../../src/limits.js');
+  const guide = budgetGuide(REGISTER, (id) => hardMaximum(REGISTER, id));
+  const settings = limitSettings();
+  expect(settings).toHaveLength(32);
+  for (const entry of settings) {
+    const section = sectionOf(guide, `### \`${entry.configurable!.setting}\``).replace(/\s+/g, ' ');
+    const tradeoff = entry.configurable!.tradeoff!.replace(/\s+/g, ' ');
+    const why = section.indexOf(`Why change it: ${tradeoff}`);
+    expect(why, entry.configurable!.setting).toBeGreaterThan(-1);
+    expect(why, entry.configurable!.setting).toBeLessThan(
+      section.indexOf('What happens when the review reaches it:'),
+    );
+  }
+});
+
+test('each setting section on disk has exactly the labels the generator writes, in order', async () => {
+  const { SETTING_LABELS, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const guide = readGuide() ?? '';
+  const labels = sectionLabels(guide);
+  expect(labels.size).toBe(limitSettings().length);
+  for (const [heading, found] of labels)
+    expect({ heading, found }).toEqual({ heading, found: [...SETTING_LABELS] });
+});
+
+test('every digit in the guide is cited, sits in a setting name, or is on a computed line', async () => {
+  const { SETTING_LABELS, readGuide } = await import('../../scripts/limits/budget-guide.js');
+  const computed: readonly string[] = [SETTING_LABELS[1], SETTING_LABELS[2], SETTING_LABELS[3]];
+  const used = new Set<string>();
+  const offending: string[] = [];
+  for (const { kind, h2, text } of guideBlocks(readGuide() ?? '')) {
+    if (kind === 'heading') {
+      if (/\d/.test(text.replace(/`[^`]*`/g, ''))) offending.push(text);
+      continue;
+    }
+    const exception = DIGIT_EXCEPTIONS.find((item) => item.text === text);
+    if (exception !== undefined) {
+      used.add(exception.text);
+      continue;
+    }
+    if (kind === 'bullet' && computed.includes(text.replace(/:.*$/s, ''))) continue;
+    if (kind === 'paragraph' && h2 === '## Joint maximums' && text.endsWith('bounds the sum of:'))
+      continue;
+    // A citation is `limit:<id>` in backticks or bare, as check.ts's CITATION matches it.
+    if (/\d/.test(text.replace(/(?<![\w-])limit:[A-Za-z]\w*(?:\.\w+)+/g, ''))) offending.push(text);
+  }
+  expect(offending).toEqual([]);
+  expect([...used]).toEqual(DIGIT_EXCEPTIONS.map((item) => item.text));
+});
+
 function withEffect(id: string, effect: string): Map<string, Limit> {
   return new Map(
     [...REGISTER].map(([key, entry]): [string, Limit] => [

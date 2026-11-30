@@ -35,6 +35,16 @@ const GROUP_TITLES: Readonly<Record<string, string>> = {
   analysis: 'Model analysis',
 };
 
+/** The bullet labels each setting section writes, in order; the guide test reads them back. */
+export const SETTING_LABELS = [
+  'Register entry',
+  'Default',
+  'Minimum',
+  'Maximum',
+  'Why change it',
+  'What happens when the review reaches it',
+] as const;
+
 type Setting = Readonly<{ entry: Limit; field: string; group: string; name: string }>;
 
 function settingsOf(register: ReadonlyMap<string, Limit>): Setting[] {
@@ -112,15 +122,6 @@ const anchor = (title: string) =>
     .replace(/ /g, '-')}`;
 const JOINT_TITLE = 'Joint maximums';
 
-/**
- * A setting another one must follow, stated beside it: the change setting admits more units than
- * the default call cap analyses (L11 exit D1(b) review, N4).
- */
-const FOLLOWS: Readonly<Record<string, (value: (id: string) => number) => string>> = {
-  'packet.changes': (value) =>
-    `Raising it needs ${cite('analysis.maxCalls')} (\`limits.analysis.maxCalls\`) raised too. A call analyses at most ${cite('analysis.maxUnits')} units (${value('analysis.maxUnits')} at the defaults), so the default ${value('analysis.maxCalls')} calls analyse about ${value('analysis.maxUnits') * value('analysis.maxCalls')} units; a review with more units leaves the rest without a model assessment.`,
-};
-
 function settingSection(
   setting: Setting,
   register: ReadonlyMap<string, Limit>,
@@ -141,19 +142,21 @@ function settingSection(
       : value(bound.maximum) === highest
         ? `${cite(bound.maximum)}: ${largest}.`
         : `${cite(bound.maximum)}, which is ${amount(value(bound.maximum), entry.unit)} at the defaults. Another bound, a joint maximum or the packet floor, is reached first: ${largest}.`;
+  if (bound.tradeoff === undefined)
+    throw new Error(`${field}: an adopter setting has no tradeoff to print`);
   return [
     `### \`${field}\``,
     '',
-    ...bullet(`Register entry: ${cite(entry.id)}.`),
+    ...bullet(`${SETTING_LABELS[0]}: ${cite(entry.id)}.`),
     ...bullet(
       bound.followsMaximum === true
-        ? `Default: ${amount(entry.value, entry.unit)} at the defaults. Left out, it follows its maximum at your settings, so a setting that lowers the maximum lowers it too.`
-        : `Default: ${amount(entry.value, entry.unit)}.`,
+        ? `${SETTING_LABELS[1]}: ${amount(entry.value, entry.unit)} at the defaults. Left out, it follows its maximum at your settings, so a setting that lowers the maximum lowers it too.`
+        : `${SETTING_LABELS[1]}: ${amount(entry.value, entry.unit)}.`,
     ),
-    ...bullet(`Minimum: ${minimum}`),
-    ...bullet(`Maximum: ${maximum}`),
-    ...bullet(`What happens when the review reaches it: ${entry.effect}`),
-    ...(FOLLOWS[entry.id] === undefined ? [] : bullet(FOLLOWS[entry.id]!(value))),
+    ...bullet(`${SETTING_LABELS[2]}: ${minimum}`),
+    ...bullet(`${SETTING_LABELS[3]}: ${maximum}`),
+    ...bullet(`${SETTING_LABELS[4]}: ${bound.tradeoff}`),
+    ...bullet(`${SETTING_LABELS[5]}: ${entry.effect}`),
     '',
   ];
 }
