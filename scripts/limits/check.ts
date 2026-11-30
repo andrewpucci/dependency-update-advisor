@@ -734,6 +734,25 @@ export function coverageProblems(
   return problems;
 }
 
+/**
+ * The budget guide's rules as check:limits runs them: no hand-written value in an adopter setting's
+ * text, a tradeoff on exactly the adopter settings, the guide on disk as generated, and a section
+ * for every adopter setting. One function, so a test can see that each rule is wired in
+ * (SPEC-limit-register Budget Guide Amendment G1 and G4, L14, #386).
+ */
+export function budgetGuideProblems(
+  register: ReadonlyMap<string, Limit>,
+  generated: string,
+  guide: string | null,
+): string[] {
+  return [
+    ...valueProblems(register),
+    ...tradeoffProblems(register),
+    ...guideProblems(generated, guide),
+    ...coverageProblems(register, guide),
+  ];
+}
+
 async function main(): Promise<void> {
   const floor = SPEC_VALUE_FLOOR;
   const specs = readdirSync(join(ROOT, 'docs/specs'))
@@ -763,10 +782,7 @@ async function main(): Promise<void> {
     ...testProblems(REGISTER, readRepoFile),
     ...migrationProblems(REGISTER, MIGRATION_OPEN, allowlist),
     ...settingProblems(REGISTER),
-    ...valueProblems(REGISTER),
-    ...tradeoffProblems(REGISTER),
-    ...guideProblems(await registerGuide(), readGuide()),
-    ...coverageProblems(REGISTER, readGuide()),
+    ...budgetGuideProblems(REGISTER, await registerGuide(), readGuide()),
   ];
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
