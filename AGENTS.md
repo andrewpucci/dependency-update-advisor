@@ -39,7 +39,8 @@ commands in draft specs as executable until the corresponding tooling exists.
 - When creating a task issue, link it as a sub-issue of its parent in plan
   order and add it to the
   [implementation project](https://github.com/users/andrewpucci/projects/2)
-  with Status `Todo`.
+  with Status `Todo`. Give it a whole-number Work order as the project's
+  README describes.
 
 ## Boundaries
 
