@@ -15548,48 +15548,6 @@ function interpretNpmLifecycle(change, input) {
 	});
 }
 
-// src/evidence/batches.ts
-/**
-* Approved batch values (C3, 2026-11-26): S1's Batched Lookup Amendment item 2 and the Batching
-* Reconciliation Amendment D2, and S2's tag existence query size.
-*/
-const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
-const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
-/** A batch's first URL leaves room under the URL cap for GitHub's `after` cursor. */
-const BATCH_FIRST_URL_BYTES = limit("advisory.batch.urlBytes") - limit("advisory.batch.cursorHeadroomBytes");
-const TAG_QUERY_MAX_CANDIDATES = limit("upstream.tagExistence.maxCandidatesPerQuery");
-/**
-* Items split in order into as few consecutive batches as `fits` allows, each of at most `max`.
-* An item `fits` rejects on its own can be in no batch, so it is returned as `unbatched`.
-*/
-function splitBatches(items, max, fits) {
-	if (!Number.isSafeInteger(max) || max < 1) throw new RangeError("batch maximum must be positive");
-	const batches = [];
-	const unbatched = [];
-	let batch = [];
-	for (const item of items) {
-		if (!fits([item])) {
-			unbatched.push(item);
-			continue;
-		}
-		if (batch.length < max && fits([...batch, item])) {
-			batch.push(item);
-			continue;
-		}
-		batches.push(batch);
-		batch = [item];
-	}
-	if (batch.length) batches.push(batch);
-	return {
-		batches,
-		unbatched
-	};
-}
-/** Tag existence candidates split into GraphQL queries of at most the approved size. */
-function tagQueryBatches(candidates) {
-	return splitBatches(candidates, TAG_QUERY_MAX_CANDIDATES, () => true).batches;
-}
-
 // src/evidence/upstream-read.ts
 /** Each halving of the register's release page size down to 1, for the page-size retry ladder. */
 function halvingFrom(start) {
