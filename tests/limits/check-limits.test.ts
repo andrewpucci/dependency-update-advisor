@@ -1124,7 +1124,15 @@ test('the guide names the linked settings in the input section and marks only th
     const section = flat(sectionOf(guide, `### \`${heading}\``));
     const hasLine = section.includes('Derived from the job timeout: ');
     expect({ heading, hasLine }).toEqual({ heading, hasLine: linked.has(setting) });
-    if (hasLine) expect(section).toContain('`job_timeout_minutes`');
+    // Each clause appears exactly when its list holds the setting (review of L14, N2).
+    const clauses = {
+      bounds: section.includes('its bounds derive from `job_timeout_minutes`'),
+      minimum: section.includes("`job_timeout_minutes`'s minimum derives from it"),
+    };
+    expect({ heading, clauses }).toEqual({
+      heading,
+      clauses: { bounds: bounds.includes(setting), minimum: minimum.includes(setting) },
+    });
   }
 });
 
@@ -1132,6 +1140,14 @@ test('the guide intro names both places a setting lives and links the schema and
   const { readGuide } = await import('../../scripts/limits/budget-guide.js');
   const guide = readGuide()!;
   const intro = guide.slice(0, guide.indexOf('## How the settings are checked'));
+  // The checks section says its rules are for the limits fields (G2; review of L14, N6).
+  const checks = guide.slice(
+    guide.indexOf('## How the settings are checked'),
+    guide.indexOf('\n## ', guide.indexOf('## How the settings are checked') + 1),
+  );
+  expect(checks.replace(/\s+/g, ' ')).toContain(
+    'The rules below apply to the fields under `limits`. The workflow input has its own rules, under [Workflow input](#workflow-input).',
+  );
   for (const text of [
     '](../schemas/review-config-v1.json)',
     '](../src/limits.ts)',
