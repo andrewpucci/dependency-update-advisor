@@ -1543,10 +1543,10 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
   // analysis time is one model call, so the time maximum falls below a change default at the
   // maximum: an adopter must leave the job longer to raise changes that far. The register's own
   // default is checked there by check:limits; this test checks the change maximum at the defaults.
-  const atJobMinimum = 'with workflow.dependabotReview.review.timeoutMinutes at its hard minimum';
-  expect(
-    settingProblems(withDefault(maximum)).filter((problem) => !problem.endsWith(atJobMinimum)),
-  ).toEqual([]);
+  // Exactly that one problem is expected there; any other at the job minimum still fails here.
+  const expected =
+    'packet.changes: above its hard maximum with workflow.dependabotReview.review.timeoutMinutes at its hard minimum';
+  expect(settingProblems(withDefault(maximum))).toEqual([expected]);
   expect(settingProblems(withDefault(maximum + 1))).toEqual(
     expect.arrayContaining([
       expect.stringMatching(/^packet\.(changes|bytes): .* at the defaults$/),

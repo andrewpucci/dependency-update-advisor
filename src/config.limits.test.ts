@@ -566,6 +566,21 @@ test('a job timeout input below its minimum fails the config with limits, naming
   expect(at.ok).toBe(true);
 });
 
+test('a job timeout input below its minimum is named before a file setting past its own maximum', () => {
+  // J3: the input's bound ranks before any other, including a file setting's own maximum, which
+  // the file sets explicitly and would otherwise be named first.
+  const over = { 'limits.coverage.excerptCodeUnits': limit('packet.excerptCodeUnitsMax') + 1 };
+  expect(parseReviewConfig(document(over))).toMatchObject({
+    ok: false,
+    error: { field: 'limits.coverage.excerptCodeUnits' },
+  });
+  const both = withRunLimits(runAtJobTimeout(minimum - 1), () => parseReviewConfig(document(over)));
+  expect(both).toMatchObject({
+    ok: false,
+    error: { category: 'limits', field: INPUT, bound: 'job.timeoutMinMinutes' },
+  });
+});
+
 test('a job timeout input below its minimum fails a run with no config file', async () => {
   const root = await fs.mkdtemp(join(tmpdir(), 'no-config-'));
   try {

@@ -424,6 +424,22 @@ test('the register is evaluated with the job timeout input at its minimum', () =
   );
 });
 
+test('a job timeout floor equal to the minimum at the defaults is not a problem', () => {
+  // The two may meet (the minimum is then the floor); only a floor above it rejects a valid input.
+  const register = inputRegister((definition) =>
+    definition.id === 'job.timeoutFloorMinutes' && definition.basis.kind === 'derived'
+      ? {
+          ...definition,
+          basis: { ...definition.basis, formula: () => limit('job.timeoutMinMinutes') },
+        }
+      : definition,
+  );
+  expect(register.get('job.timeoutFloorMinutes')?.value).toBe(limit('job.timeoutMinMinutes'));
+  expect(settingProblems(register)).not.toContainEqual(
+    expect.stringContaining('job.timeoutFloorMinutes is above job.timeoutMinMinutes'),
+  );
+});
+
 test('a job timeout floor above the minimum at the defaults is a problem', () => {
   const register = inputRegister((definition) =>
     definition.id === 'job.timeoutFloorMinutes' && definition.basis.kind === 'derived'
