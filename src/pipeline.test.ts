@@ -494,6 +494,33 @@ test('the analysis phase holds only the packet research built, not the assembled
   expect(freed).toBe(true);
 });
 
+test('releases the run cache after research and before analysis', async () => {
+  // A response research leaves in the run cache must be gone by the time the model is called.
+  const actualResearch = await vi.importActual<typeof import('./research.js')>('./research.js');
+  const actualReview = await vi.importActual<typeof import('./assessment.js')>('./assessment.js');
+  const cachedUrl = 'https://registry.npmjs.org/cache-release-sentinel';
+  let held: boolean | undefined;
+  let heldAtAnalysis: boolean | undefined;
+  vi.mocked(researchModule.runResearch).mockImplementationOnce(async (researchInput) => {
+    const researched = await actualResearch.runResearch(researchInput);
+    const cache = researchInput.cache!;
+    const key = cache.key('GET', cachedUrl);
+    await (await cache.store(key, new Response('{}', { status: 200 }))).text();
+    held = cache.lookup(key) !== undefined;
+    vi.mocked(assessmentModule.reviewPacket).mockImplementationOnce(async (reviewInput) => {
+      heldAtAnalysis = cache.lookup(key) !== undefined;
+      return actualReview.reviewPacket(reviewInput);
+    });
+    return researched;
+  });
+  const { input } = await setup({ evidence: 'changes' });
+  const result = await runReview(input);
+  expect(result.kind).toBe('handed-off');
+  expect(held).toBe(true);
+  // Mutation "keep the cache through analysis": the stored response is still there.
+  expect(heldAtAnalysis, 'run cache entry when the model is called').toBe(false);
+});
+
 test('a full run makes freshness.checksPerRun freshness checks', async () => {
   const { input, modelCalls } = await setup({ evidence: 'changes' });
   let checks = 0;

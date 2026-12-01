@@ -48,9 +48,10 @@ export async function forEachLadderPage(
 }
 
 /**
- * Visits a repository's releases in order. Release sizes are powers of two, so each halving
- * starts on a boundary already read. Releases do not grow back: a release list is uniformly
- * heavy, so a page that needed a smaller size predicts that the next one does too.
+ * Visits a repository's releases in order. Release sizes are the divisor chain from the register's
+ * `upstream.releasePageSize`, so each smaller size starts on a boundary already read. Releases do
+ * not grow back: a release list is uniformly heavy, so a page that needed a smaller size predicts
+ * that the next one does too.
  */
 export async function forEachRelease(
   reader: UpstreamReader,
