@@ -545,3 +545,93 @@ export function packumentMinTokensPerByte(points: readonly PackumentPoint[]): nu
     PACKUMENT_RATE_FIGURES,
   );
 }
+
+/*
+ * The publish-time token weight probe (`npm run probe:parse-cost -- publish-times`, the
+ * Publish-Time Token Weight Amendment in docs/specs/SPEC-limit-register.md, #514). Every cost is
+ * in milliseconds, computed from unrounded inputs; only printed values are rounded (roundUpCost).
+ */
+
+/** One timed read of the publish-time reader: its tokens, decoded bytes and slowest run. */
+export type CostPoint = { tokens: number; bytes: number; slowestMs: number };
+
+/**
+ * The work unit's cost a unit at `count` units (P1 item 3): on the harm curve through the largest
+ * count timed, N, at the unrounded slowest run there over N, c, growing as the count to the power
+ * of the fitted exponent k (fitExponent, unrounded, at least 1), so c × (count ÷ N)^(k − 1).
+ */
+export function workUnitCostAt(
+  units: readonly number[],
+  slowestMs: readonly number[],
+  count: number,
+): number {
+  const largest = units.at(-1) as number;
+  const exponent = Math.max(1, fitExponent(units, slowestMs));
+  return ((slowestMs.at(-1) as number) / largest) * (count / largest) ** (exponent - 1);
+}
+
+/**
+ * The least-squares line of time on tokens across the live packuments (P1 item 6). The intercept
+ * is a fit parameter, not the cost a read: that is timed on its own (liveEnvelope's `readMs`).
+ */
+export function leastSquares(points: readonly Pick<CostPoint, 'tokens' | 'slowestMs'>[]): {
+  slopeMs: number;
+  interceptMs: number;
+} {
+  if (points.length < 2) throw new Error('a line needs two points');
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const mx = mean(points.map((point) => point.tokens));
+  const my = mean(points.map((point) => point.slowestMs));
+  const covariance = points.reduce(
+    (sum, point) => sum + (point.tokens - mx) * (point.slowestMs - my),
+    0,
+  );
+  const variance = points.reduce((sum, point) => sum + (point.tokens - mx) ** 2, 0);
+  const slopeMs = covariance / variance;
+  return { slopeMs, interceptMs: my - slopeMs * mx };
+}
+
+/**
+ * The live upper-envelope cost a token e (P1 item 6): the largest (time − r) ÷ tokens over the
+ * packuments, against the measured cost a read r, so r + e × tokens is at least every packument's
+ * time.
+ */
+export function liveEnvelope(
+  points: readonly Pick<CostPoint, 'tokens' | 'slowestMs'>[],
+  readMs: number,
+): number {
+  if (points.length === 0 || points.some((point) => point.tokens <= 0))
+    throw new Error('the envelope needs points with tokens');
+  return Math.max(...points.map((point) => (point.slowestMs - readMs) / point.tokens));
+}
+
+/**
+ * The crafted envelope (P1 item 7): the token cost A, the largest cost a token over the
+ * token-dense points, and the byte cost B, the largest (time − A × tokens) ÷ bytes over every
+ * crafted point, floored at 0, so A × tokens + B × bytes is at least every point's time.
+ */
+export function craftedEnvelope(
+  tokenDense: readonly CostPoint[],
+  all: readonly CostPoint[],
+): { tokenMs: number; byteMs: number } {
+  if (tokenDense.length === 0 || [...tokenDense, ...all].some((p) => p.tokens <= 0 || p.bytes <= 0))
+    throw new Error('the envelope needs points with tokens and bytes');
+  const tokenMs = Math.max(...tokenDense.map((point) => point.slowestMs / point.tokens));
+  const byteMs = Math.max(
+    0,
+    ...all.map((point) => (point.slowestMs - tokenMs * point.tokens) / point.bytes),
+  );
+  return { tokenMs, byteMs };
+}
+
+/** A printed cost: rounded up to the harm fits' significant figures, with 0 kept as 0. */
+export function roundUpCost(value: number): number {
+  if (value < 0 || !Number.isFinite(value)) throw new Error('a cost is finite and not negative');
+  return value === 0 ? 0 : roundUpSignificant(value, HARM_FIT_ROUNDING.costFigures);
+}
+
+/** A cost over the work unit's cost a unit (P1 item 8), both unrounded, then rounded up. */
+export function costRatio(costMs: number, unitMs: number): number {
+  if (!(unitMs > 0)) throw new Error('the work unit must cost something');
+  return roundUpCost(costMs / unitMs);
+}
