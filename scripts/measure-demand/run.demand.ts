@@ -11,7 +11,7 @@
  * shows demand the current shares would cut off; a report with `censored` stages is still capped).
  * Its `units` are the counts research shares scale with, from the packet before research, so a
  * re-measure at the same revision gives the same units; `researched` holds counts read off the
- * researched packet, which follow upstream data (see `measuredUnits` and `researchedCounts`).
+ * researched packet, which follow upstream data (see `measureAssembled`, which also decides `completed`).
  * The report holds no URL, token, or response body, and header values appear only in the opt-in
  * quota trace below; otherwise it holds counts. Its `coverage` field counts members' evidence
  * states and reasons per category, which shows members a share stopped one at a time while the
@@ -76,15 +76,13 @@ import { createGithubQuotaGuard } from '../../src/evidence/github-quota.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
 import { limit, REGISTER, runLimits } from '../../src/limits.js';
 import {
-  coverageCounts,
   createDemandRecorder,
   incompleteRunMessage,
   labelShare,
-  measuredUnits,
+  measureAssembled,
   newestDependabotRun,
   type DemandCoverage,
   type DemandPhase,
-  researchedCounts,
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
 import {
@@ -460,30 +458,27 @@ async function measurePr(
         collectors,
         inventorySource: null,
       } as never);
-      if (assembled.kind === 'incomplete') return { packet: assembled.kind, gaps: assembled.gaps };
-      if (assembled.kind === 'context-failure')
-        return { packet: assembled.kind, category: assembled.category };
-      if (assembled.kind !== 'ready') return { packet: assembled.kind, session: sessionOutcome };
-      measured = measuredUnits(assembled.packet.changes);
-      const researched = await runResearch({
-        packet: assembled.packet,
-        trusted: { ...trustedBase, context: assembled.packet.context as never },
-        npmInventory: npmInventory as never,
-        comparison: null,
-        fetch: publicFetch,
-        githubToken: publicFetch.githubToken,
-        cache: researchCache,
-        quota,
-        now,
-        deadline,
-        evaluationTime: Date.now(),
-        observe: recorder.observe,
-      });
-      if (researched.kind !== 'ready') return { research: researched.kind };
-      researchCounts = researchedCounts(researched.packet);
-      completed = true;
-      coverage = coverageCounts(researched.packet.changes);
-      return { unavailable: researched.unavailable };
+      const run = await measureAssembled(
+        assembled,
+        (packet) =>
+          runResearch({
+            packet,
+            trusted: { ...trustedBase, context: packet.context as never },
+            npmInventory: npmInventory as never,
+            comparison: null,
+            fetch: publicFetch,
+            githubToken: publicFetch.githubToken,
+            cache: researchCache,
+            quota,
+            now,
+            deadline,
+            evaluationTime: Date.now(),
+            observe: recorder.observe,
+          }),
+        () => sessionOutcome,
+      );
+      ({ units: measured, researched: researchCounts, coverage, completed } = run);
+      return run.result;
     },
   );
   const effective = effectiveSettings([...requested.keys(), ...hooks.config.keys()], runRegister);

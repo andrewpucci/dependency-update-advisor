@@ -3,7 +3,8 @@ import { isDependabot, record } from '../event.js';
 import { researchShareUnits } from '../budget.js';
 import { isGithubApi, quotaReading, type QuotaReading } from '../evidence/github-quota.js';
 import { limit, REGISTER } from '../limits.js';
-import type { ResearchObservation, ResearchStage } from '../research.js';
+import type { PacketAssemblyResult } from '../packet.js';
+import type { ResearchObservation, ResearchResult, ResearchStage } from '../research.js';
 import type { DeepReadonly, PacketChange } from '../schema.js';
 
 export type DemandPhase = ResearchStage | 'pre-research' | 'post-research';
@@ -68,6 +69,46 @@ export function researchedCounts(packet: {
     sources: packet.sources.length,
     findings: packet.findings.length,
     packetBytes: Buffer.byteLength(JSON.stringify(packet)),
+  };
+}
+/** What one measured run records about its packet and its research, before timing and settings. */
+export type MeasuredAssembly = {
+  /** The run's outcome as the report's `result` gives it, and as `incompleteRunMessage` reads it. */
+  result: Readonly<Record<string, unknown>>;
+  units: DemandUnits;
+  researched: DemandUnits;
+  coverage: DemandCoverage;
+  /** True only when research returned ready, whatever units the packet gave. */
+  completed: boolean;
+};
+/**
+ * Measures an assembled packet: its units from the packet before research, then research's own
+ * counts. Research runs only on a ready packet; `session` names the evidence session's outcome
+ * for a packet that is neither ready, incomplete, nor a context failure.
+ */
+export async function measureAssembled(
+  assembled: PacketAssemblyResult,
+  research: (
+    packet: Extract<PacketAssemblyResult, { kind: 'ready' }>['packet'],
+  ) => Promise<ResearchResult>,
+  session: () => string,
+): Promise<MeasuredAssembly> {
+  const none = { units: {}, researched: {}, coverage: {}, completed: false };
+  if (assembled.kind === 'incomplete')
+    return { ...none, result: { packet: assembled.kind, gaps: assembled.gaps } };
+  if (assembled.kind === 'context-failure')
+    return { ...none, result: { packet: assembled.kind, category: assembled.category } };
+  if (assembled.kind !== 'ready')
+    return { ...none, result: { packet: assembled.kind, session: session() } };
+  const units = measuredUnits(assembled.packet.changes);
+  const researched = await research(assembled.packet);
+  if (researched.kind !== 'ready') return { ...none, units, result: { research: researched.kind } };
+  return {
+    result: { unavailable: researched.unavailable },
+    units,
+    researched: researchedCounts(researched.packet),
+    coverage: coverageCounts(researched.packet.changes),
+    completed: true,
   };
 }
 export type DemandRow = {

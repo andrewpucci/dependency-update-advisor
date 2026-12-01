@@ -1,4 +1,4 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import {
   coverageCounts,
   createDemandRecorder,
@@ -6,6 +6,7 @@ import {
   incompleteRunMessage,
   labelReader,
   labelShare,
+  measureAssembled,
   measuredUnits,
   newestDependabotRun,
   readerShare,
@@ -1035,4 +1036,75 @@ test('measured units stay the same whatever research finds, unlike the researche
   });
   expect(researchedCounts(after)).not.toEqual(researchedCounts(before));
   expect(measuredUnits(after.changes)).toEqual(measuredUnits(before.changes));
+});
+
+// The measured run around research: what `run.demand.ts` reports for each packet and research outcome.
+const readyPacket = { changes: collected, sources: [], findings: [] };
+const notReady = { units: {}, researched: {}, coverage: {}, completed: false };
+
+test.each([
+  [
+    { kind: 'incomplete', gaps: [{ source: 'npm' }] },
+    { packet: 'incomplete', gaps: [{ source: 'npm' }] },
+  ],
+  [
+    { kind: 'context-failure', category: 'context' },
+    { packet: 'context-failure', category: 'context' },
+  ],
+  [{ kind: 'stale' }, { packet: 'stale', session: 'not opened' }],
+  [{ kind: 'internal-failure' }, { packet: 'internal-failure', session: 'not opened' }],
+])('a %o packet is not researched or measured', async (assembled, result) => {
+  const research = vi.fn();
+  expect(await measureAssembled(assembled as never, research, () => 'not opened')).toEqual({
+    ...notReady,
+    result,
+  });
+  expect(research).not.toHaveBeenCalled();
+});
+
+test('a run whose research fails keeps the packet units but is not completed', async () => {
+  const research = vi.fn(async () => ({ kind: 'internal-failure' as const }));
+  const run = await measureAssembled(
+    { kind: 'ready', packet: readyPacket } as never,
+    research,
+    () => 'ready',
+  );
+  expect(research).toHaveBeenCalledWith(readyPacket);
+  expect(run).toEqual({
+    ...notReady,
+    units: measuredUnits(collected),
+    result: { research: 'internal-failure' },
+  });
+});
+
+test('a completed run takes units from the packet and the rest from research', async () => {
+  // The researched packet differs from the assembled one in every count, so a field read from the
+  // wrong packet, or two fields swapped, shows.
+  const researchedPacket = {
+    changes: collected.slice(0, 3).map((change) =>
+      'basis' in change
+        ? change
+        : {
+            ...change,
+            evidence: { vulnerability: { status: 'available', reasons: [], sourceIds: ['s'] } },
+          },
+    ),
+    sources: [{ id: 's', kind: 'release', provenance: { kind: 'upstream', url: 'u' } }],
+    findings: [{ id: 'finding' }],
+  };
+  const unavailable = [{ stage: 'signals', reason: 'budget' }];
+  const run = await measureAssembled(
+    { kind: 'ready', packet: readyPacket } as never,
+    async () => ({ kind: 'ready', packet: researchedPacket, unavailable }) as never,
+    () => 'ready',
+  );
+  expect(measuredUnits(researchedPacket.changes)).not.toEqual(measuredUnits(collected));
+  expect(run).toEqual({
+    result: { unavailable },
+    units: measuredUnits(collected),
+    researched: researchedCounts(researchedPacket),
+    coverage: coverageCounts(researchedPacket.changes as never),
+    completed: true,
+  });
+  expect(run.coverage).not.toEqual({});
 });
