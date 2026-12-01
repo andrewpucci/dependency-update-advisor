@@ -336,7 +336,7 @@ By convention, specs are value-free: they cite a register entry as
   the generated adopter guide keeps its values, gains a reason to change
   each setting from a new register field, and covers the job timeout input.
   A [publish-time token weight amendment](SPEC-limit-register.md#publish-time-token-weight-amendment)
-  is approved for planning, 2026-11-30 (#514): a committed
+  is approved for execution, 2026-11-30 (#514): a committed
   probe of what the npm publish-time reader's parser tokens and bytes cost
   against a research work unit, recorded before a later revision proposes
   charging `limit:research.maxWork` at that cost.

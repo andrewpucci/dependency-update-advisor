@@ -2019,8 +2019,8 @@ The user resolved these with the best guesses on 2026-11-30.
 
 ## Publish-Time Token Weight Amendment
 
-**Status: approved for planning by the user on 2026-11-30, after its merge
-into `main` in
+**Status: approved for planning by the user on 2026-11-30, and its plan
+approved for execution the same day, after its merge into `main` in
 [PR #515](https://github.com/andrewpucci/dependency-update-advisor/pull/515);
 tracked by
 [#514](https://github.com/andrewpucci/dependency-update-advisor/issues/514).**
