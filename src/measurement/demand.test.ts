@@ -16,7 +16,13 @@ import {
 import { buildRegister, limit, REGISTER } from '../limits.js';
 import { createNpmPublishTimeReader } from '../evidence/npm-publish-times.js';
 import { scaledDefinitions } from './scale.js';
-import type { ChangeEvidence, EvidenceReason, EvidenceStatus, PacketChange } from '../schema.js';
+import type {
+  ChangeEvidence,
+  EvidenceReason,
+  EvidenceStatus,
+  PacketChange,
+  PacketSource,
+} from '../schema.js';
 import { validateReviewPacket } from '../schema.js';
 import type { PacketAssemblyResult } from '../packet.js';
 import type { ResearchResult } from '../research.js';
@@ -1142,12 +1148,31 @@ test('research that throws ends the measured run with its error, not a failed re
 test('a completed run takes units from the packet and the rest from research', async () => {
   const assembled = await assembledReady();
   const { packet } = assembled;
-  // Research returns one member fewer, so a field read from the wrong packet, or two fields
-  // swapped, shows.
+  // Research returns one member and one finding fewer and an upstream release more, so every count
+  // differs: a field read from the wrong packet, or two fields swapped, shows.
   const dropped = packet.changes.findIndex((change) => !('basis' in change));
+  const release: PacketSource = {
+    id: 'release-found',
+    kind: 'release',
+    ecosystems: ['npm'],
+    memberIds: [],
+    status: 'available',
+    reasons: [],
+    provenance: {
+      kind: 'upstream',
+      url: 'https://github.com/example/project/releases/tag/v2.0.0',
+      title: 'v2.0.0',
+      excerpt: '',
+      excerptTruncated: false,
+      subjects: [],
+      range: null,
+    },
+  };
   const researchedPacket = {
     ...packet,
     changes: packet.changes.filter((_, index) => index !== dropped),
+    sources: [...packet.sources, release],
+    findings: packet.findings.slice(1),
   };
   const unavailable = [{ stage: 'signals', reason: 'budget' }] as const;
   const run = await measureAssembled(
@@ -1156,7 +1181,9 @@ test('a completed run takes units from the packet and the rest from research', a
     () => 'ready',
   );
   expect(measuredUnits(researchedPacket.changes)).not.toEqual(measuredUnits(packet.changes));
-  expect(researchedCounts(researchedPacket)).not.toEqual(researchedCounts(packet));
+  const before = researchedCounts(packet);
+  for (const [field, count] of Object.entries(researchedCounts(researchedPacket)))
+    expect(count, field).not.toBe(before[field]);
   expect(coverageCounts(researchedPacket.changes)).not.toEqual(coverageCounts(packet.changes));
   expect(run).toEqual({
     result: { unavailable },
