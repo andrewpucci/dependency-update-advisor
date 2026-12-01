@@ -74,9 +74,13 @@ test('the fixture is a full run: the register, every point, both chunk sizes, th
   expect(crafted.map(({ shape, chunkBytes }) => ({ shape, chunkBytes }))).toEqual(
     points.map(({ shape, chunkBytes }) => ({ shape, chunkBytes })),
   );
-  crafted.forEach((point, index) =>
-    expect(point.bytes).toBeLessThanOrEqual((points[index] as { bytes: number }).bytes),
-  );
+  // A body is at most one shape unit short of its size (publishTimeBody), so it is at its size, and
+  // a smoke run's smaller bodies under a full run's header fail.
+  crafted.forEach((point, index) => {
+    const size = (points[index] as { bytes: number }).bytes;
+    expect(point.bytes).toBeLessThanOrEqual(size);
+    expect(point.bytes).toBeGreaterThan(size / 2);
+  });
   expect(FIXTURE.results.live.map((packument) => packument.position)).toEqual(
     PACKUMENTS.map((_, index) => index + 1),
   );
@@ -94,10 +98,18 @@ test('the fixture names no package and no URL', () => {
       }
   };
   walk(FIXTURE);
+  // Each name anywhere in a string, unless it is part of a longer name: so `name@version`, a path
+  // such as `node_modules/name` and a scoped name are caught too.
+  const patterns = [...names].map(
+    (name) =>
+      new RegExp(
+        `(?<![a-z0-9_-])${name.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&')}(?![a-z0-9_-])`,
+        'u',
+      ),
+  );
   for (const text of strings) {
-    // Each word, as a package name is spelled, so a name inside a longer string is caught too.
-    for (const word of text.toLowerCase().split(/[^a-z0-9@/._-]+/u))
-      expect(names.has(word.replace(/\.+$/u, '')), text).toBe(false);
-    expect(text).not.toMatch(/registry\.npmjs\.org|https?:\/\//u);
+    const lower = text.toLowerCase();
+    for (const pattern of patterns) expect(lower, text).not.toMatch(pattern);
+    expect(text).not.toMatch(/registry\.npmjs\.org|npmjs\.com|https?:\/\//u);
   }
 });
