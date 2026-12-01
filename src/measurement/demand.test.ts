@@ -1051,11 +1051,12 @@ test.each([
     { kind: 'context-failure', category: 'context' },
     { packet: 'context-failure', category: 'context' },
   ],
-  [{ kind: 'stale' }, { packet: 'stale', session: 'not opened' }],
-  [{ kind: 'internal-failure' }, { packet: 'internal-failure', session: 'not opened' }],
+  [{ kind: 'stale' }, { packet: 'stale', session: 'unavailable' }],
+  [{ kind: 'internal-failure' }, { packet: 'internal-failure', session: 'unavailable' }],
 ])('a %o packet is not researched or measured', async (assembled, result) => {
   const research = vi.fn();
-  expect(await measureAssembled(assembled as never, research, () => 'not opened')).toEqual({
+  // Not the run's initial 'not opened', so a result that ignores the session's outcome fails.
+  expect(await measureAssembled(assembled as never, research, () => 'unavailable')).toEqual({
     ...notReady,
     result,
   });
