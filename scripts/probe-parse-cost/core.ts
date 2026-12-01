@@ -396,6 +396,10 @@ export function timingSummary(timings: readonly number[]): { slowestMs: number; 
   };
 }
 
+/** Separate processes a harm fit's timings come from (HARM_FIT_RULE in src/limits.ts). */
+// oxlint-disable-next-line no-magic-numbers, limits/no-literal-limit -- probe policy, not a limit (approved 2026-11-28, #383)
+export const LEAST_INVOCATIONS = 3;
+
 /** One timed size as measure.ts prints it. */
 export type TimedPoint = {
   counter: string;
@@ -544,4 +548,327 @@ export function packumentMinTokensPerByte(points: readonly PackumentPoint[]): nu
     Math.min(...points.map((point) => point.tokens / point.bytes)),
     PACKUMENT_RATE_FIGURES,
   );
+}
+
+/*
+ * The publish-time token weight probe (`npm run probe:parse-cost -- publish-times`, the
+ * Publish-Time Token Weight Amendment in docs/specs/SPEC-limit-register.md, #514). Every cost is
+ * in milliseconds, computed from unrounded inputs; only printed values are rounded (roundUpCost).
+ */
+
+/** One timed read of the publish-time reader: its tokens, decoded bytes and slowest run. */
+export type CostPoint = { tokens: number; bytes: number; slowestMs: number };
+
+/**
+ * The work unit's cost a unit at `count` units (P1 item 3): on the harm curve through the largest
+ * count timed, N, at the unrounded slowest run there over N, c, growing as the count to the power
+ * of the fitted exponent k (fitExponent, unrounded, at least 1), so c × (count ÷ N)^(k − 1).
+ */
+export function workUnitCostAt(
+  units: readonly number[],
+  slowestMs: readonly number[],
+  count: number,
+): number {
+  const largest = units.at(-1) as number;
+  const exponent = Math.max(1, fitExponent(units, slowestMs));
+  return ((slowestMs.at(-1) as number) / largest) * (count / largest) ** (exponent - 1);
+}
+
+/**
+ * The least-squares line of time on tokens across the live packuments (P1 item 6). The intercept
+ * is a fit parameter, not the cost a read: that is timed on its own (liveEnvelope's `readMs`).
+ */
+export function leastSquares(points: readonly Pick<CostPoint, 'tokens' | 'slowestMs'>[]): {
+  slopeMs: number;
+  interceptMs: number;
+} {
+  if (points.length < 2) throw new Error('a line needs two points');
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const mx = mean(points.map((point) => point.tokens));
+  const my = mean(points.map((point) => point.slowestMs));
+  const covariance = points.reduce(
+    (sum, point) => sum + (point.tokens - mx) * (point.slowestMs - my),
+    0,
+  );
+  const variance = points.reduce((sum, point) => sum + (point.tokens - mx) ** 2, 0);
+  if (variance === 0) throw new Error('a slope needs live packuments with different token counts');
+  const slopeMs = covariance / variance;
+  return { slopeMs, interceptMs: my - slopeMs * mx };
+}
+
+/**
+ * The live upper-envelope cost a token e (P1 item 6): the largest (time − r) ÷ tokens over the
+ * packuments, against the measured cost a read r, so r + e × tokens is at least every packument's
+ * time.
+ */
+export function liveEnvelope(
+  points: readonly Pick<CostPoint, 'tokens' | 'slowestMs'>[],
+  readMs: number,
+): number {
+  if (points.length === 0 || points.some((point) => point.tokens <= 0))
+    throw new Error('the envelope needs points with tokens');
+  const envelope = Math.max(...points.map((point) => (point.slowestMs - readMs) / point.tokens));
+  // Only timing noise can make every packument read faster than the empty one; say so here, not
+  // as roundUpCost's bare refusal of a negative cost.
+  if (envelope < 0) throw new Error('every live packument read faster than the cost a read, r');
+  return envelope;
+}
+
+/**
+ * The crafted envelope (P1 item 7): the token cost A, the largest cost a token over the
+ * token-dense points, and the byte cost B, the largest (time − A × tokens) ÷ bytes over every
+ * crafted point, floored at 0, so A × tokens + B × bytes is at least every point's time.
+ */
+export function craftedEnvelope(
+  tokenDense: readonly CostPoint[],
+  all: readonly CostPoint[],
+): { tokenMs: number; byteMs: number } {
+  if (tokenDense.length === 0 || [...tokenDense, ...all].some((p) => p.tokens <= 0 || p.bytes <= 0))
+    throw new Error('the envelope needs points with tokens and bytes');
+  const tokenMs = Math.max(...tokenDense.map((point) => point.slowestMs / point.tokens));
+  const byteMs = Math.max(
+    0,
+    ...all.map((point) => (point.slowestMs - tokenMs * point.tokens) / point.bytes),
+  );
+  return { tokenMs, byteMs };
+}
+
+/** A printed cost: rounded up to the harm fits' significant figures, with 0 kept as 0. */
+export function roundUpCost(value: number): number {
+  if (value < 0 || !Number.isFinite(value)) throw new Error('a cost is finite and not negative');
+  return value === 0 ? 0 : roundUpSignificant(value, HARM_FIT_ROUNDING.costFigures);
+}
+
+/** A cost over the work unit's cost a unit (P1 item 8), both unrounded, then rounded up. */
+export function costRatio(costMs: number, unitMs: number): number {
+  if (!(unitMs > 0)) throw new Error('the work unit must cost something');
+  return roundUpCost(costMs / unitMs);
+}
+
+/**
+ * One line of `measure.ts publish-times`: a timed point, with the chunk size a publish-time read
+ * was fed in. The work unit's points have none: each is parsed whole.
+ */
+export type ProbeTimedPoint = TimedPoint & { chunkBytes?: number };
+
+/**
+ * What the probe needs besides the timings: its crafted shapes, the token-dense ones among them,
+ * the work cap and the deadline.
+ */
+export type PublishTimeOptions = {
+  shapes: readonly string[];
+  tokenDense: readonly string[];
+  maxWork: number;
+  deadlineMs: number;
+};
+
+/** The three counts a work-unit cost is taken at, for each ratio (P1 item 8). */
+export type AtCounts = { largest: number; smallest: number; maxWork: number };
+
+/** Every value `npm run probe:parse-cost -- publish-times` prints (P1 items 1 to 8). */
+export type PublishTimeResults = {
+  /** Each invocation's points, with only the known fields, from which the rest recomputes. */
+  invocations: ProbeTimedPoint[][];
+  points: {
+    counter: string;
+    shape: string;
+    bytes: number;
+    units: number;
+    chunkBytes?: number;
+    slowestMs: number;
+    medianMs: number;
+    spread: number;
+  }[];
+  shapes: {
+    shape: string;
+    chunkBytes: number;
+    bytes: number;
+    msPerToken: number;
+    msPerByte: number;
+  }[];
+  workUnit: {
+    units: number[];
+    slowestMs: number[];
+    fit: HarmFit;
+    atLargestMs: number;
+    atSmallestMs: number;
+    atMaxWorkMs: number;
+    maxWork: number;
+  };
+  readMs: number;
+  live: { position: number; bytes: number; tokens: number; slowestMs: number }[];
+  liveCosts: { slopeMs: number; envelopeMs: number };
+  crafted: { tokenMs: number; byteMs: number };
+  ratios: Record<'tokenCost' | 'byteCost' | 'liveEnvelope' | 'liveSlope', AtCounts>;
+};
+
+const LIVE_SHAPE = /^packument (\d+)$/u;
+const EMPTY_SHAPE = 'empty packument';
+const WORK_UNIT = { counter: 'research', shape: 'objects' };
+
+/**
+ * A point with only the fields the probe prints, after checking its shape is one the probe makes: a
+ * crafted shape in `shapes`, the empty packument, a live packument by position, or the work unit.
+ * So no package name a point might carry, in a field or as its shape, is printed.
+ */
+function probePoint(point: ProbeTimedPoint, shapes: readonly string[]): ProbeTimedPoint {
+  const known =
+    point.counter === WORK_UNIT.counter
+      ? point.shape === WORK_UNIT.shape
+      : point.counter === 'publish-times' &&
+        (point.shape === EMPTY_SHAPE ||
+          LIVE_SHAPE.test(point.shape) ||
+          shapes.includes(point.shape));
+  if (!known) throw new Error('unknown shape in the probe output');
+  const chunked = point.counter !== WORK_UNIT.counter;
+  if (chunked !== (typeof point.chunkBytes === 'number'))
+    throw new Error('a publish-time point has a chunk size and a work-unit point has none');
+  return {
+    counter: point.counter,
+    shape: point.shape,
+    bytes: point.bytes,
+    units: point.units,
+    ...(chunked ? { chunkBytes: point.chunkBytes } : {}),
+    slowestMs: point.slowestMs,
+    medianMs: point.medianMs,
+  };
+}
+
+/**
+ * One invocation's line, printed as soon as it finishes so a later failure keeps its timings:
+ * every point with only the printed fields (probePoint). The results recompute from these lines.
+ */
+export function publishTimeInvocationLine(
+  points: readonly ProbeTimedPoint[],
+  shapes: readonly string[],
+): string {
+  return JSON.stringify({ invocation: points.map((point) => probePoint(point, shapes)) });
+}
+
+/**
+ * The probe's results from its invocations (HARM_FIT_RULE: at least 3, each point's slowest run
+ * across them): every point, each crafted point's cost a token and a byte, the work unit's fit and
+ * its cost a unit at the largest and smallest counts timed and at `maxWork`, the cost a read r, the
+ * live packuments by position, the live slope and envelope e, the crafted envelope A and B, and
+ * each of A, B, e and the slope over the work unit's cost at each count. Costs are rounded up
+ * (roundUpCost) from unrounded inputs, and only known fields and shapes are kept, so no package
+ * name a point might carry is printed. A falling live slope, which only timing noise can produce
+ * (a larger packument cannot cost less to read), prints as 0, as does its ratio; the points it
+ * came from are printed as measured.
+ */
+export function publishTimeResults(
+  invocations: readonly (readonly ProbeTimedPoint[])[],
+  options: PublishTimeOptions,
+): PublishTimeResults {
+  if (invocations.length < LEAST_INVOCATIONS) throw new Error('the probe needs 3 invocations');
+  const checked = invocations.map((points) =>
+    points.map((point) => probePoint(point, options.shapes)),
+  );
+  const chunks = (checked[0] as readonly ProbeTimedPoint[]).map((point) => point.chunkBytes);
+  // combineInvocations follows the first invocation, so a later one's extra points would be lost.
+  if (checked.some((points) => points.length !== chunks.length))
+    throw new Error('the invocations timed different points');
+  if (checked.some((points) => points.some((point, index) => point.chunkBytes !== chunks[index])))
+    throw new Error('the invocations timed different chunk sizes');
+  const combined = combineInvocations(checked).map((point, index) => ({
+    counter: point.counter,
+    shape: point.shape,
+    bytes: point.bytes,
+    units: point.units,
+    ...(chunks[index] === undefined ? {} : { chunkBytes: chunks[index] }),
+    slowestMs: point.slowestMs,
+    medianMs: point.medianMs,
+    spread: point.spread,
+  }));
+  const work = combined.filter(
+    (point) => point.counter === WORK_UNIT.counter && point.shape === WORK_UNIT.shape,
+  );
+  const probe = combined.filter((point) => point.counter === 'publish-times');
+  const empty = probe.filter((point) => point.shape === EMPTY_SHAPE);
+  const live = probe.filter((point) => LIVE_SHAPE.test(point.shape));
+  const crafted = probe.filter(
+    (point) => point.shape !== EMPTY_SHAPE && !LIVE_SHAPE.test(point.shape),
+  );
+  const unknown = combined.filter((point) => !work.includes(point) && !probe.includes(point));
+  if (unknown.length > 0 || crafted.some((point) => !options.shapes.includes(point.shape)))
+    throw new Error('unknown shape in the probe output');
+  if (empty.length !== 1 || work.length < 2 || live.length < 2 || crafted.length === 0)
+    throw new Error(
+      'the probe output lacks the cost a read, the work unit, or live or crafted points',
+    );
+  const cost = (point: { units: number; bytes: number; slowestMs: number }) => ({
+    tokens: point.units,
+    bytes: point.bytes,
+    slowestMs: point.slowestMs,
+  });
+  const units = work.map((point) => point.units);
+  const slowestMs = work.map((point) => point.slowestMs);
+  const at = (count: number) => workUnitCostAt(units, slowestMs, count);
+  const unit = {
+    largest: at(units.at(-1) as number),
+    smallest: at(units[0] as number),
+    maxWork: at(options.maxWork),
+  };
+  const readMs = (empty[0] as { slowestMs: number }).slowestMs;
+  const { slopeMs } = leastSquares(live.map(cost));
+  const envelopeMs = liveEnvelope(live.map(cost), readMs);
+  const { tokenMs, byteMs } = craftedEnvelope(
+    crafted.filter((point) => options.tokenDense.includes(point.shape)).map(cost),
+    crafted.map(cost),
+  );
+  const ratio = (value: number): AtCounts => ({
+    largest: costRatio(value, unit.largest),
+    smallest: costRatio(value, unit.smallest),
+    maxWork: costRatio(value, unit.maxWork),
+  });
+  return {
+    invocations: checked,
+    points: combined,
+    shapes: crafted.map((point) => ({
+      shape: point.shape,
+      // A publish-time point always has a chunk size (probePoint).
+      chunkBytes: point.chunkBytes as number,
+      bytes: point.bytes,
+      msPerToken: roundUpCost(point.slowestMs / point.units),
+      msPerByte: roundUpCost(point.slowestMs / point.bytes),
+    })),
+    workUnit: {
+      units,
+      slowestMs,
+      fit: harmFit(units, slowestMs, options.deadlineMs),
+      atLargestMs: roundUpCost(unit.largest),
+      atSmallestMs: roundUpCost(unit.smallest),
+      atMaxWorkMs: roundUpCost(unit.maxWork),
+      maxWork: options.maxWork,
+    },
+    readMs: roundUpCost(readMs),
+    live: live.map((point) => ({
+      position: Number((LIVE_SHAPE.exec(point.shape) as RegExpExecArray)[1]),
+      bytes: point.bytes,
+      tokens: point.units,
+      slowestMs: point.slowestMs,
+    })),
+    liveCosts: { slopeMs: roundUpCost(Math.max(0, slopeMs)), envelopeMs: roundUpCost(envelopeMs) },
+    crafted: { tokenMs: roundUpCost(tokenMs), byteMs: roundUpCost(byteMs) },
+    ratios: {
+      tokenCost: ratio(tokenMs),
+      byteCost: ratio(byteMs),
+      liveEnvelope: ratio(envelopeMs),
+      liveSlope: ratio(Math.max(0, slopeMs)),
+    },
+  };
+}
+
+/** The probe's result lines, one a section, after its header and invocation lines (run.ts). */
+export function publishTimeLines(results: PublishTimeResults): string[] {
+  return [
+    ...results.points.map((point) => ({ point })),
+    ...results.shapes.map((shape) => ({ shape })),
+    { workUnit: results.workUnit },
+    { readMs: results.readMs },
+    ...results.live.map((packument) => ({ packument })),
+    { liveCosts: results.liveCosts },
+    { crafted: results.crafted },
+    { ratios: results.ratios },
+  ].map((line) => JSON.stringify(line));
 }

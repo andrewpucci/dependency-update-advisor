@@ -7,8 +7,9 @@
  * the run, so the whole input is counted, and each run checks the reader walked it all. Per size it
  * prints the units counted and the slowest and median of RUNS timed runs after one warm-up; per
  * shape, the ratios of successive timings, which stay near 2 when the cost is linear. Usage:
- * measure.ts <counter>, measure.ts use <corpus directory>, or measure.ts heap (the Dependabot
- * reader's heap at its own caps; see run.ts).
+ * measure.ts <counter>, measure.ts use <corpus directory>, measure.ts heap (the Dependabot
+ * reader's heap at its own caps; see run.ts), or measure.ts publish-times <packument directory>
+ * (publishTimesOf below).
  *
  * Counters: `session` (the W2 GitHub read session's JSON entries, src/github-read.ts),
  * `registry` (the npm registry reader's, src/evidence/npm-registry.ts), `npm` (the npm lockfile
@@ -27,6 +28,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Composer, Parser } from 'yaml';
 import type * as Core from './core.js';
+import type * as PublishTimes from './publish-times.js';
 import type * as Collection from '../../src/collection.js';
 import type * as DependabotRoots from '../../src/dependabot-roots.js';
 import type * as GithubRead from '../../src/github-read.js';
@@ -128,9 +130,10 @@ function expectWalked(condition: boolean, what: string): void {
 async function jsonSeries(
   cap: number,
   point: (shape: Core.JsonShape, body: string, bytes: number) => Promise<Point>,
+  shapes: readonly Core.JsonShape[] = Object.keys(core.JSON_UNITS) as Core.JsonShape[],
 ): Promise<Series[]> {
   const series: Series[] = [];
-  for (const shape of Object.keys(core.JSON_UNITS) as Core.JsonShape[]) {
+  for (const shape of shapes) {
     const points: Point[] = [];
     for (const bytes of sizes(cap))
       points.push(await point(shape, core.jsonDocument(shape, bytes), bytes));
@@ -251,7 +254,8 @@ function npmSeries(): Promise<Series[]> {
   });
 }
 
-function researchSeries(): Promise<Series[]> {
+/** The research reader's series, of every JSON shape or only `shapes`. */
+function researchSeries(shapes?: readonly Core.JsonShape[]): Promise<Series[]> {
   const limits = {
     maxRequests: 1,
     maxPages: 1,
@@ -267,15 +271,19 @@ function researchSeries(): Promise<Series[]> {
     requestTimeoutMs: WINDOW_MS,
     totalTimeoutMs: WINDOW_MS,
   };
-  return jsonSeries(limits.maxResponseBytes, async (_, body, bytes) => {
-    // The reader parses the body, then copies it, charging one unit of work per entry it counts.
-    const run = () => {
-      const work = { entries: 0 };
-      upstreamCopy(JSON.parse(body) as unknown, limits, work);
-      return work.entries;
-    };
-    return { bytes, units: run(), run };
-  });
+  return jsonSeries(
+    limits.maxResponseBytes,
+    async (_, body, bytes) => {
+      // The reader parses the body, then copies it, charging one unit of work per entry it counts.
+      const run = () => {
+        const work = { entries: 0 };
+        upstreamCopy(JSON.parse(body) as unknown, limits, work);
+        return work.entries;
+      };
+      return { bytes, units: run(), run };
+    },
+    shapes,
+  );
 }
 
 /**
@@ -893,7 +901,47 @@ function eventHeapOf(shape: keyof typeof EVENT_SHAPES): void {
   }
 }
 
+/** RUNS timed runs of `run` after one warm-up, from a collected heap: the slowest and median. */
+async function timed(run: () => unknown): Promise<{ slowestMs: number; medianMs: number }> {
+  collect();
+  await run();
+  const timings: number[] = [];
+  for (let index = 0; index < RUNS; index++) {
+    const start = performance.now();
+    await run();
+    timings.push(performance.now() - start);
+  }
+  return core.timingSummary(timings);
+}
+
+/**
+ * The publish-time token weight probe's timings (the Publish-Time Token Weight Amendment, #514):
+ * the production publish-time reader on the empty packument (the cost a read), every crafted
+ * point (publish-times.ts), and every live packument in `directory`, which run.ts fetched once and
+ * named by position (`<n>.json`), each by a new reader on production's clock; then the work unit,
+ * the `harm research` series of the `objects` shape, timed as that mode times it. One line a point:
+ * shape (a live packument only by position), decoded bytes, parser tokens as `units`, chunk size,
+ * and the slowest and median run. It prints no package name.
+ */
+async function publishTimesOf(directory: string): Promise<void> {
+  // Loaded only in this mode: it loads the stream-json parser the other modes don't use.
+  const publishTimes = await load<typeof PublishTimes>('scripts/probe-parse-cost/publish-times.ts');
+  const print = (point: Record<string, unknown>) =>
+    console.log(JSON.stringify({ node: process.version, counter: 'publish-times', ...point }));
+  for await (const { run, ...point } of publishTimes.probeReads(directory))
+    print({ ...point, ...(await timed(run)) });
+  for (const { shape, points } of await researchSeries(['objects']))
+    for (const { bytes, units, run } of points)
+      print({ counter: 'research', shape, bytes, units, ...(await timed(run)) });
+}
+
 const [counter, corpus] = process.argv.slice(2);
+if (counter === 'publish-times') {
+  if (corpus === undefined)
+    throw new Error('usage: measure.ts publish-times <packument directory>');
+  await publishTimesOf(corpus);
+  process.exit(0);
+}
 if (counter === 'event') {
   if (!corpus || !(corpus in EVENT_SHAPES))
     throw new Error(`usage: measure.ts event <${Object.keys(EVENT_SHAPES).join('|')}>`);

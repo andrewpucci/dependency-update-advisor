@@ -2,7 +2,16 @@ import { expect, test } from 'vite-plus/test';
 import { parse } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
 import {
+  craftedEnvelope,
+  costRatio,
+  leastSquares,
+  liveEnvelope,
   packumentMinTokensPerByte,
+  publishTimeInvocationLine,
+  publishTimeLines,
+  publishTimeResults,
+  roundUpCost,
+  workUnitCostAt,
   CLAIM_SHAPES,
   COUNTERS,
   claimLine,
@@ -208,4 +217,294 @@ test('the packument rate is the lowest tokens per byte, rounded down to 4 signif
   expect(packumentMinTokensPerByte([{ bytes: 1000, tokens: 150 }])).toBe(0.15);
   expect(() => packumentMinTokensPerByte([])).toThrow();
   expect(() => packumentMinTokensPerByte([{ bytes: 0, tokens: 1 }])).toThrow();
+});
+
+test('the work unit costs c × (n ÷ N)^(k − 1) a unit at n, from its unrounded fit', () => {
+  // 0.5 µs a unit at 10 units, the time growing as the count to the power 1.5.
+  const units = [2.5, 5, 10];
+  const slowest = units.map((count) => 0.0005 * 10 * (count / 10) ** 1.5);
+  expect(workUnitCostAt(units, slowest, 40)).toBeCloseTo(0.001, 12);
+  expect(workUnitCostAt(units, slowest, 10)).toBeCloseTo(0.0005, 12);
+  expect(workUnitCostAt(units, slowest, 2.5)).toBeCloseTo(0.00025, 12);
+  // Unrounded: a cost a unit of 0.00050001 ms stays as it is, not 0.0005001.
+  expect(workUnitCostAt([1, 2], [0.00050001, 0.00100002], 2)).toBeCloseTo(0.00050001, 14);
+  // A fit below linear is taken as linear, so the cost a unit does not fall with the count.
+  expect(workUnitCostAt([1, 2, 4], [1, 1.5, 2.2], 40)).toBeCloseTo(0.55, 12);
+});
+
+test('the live costs: a least-squares slope, and an envelope over the measured cost a read', () => {
+  const points = [
+    { tokens: 1000, slowestMs: 2 },
+    { tokens: 2000, slowestMs: 3 },
+    { tokens: 4000, slowestMs: 6 },
+  ];
+  // The intercept, 0.5 ms, is neither 0 nor the measured cost a read, 1.5 ms.
+  const fit = leastSquares(points);
+  expect(fit.slopeMs).toBeCloseTo(19 / 14_000, 12);
+  expect(fit.interceptMs).toBeCloseTo(0.5, 12);
+  // The largest (time − r) ÷ tokens: (6 − 1.5) ÷ 4000.
+  expect(liveEnvelope(points, 1.5)).toBeCloseTo(0.001125, 12);
+  for (const point of points)
+    expect(1.5 + liveEnvelope(points, 1.5) * point.tokens).toBeGreaterThanOrEqual(point.slowestMs);
+  expect(() => liveEnvelope([], 1)).toThrow();
+  expect(() => leastSquares([{ tokens: 1, slowestMs: 1 }])).toThrow();
+});
+
+test('degenerate live packuments are refused with a reason, not a bare negative or NaN cost', () => {
+  // One token count has no slope: the fit would divide by a variance of 0.
+  const same = [
+    { tokens: 100, slowestMs: 2 },
+    { tokens: 100, slowestMs: 3 },
+  ];
+  expect(() => leastSquares(same)).toThrow(/different token counts/);
+  // But a repeated count among others, or equal times, is a valid flat fit.
+  expect(
+    leastSquares([
+      { tokens: 100, slowestMs: 2 },
+      { tokens: 100, slowestMs: 2 },
+      { tokens: 200, slowestMs: 2 },
+    ]).slopeMs,
+  ).toBe(0);
+  // A cost a read above every packument's time would make e negative.
+  expect(() => liveEnvelope(same, 5)).toThrow(/faster than the cost a read/);
+  // But one packument below r, from noise, is not refused, and one exactly at r gives e = 0.
+  expect(
+    liveEnvelope(
+      [
+        { tokens: 100, slowestMs: 1 },
+        { tokens: 100, slowestMs: 6 },
+      ],
+      5,
+    ),
+  ).toBeCloseTo(0.01, 12);
+  expect(liveEnvelope([{ tokens: 100, slowestMs: 5 }], 5)).toBe(0);
+});
+
+test('the crafted envelope: A from the token-dense points, B from every point, floored at 0', () => {
+  const tokenDense = [
+    { tokens: 100, bytes: 200, slowestMs: 0.02 },
+    { tokens: 100, bytes: 100, slowestMs: 0.03 },
+  ];
+  const byteHeavy = [
+    { tokens: 10, bytes: 1000, slowestMs: 0.103 },
+    { tokens: 1, bytes: 1000, slowestMs: 0.0503 },
+  ];
+  const all = [...tokenDense, ...byteHeavy];
+  const { tokenMs, byteMs } = craftedEnvelope(tokenDense, all);
+  expect(tokenMs).toBeCloseTo(0.0003, 15);
+  expect(byteMs).toBeCloseTo(0.0001, 15);
+  for (const point of all)
+    expect(tokenMs * point.tokens + byteMs * point.bytes).toBeGreaterThanOrEqual(
+      point.slowestMs - 1e-15,
+    );
+  // Every byte paid for by A: B is 0, not negative.
+  expect(craftedEnvelope(tokenDense, [{ tokens: 100, bytes: 200, slowestMs: 0.02 }]).byteMs).toBe(
+    0,
+  );
+  expect(() => craftedEnvelope([], all)).toThrow();
+});
+
+test('costs round up to 4 figures with 0 kept, and a ratio comes from unrounded costs', () => {
+  expect(roundUpCost(0)).toBe(0);
+  expect(roundUpCost(0.00012341)).toBe(0.0001235);
+  expect(() => roundUpCost(-1)).toThrow();
+  // 0.16 ÷ 0.74800001 is 0.213903…, so 0.2140; over the cost rounded up first, 0.7481, it is 0.2139.
+  expect(costRatio(0.16, 0.74800001)).toBe(0.214);
+  expect(costRatio(0, 0.5)).toBe(0);
+  expect(() => costRatio(1, 0)).toThrow();
+});
+
+/** One stub invocation of `measure.ts publish-times`: a value per point, at the given slowest runs. */
+function probeInvocation(slowest: { r: number; dense: number; heavy: number; live: number }) {
+  const point = (
+    counter: string,
+    shape: string,
+    bytes: number,
+    units: number,
+    slowestMs: number,
+  ) => ({
+    node: 'v24',
+    counter,
+    shape,
+    bytes,
+    units,
+    // As measure.ts prints them: the work unit's points are parsed whole, with no chunk size.
+    ...(counter === 'research' ? {} : { chunkBytes: 65_536 }),
+    slowestMs,
+    medianMs: slowestMs / 2,
+  });
+  return [
+    point('publish-times', 'empty packument', 60, 25, slowest.r),
+    point('publish-times', 'numbers', 2000, 1000, slowest.dense),
+    { ...point('publish-times', 'plain strings', 10_000, 40, slowest.heavy), chunkBytes: 1024 },
+    point('publish-times', 'packument 1', 5000, 1000, slowest.live),
+    point('publish-times', 'packument 2', 20_000, 4000, 4 * slowest.live + 0.5),
+    // Superlinear and not exact to 4 figures, so each count's cost a unit differs.
+    point('research', 'objects', 300, 100, 0.05),
+    point('research', 'objects', 600, 200, 0.11),
+    point('research', 'objects', 1200, 400, 0.2501),
+  ];
+}
+
+const PROBE_OPTIONS = {
+  shapes: ['numbers', 'plain strings'],
+  tokenDense: ['numbers'],
+  maxWork: 800,
+  deadlineMs: 240_000,
+};
+
+test('the probe keeps every point at its slowest run across at least 3 invocations, not their median', () => {
+  // The slowest runs are 4, 9 and 5: their median, 5, is not the slowest.
+  const results = publishTimeResults(
+    [
+      probeInvocation({ r: 0.5, dense: 4, heavy: 1, live: 1 }),
+      probeInvocation({ r: 0.5, dense: 9, heavy: 1, live: 1 }),
+      probeInvocation({ r: 0.5, dense: 5, heavy: 1, live: 1 }),
+    ],
+    PROBE_OPTIONS,
+  );
+  expect(results.points.find((point) => point.shape === 'numbers')?.slowestMs).toBe(9);
+  expect(results.crafted.tokenMs).toBe(0.009);
+  expect(() =>
+    publishTimeResults([probeInvocation({ r: 1, dense: 1, heavy: 1, live: 1 })], PROBE_OPTIONS),
+  ).toThrow(/3 invocations/);
+});
+
+test('the probe results: r, the live and crafted envelopes, the work unit and every ratio', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.readMs).toBe(0.5);
+  expect(results.live).toEqual([
+    { position: 1, bytes: 5000, tokens: 1000, slowestMs: 1.5 },
+    { position: 2, bytes: 20_000, tokens: 4000, slowestMs: 6.5 },
+  ]);
+  // The slope is (6.5 − 1.5) ÷ 3000, with an intercept of −1/6, neither 0 nor r. e is the larger
+  // of (1.5 − 0.5) ÷ 1000 and (6.5 − 0.5) ÷ 4000.
+  expect(results.liveCosts).toEqual({ slopeMs: 0.001667, envelopeMs: 0.0015 });
+  // A from numbers, 4 ÷ 1000; B from the 1 KiB strings, (0.2 − 0.004 × 40) ÷ 10,000.
+  expect(results.crafted).toEqual({ tokenMs: 0.004, byteMs: 0.000004 });
+  // c = 0.2501 ÷ 400 = 0.00062525 at N = 400, with the fitted k = 1.16125 (unrounded), so
+  // c × (n ÷ 400)^(k − 1) at 100 and 800 units.
+  expect(results.workUnit).toMatchObject({
+    units: [100, 200, 400],
+    atLargestMs: 0.0006253,
+    atSmallestMs: 0.0005,
+    atMaxWorkMs: 0.0006992,
+    maxWork: 800,
+  });
+  // Each ratio from unrounded costs, then rounded up.
+  expect(results.ratios.tokenCost).toEqual({ largest: 6.398, smallest: 8, maxWork: 5.721 });
+  expect(results.ratios.byteCost).toEqual({
+    largest: 0.006398,
+    smallest: 0.008,
+    maxWork: 0.005721,
+  });
+  expect(results.ratios.liveEnvelope).toEqual({ largest: 2.4, smallest: 3, maxWork: 2.146 });
+  expect(results.ratios.liveSlope).toEqual({ largest: 2.666, smallest: 3.334, maxWork: 2.384 });
+  expect(results.shapes).toContainEqual({
+    shape: 'plain strings',
+    chunkBytes: 1024,
+    bytes: 10_000,
+    msPerToken: 0.005,
+    msPerByte: 0.00002,
+  });
+});
+
+test('the printer prints aggregates only: no field or shape a stub point could carry a name in', () => {
+  const leaky = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) => ({
+    ...point,
+    name: 'left-pad',
+    url: 'https://registry.npmjs.org/left-pad',
+  }));
+  const lines = [
+    publishTimeInvocationLine(leaky, PROBE_OPTIONS.shapes),
+    ...publishTimeLines(publishTimeResults([leaky, leaky, leaky], PROBE_OPTIONS)),
+  ];
+  for (const line of lines) {
+    expect(line).not.toMatch(/left-pad|registry\.npmjs/u);
+    expect(() => JSON.parse(line)).not.toThrow();
+  }
+  const named = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) =>
+    point.shape === 'packument 1' ? { ...point, shape: 'left-pad' } : point,
+  );
+  expect(() => publishTimeResults([named, named, named], PROBE_OPTIONS)).toThrow(/unknown shape/);
+  expect(() => publishTimeInvocationLine(named, PROBE_OPTIONS.shapes)).toThrow(/unknown shape/);
+});
+
+test('an invocation line keeps the timings of every point, from which its results recompute', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const line = JSON.parse(publishTimeInvocationLine(invocation, PROBE_OPTIONS.shapes)) as {
+    invocation: typeof invocation;
+  };
+  const { node: _node, ...first } = invocation[0]!;
+  expect(line.invocation[0]).toEqual(first);
+  expect(
+    publishTimeResults([line.invocation, line.invocation, line.invocation], PROBE_OPTIONS),
+  ).toEqual(publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS));
+});
+
+test('the printer prints every section of the results, a line each, in order', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  const lines = publishTimeLines(results).map(
+    (line) => JSON.parse(line) as Record<string, unknown>,
+  );
+  expect(lines.map((line) => Object.keys(line))).toEqual([
+    ...results.points.map(() => ['point']),
+    ...results.shapes.map(() => ['shape']),
+    ['workUnit'],
+    ['readMs'],
+    ...results.live.map(() => ['packument']),
+    ['liveCosts'],
+    ['crafted'],
+    ['ratios'],
+  ]);
+  expect(lines).toContainEqual({ ratios: results.ratios });
+  expect(lines).toContainEqual({ workUnit: results.workUnit });
+  expect(lines).toContainEqual({ crafted: results.crafted });
+  expect(lines).toContainEqual({ liveCosts: results.liveCosts });
+  expect(lines).toContainEqual({ readMs: results.readMs });
+});
+
+test('the probe refuses invocations that fed a point in different chunk sizes', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const other = invocation.map((point) =>
+    point.shape === 'plain strings' ? { ...point, chunkBytes: 65_536 } : point,
+  );
+  expect(() => publishTimeResults([invocation, invocation, other], PROBE_OPTIONS)).toThrow(
+    /different chunk sizes/,
+  );
+});
+
+test('the probe refuses a later invocation with more points than the first', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const longer = [...invocation, { ...(invocation.at(-1) as (typeof invocation)[number]) }];
+  for (const invocations of [
+    [invocation, longer, invocation],
+    [invocation, invocation, longer],
+  ])
+    expect(() => publishTimeResults(invocations, PROBE_OPTIONS)).toThrow(/different points/);
+});
+
+test('a publish-time point carries its chunk size and a work-unit point carries none', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.points.filter((point) => point.counter === 'research')).not.toContainEqual(
+    expect.objectContaining({ chunkBytes: expect.anything() }),
+  );
+  const unchunked = invocation.map(({ chunkBytes: _chunkBytes, ...point }) => point);
+  const chunked = invocation.map((point) => ({ ...point, chunkBytes: 65_536 }));
+  for (const wrong of [unchunked, chunked])
+    expect(() => publishTimeResults([wrong, wrong, wrong], PROBE_OPTIONS)).toThrow(/chunk size/);
+});
+
+test('live packuments keep their positions past 9, and a falling slope prints as 0', () => {
+  // The larger packument reads faster: only noise can do that, and its slope prints as 0.
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) =>
+    point.shape === 'packument 2' ? { ...point, shape: 'packument 12', slowestMs: 1 } : point,
+  );
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.live.map((point) => point.position)).toEqual([1, 12]);
+  expect(results.liveCosts.slopeMs).toBe(0);
+  expect(results.ratios.liveSlope).toEqual({ largest: 0, smallest: 0, maxWork: 0 });
 });

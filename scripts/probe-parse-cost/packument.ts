@@ -77,14 +77,28 @@ export const PACKUMENTS = Object.freeze([
   'inherits',
 ]);
 
-/** The decoded bytes and tokens of one packument, read the way the publish-time reader reads it. */
-async function read(name: string): Promise<Core.PackumentPoint> {
+/**
+ * The registry's response for one packument, requested as the publish-time reader requests it: a
+ * GET of `https://registry.npmjs.org/<name>` with `accept: application/json`. Shared with the
+ * `publish-times` mode, which saves the bytes (run.ts).
+ */
+async function packumentResponse(name: string): Promise<Response & { body: ReadableStream }> {
   const response = await fetch('https://registry.npmjs.org/' + encodeURIComponent(name), {
     headers: { accept: 'application/json' },
   });
   if (response.status !== HTTP_STATUS.ok || !response.body)
     throw new Error(`status ${response.status}`);
-  const body = response.body.getReader();
+  return response as Response & { body: ReadableStream };
+}
+
+/** One packument's bytes, as the registry sent them. */
+export async function packumentBytes(name: string): Promise<Uint8Array> {
+  return new Uint8Array(await (await packumentResponse(name)).arrayBuffer());
+}
+
+/** The decoded bytes and tokens of one packument, read the way the publish-time reader reads it. */
+async function read(name: string): Promise<Core.PackumentPoint> {
+  const body = (await packumentResponse(name)).body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   // The reader's slice, packetLimits().textBytes, is this register value.
   const slice = limit('packet.textBytes');
