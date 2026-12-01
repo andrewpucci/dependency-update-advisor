@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { types } from 'node:util';
 import parser, { type Token } from 'stream-json/parser.js';
@@ -334,9 +334,19 @@ class TimeReader {
           await pipeline(
             Readable.from(chunks()),
             parser.asStream({ packValues: false, streamValues: true, jsonStreaming: false }),
-            async (tokens) => {
-              for await (const token of tokens) state.accept(token as Token);
-            },
+            // Each token is accepted synchronously: awaiting every token was most of the read's CPU.
+            new Writable({
+              objectMode: true,
+              write(token: Token, _encoding, done) {
+                try {
+                  state.accept(token);
+                } catch (error) {
+                  done(error as Error);
+                  return;
+                }
+                done();
+              },
+            }),
           );
         } catch (error) {
           throw error instanceof AdvisoryFailure ? error : new AdvisoryFailure('malformed');
