@@ -2022,8 +2022,11 @@ The user resolved these with the best guesses on 2026-11-30.
 **Status: approved for planning by the user on 2026-11-30, and its plan
 approved for execution the same day, after its merge into `main` in
 [PR #515](https://github.com/andrewpucci/dependency-update-advisor/pull/515);
-tracked by
-[#514](https://github.com/andrewpucci/dependency-update-advisor/issues/514).**
+P1 and P2 implemented for
+[#514](https://github.com/andrewpucci/dependency-update-advisor/issues/514)
+in [PR #522](https://github.com/andrewpucci/dependency-update-advisor/pull/522),
+2026-12-01, with the results recorded on #514. P3 is for a later
+revision.**
 The user approved the fourth revision for planning. Three fresh-context
 reviews had asked for changes: the first revision's proposed weights were
 unsound, the second revision's probe could not be built as written, and the
