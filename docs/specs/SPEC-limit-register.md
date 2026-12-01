@@ -2073,6 +2073,10 @@ Decisions confirmed by the user on 2026-11-30:
   share could reach about twice that, so P3 caps the share at the largest size
   timed or extends the probe. A top size from the share at that deadline would
   roughly double an hour-long run, and the heap at that size is not confirmed.
+- **Floor the live slope at 0** (the user, 2026-12-01, after the review of PR
+  #522). Noise can make larger packuments read faster and the fitted slope
+  fall; a cost a token below 0 is not a cost, and the rounding rule covers
+  only costs of 0 or more. A floored slope and its ratios print as 0.
 
 ### Token weight scratch measurements
 
@@ -2217,9 +2221,10 @@ It prints, as one JSON line each:
 4. **The cost a read,** r.
 5. **Every live packument, by position:** bytes, tokens, and slowest time.
 6. **The live-packument costs:** the least-squares slope of time on tokens
-   across all packuments, and the upper-envelope cost a token e, the largest
-   of (time − r) ÷ tokens over all packuments. r + e × tokens is then at least
-   the measured time of every packument. The fit's intercept is not printed.
+   across all packuments, floored at 0, and the upper-envelope cost a token
+   e, the largest of (time − r) ÷ tokens over all packuments. r + e × tokens
+   is then at least the measured time of every packument. The fit's intercept
+   is not printed.
 7. **The crafted envelope:** the token cost A, the largest cost a token over
    the token-dense shapes at any size, and the byte cost B, the largest of
    (time − A × tokens) ÷ bytes over every crafted point, the small-chunk
