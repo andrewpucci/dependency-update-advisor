@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDependabot, record } from '../event.js';
+import { researchShareUnits } from '../budget.js';
 import { isGithubApi, quotaReading, type QuotaReading } from '../evidence/github-quota.js';
 import { limit, REGISTER } from '../limits.js';
 import type { ResearchObservation, ResearchStage } from '../research.js';
@@ -34,6 +35,40 @@ export function incompleteRunMessage(result: unknown): string {
   return `research did not complete: ${JSON.stringify(result)}`;
 }
 export type DemandUnits = Readonly<Record<string, number>>;
+/**
+ * The units research shares scale with (coverage §3.1; scaled-share amendment A1 item 2), counted
+ * from the trusted packet's changes before research. Research never changes them, so re-measuring
+ * a PR at the same revision gives the same counts whatever upstream data it finds (measurement
+ * tooling item 3). Eligible members are keyed `eligible.<reader>`.
+ */
+export function measuredUnits(changes: Parameters<typeof researchShareUnits>[0]): DemandUnits {
+  const { eligible, ...members } = researchShareUnits(changes);
+  return {
+    ...members,
+    ...Object.fromEntries(Object.entries(eligible).map(([reader, n]) => [`eligible.${reader}`, n])),
+  };
+}
+/**
+ * Counts read off the researched packet. They follow upstream data and the evaluation time, so
+ * two measurements at one revision can differ; they are reported apart from the units.
+ */
+export function researchedCounts(packet: {
+  readonly changes: readonly unknown[];
+  readonly sources: readonly { kind: string; provenance?: { kind?: string; url?: unknown } }[];
+  readonly findings: readonly unknown[];
+}): DemandUnits {
+  return {
+    records: packet.changes.length,
+    releaseSources: new Set(
+      packet.sources
+        .filter((s) => s.kind === 'release' && s.provenance?.kind === 'upstream')
+        .map((s) => s.provenance?.url),
+    ).size,
+    sources: packet.sources.length,
+    findings: packet.findings.length,
+    packetBytes: Buffer.byteLength(JSON.stringify(packet)),
+  };
+}
 export type DemandRow = {
   requests: number;
   bytes: number;

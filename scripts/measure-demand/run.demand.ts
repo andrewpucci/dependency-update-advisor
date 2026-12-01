@@ -9,6 +9,9 @@
  * (default .github/workflows/ci.yml), MEASURE_OUT (write the JSON report to this path),
  * MEASURE_SCALE (a positive integer; multiplies the read budget, see `isReadBudget`, so the run
  * shows demand the current shares would cut off; a report with `censored` stages is still capped).
+ * Its `units` are the counts research shares scale with, from the packet before research, so a
+ * re-measure at the same revision gives the same units; `researched` holds counts read off the
+ * researched packet, which follow upstream data (see `measuredUnits` and `researchedCounts`).
  * The report holds no URL, token, or response body, and header values appear only in the opt-in
  * quota trace below; otherwise it holds counts. Its `coverage` field counts members' evidence
  * states and reasons per category, which shows members a share stopped one at a time while the
@@ -77,9 +80,11 @@ import {
   createDemandRecorder,
   incompleteRunMessage,
   labelShare,
+  measuredUnits,
   newestDependabotRun,
   type DemandCoverage,
   type DemandPhase,
+  researchedCounts,
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
 import {
@@ -361,26 +366,6 @@ async function binding(token: string, pr: number) {
   return { binding: parsed, repository: parsed.repository };
 }
 
-function units(packet: any): Record<string, number> {
-  const changes = packet.changes as any[];
-  const count = (predicate: (change: any) => boolean) => changes.filter(predicate).length;
-  return {
-    changes: changes.length,
-    direct: count((c) => c.role === 'direct'),
-    transitive: count((c) => c.role === 'transitive'),
-    added: count((c) => !c.from),
-    removed: count((c) => !c.to),
-    releaseSources: new Set(
-      (packet.sources as any[])
-        .filter((s) => s.kind === 'release' && s.provenance?.kind === 'upstream')
-        .map((s) => s.provenance.url),
-    ).size,
-    sources: packet.sources.length,
-    findings: packet.findings.length,
-    packetBytes: Buffer.byteLength(JSON.stringify(packet)),
-  };
-}
-
 type Measured = {
   report: Record<string, unknown> & ReturnType<ReturnType<typeof createDemandRecorder>['report']>;
   completed: boolean;
@@ -429,7 +414,10 @@ async function measurePr(
     wallNow: Date.now,
     windowMs: limit('research.githubQuota.windowMs'),
   });
+  // Units come from the packet before research; research-output counts are reported apart.
   let measured: Record<string, number> = {};
+  let researchCounts: Record<string, number> = {};
+  let completed = false;
   let coverage: DemandCoverage = {};
   // Packet assembly turns a thrown session failure into internal-failure; keep why it failed.
   let sessionOutcome = 'not opened';
@@ -476,6 +464,7 @@ async function measurePr(
       if (assembled.kind === 'context-failure')
         return { packet: assembled.kind, category: assembled.category };
       if (assembled.kind !== 'ready') return { packet: assembled.kind, session: sessionOutcome };
+      measured = measuredUnits(assembled.packet.changes);
       const researched = await runResearch({
         packet: assembled.packet,
         trusted: { ...trustedBase, context: assembled.packet.context as never },
@@ -491,7 +480,8 @@ async function measurePr(
         observe: recorder.observe,
       });
       if (researched.kind !== 'ready') return { research: researched.kind };
-      measured = units(researched.packet);
+      researchCounts = researchedCounts(researched.packet);
+      completed = true;
       coverage = coverageCounts(researched.packet.changes);
       return { unavailable: researched.unavailable };
     },
@@ -519,11 +509,12 @@ async function measurePr(
       researchMaxAttempts: limit('research.maxAttempts'),
       researchMaxRetainedBytes: limit('research.maxRetainedBytes'),
     },
+    researched: researchCounts,
     ...recorder.report(measured, quota, coverage),
   };
   return {
     report,
-    completed: Object.keys(measured).length > 0,
+    completed,
     snapshot,
     observed,
     effective,
