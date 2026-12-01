@@ -2019,205 +2019,226 @@ The user resolved these with the best guesses on 2026-11-30.
 
 ## Publish-Time Token Weight Amendment
 
-**Status: draft, 2026-11-30. Not reviewed or approved.** Effort tier: L. It
-changes how `limit:research.maxWork` is charged, adds measured register
-entries and a probe mode, re-derives
-`limit:signals.publishTimes.maxTotalBytesMax`, and amends the #480 notes
-above that say the publish-time reader spends one unit a parser token. It
-depends on
-[PR #513](https://github.com/andrewpucci/dependency-update-advisor/pull/513),
-which makes the reader accept tokens synchronously.
+**Status: draft, second revision, 2026-11-30. Not approved.** A fresh-context
+review of the first revision found six blocking and nine non-blocking findings
+(see Token weight review record). The user chose to rewrite it to measure
+first: this revision specifies a committed probe and its recorded results, and
+leaves the charge, the byte share and the R1 target to a later revision that
+uses those results. Effort tier: L. It adds a probe mode, a committed fixture
+and a limits test, and changes no register value.
 
 The R1 demand measurement of 2026-11-30
 ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350#issuecomment-7297999021))
-found 44 of 105 npm members without a publish time, each stopped on
-`limit:research.maxWork`. The reader charges one work unit a parser token,
-and a work unit is priced at what a research reader's copied entry costs
-(`limit:runner.parseMsPerResearchWorkUnit`). Against a work unit timed on the
-same machine, a parser token costs about half a unit, and about a quarter with
-#513. So the reader stops at a quarter to a half of the CPU the work cap
-allows any other reader.
+found 44 of 105 npm members without a publish time, each stopped with reason
+`budget`. The investigation in [PR
+#512](https://github.com/andrewpucci/dependency-update-advisor/pull/512)
+traced them to `limit:research.maxWork`: R1's packuments total about 7.8M
+parser tokens, 2.3 times the cap. The reader spends one work unit a parser
+token, and a work unit is priced at what a research reader's copied entry
+costs (`limit:runner.parseMsPerResearchWorkUnit`). Against a work unit timed
+on the same machine, a parser token on a real packument costs about a quarter
+of a unit since [PR
+#513](https://github.com/andrewpucci/dependency-update-advisor/pull/513), so
+on real packuments the reader may stop well before the CPU the work cap
+allows. On crafted input some tokens cost more than a unit, so a lower charge
+needs measurement first.
 
 Decisions confirmed by the user on 2026-11-30:
 
-- **Measure what a token costs** before deciding on the budget. Raising
-  `limit:research.maxWork` instead would loosen a CPU harm point, and the
-  heaviest corpus PRs would need it raised about six times.
-- **Make the reader synchronous first** (#513), so the weight is measured on
-  the reader that will run.
+- **Measure what a token costs** before deciding on the budget.
+- **Make the reader synchronous first.** Done in #513.
+- **Measure first, then decide the charge.** After the review, the user chose
+  to rewrite the amendment around a committed probe instead of fixing the
+  first revision's weights.
 
-### Token weight measurements
+### Token weight scratch measurements
 
-A scratch probe on one machine (Node 24.18.0, 2026-11-30) timed the
-production reader with its caps lifted, one warm-up and three to five timed
-runs, keeping the slowest. P1 replaces these numbers with a committed probe.
+Single invocations on one machine (Node 24.18.0, 2026-11-30), with the
+reader's caps lifted, one warm-up and three to five timed runs, keeping the
+slowest. They show the pattern the probe has to settle, not values to record.
 
-| Input                                                                                                                               | Cost                                                 |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Research work unit, `npm run probe:parse-cost -- harm research`, `objects` shape at `limit:runner.parseCountResearchWorkUnit` units | 0.748 µs a unit                                      |
-| The 30 packuments `npm run probe:parse-cost -- packument` lists (18.2M tokens), reader before #513                                  | 0.38 µs a token; 0.41 on the slowest large packument |
-| The same, with #513                                                                                                                 | 0.16 µs a token; 0.20 on the slowest large packument |
-| Crafted 24 MB bodies with many tokens a byte (numbers, empty values, short keys, short strings)                                     | 0.10 to 0.14 µs a token                              |
-| Crafted 24 MB bodies of strings a thousand bytes or longer                                                                          | 2.2 to 3.4 ns a byte (0.56 to 0.80 µs a token)       |
+| Input                                                                                              | Cost                                                                   |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Research work unit, `npm run probe:parse-cost -- harm research`, `objects` shape                   | 0.748 µs a unit at `limit:runner.parseCountResearchWorkUnit` units     |
+| The 30 packuments `npm run probe:parse-cost -- packument` lists (18.2M tokens), reader before #513 | 0.38 µs a token; 0.41 on the slowest packument of at least 100K tokens |
+| The same, with #513                                                                                | 0.16 µs a token; 0.20 on the slowest packument of at least 100K tokens |
+| Crafted 24 MB bodies with many tokens a byte (numbers, empty values, short keys, short strings)    | 0.10 to 0.14 µs a token                                                |
+| Crafted 24 MB bodies of plain strings a thousand bytes or longer                                   | 2.2 to 3.4 ns a byte (0.56 to 0.85 µs a token)                         |
+| Crafted 24 MB bodies of `\u` escapes or surrogate-pair escapes                                     | 13 to 14 ns a byte; the reviewer measured up to 30                     |
 
-So on crafted input the reader's CPU is close to a cost per token plus a
-cost per byte: about 0.1 µs a token and 3 ns a byte. Bodies of
-medium strings, between the two, fit that sum too. Real packuments cost
-more per token than that sum predicts (up to 0.20 µs). Charging tokens alone
-would miss bodies of long strings: few tokens, but the byte share's worth of
-scanning, and P3 raises the share.
+The review measured more shapes on the same reader: whitespace runs up to 5.5
+ns a byte, 4-byte UTF-8 strings 4.0 ns, `null` literals 0.16 µs a token, and
+short strings of escapes up to 0.20 µs a token. Plain long strings cost 3.55
+ns a byte when delivered in 64 KB chunks and 5.85 ns in 1 KB chunks.
+
+What follows from these:
+
+- **No single token weight fits.** A token's cost ranges from about 0.1 µs to
+  over 0.8 µs with its content. Real packuments sit near 0.16 to 0.20 µs.
+- **A byte's cost varies about tenfold with its content.** Escapes are the
+  most expensive found. Pricing bytes at the worst case sharply lowers what
+  any byte share can allow.
+- **The machine does not cancel out cleanly.** The work unit's cost per unit
+  grows with the count, and differently on different machines: between the
+  register's machine and the scratch machine, the `objects` shape differs 2.17
+  times at the largest count timed and 2.66 times at the smallest. A token
+  costs the same at any count, so a token-to-unit ratio depends on which count
+  it is taken at.
+- **Small packuments carry a fixed cost a read,** so their cost a token
+  overstates the token's cost. It needs a fit, not a slowest-of.
 
 ### Token weight current behavior
 
-- The reader spends one `limit:research.maxWork` unit a parser token, over
-  its own lifetime (`spend` in `src/evidence/npm-publish-times.ts`). Bytes
-  are charged to the byte share, not to work.
+- The reader spends one `limit:research.maxWork` unit a parser token over its
+  own lifetime (`spend` in `src/evidence/npm-publish-times.ts`). Bytes are
+  charged to the byte share, not to work.
 - The byte share's hard maximum is `limit:research.maxWork` divided by
   `limit:npm.packumentMinTokensPerByte`. Left unset, the share follows it.
+- #512 refuses a lookup unsent once the work cap or the byte share is spent.
 - Members past the cap get publish-time coverage `unavailable` with reason
   `budget`, as the #480 partial-coverage acceptance allows.
 
-### P1. Measured costs
+### P1. The probe mode
 
-A new mode, `npm run probe:parse-cost -- publish-times`, times the
-production reader with its caps lifted and, in the same process, the
-research work unit on the shape whose harm point comes first. It prints
-aggregates only, never a package name or URL:
+A new mode, `npm run probe:parse-cost -- publish-times`, times the production
+reader with its caps lifted. It follows the harm probes' rule (`HARM_FIT_RULE`
+in `src/limits.ts`): separate Node invocations, each timing several runs after
+a warm-up, keeping the slowest run of any invocation. It prints aggregates
+only, never a package name or URL.
 
-- the cost a token on token-dense crafted shapes, at doubling sizes up to
-  the byte share, and on the `packument` list, read live as that mode reads
-  it;
-- the cost a byte on crafted bodies of long strings;
-- the research work unit's cost at the largest count its harm series times.
+- **Crafted shapes,** at doubling sizes up to four times
+  `limit:signals.publishTimes.maxTotalBytesMax` at the defaults, a size fixed
+  by today's register rather than by the weights it informs:
+  - token-dense: numbers, `null`/`true`/`false` literals, empty strings,
+    arrays and objects, short keys, short strings, short strings of escapes,
+    and nesting to `limit:research.maxJsonDepth`;
+  - byte-heavy: plain long strings, whitespace runs, 2-, 3- and 4-byte UTF-8
+    strings, `\n` escapes, `\u` escapes, surrogate-pair escapes and lone
+    surrogate escapes.
+- **Live packuments:** the `packument` list, fetched once per invocation and
+  then timed from memory. Per packument it fits time = a + b × tokens over its
+  runs and reports the slope b; it reports the fixed cost a separately, with
+  the bound that it is paid at most once a request, so at most
+  `limit:evidence.allocation.signals.readers.publishTimes.maxRequests` times a
+  run.
+- **Delivery:** every body is fed in one fixed chunk size, recorded with the
+  results, and the most expensive shape is also timed at a small chunk size to
+  show the sensitivity.
+- **The work unit,** timed in the same invocations on the shape whose harm
+  point comes first, at both the smallest and the largest count its harm
+  series times.
 
-It records two ratios, each timed against the work unit in that same run, so
-the machine cancels out:
+For each shape it prints the cost a token and a byte, and it prints the worst
+coefficients of a two-term fit, CPU = a × tokens + b × bytes, over the crafted
+shapes. Every cost is also given as a ratio to the work unit's cost at each of
+the two counts, per invocation and as the largest across invocations.
 
-- `research.publishTimeTokenWorkWeight` (proposed): the slowest cost a
-  token on the token-dense shapes and the live packuments, over the work
-  unit's cost.
-- `research.publishTimeByteWorkWeight` (proposed): the slowest cost a byte
-  on the long-string shapes, over the work unit's cost.
+### P2. Recorded results
 
-Each slowest cost includes some of the other term, so charging both counts
-a little twice. That errs toward stopping sooner.
+- The timings go in a committed fixture beside
+  `tests/probe-parse-cost/fixtures/harm.json`, with the Node and V8 versions
+  and the chunk size.
+- A test in `src/limits.test.ts` recomputes every ratio and fit coefficient P1
+  prints from that fixture.
+- No register value changes. The fixture is evidence for the next revision.
+- The sanitized results are recorded on the tracking issue.
 
-`limit:research.byteWorkWeight` is derived from two recorded costs instead.
-That works because both come from one recorded `harm` run. The token cost
-would come from a different machine than
-`limit:runner.parseMsPerResearchWorkUnit`, so a derived ratio would be off
-by the machines' speed difference (about 2.2 times between the scratch
-machine and the register's). See open question 1.
+### P3. What the next revision decides
 
-### P2. The charge
+From P1's results, a later revision, with its own review and approval,
+proposes the charge. It must cover each of these, and the review found each
+one missing from the first revision:
 
-The reader keeps an exact running total of its work, in units: the token
-weight for each parser token and the byte weight for each decoded byte, added
-as each token and each chunk arrives. It stops with `budget` once the total
-passes `limit:research.maxWork`. The total is never rounded per token or per
-chunk. `research.byteWorkWeight` charges ⌈bytes × weight⌉ per response, and
-rounding each token up the same way would charge 1 a token, as today.
-
-#512's early refusal, which refuses a lookup unsent once the work cap is
-spent, compares the same total. The exact-cap boundary test #512 added keeps
-its meaning: a total exactly at the cap is allowed, and the next charge past
-it stops the read.
-
-### P3. The byte share
-
-`limit:signals.publishTimes.maxTotalBytesMax` becomes the work cap over
-the work one byte of the cheapest packument probed costs, rounded down to 4
-significant figures: `limit:research.maxWork` ÷ (token weight ×
-`limit:npm.packumentMinTokensPerByte` plus byte weight). The unset share
-still follows it. With the scratch numbers (token weight 0.27, byte weight
-0.0043), that is about 80.5 MB, up from 24.3 MB.
-
-The share is still not memory: the reader streams and keeps only the times
-it asked for. It does raise how much a run can download. Success
-criterion 4 measures that.
-
-### P4. Register and spec text
-
-- `limit:research.maxWork`'s basis lists publish-time tokens and bytes at
-  their weights.
-- The two publish-time share entries and the #480 notes above stop saying
-  one unit a token.
-- The #480 partial-coverage acceptance stays. Members past the cap still get
-  `budget`.
-
-### Expected effect
-
-From the scratch numbers; P1's values decide:
-
-- **R1:** about 7.8M tokens at 0.27 is about 2.1M units, plus about 0.2M
-  for bytes if its packuments total about 40 MB, under
-  `limit:research.maxWork`. All 105 members would get a publish time.
-- **Heaviest corpus PRs:** in the #397 sixth demand run, 10 of 14 needed 3.8
-  to 5.9 times the cap and read 59 to 93 MB. Weighted, they need about 1.1
-  to 1.7 times the cap, so they still stop partway, which the #480
-  acceptance covers.
+- **Integer units.** Weights and `limit:research.maxWork` scaled to a
+  fixed-point integer, because `boundedLimits` requires a safe integer cap and
+  a floating-point running total is not exact. It names the early-refusal
+  rule, such as refusing unsent unless one token's charge still fits, and says
+  how #512's exact-cap test changes.
+- **A CPU bound for every probed shape.** For each shape, the CPU at whichever
+  stops first, the work cap or the byte share, is at most
+  `limit:research.maxWork` × the work unit's cost, checked by a limits test.
+  If the byte charge can't price expensive bytes without starving real
+  packuments, the share's hard maximum is also capped at the CPU budget over
+  the worst cost a byte.
+- **Which count the unit cost is taken at,** given the machine dependence
+  above, or whether to re-run the whole `harm` probe on one machine instead,
+  which re-records `limit:runner.parseMsPerResearchWorkUnit` and moves
+  `limit:research.maxWork` and everything derived from it.
+- **The deadline on a slower runner.** The reader's measured CPU at the new
+  charge, times `HARM_SLOWER_RUNNER`, against a quarter of
+  `limit:evidence.envelope.totalTimeoutMs`, at `MEASURE_SCALE=1`. A local
+  run's wall time can't show this: R1's whole measured run took 77 s, and
+  its four research stages about 38 s.
+- **The longest evidence deadline.** The unset share follows its maximum, so
+  the share and the downloads it allows at `limit:job.maxEvidenceDeadlineMs`.
+- **The R1 target,** set from the measured numbers rather than assumed.
+- **Text.** The register entries, the #480 notes above, `src/research.ts` (the
+  comment on the publish-time reader's limits) and the reader's charge
+  comment, which all say one unit a token.
 
 ### Token weight success criteria
 
-1. **The probe mode exists** and prints aggregates only. Each new entry cites
-   it, and a test in `src/limits.test.ts` recomputes both weights from a
-   committed fixture of the timings, as the harm fits do.
-2. **The charge follows both weights.** A reader test checks that a body of
-   N tokens and B bytes spends N × token weight + B × byte weight.
-   Mutations: one unit a token fails it; rounding each token's charge up fails
-   it; dropping the byte term fails a long-strings test. #512's exact-cap test
-   still passes with weighted charges.
-3. **The byte share is recomputed.** A limits test recomputes
-   `limit:signals.publishTimes.maxTotalBytesMax` from the formula in P3, and
-   `npm run check:limits` passes.
-4. **R1, measured locally:** publish-time coverage `available` for all 105
-   eligible members; no stage-wide stop; vulnerability and malware coverage
-   still complete; the signals stage's time reported. If P1's measured weights
-   can't give that, this amendment is revised before planning, not this
-   criterion.
-5. **The heaviest corpus PRs stay inside the deadline.** A corpus-mode demand
-   measurement of the #397 PRs that read the most packument bytes reports each
-   one's signals-stage time and shows no stage-wide `timeout` within
-   `limit:evidence.envelope.totalTimeoutMs`. P3's larger byte share lets these
-   runs download more, which R1 alone doesn't test. The sanitized results are
-   recorded on the tracking issue.
-6. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`,
-   `npm run check:limits`, `npm run lint:md`, `npm run format:check`,
-   `git diff --check`, and `npm run build` followed by
-   `git diff --exit-code`.
+1. **The probe mode exists** with every shape in P1, follows `HARM_FIT_RULE`,
+   and prints aggregates only. A test in `tests/probe-parse-cost/` checks the
+   shape list and that the output names no package.
+2. **The fixture is committed** and a limits test recomputes P1's ratios and
+   fit coefficients from it. Mutation: editing one timing in the fixture fails
+   the test.
+3. **The live-packument fit separates the fixed cost.** A probe test feeds
+   known timings with a fixed cost a read and checks the fitted slope.
+   Mutation: taking the slowest cost a token instead fails it.
+4. **No register value changes.** Evaluated at the defaults, every register
+   value is unchanged from `main`.
+5. **The results are recorded** on the tracking issue.
+6. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`, `npm
+   run check:limits`, `npm run lint:md`, `npm run format:check`, and `git diff
+   --check`.
 
 ### Token weight boundaries
 
-- **Always:** take both weights from one probe run, at the slowest shape.
-- **Ask first:** the statistic each weight uses; any change to
-  `limit:research.maxWork`, the evidence deadline, or the probed packument
-  list.
-- **Never:** drop the byte charge without a measurement that shows it isn't
-  needed.
+- **Always:** time crafted and live inputs in the same invocations as the work
+  unit; record the chunk size.
+- **Ask first:** adding or removing a shape; changing the probed packument list.
+- **Never:** change a register value or the reader's charge in this revision.
 
 ### Token weight out of scope
 
+- The charge itself, the byte share and the R1 target (P3).
 - Packing values in the parser. It cuts tokens about 2.8 times, but the
   extractor relies on streamed chunks to stop reading long keys and strings,
   so a whole string would sit in memory.
 - Raising the evidence deadline.
-- Full coverage for the heaviest corpus PRs.
 
 ### Token weight open questions
 
-1. **How to record the weights.** Best guess: measured ratios timed in one
-   run (P1). The alternative re-runs the whole `harm` probe on one machine,
-   which re-records `limit:runner.parseMsPerResearchWorkUnit` and moves
-   `limit:research.maxWork` and everything derived from it.
-2. **Which token cost.** Best guess: the slowest of the crafted shapes and
-   the live packuments. Crafted shapes alone, the harm probes' convention,
-   would understate real packuments by about 1.4 times.
-3. **Whether to charge bytes.** Best guess: yes (P2). The alternative relies
-   on the byte share alone, which P3 raises about 3.3 times.
-4. **Whether to rule out raising the work cap.** Best guess: rule it out, and
-   list it under Never. It came from the agent's recommendation, not a user
-   decision. Raising `limit:research.maxWork` about six times would let a slow
-   runner spend more than the evidence deadline parsing, but the user first
-   asked whether to raise the budget.
-5. **Tracking issue.** Best guess: a new task issue linked from #480 and
-   the #350 R1 result. Both are closed, as is #372.
+1. **Whether to rule out raising the work cap.** Best guess: rule it out. It
+   came from the agent's recommendation, not a user decision. Raising
+   `limit:research.maxWork` about six times, as the heaviest corpus PRs would
+   need, would let a slow runner spend more than the evidence deadline
+   parsing. But the user first asked whether to raise the budget.
+2. **Tracking issue.** Best guess: a new task issue linked from #480 and the
+   #350 R1 result. Both are closed, as is #372.
+
+### Token weight review record
+
+A fresh-context review of the first revision, 2026-11-30, found:
+
+- **Blocking, resolved by moving them to P3:** the cost model missed escape,
+  whitespace, multibyte and literal shapes, which cost up to 1.57 times more
+  CPU per charged unit than a work unit at the first revision's weights; the
+  machine did not cancel out; "slowest cost on the live packuments" was
+  undefined and, read literally, failed R1; fractional charges broke #512's
+  exact-cap test (reproduced); and the deadline criterion could not fail
+  locally.
+- **Blocking, resolved here:** R1's packuments are about 50 MB at R1's
+  measured rate, not about 40, and the first revision's weights gave 80.7 MB,
+  not 80.5. Both estimates are dropped. The review also found no source for
+  "about 7.8M tokens"; it is #512's.
+- **Non-blocking, resolved here:** combining invocations and rounding (P1
+  follows `HARM_FIT_RULE`); a size defined by the weights it informs (P1 uses
+  a fixed size); live packuments fetched once and timed from memory;
+  chunk-size sensitivity; how the R1 stop reason was established (#512); the
+  stale dependency on #513, now merged; and the comments P3 lists.
+- **Non-blocking, moved to P3:** criterion mutations for the charge, a
+  recomputation that can't catch a wrong formula, and the share at the longest
+  evidence deadline.
