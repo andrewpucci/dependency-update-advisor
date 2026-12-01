@@ -25,6 +25,7 @@ import type {
 } from '../schema.js';
 import { validateReviewPacket } from '../schema.js';
 import type { PacketAssemblyResult } from '../packet.js';
+import type { SnapshotResult } from '../snapshot.js';
 import type { ResearchResult } from '../research.js';
 import { upstreamScenario } from '../../tests/parity/upstream.js';
 
@@ -874,10 +875,23 @@ test('an incomplete run reported inside its trusted snapshot still names its cap
   // A single-PR run passes the report's result, which the snapshot wraps.
   const cap = limit('packet.changes');
   const gaps = [{ source: 'npm', reason: 'budget', limit: 'packet.changes', count: cap + 15 }];
-  expect(incompleteRunMessage({ kind: 'ready', value: { packet: 'incomplete', gaps } })).toBe(
+  const capped = {
+    kind: 'ready',
+    value: { packet: 'incomplete', gaps },
+  } satisfies SnapshotResult<MeasuredAssembly['result']>;
+  expect(incompleteRunMessage(capped)).toBe(
     `npm collection stopped at packet.changes: measured ${cap + 15}, over the cap of ${cap} (count)`,
   );
-  expect(incompleteRunMessage({ kind: 'unavailable' })).toBe(
+  // Without a cap to name, it reports the run's own result, not the snapshot around it.
+  const failed = {
+    kind: 'ready',
+    value: { research: 'internal-failure' },
+  } satisfies SnapshotResult<MeasuredAssembly['result']>;
+  expect(incompleteRunMessage(failed)).toBe(
+    'research did not complete: {"research":"internal-failure"}',
+  );
+  const unavailable = { kind: 'unavailable' } satisfies SnapshotResult<MeasuredAssembly['result']>;
+  expect(incompleteRunMessage(unavailable)).toBe(
     'research did not complete: {"kind":"unavailable"}',
   );
 });
@@ -1062,9 +1076,10 @@ test('measured units stay the same whatever research finds, unlike the researche
 });
 
 // The measured run around research: what `run.demand.ts` reports for each packet and research outcome.
-// The ready packet is validated, as packet assembly hands it to research.
+// The ready packet is validated, as packet assembly hands it to research, and carries a declaration
+// record, which units never count.
 async function assembledReady() {
-  const fixture = await upstreamScenario();
+  const fixture = await upstreamScenario({ declaration: true });
   const validated = validateReviewPacket(
     {
       version: 1,
@@ -1175,11 +1190,10 @@ test('a completed run takes units from the packet and the rest from research', a
     findings: packet.findings.slice(1),
   };
   const unavailable = [{ stage: 'signals', reason: 'budget' }] as const;
-  const run = await measureAssembled(
-    assembled,
-    async () => researchReady(researchedPacket, unavailable),
-    () => 'ready',
-  );
+  const research = vi.fn(async () => researchReady(researchedPacket, unavailable));
+  const run = await measureAssembled(assembled, research, () => 'ready');
+  expect(research).toHaveBeenCalledTimes(1);
+  expect(research).toHaveBeenCalledWith(packet);
   expect(measuredUnits(researchedPacket.changes)).not.toEqual(measuredUnits(packet.changes));
   const before = researchedCounts(packet);
   for (const [field, count] of Object.entries(researchedCounts(researchedPacket)))
@@ -1193,4 +1207,8 @@ test('a completed run takes units from the packet and the rest from research', a
     completed: true,
   });
   expect(run.coverage).not.toEqual({});
+  // Every member counts once as direct or transitive; the declaration record counts nowhere.
+  const members = packet.changes.filter((change) => !('basis' in change));
+  expect(members.length).toBeLessThan(packet.changes.length);
+  expect(run.units.direct! + run.units.transitive!).toBe(members.length);
 });

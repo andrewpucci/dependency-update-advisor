@@ -35,7 +35,7 @@ export function incompleteRunMessage(result: unknown): string {
     if (cap)
       return `${String(gap.source)} collection stopped at ${gap.limit}: measured ${String(gap.count)}, over the cap of ${cap.value} (${cap.unit})`;
   }
-  return `research did not complete: ${JSON.stringify(result)}`;
+  return `research did not complete: ${JSON.stringify(run)}`;
 }
 export type DemandUnits = Readonly<Record<string, number>>;
 /**
