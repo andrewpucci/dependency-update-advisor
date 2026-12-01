@@ -271,13 +271,13 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "time. Bodies are fed to the reader in 64 KiB chunks, the fixed size; the most",
+    "line": "**Chunks.** Every body, live or crafted, is fed to the reader in 64 KiB chunks.",
     "values": [65536],
     "reason": "probe parameter: the 64 KiB chunk size the proposed publish-times probe feeds bodies in, not a register value"
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "expensive shape per byte is also timed in 1 KiB chunks, below",
+    "line": "is also timed in 1 KiB chunks, below `limit:packet.textBytes`, where the",
     "values": [1024],
     "reason": "probe parameter: the 1 KiB chunk size the proposed publish-times probe also times, not a register value"
   },
