@@ -2059,7 +2059,7 @@ Decisions confirmed by the user on 2026-11-30:
   spend more than the evidence deadline parsing. Coverage comes from charging
   tokens at their measured cost instead.
 - **The tracking issue** is a new task issue, linked from #480 and the #350 R1
-  result. Both are closed, as is #372.
+  result: [#514](https://github.com/andrewpucci/dependency-update-advisor/issues/514).
 - **Keep the top size at four times today's share.** At
   `limit:job.maxEvidenceDeadlineMs` and a charge near a quarter of a unit, the
   share could reach about twice that, so P3 caps the share at the largest size
@@ -2241,7 +2241,7 @@ figures.
   (criterion 3), so a wrong formula fails even though the probe and the
   recomputation share it.
 - No register value changes. The fixture is evidence for the next revision.
-- The sanitized results are recorded on the tracking issue.
+- The sanitized results are recorded on the tracking issue, #514.
 
 ### P3. What the next revision decides
 
@@ -2333,7 +2333,7 @@ proposes the charge. It must cover each of these:
 
 4. **No register value changes.** `git diff origin/main -- src/limits.ts` is
    empty, and `npm run check:limits` passes.
-5. **The results are recorded** on the tracking issue.
+5. **The results are recorded** on the tracking issue, #514.
 6. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`, `npm
    run check:limits`, `npm run lint:md`, `npm run format:check`, and `git diff
    --check`.
