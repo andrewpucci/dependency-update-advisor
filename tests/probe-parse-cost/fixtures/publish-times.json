@@ -1,0 +1,6634 @@
+{
+  "about": "Output of npm run probe:parse-cost -- publish-times on 2026-12-01 under Node v24.18.0 (the Publish-Time Token Weight Amendment in docs/specs/SPEC-limit-register.md, #514): each invocation's timed points (crafted shapes by name, the empty packument, the live packuments of PACKUMENTS in scripts/probe-parse-cost/packument.ts by position only, and the research work unit), and every value core.publishTimeResults computes from them, costs in milliseconds. Aggregates only: no package name or URL. Timings depend on the machine; tests/probe-parse-cost/publish-times-fixture.test.ts recomputes the results from the invocations.",
+  "measured": "2026-12-01",
+  "header": {
+    "node": "v24.18.0",
+    "v8": "13.6.233.17-node.50",
+    "chunkBytes": [65536, 1024],
+    "clock": "performance.now()",
+    "topBytes": 97241128,
+    "invocations": 3
+  },
+  "options": {
+    "maxWork": 3357250,
+    "deadlineMs": 240000
+  },
+  "invocations": [
+    [
+      {
+        "counter": "publish-times",
+        "shape": "empty packument",
+        "bytes": 68,
+        "units": 25,
+        "chunkBytes": 65536,
+        "slowestMs": 0.8989159999999856,
+        "medianMs": 0.6591669999999681
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 6077570,
+        "units": 9116277,
+        "chunkBytes": 65536,
+        "slowestMs": 1197.285041,
+        "medianMs": 1175.938959
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 12155140,
+        "units": 18232632,
+        "chunkBytes": 65536,
+        "slowestMs": 2361.3799580000014,
+        "medianMs": 2338.4145420000023
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 24310282,
+        "units": 36465345,
+        "chunkBytes": 65536,
+        "slowestMs": 4593.310708999998,
+        "medianMs": 4532.973540999999
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 48620564,
+        "units": 72930768,
+        "chunkBytes": 65536,
+        "slowestMs": 9091.28899999999,
+        "medianMs": 9060.65675000001
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 97241128,
+        "units": 145861614,
+        "chunkBytes": 65536,
+        "slowestMs": 18452.324416999996,
+        "medianMs": 18436.25095800002
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 6077506,
+        "units": 94040,
+        "chunkBytes": 65536,
+        "slowestMs": 18.881707999971695,
+        "medianMs": 17.475957999995444
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 12154942,
+        "units": 188054,
+        "chunkBytes": 65536,
+        "slowestMs": 36.29266700003063,
+        "medianMs": 34.73016700003063
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 24310216,
+        "units": 376086,
+        "chunkBytes": 65536,
+        "slowestMs": 70.21812499995576,
+        "medianMs": 69.10066699999152
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 48620563,
+        "units": 752148,
+        "chunkBytes": 65536,
+        "slowestMs": 139.15508300001966,
+        "medianMs": 138.39620800002012
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 97241056,
+        "units": 1504268,
+        "chunkBytes": 65536,
+        "slowestMs": 275.77841600001557,
+        "medianMs": 271.5280420000199
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 232.1155420000432,
+        "medianMs": 231.2705839999835
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 465.15079200000037,
+        "medianMs": 464.2432920000283
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 930.243833000015,
+        "medianMs": 929.6575000000303
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1876.836457999947,
+        "medianMs": 1866.3460000000196
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3726.756208000006,
+        "medianMs": 3720.5254580000183
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 236.84141699998872,
+        "medianMs": 234.07037500001024
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 497.9132910000044,
+        "medianMs": 470.9934999999823
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 943.2927500000224,
+        "medianMs": 937.4582919999957
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1891.4816669999855,
+        "medianMs": 1873.681750000047
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3854.5027500000433,
+        "medianMs": 3782.74979099998
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 6077570,
+        "units": 1012941,
+        "chunkBytes": 65536,
+        "slowestMs": 201.4215419999673,
+        "medianMs": 199.49375000002328
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 12155138,
+        "units": 2025869,
+        "chunkBytes": 65536,
+        "slowestMs": 401.58633300004294,
+        "medianMs": 397.65850000001956
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 24310280,
+        "units": 4051726,
+        "chunkBytes": 65536,
+        "slowestMs": 797.1669579999871,
+        "medianMs": 794.6429580000113
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 48620564,
+        "units": 8103440,
+        "chunkBytes": 65536,
+        "slowestMs": 1586.2030839999788,
+        "medianMs": 1583.960167000012
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 97241126,
+        "units": 16206867,
+        "chunkBytes": 65536,
+        "slowestMs": 3228.673291999963,
+        "medianMs": 3207.552624999953
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 508.3564170000027,
+        "medianMs": 506.8613329999498
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1028.821917000052,
+        "medianMs": 1018.483499999973
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2082.730749999988,
+        "medianMs": 2048.122875000001
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4190.843208000006,
+        "medianMs": 4094.1744580000523
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8182.956458000001,
+        "medianMs": 8126.126708000083
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 545.5262910000747,
+        "medianMs": 544.839791999897
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1108.6118329999736,
+        "medianMs": 1083.422084000078
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2199.6462499999907,
+        "medianMs": 2178.9655000000494
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4355.875667000073,
+        "medianMs": 4344.506874999963
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8804.854458000045,
+        "medianMs": 8765.571540999925
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 551.7580000000307,
+        "medianMs": 546.1182080000872
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1120.579832999967,
+        "medianMs": 1095.878083000076
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2237.3125419999706,
+        "medianMs": 2212.8394160000607
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4516.308084000018,
+        "medianMs": 4385.853416000027
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8954.158291000058,
+        "medianMs": 8776.700667000026
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 6077570,
+        "units": 6077526,
+        "chunkBytes": 65536,
+        "slowestMs": 749.0707500000717,
+        "medianMs": 746.9898340000072
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 12155138,
+        "units": 12155094,
+        "chunkBytes": 65536,
+        "slowestMs": 1499.0417080000043,
+        "medianMs": 1493.1826669999864
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 24310280,
+        "units": 24310236,
+        "chunkBytes": 65536,
+        "slowestMs": 3075.2913749999134,
+        "medianMs": 2992.9732920000097
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 48620564,
+        "units": 48620520,
+        "chunkBytes": 65536,
+        "slowestMs": 6000.130833000061,
+        "medianMs": 5969.973041999969
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 97241126,
+        "units": 97241082,
+        "chunkBytes": 65536,
+        "slowestMs": 12065.728707999922,
+        "medianMs": 12002.730749999988
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 6077566,
+        "units": 3646856,
+        "chunkBytes": 65536,
+        "slowestMs": 454.3045000000857,
+        "medianMs": 451.96120799996424
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 12155141,
+        "units": 7293735,
+        "chunkBytes": 65536,
+        "slowestMs": 918.502916000085,
+        "medianMs": 898.5885840000119
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 24310281,
+        "units": 14587487,
+        "chunkBytes": 65536,
+        "slowestMs": 1838.4083330000285,
+        "medianMs": 1821.5915000000969
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 48620561,
+        "units": 29174990,
+        "chunkBytes": 65536,
+        "slowestMs": 3651.8926659999415,
+        "medianMs": 3639.006208000006
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 97241126,
+        "units": 58350000,
+        "chunkBytes": 65536,
+        "slowestMs": 7190.989667000016,
+        "medianMs": 7168.91879200004
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 6077566,
+        "units": 3646523,
+        "chunkBytes": 65536,
+        "slowestMs": 453.27120800013654,
+        "medianMs": 450.5492919997778
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 12155141,
+        "units": 7293068,
+        "chunkBytes": 65536,
+        "slowestMs": 912.3712079999968,
+        "medianMs": 907.4098329998087
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 24310281,
+        "units": 14586152,
+        "chunkBytes": 65536,
+        "slowestMs": 1819.6894999998622,
+        "medianMs": 1814.7404160001315
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 48620561,
+        "units": 29172320,
+        "chunkBytes": 65536,
+        "slowestMs": 3640.8220420000143,
+        "medianMs": 3612.304333999986
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 97241126,
+        "units": 58344659,
+        "chunkBytes": 65536,
+        "slowestMs": 7359.914875000017,
+        "medianMs": 7336.469042000128
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 6077561,
+        "units": 5977887,
+        "chunkBytes": 65536,
+        "slowestMs": 828.2633330000099,
+        "medianMs": 815.2432920001447
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 12155113,
+        "units": 11955807,
+        "chunkBytes": 65536,
+        "slowestMs": 1618.4471249999478,
+        "medianMs": 1613.7178750000894
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 24310278,
+        "units": 23911707,
+        "chunkBytes": 65536,
+        "slowestMs": 3254.696334000211,
+        "medianMs": 3218.0068749999627
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 48620547,
+        "units": 47823447,
+        "chunkBytes": 65536,
+        "slowestMs": 6486.316499999957,
+        "medianMs": 6456.936666999944
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 97241085,
+        "units": 95646927,
+        "chunkBytes": 65536,
+        "slowestMs": 12987.436959000072,
+        "medianMs": 12961.472125000088
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 6077248,
+        "units": 24737,
+        "chunkBytes": 65536,
+        "slowestMs": 21.05837500002235,
+        "medianMs": 19.534375000046566
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 12154425,
+        "units": 49451,
+        "chunkBytes": 65536,
+        "slowestMs": 40.868000000016764,
+        "medianMs": 38.769541000016034
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 24309782,
+        "units": 98886,
+        "chunkBytes": 65536,
+        "slowestMs": 78.45958300004713,
+        "medianMs": 77.67400000011548
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 48620496,
+        "units": 197739,
+        "chunkBytes": 65536,
+        "slowestMs": 155.53408400015905,
+        "medianMs": 153.6377499999944
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 97240921,
+        "units": 395444,
+        "chunkBytes": 65536,
+        "slowestMs": 308.8057090002112,
+        "medianMs": 306.5753750000149
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 6077309,
+        "units": 42832,
+        "chunkBytes": 65536,
+        "slowestMs": 22.711374999955297,
+        "medianMs": 21.763374999864027
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 12154544,
+        "units": 85639,
+        "chunkBytes": 65536,
+        "slowestMs": 45.110207999823615,
+        "medianMs": 43.80454199993983
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 24310019,
+        "units": 171250,
+        "chunkBytes": 65536,
+        "slowestMs": 88.15104199992493,
+        "medianMs": 86.64695800002664
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 48619964,
+        "units": 342467,
+        "chunkBytes": 65536,
+        "slowestMs": 175.34941700007766,
+        "medianMs": 173.01362500013784
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 97240859,
+        "units": 684918,
+        "chunkBytes": 65536,
+        "slowestMs": 384.7223749998957,
+        "medianMs": 353.87745799985714
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 6077200,
+        "units": 18222,
+        "chunkBytes": 65536,
+        "slowestMs": 13.458624999970198,
+        "medianMs": 12.098834000062197
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 12154330,
+        "units": 36417,
+        "chunkBytes": 65536,
+        "slowestMs": 26.89737500017509,
+        "medianMs": 24.96416600001976
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 24309592,
+        "units": 72810,
+        "chunkBytes": 65536,
+        "slowestMs": 49.11154199996963,
+        "medianMs": 48.469083999982104
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 48620116,
+        "units": 145596,
+        "chunkBytes": 65536,
+        "slowestMs": 95.85262500005774,
+        "medianMs": 94.80287500005215
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 97240162,
+        "units": 291165,
+        "chunkBytes": 65536,
+        "slowestMs": 191.47904099989682,
+        "medianMs": 188.18845800007693
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 6077248,
+        "units": 21486,
+        "chunkBytes": 65536,
+        "slowestMs": 17.784499999834225,
+        "medianMs": 16.149292000103742
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 12154425,
+        "units": 42950,
+        "chunkBytes": 65536,
+        "slowestMs": 33.64654200011864,
+        "medianMs": 32.063250000122935
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 24309782,
+        "units": 85876,
+        "chunkBytes": 65536,
+        "slowestMs": 65.99575000000186,
+        "medianMs": 65.14637500001118
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 48620496,
+        "units": 171727,
+        "chunkBytes": 65536,
+        "slowestMs": 129.91558300005272,
+        "medianMs": 126.05499999993481
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 97240921,
+        "units": 343414,
+        "chunkBytes": 65536,
+        "slowestMs": 255.56929200002924,
+        "medianMs": 251.8834589999169
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 6077201,
+        "units": 20644,
+        "chunkBytes": 65536,
+        "slowestMs": 21.70441700005904,
+        "medianMs": 19.974042000016198
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 12154331,
+        "units": 41260,
+        "chunkBytes": 65536,
+        "slowestMs": 40.77658300008625,
+        "medianMs": 39.01599999982864
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 24309593,
+        "units": 82509,
+        "chunkBytes": 65536,
+        "slowestMs": 80.25916699995287,
+        "medianMs": 77.69612500001676
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 48620117,
+        "units": 165000,
+        "chunkBytes": 65536,
+        "slowestMs": 157.5797920001205,
+        "medianMs": 156.3141249998007
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 97240163,
+        "units": 329974,
+        "chunkBytes": 65536,
+        "slowestMs": 315.72487500007264,
+        "medianMs": 311.09683400020003
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 6077248,
+        "units": 21481,
+        "chunkBytes": 65536,
+        "slowestMs": 28.365209000185132,
+        "medianMs": 26.62104199989699
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 12154425,
+        "units": 42939,
+        "chunkBytes": 65536,
+        "slowestMs": 54.680374999996275,
+        "medianMs": 53.14308300008997
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 24309782,
+        "units": 85849,
+        "chunkBytes": 65536,
+        "slowestMs": 106.7424170000013,
+        "medianMs": 106.28470900002867
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 48620496,
+        "units": 171672,
+        "chunkBytes": 65536,
+        "slowestMs": 215.15724999993108,
+        "medianMs": 212.43933299998753
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 97240921,
+        "units": 343307,
+        "chunkBytes": 65536,
+        "slowestMs": 428.9184580000583,
+        "medianMs": 423.68129099998623
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 6077248,
+        "units": 849537,
+        "chunkBytes": 65536,
+        "slowestMs": 227.9377909998875,
+        "medianMs": 227.09566699992865
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 12154425,
+        "units": 1699049,
+        "chunkBytes": 65536,
+        "slowestMs": 454.6717499999795,
+        "medianMs": 452.4497079998255
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 24309782,
+        "units": 3399071,
+        "chunkBytes": 65536,
+        "slowestMs": 915.0621249999385,
+        "medianMs": 904.9584580000956
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 48620496,
+        "units": 6796622,
+        "chunkBytes": 65536,
+        "slowestMs": 1820.341999999946,
+        "medianMs": 1813.6382500000764
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 97240921,
+        "units": 13591721,
+        "chunkBytes": 65536,
+        "slowestMs": 3687.1933339999523,
+        "medianMs": 3642.098457999993
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 135.51708399993367,
+        "medianMs": 134.70075000007637
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 273.02537500020117,
+        "medianMs": 268.6694159999024
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 556.3000839999877,
+        "medianMs": 552.5352499999572
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1077.9186660000123,
+        "medianMs": 1071.9128339998424
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2149.551332999952,
+        "medianMs": 2140.633000000147
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 154805,
+        "chunkBytes": 65536,
+        "slowestMs": 126.01725000003353,
+        "medianMs": 123.7520830000285
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 309669,
+        "chunkBytes": 65536,
+        "slowestMs": 249.43470899993554,
+        "medianMs": 247.83754099998623
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 619394,
+        "chunkBytes": 65536,
+        "slowestMs": 496.1213750001043,
+        "medianMs": 495.8011670000851
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 1238847,
+        "chunkBytes": 65536,
+        "slowestMs": 1001.5162080000155,
+        "medianMs": 989.4769580001011
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 2477668,
+        "chunkBytes": 65536,
+        "slowestMs": 1990.5432089997921,
+        "medianMs": 1978.7251250001136
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 142.70695800008252,
+        "medianMs": 142.08562499983236
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 287.8387080000248,
+        "medianMs": 285.5857079999987
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 575.4230000001844,
+        "medianMs": 567.859625000041
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1142.4433339999523,
+        "medianMs": 1140.78125
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2301.7683339999057,
+        "medianMs": 2266.7375419999007
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 503879,
+        "chunkBytes": 1024,
+        "slowestMs": 237.94362500007264,
+        "medianMs": 235.10591699997894
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 1007900,
+        "chunkBytes": 1024,
+        "slowestMs": 475.40079199988395,
+        "medianMs": 471.4788750000298
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 2015854,
+        "chunkBytes": 1024,
+        "slowestMs": 942.1265829999465,
+        "medianMs": 935.7774169999175
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 4031685,
+        "chunkBytes": 1024,
+        "slowestMs": 1896.3614169999491,
+        "medianMs": 1880.047082999954
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 8063262,
+        "chunkBytes": 1024,
+        "slowestMs": 3779.514041000046,
+        "medianMs": 3758.0291250001173
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 1",
+        "bytes": 7175252,
+        "units": 1156573,
+        "chunkBytes": 65536,
+        "slowestMs": 223.30662499996834,
+        "medianMs": 221.23383399983868
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 2",
+        "bytes": 247678,
+        "units": 47765,
+        "chunkBytes": 65536,
+        "slowestMs": 11.031624999828637,
+        "medianMs": 9.740042000077665
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 3",
+        "bytes": 823570,
+        "units": 174412,
+        "chunkBytes": 65536,
+        "slowestMs": 33.76766699994914,
+        "medianMs": 31.906667000148445
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 4",
+        "bytes": 878604,
+        "units": 147529,
+        "chunkBytes": 65536,
+        "slowestMs": 31.068042000057176,
+        "medianMs": 29.43637500004843
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 5",
+        "bytes": 137439,
+        "units": 24667,
+        "chunkBytes": 65536,
+        "slowestMs": 6.73070800001733,
+        "medianMs": 5.640875000040978
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 6",
+        "bytes": 354453,
+        "units": 55440,
+        "chunkBytes": 65536,
+        "slowestMs": 13.441458999877796,
+        "medianMs": 11.232959000160918
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 7",
+        "bytes": 195840,
+        "units": 34857,
+        "chunkBytes": 65536,
+        "slowestMs": 8.953541999915615,
+        "medianMs": 7.081250000046566
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 8",
+        "bytes": 227320,
+        "units": 40712,
+        "chunkBytes": 65536,
+        "slowestMs": 9.351957999868318,
+        "medianMs": 8.31720900000073
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 9",
+        "bytes": 265730,
+        "units": 41305,
+        "chunkBytes": 65536,
+        "slowestMs": 10.064958000089973,
+        "medianMs": 8.276374999899417
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 10",
+        "bytes": 111280,
+        "units": 18169,
+        "chunkBytes": 65536,
+        "slowestMs": 5.543334000045434,
+        "medianMs": 4.358500000089407
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 11",
+        "bytes": 1079918,
+        "units": 188496,
+        "chunkBytes": 65536,
+        "slowestMs": 36.59516600007191,
+        "medianMs": 35.80337499990128
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 12",
+        "bytes": 466949,
+        "units": 80509,
+        "chunkBytes": 65536,
+        "slowestMs": 16.801166999852285,
+        "medianMs": 15.704874999821186
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 13",
+        "bytes": 247529,
+        "units": 50679,
+        "chunkBytes": 65536,
+        "slowestMs": 11.508916000137106,
+        "medianMs": 10.288500000024214
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 14",
+        "bytes": 2147853,
+        "units": 342901,
+        "chunkBytes": 65536,
+        "slowestMs": 74.02933299983852,
+        "medianMs": 73.47208300000057
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 15",
+        "bytes": 870675,
+        "units": 156356,
+        "chunkBytes": 65536,
+        "slowestMs": 34.164542000042275,
+        "medianMs": 33.25895799999125
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 16",
+        "bytes": 16001720,
+        "units": 3009917,
+        "chunkBytes": 65536,
+        "slowestMs": 571.2970000000205,
+        "medianMs": 568.4456660000142
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 17",
+        "bytes": 11226587,
+        "units": 2109010,
+        "chunkBytes": 65536,
+        "slowestMs": 444.42370899999514,
+        "medianMs": 442.1171669999603
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 18",
+        "bytes": 31635244,
+        "units": 6203039,
+        "chunkBytes": 65536,
+        "slowestMs": 1261.8885419999715,
+        "medianMs": 1251.1922499998473
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 19",
+        "bytes": 5262737,
+        "units": 746416,
+        "chunkBytes": 65536,
+        "slowestMs": 155.63174999994226,
+        "medianMs": 153.3782080002129
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 20",
+        "bytes": 2122367,
+        "units": 404158,
+        "chunkBytes": 65536,
+        "slowestMs": 77.41754199983552,
+        "medianMs": 76.44237500010058
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 21",
+        "bytes": 10595791,
+        "units": 1706983,
+        "chunkBytes": 65536,
+        "slowestMs": 350.82291700015776,
+        "medianMs": 340.8718330000993
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 22",
+        "bytes": 835903,
+        "units": 132895,
+        "chunkBytes": 65536,
+        "slowestMs": 29.188291999977082,
+        "medianMs": 26.760917000006884
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 23",
+        "bytes": 4384461,
+        "units": 650915,
+        "chunkBytes": 65536,
+        "slowestMs": 127.51274999999441,
+        "medianMs": 125.5964999999851
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 24",
+        "bytes": 3258291,
+        "units": 508892,
+        "chunkBytes": 65536,
+        "slowestMs": 103.45258400007151,
+        "medianMs": 102.22937500011176
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 25",
+        "bytes": 1264676,
+        "units": 174745,
+        "chunkBytes": 65536,
+        "slowestMs": 36.4914160000626,
+        "medianMs": 34.8294580001384
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 26",
+        "bytes": 22573,
+        "units": 4368,
+        "chunkBytes": 65536,
+        "slowestMs": 5.918458000058308,
+        "medianMs": 2.047499999869615
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 27",
+        "bytes": 36183,
+        "units": 6404,
+        "chunkBytes": 65536,
+        "slowestMs": 3.0881669998634607,
+        "medianMs": 1.9690829999744892
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 28",
+        "bytes": 17392,
+        "units": 3017,
+        "chunkBytes": 65536,
+        "slowestMs": 1.6563339999411255,
+        "medianMs": 1.2053339998237789
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 29",
+        "bytes": 92208,
+        "units": 19240,
+        "chunkBytes": 65536,
+        "slowestMs": 5.563624999951571,
+        "medianMs": 4.301166999852285
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 30",
+        "bytes": 12925,
+        "units": 2106,
+        "chunkBytes": 65536,
+        "slowestMs": 3.204291000030935,
+        "medianMs": 2.8051670000422746
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 262144,
+        "units": 87382,
+        "slowestMs": 40.38300000014715,
+        "medianMs": 39.46249999990687
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 524288,
+        "units": 174763,
+        "slowestMs": 86.27383300010115,
+        "medianMs": 84.75645800004713
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 1048576,
+        "units": 349526,
+        "slowestMs": 189.32179199997336,
+        "medianMs": 182.32258299994282
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 2097152,
+        "units": 699051,
+        "slowestMs": 444.30329099996015,
+        "medianMs": 406.87275000009686
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 4194304,
+        "units": 1398102,
+        "slowestMs": 949.6573749999516,
+        "medianMs": 895.8467500000261
+      }
+    ],
+    [
+      {
+        "counter": "publish-times",
+        "shape": "empty packument",
+        "bytes": 68,
+        "units": 25,
+        "chunkBytes": 65536,
+        "slowestMs": 0.9285409999999956,
+        "medianMs": 0.6931669999999599
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 6077570,
+        "units": 9116277,
+        "chunkBytes": 65536,
+        "slowestMs": 1184.8972080000003,
+        "medianMs": 1182.4241669999992
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 12155140,
+        "units": 18232632,
+        "chunkBytes": 65536,
+        "slowestMs": 2391.023333000001,
+        "medianMs": 2384.2200410000005
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 24310282,
+        "units": 36465345,
+        "chunkBytes": 65536,
+        "slowestMs": 4627.676249999997,
+        "medianMs": 4556.469333000001
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 48620564,
+        "units": 72930768,
+        "chunkBytes": 65536,
+        "slowestMs": 9248.075709000012,
+        "medianMs": 9095.480790999994
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 97241128,
+        "units": 145861614,
+        "chunkBytes": 65536,
+        "slowestMs": 18561.620041000016,
+        "medianMs": 18194.048542000004
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 6077506,
+        "units": 94040,
+        "chunkBytes": 65536,
+        "slowestMs": 18.828375000040978,
+        "medianMs": 17.736832999973558
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 12154942,
+        "units": 188054,
+        "chunkBytes": 65536,
+        "slowestMs": 36.67012500000419,
+        "medianMs": 34.9016249999986
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 24310216,
+        "units": 376086,
+        "chunkBytes": 65536,
+        "slowestMs": 70.40429199999198,
+        "medianMs": 69.0247499999823
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 48620563,
+        "units": 752148,
+        "chunkBytes": 65536,
+        "slowestMs": 142.78741599997738,
+        "medianMs": 140.52154200000223
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 97241056,
+        "units": 1504268,
+        "chunkBytes": 65536,
+        "slowestMs": 278.06741700001294,
+        "medianMs": 276.5032920000376
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 235.93116700003156,
+        "medianMs": 233.28195899998536
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 481.1232500000042,
+        "medianMs": 464.67466599994805
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 936.8241249999846,
+        "medianMs": 926.7202089999919
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1926.0156669999706,
+        "medianMs": 1873.2075000000186
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3717.7290410000132,
+        "medianMs": 3701.8272920000018
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 237.18116700003156,
+        "medianMs": 235.74387499998556
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 481.6527079999796,
+        "medianMs": 473.84591699996963
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 947.5391250000102,
+        "medianMs": 938.0742500000051
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1891.9687079999712,
+        "medianMs": 1887.9405419999966
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3797.168624999991,
+        "medianMs": 3775.637584000011
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 6077570,
+        "units": 1012941,
+        "chunkBytes": 65536,
+        "slowestMs": 199.47562500002095,
+        "medianMs": 199.15091700002085
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 12155138,
+        "units": 2025869,
+        "chunkBytes": 65536,
+        "slowestMs": 403.3370419999701,
+        "medianMs": 402.14395800000057
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 24310280,
+        "units": 4051726,
+        "chunkBytes": 65536,
+        "slowestMs": 807.0445000000182,
+        "medianMs": 797.8829999999725
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 48620564,
+        "units": 8103440,
+        "chunkBytes": 65536,
+        "slowestMs": 1603.0487089999951,
+        "medianMs": 1591.9305419999873
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 97241126,
+        "units": 16206867,
+        "chunkBytes": 65536,
+        "slowestMs": 3248.061416999961,
+        "medianMs": 3175.5414170000004
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 516.5792910000309,
+        "medianMs": 503.07333300000755
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1017.1494999999995,
+        "medianMs": 1012.7064999999711
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2079.173084000009,
+        "medianMs": 2027.5445830000099
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4122.185540999984,
+        "medianMs": 4086.1657499999856
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8452.336292000022,
+        "medianMs": 8235.472500000033
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 559.3091249999125,
+        "medianMs": 543.2436660000822
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1133.5083330000052,
+        "medianMs": 1105.4621660000412
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2195.611249999958,
+        "medianMs": 2190.022250000038
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4421.566666999948,
+        "medianMs": 4370.5485000000335
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8959.931832999922,
+        "medianMs": 8711.671625000075
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 567.2404999999562,
+        "medianMs": 557.1752499999711
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1139.761916999938,
+        "medianMs": 1120.869166999939
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2266.173542000004,
+        "medianMs": 2229.6963750000577
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4529.901416999986,
+        "medianMs": 4500.0762920000125
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 9144.5625,
+        "medianMs": 8983.576416000025
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 6077570,
+        "units": 6077526,
+        "chunkBytes": 65536,
+        "slowestMs": 752.8664579999167,
+        "medianMs": 747.5585420000134
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 12155138,
+        "units": 12155094,
+        "chunkBytes": 65536,
+        "slowestMs": 1511.9051669999026,
+        "medianMs": 1498.0726250000298
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 24310280,
+        "units": 24310236,
+        "chunkBytes": 65536,
+        "slowestMs": 3026.5258329999633,
+        "medianMs": 3008.222792000044
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 48620564,
+        "units": 48620520,
+        "chunkBytes": 65536,
+        "slowestMs": 6132.152374999947,
+        "medianMs": 6108.1902080000145
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 97241126,
+        "units": 97241082,
+        "chunkBytes": 65536,
+        "slowestMs": 12091.343584000017,
+        "medianMs": 12008.549083000049
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 6077566,
+        "units": 3646856,
+        "chunkBytes": 65536,
+        "slowestMs": 461.8493749999907,
+        "medianMs": 452.126334000146
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 12155141,
+        "units": 7293735,
+        "chunkBytes": 65536,
+        "slowestMs": 941.5273750000633,
+        "medianMs": 923.7853749999776
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 24310281,
+        "units": 14587487,
+        "chunkBytes": 65536,
+        "slowestMs": 1853.4575829999521,
+        "medianMs": 1818.9241249999031
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 48620561,
+        "units": 29174990,
+        "chunkBytes": 65536,
+        "slowestMs": 3753.6017920000013,
+        "medianMs": 3603.2450000001118
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 97241126,
+        "units": 58350000,
+        "chunkBytes": 65536,
+        "slowestMs": 7441.991291000042,
+        "medianMs": 7323.002917000093
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 6077566,
+        "units": 3646523,
+        "chunkBytes": 65536,
+        "slowestMs": 467.6079579999205,
+        "medianMs": 461.1506670000963
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 12155141,
+        "units": 7293068,
+        "chunkBytes": 65536,
+        "slowestMs": 919.8495830001775,
+        "medianMs": 909.1734579999465
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 24310281,
+        "units": 14586152,
+        "chunkBytes": 65536,
+        "slowestMs": 1846.2543750000186,
+        "medianMs": 1821.158458000049
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 48620561,
+        "units": 29172320,
+        "chunkBytes": 65536,
+        "slowestMs": 3731.408165999921,
+        "medianMs": 3646.07491700002
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 97241126,
+        "units": 58344659,
+        "chunkBytes": 65536,
+        "slowestMs": 7508.288750000065,
+        "medianMs": 7386.461750000017
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 6077561,
+        "units": 5977887,
+        "chunkBytes": 65536,
+        "slowestMs": 824.9544159998186,
+        "medianMs": 821.4086670000106
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 12155113,
+        "units": 11955807,
+        "chunkBytes": 65536,
+        "slowestMs": 1689.6836250000633,
+        "medianMs": 1652.9466669999529
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 24310278,
+        "units": 23911707,
+        "chunkBytes": 65536,
+        "slowestMs": 3294.5450000001583,
+        "medianMs": 3253.8111250000075
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 48620547,
+        "units": 47823447,
+        "chunkBytes": 65536,
+        "slowestMs": 6545.990292000119,
+        "medianMs": 6486.126374999993
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 97241085,
+        "units": 95646927,
+        "chunkBytes": 65536,
+        "slowestMs": 13057.290708000073,
+        "medianMs": 12915.24770800001
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 6077248,
+        "units": 24737,
+        "chunkBytes": 65536,
+        "slowestMs": 21.967666999902576,
+        "medianMs": 19.689915999770164
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 12154425,
+        "units": 49451,
+        "chunkBytes": 65536,
+        "slowestMs": 41.06083399988711,
+        "medianMs": 39.01966600003652
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 24309782,
+        "units": 98886,
+        "chunkBytes": 65536,
+        "slowestMs": 78.51095900009386,
+        "medianMs": 77.31279199989513
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 48620496,
+        "units": 197739,
+        "chunkBytes": 65536,
+        "slowestMs": 155.8941249998752,
+        "medianMs": 154.3406670000404
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 97240921,
+        "units": 395444,
+        "chunkBytes": 65536,
+        "slowestMs": 309.44137499993667,
+        "medianMs": 308.10920799989253
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 6077309,
+        "units": 42832,
+        "chunkBytes": 65536,
+        "slowestMs": 22.87124999985099,
+        "medianMs": 21.607958000153303
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 12154544,
+        "units": 85639,
+        "chunkBytes": 65536,
+        "slowestMs": 45.71625000005588,
+        "medianMs": 44.108208999969065
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 24310019,
+        "units": 171250,
+        "chunkBytes": 65536,
+        "slowestMs": 88.92487500002608,
+        "medianMs": 87.0147500000894
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 48619964,
+        "units": 342467,
+        "chunkBytes": 65536,
+        "slowestMs": 176.28054099995643,
+        "medianMs": 173.9747089999728
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 97240859,
+        "units": 684918,
+        "chunkBytes": 65536,
+        "slowestMs": 347.2776250001043,
+        "medianMs": 344.5050000001211
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 6077200,
+        "units": 18222,
+        "chunkBytes": 65536,
+        "slowestMs": 12.953916999977082,
+        "medianMs": 12.053541000001132
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 12154330,
+        "units": 36417,
+        "chunkBytes": 65536,
+        "slowestMs": 25.981665999861434,
+        "medianMs": 24.44079100014642
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 24309592,
+        "units": 72810,
+        "chunkBytes": 65536,
+        "slowestMs": 49.14370799995959,
+        "medianMs": 48.44558300008066
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 48620116,
+        "units": 145596,
+        "chunkBytes": 65536,
+        "slowestMs": 97.75241700001061,
+        "medianMs": 96.53483300004154
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 97240162,
+        "units": 291165,
+        "chunkBytes": 65536,
+        "slowestMs": 190.24091699998826,
+        "medianMs": 189.37791699985974
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 6077248,
+        "units": 21486,
+        "chunkBytes": 65536,
+        "slowestMs": 17.88025000016205,
+        "medianMs": 16.136375000001863
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 12154425,
+        "units": 42950,
+        "chunkBytes": 65536,
+        "slowestMs": 33.955042000161484,
+        "medianMs": 32.06245799991302
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 24309782,
+        "units": 85876,
+        "chunkBytes": 65536,
+        "slowestMs": 65.76770900003612,
+        "medianMs": 64.32579199993052
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 48620496,
+        "units": 171727,
+        "chunkBytes": 65536,
+        "slowestMs": 129.29583299998194,
+        "medianMs": 127.52787499991246
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 97240921,
+        "units": 343414,
+        "chunkBytes": 65536,
+        "slowestMs": 254.4600830001291,
+        "medianMs": 250.95166700007394
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 6077201,
+        "units": 20644,
+        "chunkBytes": 65536,
+        "slowestMs": 21.335958999814466,
+        "medianMs": 19.710415999870747
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 12154331,
+        "units": 41260,
+        "chunkBytes": 65536,
+        "slowestMs": 41.49366699997336,
+        "medianMs": 39.43816699995659
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 24309593,
+        "units": 82509,
+        "chunkBytes": 65536,
+        "slowestMs": 79.89016700000502,
+        "medianMs": 78.22549999994226
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 48620117,
+        "units": 165000,
+        "chunkBytes": 65536,
+        "slowestMs": 158.63108299998567,
+        "medianMs": 156.35070899990387
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 97240163,
+        "units": 329974,
+        "chunkBytes": 65536,
+        "slowestMs": 313.27633299981244,
+        "medianMs": 311.6817499999888
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 6077248,
+        "units": 21481,
+        "chunkBytes": 65536,
+        "slowestMs": 28.39679199992679,
+        "medianMs": 26.776957999914885
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 12154425,
+        "units": 42939,
+        "chunkBytes": 65536,
+        "slowestMs": 55.86737500014715,
+        "medianMs": 53.15991699998267
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 24309782,
+        "units": 85849,
+        "chunkBytes": 65536,
+        "slowestMs": 108.56791700003669,
+        "medianMs": 106.40583300008439
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 48620496,
+        "units": 171672,
+        "chunkBytes": 65536,
+        "slowestMs": 214.21095800003968,
+        "medianMs": 211.00325000006706
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 97240921,
+        "units": 343307,
+        "chunkBytes": 65536,
+        "slowestMs": 430.67525000008754,
+        "medianMs": 427.1918340001721
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 6077248,
+        "units": 849537,
+        "chunkBytes": 65536,
+        "slowestMs": 231.1277499999851,
+        "medianMs": 228.57670799992047
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 12154425,
+        "units": 1699049,
+        "chunkBytes": 65536,
+        "slowestMs": 456.174125000136,
+        "medianMs": 454.1199999998789
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 24309782,
+        "units": 3399071,
+        "chunkBytes": 65536,
+        "slowestMs": 916.655749999918,
+        "medianMs": 913.4222499998286
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 48620496,
+        "units": 6796622,
+        "chunkBytes": 65536,
+        "slowestMs": 1847.0410830001347,
+        "medianMs": 1822.9502920000814
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 97240921,
+        "units": 13591721,
+        "chunkBytes": 65536,
+        "slowestMs": 3692.0507080000825,
+        "medianMs": 3659.2972079999745
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 135.191458000103,
+        "medianMs": 134.53612499986775
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 270.43866700003855,
+        "medianMs": 268.2902499998454
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 554.4144580001011,
+        "medianMs": 543.0317909999285
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1084.4661250000354,
+        "medianMs": 1077.1330830000807
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2165.606832999969,
+        "medianMs": 2153.7052080000285
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 154805,
+        "chunkBytes": 65536,
+        "slowestMs": 124.36829199991189,
+        "medianMs": 123.31129199988209
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 309669,
+        "chunkBytes": 65536,
+        "slowestMs": 249.23245800007135,
+        "medianMs": 247.79216700000688
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 619394,
+        "chunkBytes": 65536,
+        "slowestMs": 505.0479579998646,
+        "medianMs": 502.62624999997206
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 1238847,
+        "chunkBytes": 65536,
+        "slowestMs": 993.2098330000881,
+        "medianMs": 988.0926669999026
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 2477668,
+        "chunkBytes": 65536,
+        "slowestMs": 1989.0413750000298,
+        "medianMs": 1983.111125000054
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 142.6628750001546,
+        "medianMs": 141.843957999954
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 287.5467499999795,
+        "medianMs": 284.2004170001019
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 580.1062910000328,
+        "medianMs": 571.326166999992
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1143.547040999867,
+        "medianMs": 1133.7907920000143
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2286.2072499999776,
+        "medianMs": 2276.842416000087
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 503879,
+        "chunkBytes": 1024,
+        "slowestMs": 236.3241660001222,
+        "medianMs": 234.65500000002794
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 1007900,
+        "chunkBytes": 1024,
+        "slowestMs": 482.6583330000285,
+        "medianMs": 477.2277920001652
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 2015854,
+        "chunkBytes": 1024,
+        "slowestMs": 942.8844169999938,
+        "medianMs": 937.3625829999801
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 4031685,
+        "chunkBytes": 1024,
+        "slowestMs": 1881.6182500000577,
+        "medianMs": 1874.5973749998957
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 8063262,
+        "chunkBytes": 1024,
+        "slowestMs": 3784.259666999802,
+        "medianMs": 3761.792832999956
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 1",
+        "bytes": 7175252,
+        "units": 1156573,
+        "chunkBytes": 65536,
+        "slowestMs": 223.05370899988338,
+        "medianMs": 222.5946249999106
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 2",
+        "bytes": 247678,
+        "units": 47765,
+        "chunkBytes": 65536,
+        "slowestMs": 10.828417000127956,
+        "medianMs": 9.845916999969631
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 3",
+        "bytes": 823570,
+        "units": 174412,
+        "chunkBytes": 65536,
+        "slowestMs": 33.07687500002794,
+        "medianMs": 32.14362500002608
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 4",
+        "bytes": 878604,
+        "units": 147529,
+        "chunkBytes": 65536,
+        "slowestMs": 29.89583299984224,
+        "medianMs": 27.950207999907434
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 5",
+        "bytes": 137439,
+        "units": 24667,
+        "chunkBytes": 65536,
+        "slowestMs": 6.464500000001863,
+        "medianMs": 5.546542000025511
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 6",
+        "bytes": 354453,
+        "units": 55440,
+        "chunkBytes": 65536,
+        "slowestMs": 13.379083999898285,
+        "medianMs": 11.205916999839246
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 7",
+        "bytes": 195840,
+        "units": 34857,
+        "chunkBytes": 65536,
+        "slowestMs": 8.451666000066325,
+        "medianMs": 6.9993749998975545
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 8",
+        "bytes": 227320,
+        "units": 40712,
+        "chunkBytes": 65536,
+        "slowestMs": 9.366292000049725,
+        "medianMs": 8.00270799989812
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 9",
+        "bytes": 265730,
+        "units": 41305,
+        "chunkBytes": 65536,
+        "slowestMs": 9.809000000124797,
+        "medianMs": 8.237416999880224
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 10",
+        "bytes": 111280,
+        "units": 18169,
+        "chunkBytes": 65536,
+        "slowestMs": 5.453666999936104,
+        "medianMs": 4.345083000138402
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 11",
+        "bytes": 1079918,
+        "units": 188496,
+        "chunkBytes": 65536,
+        "slowestMs": 36.151624999940395,
+        "medianMs": 35.274332999950275
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 12",
+        "bytes": 466949,
+        "units": 80509,
+        "chunkBytes": 65536,
+        "slowestMs": 16.657583000138402,
+        "medianMs": 15.442792000016198
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 13",
+        "bytes": 247529,
+        "units": 50679,
+        "chunkBytes": 65536,
+        "slowestMs": 11.461417000042275,
+        "medianMs": 10.178667000029236
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 14",
+        "bytes": 2147853,
+        "units": 342901,
+        "chunkBytes": 65536,
+        "slowestMs": 66.71320899995044,
+        "medianMs": 65.19479200011119
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 15",
+        "bytes": 870675,
+        "units": 156356,
+        "chunkBytes": 65536,
+        "slowestMs": 30.77833400014788,
+        "medianMs": 29.386707999976352
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 16",
+        "bytes": 16001720,
+        "units": 3009917,
+        "chunkBytes": 65536,
+        "slowestMs": 583.4681250001304,
+        "medianMs": 580.2049589999951
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 17",
+        "bytes": 11226587,
+        "units": 2109010,
+        "chunkBytes": 65536,
+        "slowestMs": 410.14633400016464,
+        "medianMs": 400.9014999999199
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 18",
+        "bytes": 31635244,
+        "units": 6203039,
+        "chunkBytes": 65536,
+        "slowestMs": 1136.3232919999864,
+        "medianMs": 1132.3257079999894
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 19",
+        "bytes": 5262737,
+        "units": 746416,
+        "chunkBytes": 65536,
+        "slowestMs": 144.68116699997336,
+        "medianMs": 143.53591700014658
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 20",
+        "bytes": 2122367,
+        "units": 404158,
+        "chunkBytes": 65536,
+        "slowestMs": 75.09654200007208,
+        "medianMs": 73.55216600000858
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 21",
+        "bytes": 10595791,
+        "units": 1706983,
+        "chunkBytes": 65536,
+        "slowestMs": 348.3823750000447,
+        "medianMs": 343.1774579999037
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 22",
+        "bytes": 835903,
+        "units": 132895,
+        "chunkBytes": 65536,
+        "slowestMs": 29.211374999955297,
+        "medianMs": 26.879666999913752
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 23",
+        "bytes": 4384461,
+        "units": 650915,
+        "chunkBytes": 65536,
+        "slowestMs": 126.5367499999702,
+        "medianMs": 125.45429100003093
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 24",
+        "bytes": 3258291,
+        "units": 508892,
+        "chunkBytes": 65536,
+        "slowestMs": 105.97399999992922,
+        "medianMs": 104.08458300004713
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 25",
+        "bytes": 1264676,
+        "units": 174745,
+        "chunkBytes": 65536,
+        "slowestMs": 36.62787500000559,
+        "medianMs": 34.97008400014602
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 26",
+        "bytes": 22573,
+        "units": 4368,
+        "chunkBytes": 65536,
+        "slowestMs": 5.812333999900147,
+        "medianMs": 1.7854999999981374
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 27",
+        "bytes": 36183,
+        "units": 6404,
+        "chunkBytes": 65536,
+        "slowestMs": 5.6660419998224825,
+        "medianMs": 2.3364999999757856
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 28",
+        "bytes": 17392,
+        "units": 3017,
+        "chunkBytes": 65536,
+        "slowestMs": 3.7781660000327975,
+        "medianMs": 2.591666999971494
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 29",
+        "bytes": 92208,
+        "units": 19240,
+        "chunkBytes": 65536,
+        "slowestMs": 5.746666999999434,
+        "medianMs": 4.293667000019923
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 30",
+        "bytes": 12925,
+        "units": 2106,
+        "chunkBytes": 65536,
+        "slowestMs": 3.0388750000856817,
+        "medianMs": 2.6879170001484454
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 262144,
+        "units": 87382,
+        "slowestMs": 40.04420799994841,
+        "medianMs": 39.33279199991375
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 524288,
+        "units": 174763,
+        "slowestMs": 84.53670799988322,
+        "medianMs": 81.82270799996331
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 1048576,
+        "units": 349526,
+        "slowestMs": 178.66733300010674,
+        "medianMs": 175.68504200014286
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 2097152,
+        "units": 699051,
+        "slowestMs": 407.92008300009184,
+        "medianMs": 401.0326670000795
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 4194304,
+        "units": 1398102,
+        "slowestMs": 885.1976250000298,
+        "medianMs": 861.7407090000343
+      }
+    ],
+    [
+      {
+        "counter": "publish-times",
+        "shape": "empty packument",
+        "bytes": 68,
+        "units": 25,
+        "chunkBytes": 65536,
+        "slowestMs": 0.9309580000000324,
+        "medianMs": 0.6703750000000355
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 6077570,
+        "units": 9116277,
+        "chunkBytes": 65536,
+        "slowestMs": 1182.1041249999998,
+        "medianMs": 1173.004583
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 12155140,
+        "units": 18232632,
+        "chunkBytes": 65536,
+        "slowestMs": 2383.8889579999995,
+        "medianMs": 2318.7334590000028
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 24310282,
+        "units": 36465345,
+        "chunkBytes": 65536,
+        "slowestMs": 4592.966790999999,
+        "medianMs": 4541.109792000003
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 48620564,
+        "units": 72930768,
+        "chunkBytes": 65536,
+        "slowestMs": 9192.83183299999,
+        "medianMs": 9102.231749999992
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 97241128,
+        "units": 145861614,
+        "chunkBytes": 65536,
+        "slowestMs": 18833.45874999999,
+        "medianMs": 18770.448791000003
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 6077506,
+        "units": 94040,
+        "chunkBytes": 65536,
+        "slowestMs": 18.635000000009313,
+        "medianMs": 17.444541000004392
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 12154942,
+        "units": 188054,
+        "chunkBytes": 65536,
+        "slowestMs": 36.81325000000652,
+        "medianMs": 34.664749999996275
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 24310216,
+        "units": 376086,
+        "chunkBytes": 65536,
+        "slowestMs": 69.8642080000136,
+        "medianMs": 68.69620800000848
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 48620563,
+        "units": 752148,
+        "chunkBytes": 65536,
+        "slowestMs": 138.8882080000476,
+        "medianMs": 137.09129200002644
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 97241056,
+        "units": 1504268,
+        "chunkBytes": 65536,
+        "slowestMs": 286.3658750000177,
+        "medianMs": 280.0569999999716
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 241.68424999999115,
+        "medianMs": 232.24962499999674
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 469.3237499999814,
+        "medianMs": 463.3814579999889
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 938.2015829999582,
+        "medianMs": 929.9465830000117
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1878.7755409999518,
+        "medianMs": 1858.578582999995
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3799.6795410000486,
+        "medianMs": 3751.7813749999623
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 236.5971669999999,
+        "medianMs": 235.52254199999152
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 482.98970799997915,
+        "medianMs": 472.72395899996627
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 957.4321670000209,
+        "medianMs": 938.9966669999994
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1911.4146249999758,
+        "medianMs": 1896.0782089999993
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3815.2370830000145,
+        "medianMs": 3772.136125000019
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 6077570,
+        "units": 1012941,
+        "chunkBytes": 65536,
+        "slowestMs": 203.44425000000047,
+        "medianMs": 199.38816599996062
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 12155138,
+        "units": 2025869,
+        "chunkBytes": 65536,
+        "slowestMs": 400.50900000002,
+        "medianMs": 396.18699999997625
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 24310280,
+        "units": 4051726,
+        "chunkBytes": 65536,
+        "slowestMs": 815.2855420000269,
+        "medianMs": 800.1418750000303
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 48620564,
+        "units": 8103440,
+        "chunkBytes": 65536,
+        "slowestMs": 1608.1131670000032,
+        "medianMs": 1596.126042000018
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 97241126,
+        "units": 16206867,
+        "chunkBytes": 65536,
+        "slowestMs": 3206.477458999958,
+        "medianMs": 3181.5842079999857
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 510.6381249999977,
+        "medianMs": 507.37683399999514
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1023.5099580000388,
+        "medianMs": 1015.2736250000307
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2059.53125,
+        "medianMs": 2054.669667000009
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4102.248917000019,
+        "medianMs": 4060.8429999999935
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8202.53449999995,
+        "medianMs": 8109.597000000067
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 562.7508330000564,
+        "medianMs": 549.4833329999819
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1101.7552910000086,
+        "medianMs": 1096.8706249999814
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2217.6128749999916,
+        "medianMs": 2202.9047089999076
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4416.96325000003,
+        "medianMs": 4380.965749999974
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 9043.69512499997,
+        "medianMs": 8863.972625000053
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 556.5811250000261,
+        "medianMs": 549.9331670000684
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1122.8961669999408,
+        "medianMs": 1104.3480419999687
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2224.1622499999357,
+        "medianMs": 2207.3344579999102
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4497.348125000019,
+        "medianMs": 4471.765374999959
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8960.480041999952,
+        "medianMs": 8890.836750000017
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 6077570,
+        "units": 6077526,
+        "chunkBytes": 65536,
+        "slowestMs": 767.6710000000894,
+        "medianMs": 756.6700410000049
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 12155138,
+        "units": 12155094,
+        "chunkBytes": 65536,
+        "slowestMs": 1529.5293339999625,
+        "medianMs": 1516.6821250000503
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 24310280,
+        "units": 24310236,
+        "chunkBytes": 65536,
+        "slowestMs": 3082.350584,
+        "medianMs": 3000.7582910000347
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 48620564,
+        "units": 48620520,
+        "chunkBytes": 65536,
+        "slowestMs": 6084.31029100006,
+        "medianMs": 6031.673375000013
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 97241126,
+        "units": 97241082,
+        "chunkBytes": 65536,
+        "slowestMs": 12106.052333000116,
+        "medianMs": 11997.160417000065
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 6077566,
+        "units": 3646856,
+        "chunkBytes": 65536,
+        "slowestMs": 455.8117080000229,
+        "medianMs": 454.81408299994655
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 12155141,
+        "units": 7293735,
+        "chunkBytes": 65536,
+        "slowestMs": 905.8855000000913,
+        "medianMs": 905.0235000001267
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 24310281,
+        "units": 14587487,
+        "chunkBytes": 65536,
+        "slowestMs": 1860.7393340000417,
+        "medianMs": 1835.5486669999082
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 48620561,
+        "units": 29174990,
+        "chunkBytes": 65536,
+        "slowestMs": 3658.539708000142,
+        "medianMs": 3643.1742920000106
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 97241126,
+        "units": 58350000,
+        "chunkBytes": 65536,
+        "slowestMs": 7459.108375000069,
+        "medianMs": 7384.319457999896
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 6077566,
+        "units": 3646523,
+        "chunkBytes": 65536,
+        "slowestMs": 468.000415999908,
+        "medianMs": 456.86766600003466
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 12155141,
+        "units": 7293068,
+        "chunkBytes": 65536,
+        "slowestMs": 923.0760419999715,
+        "medianMs": 920.7841250000056
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 24310281,
+        "units": 14586152,
+        "chunkBytes": 65536,
+        "slowestMs": 1842.8614999998827,
+        "medianMs": 1828.8519580001011
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 48620561,
+        "units": 29172320,
+        "chunkBytes": 65536,
+        "slowestMs": 3740.27037500008,
+        "medianMs": 3693.6144999999087
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 97241126,
+        "units": 58344659,
+        "chunkBytes": 65536,
+        "slowestMs": 7426.569707999937,
+        "medianMs": 7359.531208000146
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 6077561,
+        "units": 5977887,
+        "chunkBytes": 65536,
+        "slowestMs": 829.9154169999529,
+        "medianMs": 820.0478749999311
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 12155113,
+        "units": 11955807,
+        "chunkBytes": 65536,
+        "slowestMs": 1631.3478329998907,
+        "medianMs": 1622.3045000000857
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 24310278,
+        "units": 23911707,
+        "chunkBytes": 65536,
+        "slowestMs": 3343.667832999956,
+        "medianMs": 3306.7863330000546
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 48620547,
+        "units": 47823447,
+        "chunkBytes": 65536,
+        "slowestMs": 6587.800375000108,
+        "medianMs": 6515.499249999877
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 97241085,
+        "units": 95646927,
+        "chunkBytes": 65536,
+        "slowestMs": 13048.876500000013,
+        "medianMs": 13026.469375000102
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 6077248,
+        "units": 24737,
+        "chunkBytes": 65536,
+        "slowestMs": 21.11279199994169,
+        "medianMs": 19.607624999945983
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 12154425,
+        "units": 49451,
+        "chunkBytes": 65536,
+        "slowestMs": 41.55483300006017,
+        "medianMs": 38.88620899990201
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 24309782,
+        "units": 98886,
+        "chunkBytes": 65536,
+        "slowestMs": 78.09637499996461,
+        "medianMs": 77.34262500004843
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 48620496,
+        "units": 197739,
+        "chunkBytes": 65536,
+        "slowestMs": 155.17491700011306,
+        "medianMs": 153.85100000002421
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 97240921,
+        "units": 395444,
+        "chunkBytes": 65536,
+        "slowestMs": 307.20075000007637,
+        "medianMs": 306.4462079999503
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 6077309,
+        "units": 42832,
+        "chunkBytes": 65536,
+        "slowestMs": 22.903582999948412,
+        "medianMs": 21.816124999895692
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 12154544,
+        "units": 85639,
+        "chunkBytes": 65536,
+        "slowestMs": 45.19824999989942,
+        "medianMs": 43.92108299979009
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 24310019,
+        "units": 171250,
+        "chunkBytes": 65536,
+        "slowestMs": 89.00833300012164,
+        "medianMs": 87.16808299999684
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 48619964,
+        "units": 342467,
+        "chunkBytes": 65536,
+        "slowestMs": 175.6742090000771,
+        "medianMs": 172.77462500007823
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 97240859,
+        "units": 684918,
+        "chunkBytes": 65536,
+        "slowestMs": 347.9140409999527,
+        "medianMs": 346.3431659999769
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 6077200,
+        "units": 18222,
+        "chunkBytes": 65536,
+        "slowestMs": 13.219750000163913,
+        "medianMs": 12.13108399999328
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 12154330,
+        "units": 36417,
+        "chunkBytes": 65536,
+        "slowestMs": 25.848125000018626,
+        "medianMs": 24.148416999960318
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 24309592,
+        "units": 72810,
+        "chunkBytes": 65536,
+        "slowestMs": 49.42316699982621,
+        "medianMs": 47.9615829999093
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 48620116,
+        "units": 145596,
+        "chunkBytes": 65536,
+        "slowestMs": 97.2782920000609,
+        "medianMs": 95.84037500014529
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 97240162,
+        "units": 291165,
+        "chunkBytes": 65536,
+        "slowestMs": 193.3517920000013,
+        "medianMs": 188.5353330001235
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 6077248,
+        "units": 21486,
+        "chunkBytes": 65536,
+        "slowestMs": 18.25412499997765,
+        "medianMs": 16.60924999997951
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 12154425,
+        "units": 42950,
+        "chunkBytes": 65536,
+        "slowestMs": 34.15283400006592,
+        "medianMs": 33.14099999982864
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 24309782,
+        "units": 85876,
+        "chunkBytes": 65536,
+        "slowestMs": 65.04474999988452,
+        "medianMs": 63.26608299999498
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 48620496,
+        "units": 171727,
+        "chunkBytes": 65536,
+        "slowestMs": 131.73145799990743,
+        "medianMs": 126.72083400003612
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 97240921,
+        "units": 343414,
+        "chunkBytes": 65536,
+        "slowestMs": 256.23849999997765,
+        "medianMs": 253.70475000003353
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 6077201,
+        "units": 20644,
+        "chunkBytes": 65536,
+        "slowestMs": 21.250833000056446,
+        "medianMs": 19.79366600001231
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 12154331,
+        "units": 41260,
+        "chunkBytes": 65536,
+        "slowestMs": 41.11470800009556,
+        "medianMs": 38.88020900008269
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 24309593,
+        "units": 82509,
+        "chunkBytes": 65536,
+        "slowestMs": 79.50962499994785,
+        "medianMs": 77.5054999999702
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 48620117,
+        "units": 165000,
+        "chunkBytes": 65536,
+        "slowestMs": 158.33049999992363,
+        "medianMs": 157.3498749998398
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 97240163,
+        "units": 329974,
+        "chunkBytes": 65536,
+        "slowestMs": 313.16037499997765,
+        "medianMs": 309.6962079999503
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 6077248,
+        "units": 21481,
+        "chunkBytes": 65536,
+        "slowestMs": 27.816083000041544,
+        "medianMs": 26.266958000138402
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 12154425,
+        "units": 42939,
+        "chunkBytes": 65536,
+        "slowestMs": 54.54533299989998,
+        "medianMs": 53.17087500006892
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 24309782,
+        "units": 85849,
+        "chunkBytes": 65536,
+        "slowestMs": 107.50441600009799,
+        "medianMs": 106.47462500003166
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 48620496,
+        "units": 171672,
+        "chunkBytes": 65536,
+        "slowestMs": 215.88749999995343,
+        "medianMs": 213.41054200008512
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 97240921,
+        "units": 343307,
+        "chunkBytes": 65536,
+        "slowestMs": 422.4232910000719,
+        "medianMs": 421.9893330000341
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 6077248,
+        "units": 849537,
+        "chunkBytes": 65536,
+        "slowestMs": 228.87733299983665,
+        "medianMs": 227.86670899996534
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 12154425,
+        "units": 1699049,
+        "chunkBytes": 65536,
+        "slowestMs": 457.0756250000559,
+        "medianMs": 452.72658299980685
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 24309782,
+        "units": 3399071,
+        "chunkBytes": 65536,
+        "slowestMs": 912.987625000067,
+        "medianMs": 905.1625419999473
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 48620496,
+        "units": 6796622,
+        "chunkBytes": 65536,
+        "slowestMs": 1828.3645840000827,
+        "medianMs": 1816.403749999823
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 97240921,
+        "units": 13591721,
+        "chunkBytes": 65536,
+        "slowestMs": 3652.187249999959,
+        "medianMs": 3632.902791999979
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 135.80837500002235,
+        "medianMs": 135.10404100012966
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 271.8179579998832,
+        "medianMs": 270.78504200000316
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 542.8262499999255,
+        "medianMs": 537.359832999995
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1078.7067500001285,
+        "medianMs": 1077.8616249999031
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2187.820500000147,
+        "medianMs": 2164.6231670000125
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 154805,
+        "chunkBytes": 65536,
+        "slowestMs": 124.53691699984483,
+        "medianMs": 123.81041599996388
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 309669,
+        "chunkBytes": 65536,
+        "slowestMs": 250.17333399993367,
+        "medianMs": 248.7947910001967
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 619394,
+        "chunkBytes": 65536,
+        "slowestMs": 499.04337499989197,
+        "medianMs": 496.8481250000186
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 1238847,
+        "chunkBytes": 65536,
+        "slowestMs": 1014.7430829999503,
+        "medianMs": 998.4752919999883
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 2477668,
+        "chunkBytes": 65536,
+        "slowestMs": 1997.9864999998827,
+        "medianMs": 1987.1171249998733
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 143.3005420002155,
+        "medianMs": 142.69587499997579
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 285.9810839998536,
+        "medianMs": 284.1509589999914
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 574.5680410000496,
+        "medianMs": 569.7456669998355
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1147.6506669998635,
+        "medianMs": 1143.5903749999125
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2297.5326669998467,
+        "medianMs": 2280.3977079999167
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 503879,
+        "chunkBytes": 1024,
+        "slowestMs": 236.5357920001261,
+        "medianMs": 235.91829100018367
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 1007900,
+        "chunkBytes": 1024,
+        "slowestMs": 471.1643749999348,
+        "medianMs": 470.1504999999888
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 2015854,
+        "chunkBytes": 1024,
+        "slowestMs": 946.2662090000231,
+        "medianMs": 944.3263750001788
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 4031685,
+        "chunkBytes": 1024,
+        "slowestMs": 1903.177083000075,
+        "medianMs": 1886.8043329999782
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 8063262,
+        "chunkBytes": 1024,
+        "slowestMs": 3792.359916999936,
+        "medianMs": 3769.490875000134
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 1",
+        "bytes": 7175252,
+        "units": 1156573,
+        "chunkBytes": 65536,
+        "slowestMs": 222.814500000095,
+        "medianMs": 221.8937919999007
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 2",
+        "bytes": 247678,
+        "units": 47765,
+        "chunkBytes": 65536,
+        "slowestMs": 11.196041000075638,
+        "medianMs": 9.907708999933675
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 3",
+        "bytes": 823570,
+        "units": 174412,
+        "chunkBytes": 65536,
+        "slowestMs": 33.02374999993481,
+        "medianMs": 32.10083399992436
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 4",
+        "bytes": 878604,
+        "units": 147529,
+        "chunkBytes": 65536,
+        "slowestMs": 30.129915999947116,
+        "medianMs": 28.449666999978945
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 5",
+        "bytes": 137439,
+        "units": 24667,
+        "chunkBytes": 65536,
+        "slowestMs": 7.008707999950275,
+        "medianMs": 5.685333000030369
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 6",
+        "bytes": 354453,
+        "units": 55440,
+        "chunkBytes": 65536,
+        "slowestMs": 13.523042000131682,
+        "medianMs": 11.15383299998939
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 7",
+        "bytes": 195840,
+        "units": 34857,
+        "chunkBytes": 65536,
+        "slowestMs": 9.108250000048429,
+        "medianMs": 7.063458000076935
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 8",
+        "bytes": 227320,
+        "units": 40712,
+        "chunkBytes": 65536,
+        "slowestMs": 9.2746249998454,
+        "medianMs": 7.972374999895692
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 9",
+        "bytes": 265730,
+        "units": 41305,
+        "chunkBytes": 65536,
+        "slowestMs": 10.080208000028506,
+        "medianMs": 8.694417000049725
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 10",
+        "bytes": 111280,
+        "units": 18169,
+        "chunkBytes": 65536,
+        "slowestMs": 5.5720830000936985,
+        "medianMs": 4.090583000099286
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 11",
+        "bytes": 1079918,
+        "units": 188496,
+        "chunkBytes": 65536,
+        "slowestMs": 36.68529099994339,
+        "medianMs": 35.391582999844104
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 12",
+        "bytes": 466949,
+        "units": 80509,
+        "chunkBytes": 65536,
+        "slowestMs": 16.73483299999498,
+        "medianMs": 15.506125000072643
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 13",
+        "bytes": 247529,
+        "units": 50679,
+        "chunkBytes": 65536,
+        "slowestMs": 11.457583999959752,
+        "medianMs": 10.151249999878928
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 14",
+        "bytes": 2147853,
+        "units": 342901,
+        "chunkBytes": 65536,
+        "slowestMs": 67.10224999999627,
+        "medianMs": 65.45849999994971
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 15",
+        "bytes": 870675,
+        "units": 156356,
+        "chunkBytes": 65536,
+        "slowestMs": 30.425583000062034,
+        "medianMs": 29.735250000143424
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 16",
+        "bytes": 16001720,
+        "units": 3009917,
+        "chunkBytes": 65536,
+        "slowestMs": 637.9889579999726,
+        "medianMs": 624.9725830000825
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 17",
+        "bytes": 11226587,
+        "units": 2109010,
+        "chunkBytes": 65536,
+        "slowestMs": 438.701082999818,
+        "medianMs": 391.46637500007637
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 18",
+        "bytes": 31635244,
+        "units": 6203039,
+        "chunkBytes": 65536,
+        "slowestMs": 1149.222000000067,
+        "medianMs": 1134.6130840000696
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 19",
+        "bytes": 5262737,
+        "units": 746416,
+        "chunkBytes": 65536,
+        "slowestMs": 148.92083299998194,
+        "medianMs": 144.49766699993052
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 20",
+        "bytes": 2122367,
+        "units": 404158,
+        "chunkBytes": 65536,
+        "slowestMs": 75.22683399985544,
+        "medianMs": 73.94837500015274
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 21",
+        "bytes": 10595791,
+        "units": 1706983,
+        "chunkBytes": 65536,
+        "slowestMs": 327.6980830000248,
+        "medianMs": 326.2441670000553
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 22",
+        "bytes": 835903,
+        "units": 132895,
+        "chunkBytes": 65536,
+        "slowestMs": 28.15762499999255,
+        "medianMs": 25.703292000107467
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 23",
+        "bytes": 4384461,
+        "units": 650915,
+        "chunkBytes": 65536,
+        "slowestMs": 129.96558299986646,
+        "medianMs": 128.99420899990946
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 24",
+        "bytes": 3258291,
+        "units": 508892,
+        "chunkBytes": 65536,
+        "slowestMs": 98.44845799985342,
+        "medianMs": 96.98379099997692
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 25",
+        "bytes": 1264676,
+        "units": 174745,
+        "chunkBytes": 65536,
+        "slowestMs": 36.58862500009127,
+        "medianMs": 35.93716700002551
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 26",
+        "bytes": 22573,
+        "units": 4368,
+        "chunkBytes": 65536,
+        "slowestMs": 6.013583000050858,
+        "medianMs": 1.8789999999571592
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 27",
+        "bytes": 36183,
+        "units": 6404,
+        "chunkBytes": 65536,
+        "slowestMs": 5.956541999941692,
+        "medianMs": 2.5396249999757856
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 28",
+        "bytes": 17392,
+        "units": 3017,
+        "chunkBytes": 65536,
+        "slowestMs": 3.553083000006154,
+        "medianMs": 2.322457999922335
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 29",
+        "bytes": 92208,
+        "units": 19240,
+        "chunkBytes": 65536,
+        "slowestMs": 6.21770799998194,
+        "medianMs": 4.2224580000620335
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 30",
+        "bytes": 12925,
+        "units": 2106,
+        "chunkBytes": 65536,
+        "slowestMs": 3.161333000054583,
+        "medianMs": 2.9617079999297857
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 262144,
+        "units": 87382,
+        "slowestMs": 40.42708300007507,
+        "medianMs": 39.46729200007394
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 524288,
+        "units": 174763,
+        "slowestMs": 84.83866699994542,
+        "medianMs": 82.58166599995457
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 1048576,
+        "units": 349526,
+        "slowestMs": 181.15245799999684,
+        "medianMs": 177.4369590000715
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 2097152,
+        "units": 699051,
+        "slowestMs": 430.8352090001572,
+        "medianMs": 402.7447089999914
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 4194304,
+        "units": 1398102,
+        "slowestMs": 927.9835420001764,
+        "medianMs": 904.0458750000689
+      }
+    ]
+  ],
+  "results": {
+    "points": [
+      {
+        "counter": "publish-times",
+        "shape": "empty packument",
+        "bytes": 68,
+        "units": 25,
+        "chunkBytes": 65536,
+        "slowestMs": 0.9309580000000324,
+        "medianMs": 0.6931669999999599,
+        "spread": 1.0356451548309822
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 6077570,
+        "units": 9116277,
+        "chunkBytes": 65536,
+        "slowestMs": 1197.285041,
+        "medianMs": 1182.4241669999992,
+        "spread": 1.0128422832464106
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 12155140,
+        "units": 18232632,
+        "chunkBytes": 65536,
+        "slowestMs": 2391.023333000001,
+        "medianMs": 2384.2200410000005,
+        "spread": 1.0125534117877018
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 24310282,
+        "units": 36465345,
+        "chunkBytes": 65536,
+        "slowestMs": 4627.676249999997,
+        "medianMs": 4556.469333000001,
+        "spread": 1.0075570890405765
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 48620564,
+        "units": 72930768,
+        "chunkBytes": 65536,
+        "slowestMs": 9248.075709000012,
+        "medianMs": 9102.231749999992,
+        "spread": 1.017245817287298
+      },
+      {
+        "counter": "publish-times",
+        "shape": "numbers",
+        "bytes": 97241128,
+        "units": 145861614,
+        "chunkBytes": 65536,
+        "slowestMs": 18833.45874999999,
+        "medianMs": 18770.448791000003,
+        "spread": 1.020655085201562
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 6077506,
+        "units": 94040,
+        "chunkBytes": 65536,
+        "slowestMs": 18.881707999971695,
+        "medianMs": 17.736832999973558,
+        "spread": 1.0132389589461905
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 12154942,
+        "units": 188054,
+        "chunkBytes": 65536,
+        "slowestMs": 36.81325000000652,
+        "medianMs": 34.9016249999986,
+        "spread": 1.0143440271274482
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 24310216,
+        "units": 376086,
+        "chunkBytes": 65536,
+        "slowestMs": 70.40429199999198,
+        "medianMs": 69.10066699999152,
+        "spread": 1.0077304819655049
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 48620563,
+        "units": 752148,
+        "chunkBytes": 65536,
+        "slowestMs": 142.78741599997738,
+        "medianMs": 140.52154200000223,
+        "spread": 1.028074435231596
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long numbers",
+        "bytes": 97241056,
+        "units": 1504268,
+        "chunkBytes": 65536,
+        "slowestMs": 286.3658750000177,
+        "medianMs": 280.0569999999716,
+        "spread": 1.0383911806934214
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 241.68424999999115,
+        "medianMs": 233.28195899998536,
+        "spread": 1.0412239004656834
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 481.1232500000042,
+        "medianMs": 464.67466599994805,
+        "spread": 1.0343382367066976
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 938.2015829999582,
+        "medianMs": 929.9465830000117,
+        "spread": 1.0085544775656072
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1926.0156669999706,
+        "medianMs": 1873.2075000000186,
+        "spread": 1.0262032468467879
+      },
+      {
+        "counter": "publish-times",
+        "shape": "null",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3799.6795410000486,
+        "medianMs": 3751.7813749999623,
+        "spread": 1.0220431610524234
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 6077568,
+        "units": 1215524,
+        "chunkBytes": 65536,
+        "slowestMs": 237.18116700003156,
+        "medianMs": 235.74387499998556,
+        "spread": 1.0024683304852575
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 12155138,
+        "units": 2431038,
+        "chunkBytes": 65536,
+        "slowestMs": 497.9132910000044,
+        "medianMs": 473.84591699996963,
+        "spread": 1.03375997420952
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 24310278,
+        "units": 4862066,
+        "chunkBytes": 65536,
+        "slowestMs": 957.4321670000209,
+        "medianMs": 938.9966669999994,
+        "spread": 1.0149894261352037
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 48620563,
+        "units": 9724123,
+        "chunkBytes": 65536,
+        "slowestMs": 1911.4146249999758,
+        "medianMs": 1896.0782089999993,
+        "spread": 1.0105382771336109
+      },
+      {
+        "counter": "publish-times",
+        "shape": "true",
+        "bytes": 97241128,
+        "units": 19448236,
+        "chunkBytes": 65536,
+        "slowestMs": 3854.5027500000433,
+        "medianMs": 3782.74979099998,
+        "spread": 1.01509917800926
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 6077570,
+        "units": 1012941,
+        "chunkBytes": 65536,
+        "slowestMs": 203.44425000000047,
+        "medianMs": 199.49375000002328,
+        "spread": 1.0198952879580103
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 12155138,
+        "units": 2025869,
+        "chunkBytes": 65536,
+        "slowestMs": 403.3370419999701,
+        "medianMs": 402.14395800000057,
+        "spread": 1.0070611197250248
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 24310280,
+        "units": 4051726,
+        "chunkBytes": 65536,
+        "slowestMs": 815.2855420000269,
+        "medianMs": 800.1418750000303,
+        "spread": 1.0227287192704244
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 48620564,
+        "units": 8103440,
+        "chunkBytes": 65536,
+        "slowestMs": 1608.1131670000032,
+        "medianMs": 1596.126042000018,
+        "spread": 1.0138129116132928
+      },
+      {
+        "counter": "publish-times",
+        "shape": "false",
+        "bytes": 97241126,
+        "units": 16206867,
+        "chunkBytes": 65536,
+        "slowestMs": 3248.061416999961,
+        "medianMs": 3207.552624999953,
+        "spread": 1.0129687354836332
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 516.5792910000309,
+        "medianMs": 507.37683399999514,
+        "spread": 1.0161754110404555
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1028.821917000052,
+        "medianMs": 1018.483499999973,
+        "spread": 1.011475615924751
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2082.730749999988,
+        "medianMs": 2054.669667000009,
+        "spread": 1.01126445641453
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4190.843208000006,
+        "medianMs": 4094.1744580000523,
+        "spread": 1.0215965176157022
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty strings",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 8452.336292000022,
+        "medianMs": 8235.472500000033,
+        "spread": 1.0329196220684596
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 562.7508330000564,
+        "medianMs": 549.4833329999819,
+        "spread": 1.0315741739383544
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1133.5083330000052,
+        "medianMs": 1105.4621660000412,
+        "spread": 1.0288204125356875
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2217.6128749999916,
+        "medianMs": 2202.9047089999076,
+        "spread": 1.0100207288517191
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4421.566666999948,
+        "medianMs": 4380.965749999974,
+        "spread": 1.0150810089685405
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty arrays",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 9043.69512499997,
+        "medianMs": 8863.972625000053,
+        "spread": 1.027126021007981
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 6077570,
+        "units": 4051692,
+        "chunkBytes": 65536,
+        "slowestMs": 567.2404999999562,
+        "medianMs": 557.1752499999711,
+        "spread": 1.0280603090483955
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 12155141,
+        "units": 8103406,
+        "chunkBytes": 65536,
+        "slowestMs": 1139.761916999938,
+        "medianMs": 1120.869166999939,
+        "spread": 1.0171179985888354
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 24310280,
+        "units": 16206832,
+        "chunkBytes": 65536,
+        "slowestMs": 2266.173542000004,
+        "medianMs": 2229.6963750000577,
+        "spread": 1.018888591423611
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 48620564,
+        "units": 32413688,
+        "chunkBytes": 65536,
+        "slowestMs": 4529.901416999986,
+        "medianMs": 4500.0762920000125,
+        "spread": 1.007238330477245
+      },
+      {
+        "counter": "publish-times",
+        "shape": "empty objects",
+        "bytes": 97241126,
+        "units": 64827396,
+        "chunkBytes": 65536,
+        "slowestMs": 9144.5625,
+        "medianMs": 8983.576416000025,
+        "spread": 1.0212643335992082
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 6077570,
+        "units": 6077526,
+        "chunkBytes": 65536,
+        "slowestMs": 767.6710000000894,
+        "medianMs": 756.6700410000049,
+        "spread": 1.0248310990650962
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 12155138,
+        "units": 12155094,
+        "chunkBytes": 65536,
+        "slowestMs": 1529.5293339999625,
+        "medianMs": 1516.6821250000503,
+        "spread": 1.0203380772110966
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 24310280,
+        "units": 24310236,
+        "chunkBytes": 65536,
+        "slowestMs": 3082.350584,
+        "medianMs": 3008.222792000044,
+        "spread": 1.0184451592619324
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 48620564,
+        "units": 48620520,
+        "chunkBytes": 65536,
+        "slowestMs": 6132.152374999947,
+        "medianMs": 6108.1902080000145,
+        "spread": 1.0220031105444871
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short keys",
+        "bytes": 97241126,
+        "units": 97241082,
+        "chunkBytes": 65536,
+        "slowestMs": 12106.052333000116,
+        "medianMs": 12008.549083000049,
+        "spread": 1.0033419966564852
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 6077566,
+        "units": 3646856,
+        "chunkBytes": 65536,
+        "slowestMs": 461.8493749999907,
+        "medianMs": 454.81408299994655,
+        "spread": 1.0166075286507257
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 12155141,
+        "units": 7293735,
+        "chunkBytes": 65536,
+        "slowestMs": 941.5273750000633,
+        "medianMs": 923.7853749999776,
+        "spread": 1.0393447902631938
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 24310281,
+        "units": 14587487,
+        "chunkBytes": 65536,
+        "slowestMs": 1860.7393340000417,
+        "medianMs": 1835.5486669999082,
+        "spread": 1.0121469211160352
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 48620561,
+        "units": 29174990,
+        "chunkBytes": 65536,
+        "slowestMs": 3753.6017920000013,
+        "medianMs": 3643.1742920000106,
+        "spread": 1.0278510721158367
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short strings",
+        "bytes": 97241126,
+        "units": 58350000,
+        "chunkBytes": 65536,
+        "slowestMs": 7459.108375000069,
+        "medianMs": 7384.319457999896,
+        "spread": 1.0372853696662185
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 6077566,
+        "units": 3646523,
+        "chunkBytes": 65536,
+        "slowestMs": 468.000415999908,
+        "medianMs": 461.1506670000963,
+        "spread": 1.0324953532009185
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 12155141,
+        "units": 7293068,
+        "chunkBytes": 65536,
+        "slowestMs": 923.0760419999715,
+        "medianMs": 920.7841250000056,
+        "spread": 1.0117329809469116
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 24310281,
+        "units": 14586152,
+        "chunkBytes": 65536,
+        "slowestMs": 1846.2543750000186,
+        "medianMs": 1828.8519580001011,
+        "spread": 1.014598575746114
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 48620561,
+        "units": 29172320,
+        "chunkBytes": 65536,
+        "slowestMs": 3740.27037500008,
+        "medianMs": 3693.6144999999087,
+        "spread": 1.0273148019466054
+      },
+      {
+        "counter": "publish-times",
+        "shape": "short escapes",
+        "bytes": 97241126,
+        "units": 58344659,
+        "chunkBytes": 65536,
+        "slowestMs": 7508.288750000065,
+        "medianMs": 7386.461750000017,
+        "spread": 1.0201597270511975
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 6077561,
+        "units": 5977887,
+        "chunkBytes": 65536,
+        "slowestMs": 829.9154169999529,
+        "medianMs": 821.4086670000106,
+        "spread": 1.006013666820756
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 12155113,
+        "units": 11955807,
+        "chunkBytes": 65536,
+        "slowestMs": 1689.6836250000633,
+        "medianMs": 1652.9466669999529,
+        "spread": 1.0440153397041734
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 24310278,
+        "units": 23911707,
+        "chunkBytes": 65536,
+        "slowestMs": 3343.667832999956,
+        "medianMs": 3306.7863330000546,
+        "spread": 1.0273363441222774
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 48620547,
+        "units": 47823447,
+        "chunkBytes": 65536,
+        "slowestMs": 6587.800375000108,
+        "medianMs": 6515.499249999877,
+        "spread": 1.0156458407480042
+      },
+      {
+        "counter": "publish-times",
+        "shape": "nested arrays",
+        "bytes": 97241085,
+        "units": 95646927,
+        "chunkBytes": 65536,
+        "slowestMs": 13057.290708000073,
+        "medianMs": 13026.469375000102,
+        "spread": 1.005378563085274
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 6077248,
+        "units": 24737,
+        "chunkBytes": 65536,
+        "slowestMs": 21.967666999902576,
+        "medianMs": 19.689915999770164,
+        "spread": 1.0431795900623508
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 12154425,
+        "units": 49451,
+        "chunkBytes": 65536,
+        "slowestMs": 41.55483300006017,
+        "medianMs": 39.01966600003652,
+        "spread": 1.016806131938023
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 24309782,
+        "units": 98886,
+        "chunkBytes": 65536,
+        "slowestMs": 78.51095900009386,
+        "medianMs": 77.67400000011548,
+        "spread": 1.0053086202801276
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 48620496,
+        "units": 197739,
+        "chunkBytes": 65536,
+        "slowestMs": 155.8941249998752,
+        "medianMs": 154.3406670000404,
+        "spread": 1.0046348212305576
+      },
+      {
+        "counter": "publish-times",
+        "shape": "plain strings",
+        "bytes": 97240921,
+        "units": 395444,
+        "chunkBytes": 65536,
+        "slowestMs": 309.44137499993667,
+        "medianMs": 308.10920799989253,
+        "spread": 1.0072936833645743
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 6077309,
+        "units": 42832,
+        "chunkBytes": 65536,
+        "slowestMs": 22.903582999948412,
+        "medianMs": 21.816124999895692,
+        "spread": 1.0084630719185208
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 12154544,
+        "units": 85639,
+        "chunkBytes": 65536,
+        "slowestMs": 45.71625000005588,
+        "medianMs": 44.108208999969065,
+        "spread": 1.0134346975353037
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 24310019,
+        "units": 171250,
+        "chunkBytes": 65536,
+        "slowestMs": 89.00833300012164,
+        "medianMs": 87.16808299999684,
+        "spread": 1.0097252508960408
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 48619964,
+        "units": 342467,
+        "chunkBytes": 65536,
+        "slowestMs": 176.28054099995643,
+        "medianMs": 173.9747089999728,
+        "spread": 1.0053101060488747
+      },
+      {
+        "counter": "publish-times",
+        "shape": "long keys",
+        "bytes": 97240859,
+        "units": 684918,
+        "chunkBytes": 65536,
+        "slowestMs": 384.7223749998957,
+        "medianMs": 353.87745799985714,
+        "spread": 1.1078236756536795
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 6077200,
+        "units": 18222,
+        "chunkBytes": 65536,
+        "slowestMs": 13.458624999970198,
+        "medianMs": 12.13108399999328,
+        "spread": 1.0389618059150765
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 12154330,
+        "units": 36417,
+        "chunkBytes": 65536,
+        "slowestMs": 26.89737500017509,
+        "medianMs": 24.96416600001976,
+        "spread": 1.0405928863372376
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 24309592,
+        "units": 72810,
+        "chunkBytes": 65536,
+        "slowestMs": 49.42316699982621,
+        "medianMs": 48.469083999982104,
+        "spread": 1.006345249755277
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 48620116,
+        "units": 145596,
+        "chunkBytes": 65536,
+        "slowestMs": 97.75241700001061,
+        "medianMs": 96.53483300004154,
+        "spread": 1.0198199266838204
+      },
+      {
+        "counter": "publish-times",
+        "shape": "whitespace",
+        "bytes": 97240162,
+        "units": 291165,
+        "chunkBytes": 65536,
+        "slowestMs": 193.3517920000013,
+        "medianMs": 189.37791699985974,
+        "spread": 1.0163522918679646
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 6077248,
+        "units": 21486,
+        "chunkBytes": 65536,
+        "slowestMs": 18.25412499997765,
+        "medianMs": 16.60924999997951,
+        "spread": 1.0264064213302484
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 12154425,
+        "units": 42950,
+        "chunkBytes": 65536,
+        "slowestMs": 34.15283400006592,
+        "medianMs": 33.14099999982864,
+        "spread": 1.0150473709882428
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 24309782,
+        "units": 85876,
+        "chunkBytes": 65536,
+        "slowestMs": 65.99575000000186,
+        "medianMs": 65.14637500001118,
+        "spread": 1.0146207034406165
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 48620496,
+        "units": 171727,
+        "chunkBytes": 65536,
+        "slowestMs": 131.73145799990743,
+        "medianMs": 127.52787499991246,
+        "spread": 1.0188376140468953
+      },
+      {
+        "counter": "publish-times",
+        "shape": "2-byte strings",
+        "bytes": 97240921,
+        "units": 343414,
+        "chunkBytes": 65536,
+        "slowestMs": 256.23849999997765,
+        "medianMs": 253.70475000003353,
+        "spread": 1.006988982235959
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 6077201,
+        "units": 20644,
+        "chunkBytes": 65536,
+        "slowestMs": 21.70441700005904,
+        "medianMs": 19.974042000016198,
+        "spread": 1.0213442927155556
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 12154331,
+        "units": 41260,
+        "chunkBytes": 65536,
+        "slowestMs": 41.49366699997336,
+        "medianMs": 39.43816699995659,
+        "spread": 1.0175856814654036
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 24309593,
+        "units": 82509,
+        "chunkBytes": 65536,
+        "slowestMs": 80.25916699995287,
+        "medianMs": 78.22549999994226,
+        "spread": 1.0094270599314927
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 48620117,
+        "units": 165000,
+        "chunkBytes": 65536,
+        "slowestMs": 158.63108299998567,
+        "medianMs": 157.3498749998398,
+        "spread": 1.006671483611708
+      },
+      {
+        "counter": "publish-times",
+        "shape": "3-byte strings",
+        "bytes": 97240163,
+        "units": 329974,
+        "chunkBytes": 65536,
+        "slowestMs": 315.72487500007264,
+        "medianMs": 311.6817499999888,
+        "spread": 1.0081890948051624
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 6077248,
+        "units": 21481,
+        "chunkBytes": 65536,
+        "slowestMs": 28.39679199992679,
+        "medianMs": 26.776957999914885,
+        "spread": 1.0208767352284784
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 12154425,
+        "units": 42939,
+        "chunkBytes": 65536,
+        "slowestMs": 55.86737500014715,
+        "medianMs": 53.17087500006892,
+        "spread": 1.0242374906804508
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 24309782,
+        "units": 85849,
+        "chunkBytes": 65536,
+        "slowestMs": 108.56791700003669,
+        "medianMs": 106.47462500003166,
+        "spread": 1.01710191741335
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 48620496,
+        "units": 171672,
+        "chunkBytes": 65536,
+        "slowestMs": 215.88749999995343,
+        "medianMs": 213.41054200008512,
+        "spread": 1.0078265930723929
+      },
+      {
+        "counter": "publish-times",
+        "shape": "4-byte strings",
+        "bytes": 97240921,
+        "units": 343307,
+        "chunkBytes": 65536,
+        "slowestMs": 430.67525000008754,
+        "medianMs": 427.1918340001721,
+        "spread": 1.0195348106409554
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 6077248,
+        "units": 849537,
+        "chunkBytes": 65536,
+        "slowestMs": 231.1277499999851,
+        "medianMs": 228.57670799992047,
+        "spread": 1.0139948666963223
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 12154425,
+        "units": 1699049,
+        "chunkBytes": 65536,
+        "slowestMs": 457.0756250000559,
+        "medianMs": 454.1199999998789,
+        "spread": 1.005287055991661
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 24309782,
+        "units": 3399071,
+        "chunkBytes": 65536,
+        "slowestMs": 916.655749999918,
+        "medianMs": 913.4222499998286,
+        "spread": 1.0040177160121428
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 48620496,
+        "units": 6796622,
+        "chunkBytes": 65536,
+        "slowestMs": 1847.0410830001347,
+        "medianMs": 1822.9502920000814,
+        "spread": 1.014667069704588
+      },
+      {
+        "counter": "publish-times",
+        "shape": "newline escapes",
+        "bytes": 97240921,
+        "units": 13591721,
+        "chunkBytes": 65536,
+        "slowestMs": 3692.0507080000825,
+        "medianMs": 3659.2972079999745,
+        "spread": 1.0109149545933396
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 135.80837500002235,
+        "medianMs": 135.10404100012966,
+        "spread": 1.0045632838719654
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 273.02537500020117,
+        "medianMs": 270.78504200000316,
+        "spread": 1.0095648600433393
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 556.3000839999877,
+        "medianMs": 552.5352499999572,
+        "spread": 1.024821633073316
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1084.4661250000354,
+        "medianMs": 1077.8616249999031,
+        "spread": 1.0060741679372895
+      },
+      {
+        "counter": "publish-times",
+        "shape": "unicode escapes",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2187.820500000147,
+        "medianMs": 2164.6231670000125,
+        "spread": 1.0178033277980787
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 154805,
+        "chunkBytes": 65536,
+        "slowestMs": 126.01725000003353,
+        "medianMs": 123.81041599996388,
+        "spread": 1.0132586688584804
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 309669,
+        "chunkBytes": 65536,
+        "slowestMs": 250.17333399993367,
+        "medianMs": 248.7947910001967,
+        "spread": 1.0037750941727746
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 619394,
+        "chunkBytes": 65536,
+        "slowestMs": 505.0479579998646,
+        "medianMs": 502.62624999997206,
+        "spread": 1.0179927401833038
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 1238847,
+        "chunkBytes": 65536,
+        "slowestMs": 1014.7430829999503,
+        "medianMs": 998.4752919999883,
+        "spread": 1.0216804639708599
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 2477668,
+        "chunkBytes": 65536,
+        "slowestMs": 1997.9864999998827,
+        "medianMs": 1987.1171249998733,
+        "spread": 1.0044972040864926
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 6076988,
+        "units": 293000,
+        "chunkBytes": 65536,
+        "slowestMs": 143.3005420002155,
+        "medianMs": 142.69587499997579,
+        "spread": 1.0044697472980284
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 12154904,
+        "units": 586142,
+        "chunkBytes": 65536,
+        "slowestMs": 287.8387080000248,
+        "medianMs": 285.5857079999987,
+        "spread": 1.0064956184310854
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 24309737,
+        "units": 1172423,
+        "chunkBytes": 65536,
+        "slowestMs": 580.1062910000328,
+        "medianMs": 571.326166999992,
+        "spread": 1.0096389802508747
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 48620402,
+        "units": 2344988,
+        "chunkBytes": 65536,
+        "slowestMs": 1147.6506669998635,
+        "medianMs": 1143.5903749999125,
+        "spread": 1.004558066772274
+      },
+      {
+        "counter": "publish-times",
+        "shape": "lone surrogates",
+        "bytes": 97240733,
+        "units": 4689950,
+        "chunkBytes": 65536,
+        "slowestMs": 2301.7683339999057,
+        "medianMs": 2280.3977079999167,
+        "spread": 1.0068065062779974
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 6076988,
+        "units": 503879,
+        "chunkBytes": 1024,
+        "slowestMs": 237.94362500007264,
+        "medianMs": 235.91829100018367,
+        "spread": 1.0068527016401259
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 12154904,
+        "units": 1007900,
+        "chunkBytes": 1024,
+        "slowestMs": 482.6583330000285,
+        "medianMs": 477.2277920001652,
+        "spread": 1.0243947942797995
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 24309737,
+        "units": 2015854,
+        "chunkBytes": 1024,
+        "slowestMs": 946.2662090000231,
+        "medianMs": 944.3263750001788,
+        "spread": 1.004393916990321
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 48620402,
+        "units": 4031685,
+        "chunkBytes": 1024,
+        "slowestMs": 1903.177083000075,
+        "medianMs": 1886.8043329999782,
+        "spread": 1.0114576019870218
+      },
+      {
+        "counter": "publish-times",
+        "shape": "surrogate pairs",
+        "bytes": 97240733,
+        "units": 8063262,
+        "chunkBytes": 1024,
+        "slowestMs": 3792.359916999936,
+        "medianMs": 3769.490875000134,
+        "spread": 1.003398816848023
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 1",
+        "bytes": 7175252,
+        "units": 1156573,
+        "chunkBytes": 65536,
+        "slowestMs": 223.30662499996834,
+        "medianMs": 222.5946249999106,
+        "spread": 1.0022086758261834
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 2",
+        "bytes": 247678,
+        "units": 47765,
+        "chunkBytes": 65536,
+        "slowestMs": 11.196041000075638,
+        "medianMs": 9.907708999933675,
+        "spread": 1.033949930072266
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 3",
+        "bytes": 823570,
+        "units": 174412,
+        "chunkBytes": 65536,
+        "slowestMs": 33.76766699994914,
+        "medianMs": 32.14362500002608,
+        "spread": 1.0225267269772755
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 4",
+        "bytes": 878604,
+        "units": 147529,
+        "chunkBytes": 65536,
+        "slowestMs": 31.068042000057176,
+        "medianMs": 29.43637500004843,
+        "spread": 1.039209778841791
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 5",
+        "bytes": 137439,
+        "units": 24667,
+        "chunkBytes": 65536,
+        "slowestMs": 7.008707999950275,
+        "medianMs": 5.685333000030369,
+        "spread": 1.08418408228761
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 6",
+        "bytes": 354453,
+        "units": 55440,
+        "chunkBytes": 65536,
+        "slowestMs": 13.523042000131682,
+        "medianMs": 11.232959000160918,
+        "spread": 1.010759929471591
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 7",
+        "bytes": 195840,
+        "units": 34857,
+        "chunkBytes": 65536,
+        "slowestMs": 9.108250000048429,
+        "medianMs": 7.081250000046566,
+        "spread": 1.0776869317809
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 8",
+        "bytes": 227320,
+        "units": 40712,
+        "chunkBytes": 65536,
+        "slowestMs": 9.366292000049725,
+        "medianMs": 8.31720900000073,
+        "spread": 1.009883634131391
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 9",
+        "bytes": 265730,
+        "units": 41305,
+        "chunkBytes": 65536,
+        "slowestMs": 10.080208000028506,
+        "medianMs": 8.694417000049725,
+        "spread": 1.0276488938628054
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 10",
+        "bytes": 111280,
+        "units": 18169,
+        "chunkBytes": 65536,
+        "slowestMs": 5.5720830000936985,
+        "medianMs": 4.358500000089407,
+        "spread": 1.0217130969234063
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 11",
+        "bytes": 1079918,
+        "units": 188496,
+        "chunkBytes": 65536,
+        "slowestMs": 36.68529099994339,
+        "medianMs": 35.80337499990128,
+        "spread": 1.0147618813816495
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 12",
+        "bytes": 466949,
+        "units": 80509,
+        "chunkBytes": 65536,
+        "slowestMs": 16.801166999852285,
+        "medianMs": 15.704874999821186,
+        "spread": 1.0086197379123183
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 13",
+        "bytes": 247529,
+        "units": 50679,
+        "chunkBytes": 65536,
+        "slowestMs": 11.508916000137106,
+        "medianMs": 10.288500000024214,
+        "spread": 1.0044801766391183
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 14",
+        "bytes": 2147853,
+        "units": 342901,
+        "chunkBytes": 65536,
+        "slowestMs": 74.02933299983852,
+        "medianMs": 73.47208300000057,
+        "spread": 1.1096652988150144
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 15",
+        "bytes": 870675,
+        "units": 156356,
+        "chunkBytes": 65536,
+        "slowestMs": 34.164542000042275,
+        "medianMs": 33.25895799999125,
+        "spread": 1.1228886559042308
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 16",
+        "bytes": 16001720,
+        "units": 3009917,
+        "chunkBytes": 65536,
+        "slowestMs": 637.9889579999726,
+        "medianMs": 624.9725830000825,
+        "spread": 1.1167378053796007
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 17",
+        "bytes": 11226587,
+        "units": 2109010,
+        "chunkBytes": 65536,
+        "slowestMs": 444.42370899999514,
+        "medianMs": 442.1171669999603,
+        "spread": 1.0835735252477394
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 18",
+        "bytes": 31635244,
+        "units": 6203039,
+        "chunkBytes": 65536,
+        "slowestMs": 1261.8885419999715,
+        "medianMs": 1251.1922499998473,
+        "spread": 1.1105013431335935
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 19",
+        "bytes": 5262737,
+        "units": 746416,
+        "chunkBytes": 65536,
+        "slowestMs": 155.63174999994226,
+        "medianMs": 153.3782080002129,
+        "spread": 1.0756876878106112
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 20",
+        "bytes": 2122367,
+        "units": 404158,
+        "chunkBytes": 65536,
+        "slowestMs": 77.41754199983552,
+        "medianMs": 76.44237500010058,
+        "spread": 1.030906882500145
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 21",
+        "bytes": 10595791,
+        "units": 1706983,
+        "chunkBytes": 65536,
+        "slowestMs": 350.82291700015776,
+        "medianMs": 343.1774579999037,
+        "spread": 1.0705674985597375
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 22",
+        "bytes": 835903,
+        "units": 132895,
+        "chunkBytes": 65536,
+        "slowestMs": 29.211374999955297,
+        "medianMs": 26.879666999913752,
+        "spread": 1.037423255688753
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 23",
+        "bytes": 4384461,
+        "units": 650915,
+        "chunkBytes": 65536,
+        "slowestMs": 129.96558299986646,
+        "medianMs": 128.99420899990946,
+        "spread": 1.0270975270022114
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 24",
+        "bytes": 3258291,
+        "units": 508892,
+        "chunkBytes": 65536,
+        "slowestMs": 105.97399999992922,
+        "medianMs": 104.08458300004713,
+        "spread": 1.0764414410643892
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 25",
+        "bytes": 1264676,
+        "units": 174745,
+        "chunkBytes": 65536,
+        "slowestMs": 36.62787500000559,
+        "medianMs": 35.93716700002551,
+        "spread": 1.0037394821824057
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 26",
+        "bytes": 22573,
+        "units": 4368,
+        "chunkBytes": 65536,
+        "slowestMs": 6.013583000050858,
+        "medianMs": 2.047499999869615,
+        "spread": 1.0346244727426483
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 27",
+        "bytes": 36183,
+        "units": 6404,
+        "chunkBytes": 65536,
+        "slowestMs": 5.956541999941692,
+        "medianMs": 2.5396249999757856,
+        "spread": 1.9288276832843083
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 28",
+        "bytes": 17392,
+        "units": 3017,
+        "chunkBytes": 65536,
+        "slowestMs": 3.7781660000327975,
+        "medianMs": 2.591666999971494,
+        "spread": 2.281041142768966
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 29",
+        "bytes": 92208,
+        "units": 19240,
+        "chunkBytes": 65536,
+        "slowestMs": 6.21770799998194,
+        "medianMs": 4.301166999852285,
+        "spread": 1.117564178037891
+      },
+      {
+        "counter": "publish-times",
+        "shape": "packument 30",
+        "bytes": 12925,
+        "units": 2106,
+        "chunkBytes": 65536,
+        "slowestMs": 3.204291000030935,
+        "medianMs": 2.9617079999297857,
+        "spread": 1.0544333017779899
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 262144,
+        "units": 87382,
+        "slowestMs": 40.42708300007507,
+        "medianMs": 39.46729200007394,
+        "spread": 1.0095613078457477
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 524288,
+        "units": 174763,
+        "slowestMs": 86.27383300010115,
+        "medianMs": 84.75645800004713,
+        "spread": 1.0205487656346912
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 1048576,
+        "units": 349526,
+        "slowestMs": 189.32179199997336,
+        "medianMs": 182.32258299994282,
+        "spread": 1.0596329436442657
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 2097152,
+        "units": 699051,
+        "slowestMs": 444.30329099996015,
+        "medianMs": 406.87275000009686,
+        "spread": 1.0891919998944013
+      },
+      {
+        "counter": "research",
+        "shape": "objects",
+        "bytes": 4194304,
+        "units": 1398102,
+        "slowestMs": 949.6573749999516,
+        "medianMs": 904.0458750000689,
+        "spread": 1.0728196147158886
+      }
+    ],
+    "shapes": [
+      {
+        "shape": "numbers",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0001314,
+        "msPerByte": 0.0001971
+      },
+      {
+        "shape": "numbers",
+        "chunkBytes": 65536,
+        "bytes": 12155140,
+        "msPerToken": 0.0001312,
+        "msPerByte": 0.0001968
+      },
+      {
+        "shape": "numbers",
+        "chunkBytes": 65536,
+        "bytes": 24310282,
+        "msPerToken": 0.000127,
+        "msPerByte": 0.0001904
+      },
+      {
+        "shape": "numbers",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001269,
+        "msPerByte": 0.0001903
+      },
+      {
+        "shape": "numbers",
+        "chunkBytes": 65536,
+        "bytes": 97241128,
+        "msPerToken": 0.0001292,
+        "msPerByte": 0.0001937
+      },
+      {
+        "shape": "long numbers",
+        "chunkBytes": 65536,
+        "bytes": 6077506,
+        "msPerToken": 0.0002008,
+        "msPerByte": 3.107e-6
+      },
+      {
+        "shape": "long numbers",
+        "chunkBytes": 65536,
+        "bytes": 12154942,
+        "msPerToken": 0.0001958,
+        "msPerByte": 3.029e-6
+      },
+      {
+        "shape": "long numbers",
+        "chunkBytes": 65536,
+        "bytes": 24310216,
+        "msPerToken": 0.0001873,
+        "msPerByte": 2.897e-6
+      },
+      {
+        "shape": "long numbers",
+        "chunkBytes": 65536,
+        "bytes": 48620563,
+        "msPerToken": 0.0001899,
+        "msPerByte": 2.937e-6
+      },
+      {
+        "shape": "long numbers",
+        "chunkBytes": 65536,
+        "bytes": 97241056,
+        "msPerToken": 0.0001904,
+        "msPerByte": 2.945e-6
+      },
+      {
+        "shape": "null",
+        "chunkBytes": 65536,
+        "bytes": 6077568,
+        "msPerToken": 0.0001989,
+        "msPerByte": 3.977e-5
+      },
+      {
+        "shape": "null",
+        "chunkBytes": 65536,
+        "bytes": 12155138,
+        "msPerToken": 0.000198,
+        "msPerByte": 3.959e-5
+      },
+      {
+        "shape": "null",
+        "chunkBytes": 65536,
+        "bytes": 24310278,
+        "msPerToken": 0.000193,
+        "msPerByte": 3.86e-5
+      },
+      {
+        "shape": "null",
+        "chunkBytes": 65536,
+        "bytes": 48620563,
+        "msPerToken": 0.0001981,
+        "msPerByte": 3.962e-5
+      },
+      {
+        "shape": "null",
+        "chunkBytes": 65536,
+        "bytes": 97241128,
+        "msPerToken": 0.0001954,
+        "msPerByte": 3.908e-5
+      },
+      {
+        "shape": "true",
+        "chunkBytes": 65536,
+        "bytes": 6077568,
+        "msPerToken": 0.0001952,
+        "msPerByte": 3.903e-5
+      },
+      {
+        "shape": "true",
+        "chunkBytes": 65536,
+        "bytes": 12155138,
+        "msPerToken": 0.0002049,
+        "msPerByte": 4.097e-5
+      },
+      {
+        "shape": "true",
+        "chunkBytes": 65536,
+        "bytes": 24310278,
+        "msPerToken": 0.000197,
+        "msPerByte": 3.939e-5
+      },
+      {
+        "shape": "true",
+        "chunkBytes": 65536,
+        "bytes": 48620563,
+        "msPerToken": 0.0001966,
+        "msPerByte": 3.932e-5
+      },
+      {
+        "shape": "true",
+        "chunkBytes": 65536,
+        "bytes": 97241128,
+        "msPerToken": 0.0001982,
+        "msPerByte": 3.964e-5
+      },
+      {
+        "shape": "false",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0002009,
+        "msPerByte": 3.348e-5
+      },
+      {
+        "shape": "false",
+        "chunkBytes": 65536,
+        "bytes": 12155138,
+        "msPerToken": 0.0001991,
+        "msPerByte": 3.319e-5
+      },
+      {
+        "shape": "false",
+        "chunkBytes": 65536,
+        "bytes": 24310280,
+        "msPerToken": 0.0002013,
+        "msPerByte": 3.354e-5
+      },
+      {
+        "shape": "false",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001985,
+        "msPerByte": 3.308e-5
+      },
+      {
+        "shape": "false",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0002005,
+        "msPerByte": 3.341e-5
+      },
+      {
+        "shape": "empty strings",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0001275,
+        "msPerByte": 8.5e-5
+      },
+      {
+        "shape": "empty strings",
+        "chunkBytes": 65536,
+        "bytes": 12155141,
+        "msPerToken": 0.000127,
+        "msPerByte": 8.465e-5
+      },
+      {
+        "shape": "empty strings",
+        "chunkBytes": 65536,
+        "bytes": 24310280,
+        "msPerToken": 0.0001286,
+        "msPerByte": 8.568e-5
+      },
+      {
+        "shape": "empty strings",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001293,
+        "msPerByte": 8.62e-5
+      },
+      {
+        "shape": "empty strings",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001304,
+        "msPerByte": 8.693e-5
+      },
+      {
+        "shape": "empty arrays",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0001389,
+        "msPerByte": 9.26e-5
+      },
+      {
+        "shape": "empty arrays",
+        "chunkBytes": 65536,
+        "bytes": 12155141,
+        "msPerToken": 0.0001399,
+        "msPerByte": 9.326e-5
+      },
+      {
+        "shape": "empty arrays",
+        "chunkBytes": 65536,
+        "bytes": 24310280,
+        "msPerToken": 0.0001369,
+        "msPerByte": 9.123e-5
+      },
+      {
+        "shape": "empty arrays",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001365,
+        "msPerByte": 9.095e-5
+      },
+      {
+        "shape": "empty arrays",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001396,
+        "msPerByte": 9.301e-5
+      },
+      {
+        "shape": "empty objects",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0001401,
+        "msPerByte": 9.334e-5
+      },
+      {
+        "shape": "empty objects",
+        "chunkBytes": 65536,
+        "bytes": 12155141,
+        "msPerToken": 0.0001407,
+        "msPerByte": 9.377e-5
+      },
+      {
+        "shape": "empty objects",
+        "chunkBytes": 65536,
+        "bytes": 24310280,
+        "msPerToken": 0.0001399,
+        "msPerByte": 9.322e-5
+      },
+      {
+        "shape": "empty objects",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001398,
+        "msPerByte": 9.317e-5
+      },
+      {
+        "shape": "empty objects",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001411,
+        "msPerByte": 9.405e-5
+      },
+      {
+        "shape": "short keys",
+        "chunkBytes": 65536,
+        "bytes": 6077570,
+        "msPerToken": 0.0001264,
+        "msPerByte": 0.0001264
+      },
+      {
+        "shape": "short keys",
+        "chunkBytes": 65536,
+        "bytes": 12155138,
+        "msPerToken": 0.0001259,
+        "msPerByte": 0.0001259
+      },
+      {
+        "shape": "short keys",
+        "chunkBytes": 65536,
+        "bytes": 24310280,
+        "msPerToken": 0.0001268,
+        "msPerByte": 0.0001268
+      },
+      {
+        "shape": "short keys",
+        "chunkBytes": 65536,
+        "bytes": 48620564,
+        "msPerToken": 0.0001262,
+        "msPerByte": 0.0001262
+      },
+      {
+        "shape": "short keys",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001245,
+        "msPerByte": 0.0001245
+      },
+      {
+        "shape": "short strings",
+        "chunkBytes": 65536,
+        "bytes": 6077566,
+        "msPerToken": 0.0001267,
+        "msPerByte": 7.6e-5
+      },
+      {
+        "shape": "short strings",
+        "chunkBytes": 65536,
+        "bytes": 12155141,
+        "msPerToken": 0.0001291,
+        "msPerByte": 7.746e-5
+      },
+      {
+        "shape": "short strings",
+        "chunkBytes": 65536,
+        "bytes": 24310281,
+        "msPerToken": 0.0001276,
+        "msPerByte": 7.655e-5
+      },
+      {
+        "shape": "short strings",
+        "chunkBytes": 65536,
+        "bytes": 48620561,
+        "msPerToken": 0.0001287,
+        "msPerByte": 7.721e-5
+      },
+      {
+        "shape": "short strings",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001279,
+        "msPerByte": 7.671e-5
+      },
+      {
+        "shape": "short escapes",
+        "chunkBytes": 65536,
+        "bytes": 6077566,
+        "msPerToken": 0.0001284,
+        "msPerByte": 7.701e-5
+      },
+      {
+        "shape": "short escapes",
+        "chunkBytes": 65536,
+        "bytes": 12155141,
+        "msPerToken": 0.0001266,
+        "msPerByte": 7.595e-5
+      },
+      {
+        "shape": "short escapes",
+        "chunkBytes": 65536,
+        "bytes": 24310281,
+        "msPerToken": 0.0001266,
+        "msPerByte": 7.595e-5
+      },
+      {
+        "shape": "short escapes",
+        "chunkBytes": 65536,
+        "bytes": 48620561,
+        "msPerToken": 0.0001283,
+        "msPerByte": 7.693e-5
+      },
+      {
+        "shape": "short escapes",
+        "chunkBytes": 65536,
+        "bytes": 97241126,
+        "msPerToken": 0.0001287,
+        "msPerByte": 7.722e-5
+      },
+      {
+        "shape": "nested arrays",
+        "chunkBytes": 65536,
+        "bytes": 6077561,
+        "msPerToken": 0.0001389,
+        "msPerByte": 0.0001366
+      },
+      {
+        "shape": "nested arrays",
+        "chunkBytes": 65536,
+        "bytes": 12155113,
+        "msPerToken": 0.0001414,
+        "msPerByte": 0.0001391
+      },
+      {
+        "shape": "nested arrays",
+        "chunkBytes": 65536,
+        "bytes": 24310278,
+        "msPerToken": 0.0001399,
+        "msPerByte": 0.0001376
+      },
+      {
+        "shape": "nested arrays",
+        "chunkBytes": 65536,
+        "bytes": 48620547,
+        "msPerToken": 0.0001378,
+        "msPerByte": 0.0001355
+      },
+      {
+        "shape": "nested arrays",
+        "chunkBytes": 65536,
+        "bytes": 97241085,
+        "msPerToken": 0.0001366,
+        "msPerByte": 0.0001343
+      },
+      {
+        "shape": "plain strings",
+        "chunkBytes": 65536,
+        "bytes": 6077248,
+        "msPerToken": 0.0008881,
+        "msPerByte": 3.615e-6
+      },
+      {
+        "shape": "plain strings",
+        "chunkBytes": 65536,
+        "bytes": 12154425,
+        "msPerToken": 0.0008404,
+        "msPerByte": 3.419e-6
+      },
+      {
+        "shape": "plain strings",
+        "chunkBytes": 65536,
+        "bytes": 24309782,
+        "msPerToken": 0.000794,
+        "msPerByte": 3.23e-6
+      },
+      {
+        "shape": "plain strings",
+        "chunkBytes": 65536,
+        "bytes": 48620496,
+        "msPerToken": 0.0007884,
+        "msPerByte": 3.207e-6
+      },
+      {
+        "shape": "plain strings",
+        "chunkBytes": 65536,
+        "bytes": 97240921,
+        "msPerToken": 0.0007826,
+        "msPerByte": 3.183e-6
+      },
+      {
+        "shape": "long keys",
+        "chunkBytes": 65536,
+        "bytes": 6077309,
+        "msPerToken": 0.0005348,
+        "msPerByte": 3.769e-6
+      },
+      {
+        "shape": "long keys",
+        "chunkBytes": 65536,
+        "bytes": 12154544,
+        "msPerToken": 0.0005339,
+        "msPerByte": 3.762e-6
+      },
+      {
+        "shape": "long keys",
+        "chunkBytes": 65536,
+        "bytes": 24310019,
+        "msPerToken": 0.0005198,
+        "msPerByte": 3.662e-6
+      },
+      {
+        "shape": "long keys",
+        "chunkBytes": 65536,
+        "bytes": 48619964,
+        "msPerToken": 0.0005148,
+        "msPerByte": 3.626e-6
+      },
+      {
+        "shape": "long keys",
+        "chunkBytes": 65536,
+        "bytes": 97240859,
+        "msPerToken": 0.0005618,
+        "msPerByte": 3.957e-6
+      },
+      {
+        "shape": "whitespace",
+        "chunkBytes": 65536,
+        "bytes": 6077200,
+        "msPerToken": 0.0007386,
+        "msPerByte": 2.215e-6
+      },
+      {
+        "shape": "whitespace",
+        "chunkBytes": 65536,
+        "bytes": 12154330,
+        "msPerToken": 0.0007386,
+        "msPerByte": 2.213e-6
+      },
+      {
+        "shape": "whitespace",
+        "chunkBytes": 65536,
+        "bytes": 24309592,
+        "msPerToken": 0.0006788,
+        "msPerByte": 2.034e-6
+      },
+      {
+        "shape": "whitespace",
+        "chunkBytes": 65536,
+        "bytes": 48620116,
+        "msPerToken": 0.0006714,
+        "msPerByte": 2.011e-6
+      },
+      {
+        "shape": "whitespace",
+        "chunkBytes": 65536,
+        "bytes": 97240162,
+        "msPerToken": 0.0006641,
+        "msPerByte": 1.989e-6
+      },
+      {
+        "shape": "2-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 6077248,
+        "msPerToken": 0.0008496,
+        "msPerByte": 3.004e-6
+      },
+      {
+        "shape": "2-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 12154425,
+        "msPerToken": 0.0007952,
+        "msPerByte": 2.81e-6
+      },
+      {
+        "shape": "2-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 24309782,
+        "msPerToken": 0.0007686,
+        "msPerByte": 2.715e-6
+      },
+      {
+        "shape": "2-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 48620496,
+        "msPerToken": 0.0007671,
+        "msPerByte": 2.71e-6
+      },
+      {
+        "shape": "2-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 97240921,
+        "msPerToken": 0.0007462,
+        "msPerByte": 2.636e-6
+      },
+      {
+        "shape": "3-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 6077201,
+        "msPerToken": 0.001052,
+        "msPerByte": 3.572e-6
+      },
+      {
+        "shape": "3-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 12154331,
+        "msPerToken": 0.001006,
+        "msPerByte": 3.414e-6
+      },
+      {
+        "shape": "3-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 24309593,
+        "msPerToken": 0.0009728,
+        "msPerByte": 3.302e-6
+      },
+      {
+        "shape": "3-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 48620117,
+        "msPerToken": 0.0009615,
+        "msPerByte": 3.263e-6
+      },
+      {
+        "shape": "3-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 97240163,
+        "msPerToken": 0.0009569,
+        "msPerByte": 3.247e-6
+      },
+      {
+        "shape": "4-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 6077248,
+        "msPerToken": 0.001322,
+        "msPerByte": 4.673e-6
+      },
+      {
+        "shape": "4-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 12154425,
+        "msPerToken": 0.001302,
+        "msPerByte": 4.597e-6
+      },
+      {
+        "shape": "4-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 24309782,
+        "msPerToken": 0.001265,
+        "msPerByte": 4.467e-6
+      },
+      {
+        "shape": "4-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 48620496,
+        "msPerToken": 0.001258,
+        "msPerByte": 4.441e-6
+      },
+      {
+        "shape": "4-byte strings",
+        "chunkBytes": 65536,
+        "bytes": 97240921,
+        "msPerToken": 0.001255,
+        "msPerByte": 4.429e-6
+      },
+      {
+        "shape": "newline escapes",
+        "chunkBytes": 65536,
+        "bytes": 6077248,
+        "msPerToken": 0.0002721,
+        "msPerByte": 3.804e-5
+      },
+      {
+        "shape": "newline escapes",
+        "chunkBytes": 65536,
+        "bytes": 12154425,
+        "msPerToken": 0.0002691,
+        "msPerByte": 3.761e-5
+      },
+      {
+        "shape": "newline escapes",
+        "chunkBytes": 65536,
+        "bytes": 24309782,
+        "msPerToken": 0.0002697,
+        "msPerByte": 3.771e-5
+      },
+      {
+        "shape": "newline escapes",
+        "chunkBytes": 65536,
+        "bytes": 48620496,
+        "msPerToken": 0.0002718,
+        "msPerByte": 3.799e-5
+      },
+      {
+        "shape": "newline escapes",
+        "chunkBytes": 65536,
+        "bytes": 97240921,
+        "msPerToken": 0.0002717,
+        "msPerByte": 3.797e-5
+      },
+      {
+        "shape": "unicode escapes",
+        "chunkBytes": 65536,
+        "bytes": 6076988,
+        "msPerToken": 0.0004636,
+        "msPerByte": 2.235e-5
+      },
+      {
+        "shape": "unicode escapes",
+        "chunkBytes": 65536,
+        "bytes": 12154904,
+        "msPerToken": 0.0004659,
+        "msPerByte": 2.247e-5
+      },
+      {
+        "shape": "unicode escapes",
+        "chunkBytes": 65536,
+        "bytes": 24309737,
+        "msPerToken": 0.0004745,
+        "msPerByte": 2.289e-5
+      },
+      {
+        "shape": "unicode escapes",
+        "chunkBytes": 65536,
+        "bytes": 48620402,
+        "msPerToken": 0.0004625,
+        "msPerByte": 2.231e-5
+      },
+      {
+        "shape": "unicode escapes",
+        "chunkBytes": 65536,
+        "bytes": 97240733,
+        "msPerToken": 0.0004665,
+        "msPerByte": 2.25e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 65536,
+        "bytes": 6076988,
+        "msPerToken": 0.0008141,
+        "msPerByte": 2.074e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 65536,
+        "bytes": 12154904,
+        "msPerToken": 0.0008079,
+        "msPerByte": 2.059e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 65536,
+        "bytes": 24309737,
+        "msPerToken": 0.0008154,
+        "msPerByte": 2.078e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 65536,
+        "bytes": 48620402,
+        "msPerToken": 0.0008192,
+        "msPerByte": 2.088e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 65536,
+        "bytes": 97240733,
+        "msPerToken": 0.0008064,
+        "msPerByte": 2.055e-5
+      },
+      {
+        "shape": "lone surrogates",
+        "chunkBytes": 65536,
+        "bytes": 6076988,
+        "msPerToken": 0.0004891,
+        "msPerByte": 2.359e-5
+      },
+      {
+        "shape": "lone surrogates",
+        "chunkBytes": 65536,
+        "bytes": 12154904,
+        "msPerToken": 0.0004911,
+        "msPerByte": 2.369e-5
+      },
+      {
+        "shape": "lone surrogates",
+        "chunkBytes": 65536,
+        "bytes": 24309737,
+        "msPerToken": 0.0004948,
+        "msPerByte": 2.387e-5
+      },
+      {
+        "shape": "lone surrogates",
+        "chunkBytes": 65536,
+        "bytes": 48620402,
+        "msPerToken": 0.0004895,
+        "msPerByte": 2.361e-5
+      },
+      {
+        "shape": "lone surrogates",
+        "chunkBytes": 65536,
+        "bytes": 97240733,
+        "msPerToken": 0.0004908,
+        "msPerByte": 2.368e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 1024,
+        "bytes": 6076988,
+        "msPerToken": 0.0004723,
+        "msPerByte": 3.916e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 1024,
+        "bytes": 12154904,
+        "msPerToken": 0.0004789,
+        "msPerByte": 3.971e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 1024,
+        "bytes": 24309737,
+        "msPerToken": 0.0004695,
+        "msPerByte": 3.893e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 1024,
+        "bytes": 48620402,
+        "msPerToken": 0.0004721,
+        "msPerByte": 3.915e-5
+      },
+      {
+        "shape": "surrogate pairs",
+        "chunkBytes": 1024,
+        "bytes": 97240733,
+        "msPerToken": 0.0004704,
+        "msPerByte": 3.9e-5
+      }
+    ],
+    "workUnit": {
+      "units": [87382, 174763, 349526, 699051, 1398102],
+      "slowestMs": [
+        40.42708300007507, 86.27383300010115, 189.32179199997336, 444.30329099996015,
+        949.6573749999516
+      ],
+      "fit": {
+        "count": 1398102,
+        "msPerUnit": 0.0006793,
+        "exponent": 1.15,
+        "fitted": 1.1472602236407625,
+        "harm": 6944963,
+        "extrapolation": 4.9674222624672595
+      },
+      "atLargestMs": 0.0006793,
+      "atSmallestMs": 0.0004516,
+      "atMaxWorkMs": 0.0007728,
+      "maxWork": 3357250
+    },
+    "readMs": 0.931,
+    "live": [
+      {
+        "position": 1,
+        "bytes": 7175252,
+        "tokens": 1156573,
+        "slowestMs": 223.30662499996834
+      },
+      {
+        "position": 2,
+        "bytes": 247678,
+        "tokens": 47765,
+        "slowestMs": 11.196041000075638
+      },
+      {
+        "position": 3,
+        "bytes": 823570,
+        "tokens": 174412,
+        "slowestMs": 33.76766699994914
+      },
+      {
+        "position": 4,
+        "bytes": 878604,
+        "tokens": 147529,
+        "slowestMs": 31.068042000057176
+      },
+      {
+        "position": 5,
+        "bytes": 137439,
+        "tokens": 24667,
+        "slowestMs": 7.008707999950275
+      },
+      {
+        "position": 6,
+        "bytes": 354453,
+        "tokens": 55440,
+        "slowestMs": 13.523042000131682
+      },
+      {
+        "position": 7,
+        "bytes": 195840,
+        "tokens": 34857,
+        "slowestMs": 9.108250000048429
+      },
+      {
+        "position": 8,
+        "bytes": 227320,
+        "tokens": 40712,
+        "slowestMs": 9.366292000049725
+      },
+      {
+        "position": 9,
+        "bytes": 265730,
+        "tokens": 41305,
+        "slowestMs": 10.080208000028506
+      },
+      {
+        "position": 10,
+        "bytes": 111280,
+        "tokens": 18169,
+        "slowestMs": 5.5720830000936985
+      },
+      {
+        "position": 11,
+        "bytes": 1079918,
+        "tokens": 188496,
+        "slowestMs": 36.68529099994339
+      },
+      {
+        "position": 12,
+        "bytes": 466949,
+        "tokens": 80509,
+        "slowestMs": 16.801166999852285
+      },
+      {
+        "position": 13,
+        "bytes": 247529,
+        "tokens": 50679,
+        "slowestMs": 11.508916000137106
+      },
+      {
+        "position": 14,
+        "bytes": 2147853,
+        "tokens": 342901,
+        "slowestMs": 74.02933299983852
+      },
+      {
+        "position": 15,
+        "bytes": 870675,
+        "tokens": 156356,
+        "slowestMs": 34.164542000042275
+      },
+      {
+        "position": 16,
+        "bytes": 16001720,
+        "tokens": 3009917,
+        "slowestMs": 637.9889579999726
+      },
+      {
+        "position": 17,
+        "bytes": 11226587,
+        "tokens": 2109010,
+        "slowestMs": 444.42370899999514
+      },
+      {
+        "position": 18,
+        "bytes": 31635244,
+        "tokens": 6203039,
+        "slowestMs": 1261.8885419999715
+      },
+      {
+        "position": 19,
+        "bytes": 5262737,
+        "tokens": 746416,
+        "slowestMs": 155.63174999994226
+      },
+      {
+        "position": 20,
+        "bytes": 2122367,
+        "tokens": 404158,
+        "slowestMs": 77.41754199983552
+      },
+      {
+        "position": 21,
+        "bytes": 10595791,
+        "tokens": 1706983,
+        "slowestMs": 350.82291700015776
+      },
+      {
+        "position": 22,
+        "bytes": 835903,
+        "tokens": 132895,
+        "slowestMs": 29.211374999955297
+      },
+      {
+        "position": 23,
+        "bytes": 4384461,
+        "tokens": 650915,
+        "slowestMs": 129.96558299986646
+      },
+      {
+        "position": 24,
+        "bytes": 3258291,
+        "tokens": 508892,
+        "slowestMs": 105.97399999992922
+      },
+      {
+        "position": 25,
+        "bytes": 1264676,
+        "tokens": 174745,
+        "slowestMs": 36.62787500000559
+      },
+      {
+        "position": 26,
+        "bytes": 22573,
+        "tokens": 4368,
+        "slowestMs": 6.013583000050858
+      },
+      {
+        "position": 27,
+        "bytes": 36183,
+        "tokens": 6404,
+        "slowestMs": 5.956541999941692
+      },
+      {
+        "position": 28,
+        "bytes": 17392,
+        "tokens": 3017,
+        "slowestMs": 3.7781660000327975
+      },
+      {
+        "position": 29,
+        "bytes": 92208,
+        "tokens": 19240,
+        "slowestMs": 6.21770799998194
+      },
+      {
+        "position": 30,
+        "bytes": 12925,
+        "tokens": 2106,
+        "slowestMs": 3.204291000030935
+      }
+    ],
+    "liveCosts": {
+      "slopeMs": 0.0002048,
+      "envelopeMs": 0.001164
+    },
+    "crafted": {
+      "tokenMs": 0.0002049,
+      "byteMs": 2.273e-5
+    },
+    "ratios": {
+      "tokenCost": {
+        "largest": 0.3016,
+        "smallest": 0.4536,
+        "maxWork": 0.2651
+      },
+      "byteCost": {
+        "largest": 0.03346,
+        "smallest": 0.05033,
+        "maxWork": 0.02941
+      },
+      "liveEnvelope": {
+        "largest": 1.714,
+        "smallest": 2.577,
+        "maxWork": 1.506
+      },
+      "liveSlope": {
+        "largest": 0.3015,
+        "smallest": 0.4535,
+        "maxWork": 0.265
+      }
+    }
+  }
+}
