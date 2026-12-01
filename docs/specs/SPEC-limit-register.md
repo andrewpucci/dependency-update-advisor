@@ -2019,12 +2019,17 @@ The user resolved these with the best guesses on 2026-11-30.
 
 ## Publish-Time Token Weight Amendment
 
-**Status: draft, fourth revision, 2026-11-30. Not approved.** Three
-fresh-context reviews asked for changes: the first revision's proposed weights
-were unsound, the second revision's probe could not be built as written, and
-the third left the reader's clock, one chunk choice, a formula check and the
-cost a read undefined (see Token weight review record). The user chose to
-measure first. This revision specifies a committed probe and its recorded
+**Status: approved for planning by the user on 2026-11-30, after its merge
+into `main` in
+[PR #515](https://github.com/andrewpucci/dependency-update-advisor/pull/515);
+tracked by
+[#514](https://github.com/andrewpucci/dependency-update-advisor/issues/514).**
+The user approved the fourth revision for planning. Three fresh-context
+reviews had asked for changes: the first revision's proposed weights were
+unsound, the second revision's probe could not be built as written, and the
+third left the reader's clock, one chunk choice, a formula check and the cost
+a read undefined (see Token weight review record). The user chose to measure
+first. This revision specifies a committed probe and its recorded
 results, and leaves the charge, the byte share and the R1 target to a later
 revision that uses those results. Effort tier: L. It adds a probe mode, a
 committed fixture and probe tests, and changes no register value.
