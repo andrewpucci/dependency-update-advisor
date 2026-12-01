@@ -591,6 +591,7 @@ export function leastSquares(points: readonly Pick<CostPoint, 'tokens' | 'slowes
     0,
   );
   const variance = points.reduce((sum, point) => sum + (point.tokens - mx) ** 2, 0);
+  if (variance === 0) throw new Error('a slope needs live packuments with different token counts');
   const slopeMs = covariance / variance;
   return { slopeMs, interceptMs: my - slopeMs * mx };
 }
@@ -606,7 +607,11 @@ export function liveEnvelope(
 ): number {
   if (points.length === 0 || points.some((point) => point.tokens <= 0))
     throw new Error('the envelope needs points with tokens');
-  return Math.max(...points.map((point) => (point.slowestMs - readMs) / point.tokens));
+  const envelope = Math.max(...points.map((point) => (point.slowestMs - readMs) / point.tokens));
+  // Only timing noise can make every packument read faster than the empty one; say so here, not
+  // as roundUpCost's bare refusal of a negative cost.
+  if (envelope < 0) throw new Error('every live packument read faster than the cost a read, r');
+  return envelope;
 }
 
 /**
@@ -640,8 +645,11 @@ export function costRatio(costMs: number, unitMs: number): number {
   return roundUpCost(costMs / unitMs);
 }
 
-/** One line of `measure.ts publish-times`: a timed point with the chunk size it was fed in. */
-export type ProbeTimedPoint = TimedPoint & { chunkBytes: number };
+/**
+ * One line of `measure.ts publish-times`: a timed point, with the chunk size a publish-time read
+ * was fed in. The work unit's points have none: each is parsed whole.
+ */
+export type ProbeTimedPoint = TimedPoint & { chunkBytes?: number };
 
 /**
  * What the probe needs besides the timings: its crafted shapes, the token-dense ones among them,
@@ -666,7 +674,7 @@ export type PublishTimeResults = {
     shape: string;
     bytes: number;
     units: number;
-    chunkBytes: number;
+    chunkBytes?: number;
     slowestMs: number;
     medianMs: number;
     spread: number;
@@ -712,12 +720,15 @@ function probePoint(point: ProbeTimedPoint, shapes: readonly string[]): ProbeTim
           LIVE_SHAPE.test(point.shape) ||
           shapes.includes(point.shape));
   if (!known) throw new Error('unknown shape in the probe output');
+  const chunked = point.counter !== WORK_UNIT.counter;
+  if (chunked !== (typeof point.chunkBytes === 'number'))
+    throw new Error('a publish-time point has a chunk size and a work-unit point has none');
   return {
     counter: point.counter,
     shape: point.shape,
     bytes: point.bytes,
     units: point.units,
-    chunkBytes: point.chunkBytes,
+    ...(chunked ? { chunkBytes: point.chunkBytes } : {}),
     slowestMs: point.slowestMs,
     medianMs: point.medianMs,
   };
@@ -754,6 +765,9 @@ export function publishTimeResults(
     points.map((point) => probePoint(point, options.shapes)),
   );
   const chunks = (checked[0] as readonly ProbeTimedPoint[]).map((point) => point.chunkBytes);
+  // combineInvocations follows the first invocation, so a later one's extra points would be lost.
+  if (checked.some((points) => points.length !== chunks.length))
+    throw new Error('the invocations timed different points');
   if (checked.some((points) => points.some((point, index) => point.chunkBytes !== chunks[index])))
     throw new Error('the invocations timed different chunk sizes');
   const combined = combineInvocations(checked).map((point, index) => ({
@@ -761,7 +775,7 @@ export function publishTimeResults(
     shape: point.shape,
     bytes: point.bytes,
     units: point.units,
-    chunkBytes: chunks[index] as number,
+    ...(chunks[index] === undefined ? {} : { chunkBytes: chunks[index] }),
     slowestMs: point.slowestMs,
     medianMs: point.medianMs,
     spread: point.spread,
@@ -812,7 +826,8 @@ export function publishTimeResults(
     points: combined,
     shapes: crafted.map((point) => ({
       shape: point.shape,
-      chunkBytes: point.chunkBytes,
+      // A publish-time point always has a chunk size (probePoint).
+      chunkBytes: point.chunkBytes as number,
       bytes: point.bytes,
       msPerToken: roundUpCost(point.slowestMs / point.units),
       msPerByte: roundUpCost(point.slowestMs / point.bytes),

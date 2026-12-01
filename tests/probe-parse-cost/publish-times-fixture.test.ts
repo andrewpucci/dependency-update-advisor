@@ -9,6 +9,7 @@ import { PACKUMENTS } from '../../scripts/probe-parse-cost/packument.js';
 import {
   BYTE_HEAVY_SHAPES,
   CHUNK_BYTES,
+  publishTimePoints,
   SMALL_CHUNK,
   TOKEN_DENSE_SHAPES,
 } from '../../scripts/probe-parse-cost/publish-times.js';
@@ -50,7 +51,7 @@ test('every value the probe printed recomputes from its recorded timings', () =>
   expect(recompute(FIXTURE)).toEqual(FIXTURE.results);
 });
 
-test('the fixture is a full run: production clock, both chunk sizes, the top size, 3 invocations', () => {
+test('the fixture is a full run: the register, every point, both chunk sizes, the top size', () => {
   expect(FIXTURE.header).toMatchObject({
     chunkBytes: [CHUNK_BYTES, SMALL_CHUNK.chunkBytes],
     clock: 'performance.now()',
@@ -60,6 +61,22 @@ test('the fixture is a full run: production clock, both chunk sizes, the top siz
   });
   expect(FIXTURE.header.node).toMatch(/^v24\./u);
   expect(FIXTURE.invocations).toHaveLength(3);
+  // The recompute uses the fixture's own options, so they must be the register's, as run.ts passes.
+  expect(FIXTURE.options).toEqual({
+    maxWork: limit('research.maxWork'),
+    deadlineMs: limit('evidence.envelope.totalTimeoutMs'),
+  });
+  // Every crafted point, in order and chunk size, each body within its size.
+  const points = publishTimePoints();
+  const crafted = (FIXTURE.invocations[0] as ProbeTimedPoint[]).filter((point) =>
+    points.some((expected) => expected.shape === point.shape),
+  );
+  expect(crafted.map(({ shape, chunkBytes }) => ({ shape, chunkBytes }))).toEqual(
+    points.map(({ shape, chunkBytes }) => ({ shape, chunkBytes })),
+  );
+  crafted.forEach((point, index) =>
+    expect(point.bytes).toBeLessThanOrEqual((points[index] as { bytes: number }).bytes),
+  );
   expect(FIXTURE.results.live.map((packument) => packument.position)).toEqual(
     PACKUMENTS.map((_, index) => index + 1),
   );
@@ -78,7 +95,9 @@ test('the fixture names no package and no URL', () => {
   };
   walk(FIXTURE);
   for (const text of strings) {
-    expect(names.has(text), text).toBe(false);
+    // Each word, as a package name is spelled, so a name inside a longer string is caught too.
+    for (const word of text.toLowerCase().split(/[^a-z0-9@/._-]+/u))
+      expect(names.has(word.replace(/\.+$/u, '')), text).toBe(false);
     expect(text).not.toMatch(/registry\.npmjs\.org|https?:\/\//u);
   }
 });

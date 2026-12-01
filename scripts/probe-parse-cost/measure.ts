@@ -51,7 +51,6 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
 const core = await load<typeof Core>('scripts/probe-parse-cost/core.ts');
-const publishTimes = await load<typeof PublishTimes>('scripts/probe-parse-cost/publish-times.ts');
 const { w2EvidenceLimits } = await load<typeof Collection>('src/collection.ts');
 const { parseDependabotRoots } = await load<typeof DependabotRoots>('src/dependabot-roots.ts');
 const { createGithubReadSession } = await load<typeof GithubRead>('src/github-read.ts');
@@ -131,9 +130,10 @@ function expectWalked(condition: boolean, what: string): void {
 async function jsonSeries(
   cap: number,
   point: (shape: Core.JsonShape, body: string, bytes: number) => Promise<Point>,
+  shapes: readonly Core.JsonShape[] = Object.keys(core.JSON_UNITS) as Core.JsonShape[],
 ): Promise<Series[]> {
   const series: Series[] = [];
-  for (const shape of Object.keys(core.JSON_UNITS) as Core.JsonShape[]) {
+  for (const shape of shapes) {
     const points: Point[] = [];
     for (const bytes of sizes(cap))
       points.push(await point(shape, core.jsonDocument(shape, bytes), bytes));
@@ -254,7 +254,8 @@ function npmSeries(): Promise<Series[]> {
   });
 }
 
-function researchSeries(): Promise<Series[]> {
+/** The research reader's series, of every JSON shape or only `shapes`. */
+function researchSeries(shapes?: readonly Core.JsonShape[]): Promise<Series[]> {
   const limits = {
     maxRequests: 1,
     maxPages: 1,
@@ -270,15 +271,19 @@ function researchSeries(): Promise<Series[]> {
     requestTimeoutMs: WINDOW_MS,
     totalTimeoutMs: WINDOW_MS,
   };
-  return jsonSeries(limits.maxResponseBytes, async (_, body, bytes) => {
-    // The reader parses the body, then copies it, charging one unit of work per entry it counts.
-    const run = () => {
-      const work = { entries: 0 };
-      upstreamCopy(JSON.parse(body) as unknown, limits, work);
-      return work.entries;
-    };
-    return { bytes, units: run(), run };
-  });
+  return jsonSeries(
+    limits.maxResponseBytes,
+    async (_, body, bytes) => {
+      // The reader parses the body, then copies it, charging one unit of work per entry it counts.
+      const run = () => {
+        const work = { entries: 0 };
+        upstreamCopy(JSON.parse(body) as unknown, limits, work);
+        return work.entries;
+      };
+      return { bytes, units: run(), run };
+    },
+    shapes,
+  );
 }
 
 /**
@@ -919,14 +924,15 @@ async function timed(run: () => unknown): Promise<{ slowestMs: number; medianMs:
  * and the slowest and median run. It prints no package name.
  */
 async function publishTimesOf(directory: string): Promise<void> {
+  // Loaded only in this mode: it loads the stream-json parser the other modes don't use.
+  const publishTimes = await load<typeof PublishTimes>('scripts/probe-parse-cost/publish-times.ts');
   const print = (point: Record<string, unknown>) =>
     console.log(JSON.stringify({ node: process.version, counter: 'publish-times', ...point }));
   for await (const { run, ...point } of publishTimes.probeReads(directory))
     print({ ...point, ...(await timed(run)) });
-  for (const { shape, points } of await researchSeries())
-    if (shape === 'objects')
-      for (const { bytes, units, run } of points)
-        print({ counter: 'research', shape, bytes, units, ...(await timed(run)) });
+  for (const { shape, points } of await researchSeries(['objects']))
+    for (const { bytes, units, run } of points)
+      print({ counter: 'research', shape, bytes, units, ...(await timed(run)) });
 }
 
 const [counter, corpus] = process.argv.slice(2);

@@ -250,6 +250,17 @@ test('the live costs: a least-squares slope, and an envelope over the measured c
   expect(() => leastSquares([{ tokens: 1, slowestMs: 1 }])).toThrow();
 });
 
+test('degenerate live packuments are refused with a reason, not a bare negative or NaN cost', () => {
+  // One token count has no slope: the fit would divide by a variance of 0.
+  const same = [
+    { tokens: 100, slowestMs: 2 },
+    { tokens: 100, slowestMs: 3 },
+  ];
+  expect(() => leastSquares(same)).toThrow(/different token counts/);
+  // A cost a read above every packument's time would make e negative.
+  expect(() => liveEnvelope(same, 5)).toThrow(/faster than the cost a read/);
+});
+
 test('the crafted envelope: A from the token-dense points, B from every point, floored at 0', () => {
   const tokenDense = [
     { tokens: 100, bytes: 200, slowestMs: 0.02 },
@@ -298,7 +309,8 @@ function probeInvocation(slowest: { r: number; dense: number; heavy: number; liv
     shape,
     bytes,
     units,
-    chunkBytes: 65_536,
+    // As measure.ts prints them: the work unit's points are parsed whole, with no chunk size.
+    ...(counter === 'research' ? {} : { chunkBytes: 65_536 }),
     slowestMs,
     medianMs: slowestMs / 2,
   });
@@ -443,6 +455,26 @@ test('the probe refuses invocations that fed a point in different chunk sizes', 
   expect(() => publishTimeResults([invocation, invocation, other], PROBE_OPTIONS)).toThrow(
     /different chunk sizes/,
   );
+});
+
+test('the probe refuses a later invocation with more points than the first', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const longer = [...invocation, { ...(invocation.at(-1) as (typeof invocation)[number]) }];
+  expect(() => publishTimeResults([invocation, invocation, longer], PROBE_OPTIONS)).toThrow(
+    /different points/,
+  );
+});
+
+test('a publish-time point carries its chunk size and a work-unit point carries none', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.points.filter((point) => point.counter === 'research')).not.toContainEqual(
+    expect.objectContaining({ chunkBytes: expect.anything() }),
+  );
+  const unchunked = invocation.map(({ chunkBytes: _chunkBytes, ...point }) => point);
+  const chunked = invocation.map((point) => ({ ...point, chunkBytes: 65_536 }));
+  for (const wrong of [unchunked, chunked])
+    expect(() => publishTimeResults([wrong, wrong, wrong], PROBE_OPTIONS)).toThrow(/chunk size/);
 });
 
 test('live packuments keep their positions past 9, and a falling slope prints as 0', () => {
