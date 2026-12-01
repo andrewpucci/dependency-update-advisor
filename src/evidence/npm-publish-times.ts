@@ -341,7 +341,7 @@ class TimeReader {
                 try {
                   state.accept(token);
                 } catch (error) {
-                  done(error as Error);
+                  done(error instanceof Error ? error : new AdvisoryFailure('malformed'));
                   return;
                 }
                 done();
