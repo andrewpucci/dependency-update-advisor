@@ -17244,9 +17244,18 @@ var TimeReader = class {
 					packValues: false,
 					streamValues: true,
 					jsonStreaming: false
-				}), async (tokens) => {
-					for await (const token of tokens) state.accept(token);
-				});
+				}), new Writable({
+					objectMode: true,
+					write(token, _encoding, done) {
+						try {
+							state.accept(token);
+						} catch (error) {
+							done(error instanceof Error ? error : new AdvisoryFailure("malformed"));
+							return;
+						}
+						done();
+					}
+				}));
 			} catch (error) {
 				throw error instanceof AdvisoryFailure ? error : new AdvisoryFailure("malformed");
 			}
