@@ -921,40 +921,8 @@ async function timed(run: () => unknown): Promise<{ slowestMs: number; medianMs:
 async function publishTimesOf(directory: string): Promise<void> {
   const print = (point: Record<string, unknown>) =>
     console.log(JSON.stringify({ node: process.version, counter: 'publish-times', ...point }));
-  const chunk = publishTimes.CHUNK_BYTES;
-  const empty = encode(publishTimes.EMPTY_PACKUMENT);
-  print({
-    shape: 'empty packument',
-    bytes: empty.length,
-    units: await publishTimes.countTokens(empty, chunk),
-    chunkBytes: chunk,
-    ...(await timed(() => publishTimes.timedRead(empty, chunk))),
-  });
-  for (const { shape, bytes: size, chunkBytes } of publishTimes.publishTimePoints()) {
-    const body = encode(publishTimes.publishTimeBody(shape, size));
-    print({
-      shape,
-      bytes: body.length,
-      units: await publishTimes.countTokens(body, chunkBytes),
-      chunkBytes,
-      ...(await timed(() => publishTimes.timedRead(body, chunkBytes))),
-    });
-  }
-  const files = readdirSync(directory)
-    .filter((file) => /^\d+\.json$/u.test(file))
-    .sort((a, b) => Number.parseInt(a, DECIMAL_RADIX) - Number.parseInt(b, DECIMAL_RADIX));
-  if (files.length === 0) throw new Error('no packuments to read');
-  for (const file of files) {
-    const body = new Uint8Array(readFileSync(join(directory, file)));
-    const target = publishTimes.liveTarget(body);
-    print({
-      shape: `packument ${Number.parseInt(file, DECIMAL_RADIX)}`,
-      bytes: body.length,
-      units: await publishTimes.countTokens(body, chunk),
-      chunkBytes: chunk,
-      ...(await timed(() => publishTimes.timedRead(body, chunk, target))),
-    });
-  }
+  for await (const { run, ...point } of publishTimes.probeReads(directory))
+    print({ ...point, ...(await timed(run)) });
   for (const { shape, points } of await researchSeries())
     if (shape === 'objects')
       for (const { bytes, units, run } of points)

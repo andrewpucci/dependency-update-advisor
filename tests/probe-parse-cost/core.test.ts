@@ -7,6 +7,7 @@ import {
   leastSquares,
   liveEnvelope,
   packumentMinTokensPerByte,
+  publishTimeInvocationLine,
   publishTimeLines,
   publishTimeResults,
   roundUpCost,
@@ -384,10 +385,10 @@ test('the printer prints aggregates only: no field or shape a stub point could c
     name: 'left-pad',
     url: 'https://registry.npmjs.org/left-pad',
   }));
-  const lines = publishTimeLines(publishTimeResults([leaky, leaky, leaky], PROBE_OPTIONS), {
-    node: 'v24',
-  });
-  expect(lines.length).toBeGreaterThan(0);
+  const lines = [
+    publishTimeInvocationLine(leaky, PROBE_OPTIONS.shapes),
+    ...publishTimeLines(publishTimeResults([leaky, leaky, leaky], PROBE_OPTIONS)),
+  ];
   for (const line of lines) {
     expect(line).not.toMatch(/left-pad|registry\.npmjs/u);
     expect(() => JSON.parse(line)).not.toThrow();
@@ -396,4 +397,61 @@ test('the printer prints aggregates only: no field or shape a stub point could c
     point.shape === 'packument 1' ? { ...point, shape: 'left-pad' } : point,
   );
   expect(() => publishTimeResults([named, named, named], PROBE_OPTIONS)).toThrow(/unknown shape/);
+  expect(() => publishTimeInvocationLine(named, PROBE_OPTIONS.shapes)).toThrow(/unknown shape/);
+});
+
+test('an invocation line keeps the timings of every point, from which its results recompute', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const line = JSON.parse(publishTimeInvocationLine(invocation, PROBE_OPTIONS.shapes)) as {
+    invocation: typeof invocation;
+  };
+  const { node: _node, ...first } = invocation[0]!;
+  expect(line.invocation[0]).toEqual(first);
+  expect(
+    publishTimeResults([line.invocation, line.invocation, line.invocation], PROBE_OPTIONS),
+  ).toEqual(publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS));
+});
+
+test('the printer prints every section of the results, a line each, in order', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  const lines = publishTimeLines(results).map(
+    (line) => JSON.parse(line) as Record<string, unknown>,
+  );
+  expect(lines.map((line) => Object.keys(line))).toEqual([
+    ...results.points.map(() => ['point']),
+    ...results.shapes.map(() => ['shape']),
+    ['workUnit'],
+    ['readMs'],
+    ...results.live.map(() => ['packument']),
+    ['liveCosts'],
+    ['crafted'],
+    ['ratios'],
+  ]);
+  expect(lines).toContainEqual({ ratios: results.ratios });
+  expect(lines).toContainEqual({ workUnit: results.workUnit });
+  expect(lines).toContainEqual({ crafted: results.crafted });
+  expect(lines).toContainEqual({ liveCosts: results.liveCosts });
+  expect(lines).toContainEqual({ readMs: results.readMs });
+});
+
+test('the probe refuses invocations that fed a point in different chunk sizes', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const other = invocation.map((point) =>
+    point.shape === 'plain strings' ? { ...point, chunkBytes: 65_536 } : point,
+  );
+  expect(() => publishTimeResults([invocation, invocation, other], PROBE_OPTIONS)).toThrow(
+    /different chunk sizes/,
+  );
+});
+
+test('live packuments keep their positions past 9, and a falling slope prints as 0', () => {
+  // The larger packument reads faster: only noise can do that, and its slope prints as 0.
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) =>
+    point.shape === 'packument 2' ? { ...point, shape: 'packument 12', slowestMs: 1 } : point,
+  );
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.live.map((point) => point.position)).toEqual([1, 12]);
+  expect(results.liveCosts.slopeMs).toBe(0);
+  expect(results.ratios.liveSlope).toEqual({ largest: 0, smallest: 0, maxWork: 0 });
 });

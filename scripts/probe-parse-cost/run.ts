@@ -287,31 +287,29 @@ if (mode === 'harm') {
   const publishTimes = (await import(
     pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/publish-times.ts')).href
   )) as typeof PublishTimes;
+  const shapes = [...publishTimes.TOKEN_DENSE_SHAPES, ...publishTimes.BYTE_HEAVY_SHAPES];
   await publishTimes.withTemporaryDirectory(async (directory) => {
     for (const [index, name] of PACKUMENTS.entries())
       writeFileSync(join(directory, `${index + 1}.json`), await packumentBytes(name));
-    const invocations = Array.from({ length: INVOCATIONS }, () =>
-      output(['publish-times', directory])
+    console.log(JSON.stringify({ header: publishTimes.publishTimeHeader(INVOCATIONS) }));
+    // Each invocation is printed as it finishes, so a later failure keeps the timings so far.
+    const invocations: Core.ProbeTimedPoint[][] = [];
+    for (let index = 0; index < INVOCATIONS; index++) {
+      const points = output(['publish-times', directory])
         .split('\n')
         .filter((line) => line.startsWith('{'))
         .map((line) => JSON.parse(line) as Partial<Core.ProbeTimedPoint>)
-        .filter((line): line is Core.ProbeTimedPoint => typeof line.slowestMs === 'number'),
-    );
+        .filter((line): line is Core.ProbeTimedPoint => typeof line.slowestMs === 'number');
+      console.log(core.publishTimeInvocationLine(points, shapes));
+      invocations.push(points);
+    }
     const results = core.publishTimeResults(invocations, {
-      shapes: [...publishTimes.TOKEN_DENSE_SHAPES, ...publishTimes.BYTE_HEAVY_SHAPES],
+      shapes,
       tokenDense: publishTimes.TOKEN_DENSE_SHAPES,
       maxWork: limit('research.maxWork'),
       deadlineMs: limit('evidence.envelope.totalTimeoutMs'),
     });
-    const header = {
-      node: process.version,
-      v8: process.versions.v8,
-      chunkBytes: [publishTimes.CHUNK_BYTES, publishTimes.SMALL_CHUNK.chunkBytes],
-      clock: 'performance.now()',
-      topBytes: publishTimes.publishTimeTop(),
-      invocations: INVOCATIONS,
-    };
-    for (const line of core.publishTimeLines(results, header)) console.log(line);
+    for (const line of core.publishTimeLines(results)) console.log(line);
   });
 } else {
   console.error(USAGE);

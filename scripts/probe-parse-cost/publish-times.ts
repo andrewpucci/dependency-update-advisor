@@ -5,7 +5,7 @@
  * production publish-time reader (src/evidence/npm-publish-times.ts) with its caps lifted. The
  * formulas over the timings are in core.ts; measure.ts times the reads and run.ts combines them.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -316,8 +316,9 @@ export async function timedRead(
   body: Uint8Array,
   chunkBytes: number,
   target: LiveTarget = { name: PROBE_NAME, version: PROBE_VERSION },
+  overrides: Partial<Reader.PublishTimeLimits> = {},
 ): Promise<void> {
-  const result = await probeRead(body, chunkBytes, {}, target.name, target.version);
+  const result = await probeRead(body, chunkBytes, overrides, target.name, target.version);
   if (result.kind !== 'times' || result.times[target.version] === undefined)
     throw new Error(
       `the read returned no time: ${JSON.stringify(result.kind === 'times' ? result.reasons : result)}`,
@@ -338,4 +339,65 @@ export async function withTemporaryDirectory<T>(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/** One read the probe times: its line's fields, and the read itself. */
+export type ProbeRead = {
+  shape: string;
+  bytes: number;
+  units: number;
+  chunkBytes: number;
+  /** The timed read; `overrides` on the probe's limits are for tests only. */
+  run: (overrides?: Partial<Reader.PublishTimeLimits>) => Promise<void>;
+};
+
+/** A live packument's file in the directory run.ts fills: `<position>.json`. */
+const LIVE_FILE = /^(\d+)\.json$/u;
+
+/**
+ * Every publish-time read `measure.ts publish-times` times, in a fixed order: the empty packument
+ * (the cost a read), every crafted point (publishTimePoints), then each live packument in
+ * `directory` by position, read under its own name for liveTarget's version. Each carries its
+ * decoded bytes and its parser tokens counted in its own chunks. Bodies are built one at a time,
+ * as each read is reached, so only one is held at once.
+ */
+export async function* probeReads(directory: string): AsyncGenerator<ProbeRead> {
+  const files = (await readdir(directory))
+    .map((file) => LIVE_FILE.exec(file))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => ({ file: match[0], position: Number(match[1]) }))
+    .sort((a, b) => a.position - b.position);
+  if (files.length === 0) throw new Error('no packuments to read');
+  const read = async (
+    shape: string,
+    body: Uint8Array,
+    chunkBytes: number,
+    target?: LiveTarget,
+  ) => ({
+    shape,
+    bytes: body.length,
+    units: await countTokens(body, chunkBytes),
+    chunkBytes,
+    run: (overrides?: Partial<Reader.PublishTimeLimits>) =>
+      timedRead(body, chunkBytes, target, overrides),
+  });
+  yield await read('empty packument', new TextEncoder().encode(EMPTY_PACKUMENT), CHUNK_BYTES);
+  for (const { shape, bytes, chunkBytes } of publishTimePoints())
+    yield await read(shape, new TextEncoder().encode(publishTimeBody(shape, bytes)), chunkBytes);
+  for (const { file, position } of files) {
+    const body = new Uint8Array(await readFile(join(directory, file)));
+    yield await read(`packument ${position}`, body, CHUNK_BYTES, liveTarget(body));
+  }
+}
+
+/** The header the probe prints first: versions, chunk sizes, clock, top size and invocations. */
+export function publishTimeHeader(invocations: number) {
+  return {
+    node: process.version,
+    v8: process.versions.v8,
+    chunkBytes: [CHUNK_BYTES, SMALL_CHUNK.chunkBytes],
+    clock: 'performance.now()',
+    topBytes: publishTimeTop(),
+    invocations,
+  };
 }

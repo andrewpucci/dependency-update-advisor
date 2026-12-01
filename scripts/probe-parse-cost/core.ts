@@ -699,25 +699,64 @@ const EMPTY_SHAPE = 'empty packument';
 const WORK_UNIT = { counter: 'research', shape: 'objects' };
 
 /**
+ * A point with only the fields the probe prints, after checking its shape is one the probe makes: a
+ * crafted shape in `shapes`, the empty packument, a live packument by position, or the work unit.
+ * So no package name a point might carry, in a field or as its shape, is printed.
+ */
+function probePoint(point: ProbeTimedPoint, shapes: readonly string[]): ProbeTimedPoint {
+  const known =
+    point.counter === WORK_UNIT.counter
+      ? point.shape === WORK_UNIT.shape
+      : point.counter === 'publish-times' &&
+        (point.shape === EMPTY_SHAPE ||
+          LIVE_SHAPE.test(point.shape) ||
+          shapes.includes(point.shape));
+  if (!known) throw new Error('unknown shape in the probe output');
+  return {
+    counter: point.counter,
+    shape: point.shape,
+    bytes: point.bytes,
+    units: point.units,
+    chunkBytes: point.chunkBytes,
+    slowestMs: point.slowestMs,
+    medianMs: point.medianMs,
+  };
+}
+
+/**
+ * One invocation's line, printed as soon as it finishes so a later failure keeps its timings:
+ * every point with only the printed fields (probePoint). The results recompute from these lines.
+ */
+export function publishTimeInvocationLine(
+  points: readonly ProbeTimedPoint[],
+  shapes: readonly string[],
+): string {
+  return JSON.stringify({ invocation: points.map((point) => probePoint(point, shapes)) });
+}
+
+/**
  * The probe's results from its invocations (HARM_FIT_RULE: at least 3, each point's slowest run
  * across them): every point, each crafted point's cost a token and a byte, the work unit's fit and
  * its cost a unit at the largest and smallest counts timed and at `maxWork`, the cost a read r, the
  * live packuments by position, the live slope and envelope e, the crafted envelope A and B, and
  * each of A, B, e and the slope over the work unit's cost at each count. Costs are rounded up
  * (roundUpCost) from unrounded inputs, and only known fields and shapes are kept, so no package
- * name a point might carry is printed.
+ * name a point might carry is printed. A falling live slope, which only timing noise can produce
+ * (a larger packument cannot cost less to read), prints as 0, as does its ratio; the points it
+ * came from are printed as measured.
  */
 export function publishTimeResults(
   invocations: readonly (readonly ProbeTimedPoint[])[],
   options: PublishTimeOptions,
 ): PublishTimeResults {
   if (invocations.length < LEAST_INVOCATIONS) throw new Error('the probe needs 3 invocations');
-  const chunks = (invocations[0] as readonly ProbeTimedPoint[]).map((point) => point.chunkBytes);
-  if (
-    invocations.some((points) => points.some((point, index) => point.chunkBytes !== chunks[index]))
-  )
+  const checked = invocations.map((points) =>
+    points.map((point) => probePoint(point, options.shapes)),
+  );
+  const chunks = (checked[0] as readonly ProbeTimedPoint[]).map((point) => point.chunkBytes);
+  if (checked.some((points) => points.some((point, index) => point.chunkBytes !== chunks[index])))
     throw new Error('the invocations timed different chunk sizes');
-  const combined = combineInvocations(invocations).map((point, index) => ({
+  const combined = combineInvocations(checked).map((point, index) => ({
     counter: point.counter,
     shape: point.shape,
     bytes: point.bytes,
@@ -769,17 +808,7 @@ export function publishTimeResults(
     maxWork: costRatio(value, unit.maxWork),
   });
   return {
-    invocations: invocations.map((points) =>
-      points.map((point) => ({
-        counter: point.counter,
-        shape: point.shape,
-        bytes: point.bytes,
-        units: point.units,
-        chunkBytes: point.chunkBytes,
-        slowestMs: point.slowestMs,
-        medianMs: point.medianMs,
-      })),
-    ),
+    invocations: checked,
     points: combined,
     shapes: crafted.map((point) => ({
       shape: point.shape,
@@ -815,14 +844,9 @@ export function publishTimeResults(
   };
 }
 
-/** The probe's printed lines: `header` (versions, chunk sizes, clock), then one line a section. */
-export function publishTimeLines(
-  results: PublishTimeResults,
-  header: Readonly<Record<string, unknown>>,
-): string[] {
+/** The probe's result lines, one a section, after its header and invocation lines (run.ts). */
+export function publishTimeLines(results: PublishTimeResults): string[] {
   return [
-    { header },
-    ...results.invocations.map((invocation) => ({ invocation })),
     ...results.points.map((point) => ({ point })),
     ...results.shapes.map((shape) => ({ shape })),
     { workUnit: results.workUnit },
