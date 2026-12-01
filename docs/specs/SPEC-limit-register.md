@@ -2033,10 +2033,10 @@ The R1 demand measurement of 2026-11-30
 found 44 of 105 npm members without a publish time, each stopped on
 `limit:research.maxWork`. The reader charges one work unit a parser token,
 and a work unit is priced at what a research reader's copied entry costs
-(`limit:runner.parseMsPerResearchWorkUnit`). Timed on one machine, a parser
-token costs about half of that, and about a quarter with #513. So the reader
-stops at a quarter to a half of the CPU the work cap allows any other
-reader.
+(`limit:runner.parseMsPerResearchWorkUnit`). Against a work unit timed on the
+same machine, a parser token costs about half a unit, and about a quarter with
+#513. So the reader stops at a quarter to a half of the CPU the work cap
+allows any other reader.
 
 Decisions confirmed by the user on 2026-11-30:
 
@@ -2111,10 +2111,17 @@ machine and the register's). See open question 1.
 
 ### P2. The charge
 
-The reader spends `research.publishTimeTokenWorkWeight` a parser token
-and `research.publishTimeByteWorkWeight` a decoded byte, as each chunk
-arrives, and stops with `budget` once the total passes
-`limit:research.maxWork`. #512's early refusal checks the same total.
+The reader keeps an exact running total of its work, in units: the token
+weight for each parser token and the byte weight for each decoded byte, added
+as each token and each chunk arrives. It stops with `budget` once the total
+passes `limit:research.maxWork`. The total is never rounded per token or per
+chunk. `research.byteWorkWeight` charges ⌈bytes × weight⌉ per response, and
+rounding each token up the same way would charge 1 a token, as today.
+
+#512's early refusal, which refuses a lookup unsent once the work cap is
+spent, compares the same total. The exact-cap boundary test #512 added keeps
+its meaning: a total exactly at the cap is allowed, and the next charge past
+it stops the read.
 
 ### P3. The byte share
 
@@ -2157,17 +2164,24 @@ From the scratch numbers; P1's values decide:
    committed fixture of the timings, as the harm fits do.
 2. **The charge follows both weights.** A reader test checks that a body of
    N tokens and B bytes spends N × token weight + B × byte weight.
-   Mutations: one unit a token fails it; dropping the byte term fails a
-   long-strings test.
+   Mutations: one unit a token fails it; rounding each token's charge up fails
+   it; dropping the byte term fails a long-strings test. #512's exact-cap test
+   still passes with weighted charges.
 3. **The byte share is recomputed.** A limits test recomputes
    `limit:signals.publishTimes.maxTotalBytesMax` from the formula in P3, and
    `npm run check:limits` passes.
-4. **R1, measured locally:** publish-time coverage `available` for every
-   eligible member, or the measurement reports how many and why; no
-   stage-wide stop; vulnerability and malware coverage still complete; the
-   signals stage's time reported. The sanitized result is recorded on the
-   tracking issue.
-5. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`,
+4. **R1, measured locally:** publish-time coverage `available` for all 105
+   eligible members; no stage-wide stop; vulnerability and malware coverage
+   still complete; the signals stage's time reported. If P1's measured weights
+   can't give that, this amendment is revised before planning, not this
+   criterion.
+5. **The heaviest corpus PRs stay inside the deadline.** A corpus-mode demand
+   measurement of the #397 PRs that read the most packument bytes reports each
+   one's signals-stage time and shows no stage-wide `timeout` within
+   `limit:evidence.envelope.totalTimeoutMs`. P3's larger byte share lets these
+   runs download more, which R1 alone doesn't test. The sanitized results are
+   recorded on the tracking issue.
+6. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`,
    `npm run check:limits`, `npm run lint:md`, `npm run format:check`,
    `git diff --check`, and `npm run build` followed by
    `git diff --exit-code`.
@@ -2178,15 +2192,15 @@ From the scratch numbers; P1's values decide:
 - **Ask first:** the statistic each weight uses; any change to
   `limit:research.maxWork`, the evidence deadline, or the probed packument
   list.
-- **Never:** raise `limit:research.maxWork` for this; drop the byte charge
-  without a measurement that shows it isn't needed.
+- **Never:** drop the byte charge without a measurement that shows it isn't
+  needed.
 
 ### Token weight out of scope
 
 - Packing values in the parser. It cuts tokens about 2.8 times, but the
   extractor relies on streamed chunks to stop reading long keys and strings,
   so a whole string would sit in memory.
-- Raising `limit:research.maxWork` or the evidence deadline.
+- Raising the evidence deadline.
 - Full coverage for the heaviest corpus PRs.
 
 ### Token weight open questions
@@ -2200,5 +2214,10 @@ From the scratch numbers; P1's values decide:
    would understate real packuments by about 1.4 times.
 3. **Whether to charge bytes.** Best guess: yes (P2). The alternative relies
    on the byte share alone, which P3 raises about 3.3 times.
-4. **Tracking issue.** Best guess: a new task issue linked from #480 and
+4. **Whether to rule out raising the work cap.** Best guess: rule it out, and
+   list it under Never. It came from the agent's recommendation, not a user
+   decision. Raising `limit:research.maxWork` about six times would let a slow
+   runner spend more than the evidence deadline parsing, but the user first
+   asked whether to raise the budget.
+5. **Tracking issue.** Best guess: a new task issue linked from #480 and
    the #350 R1 result. Both are closed, as is #372.
