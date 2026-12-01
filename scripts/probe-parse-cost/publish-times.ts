@@ -128,13 +128,22 @@ export const BYTE_HEAVY_SHAPES = Object.freeze([
   'lone surrogates',
 ]);
 
+/**
+ * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults, or
+ * PUBLISH_TIMES_TOP_BYTES for a smoke run of the plumbing, which records no result.
+ */
+export function publishTimeTop(): number {
+  const override = process.env.PUBLISH_TIMES_TOP_BYTES;
+  if (override === undefined) return TOP_MULTIPLE * limit('signals.publishTimes.maxTotalBytesMax');
+  const top = Number(override);
+  if (!Number.isSafeInteger(top) || top <= 0)
+    throw new Error('PUBLISH_TIMES_TOP_BYTES must be a size');
+  return top;
+}
+
 /** The five sizes every crafted shape is timed at, from a sixteenth of the top size to the top. */
 export function publishTimeSizes(): number[] {
-  return core.doublingSizes(
-    TOP_MULTIPLE * limit('signals.publishTimes.maxTotalBytesMax'),
-    DOUBLINGS_BELOW,
-    0,
-  );
+  return core.doublingSizes(publishTimeTop(), DOUBLINGS_BELOW, 0);
 }
 
 /** One crafted point: a shape, its size in bytes, and the chunk size it is fed in. */
@@ -269,4 +278,40 @@ export async function probeRead(
   } finally {
     reader.close();
   }
+}
+
+/** The target a live packument is read for: its own `name`, since the reader checks it. */
+export type LiveTarget = { name: string; version: string };
+
+/**
+ * The name and version a live packument is read for: its `name`, and the version its
+ * `dist-tags.latest` names, or else its last `versions` key.
+ */
+export function liveTarget(body: Uint8Array): LiveTarget {
+  const value = JSON.parse(new TextDecoder().decode(body)) as {
+    name?: unknown;
+    'dist-tags'?: { latest?: unknown };
+    versions?: Record<string, unknown>;
+  };
+  const latest = value['dist-tags']?.latest;
+  const version = typeof latest === 'string' ? latest : Object.keys(value.versions ?? {}).at(-1);
+  if (typeof value.name !== 'string' || version === undefined)
+    throw new Error('a live packument needs a name and a version');
+  return { name: value.name, version };
+}
+
+/**
+ * One timed read: a new reader reads `body` for `target` (the crafted packument's name and version
+ * by default) and must return its time, or the run would time less work than the probe means to.
+ */
+export async function timedRead(
+  body: Uint8Array,
+  chunkBytes: number,
+  target: LiveTarget = { name: PROBE_NAME, version: PROBE_VERSION },
+): Promise<void> {
+  const result = await probeRead(body, chunkBytes, {}, target.name, target.version);
+  if (result.kind !== 'times' || result.times[target.version] === undefined)
+    throw new Error(
+      `the read returned no time: ${JSON.stringify(result.kind === 'times' ? result.reasons : result)}`,
+    );
 }

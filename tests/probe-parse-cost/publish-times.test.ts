@@ -9,6 +9,9 @@ import {
   SMALL_CHUNK,
   TOKEN_DENSE_SHAPES,
   countTokens,
+  liveTarget,
+  probeDependencies,
+  timedRead,
   probeRead,
   publishTimeBody,
   publishTimePoints,
@@ -107,4 +110,52 @@ test('the token count is what the reader spends: it reads at that work cap and n
   // A long string yields a token for each slice, so the chunking changes the count.
   const strings = new TextEncoder().encode(publishTimeBody('plain strings', SMALL));
   expect(await countTokens(strings, 1024)).toBeGreaterThan(await countTokens(strings, CHUNK_BYTES));
+});
+
+test('the reader runs on a clock that advances, as production passes it', async () => {
+  const { now } = probeDependencies(new Uint8Array(), CHUNK_BYTES);
+  const first = now();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(now()).toBeGreaterThan(first);
+});
+
+test('a live packument is read under its own name, for its latest version or else its last', () => {
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  const time = { created: '2020-01-01T00:00:00.000Z', '1.0.0': '2020-01-02T00:00:00.000Z' };
+  expect(
+    liveTarget(
+      encode({
+        name: '@scope/pkg',
+        'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': {}, '2.0.0-beta': {} },
+        time,
+      }),
+    ),
+  ).toEqual({ name: '@scope/pkg', version: '1.0.0' });
+  expect(liveTarget(encode({ name: 'pkg', versions: { '0.1.0': {}, '1.0.0': {} }, time }))).toEqual(
+    { name: 'pkg', version: '1.0.0' },
+  );
+  expect(() => liveTarget(encode({ versions: {} }))).toThrow();
+});
+
+test('a timed read must return a time, crafted or live, or the probe stops', async () => {
+  const crafted = new TextEncoder().encode(publishTimeBody('numbers', SMALL));
+  await expect(timedRead(crafted, CHUNK_BYTES)).resolves.toBeUndefined();
+  const live = new TextEncoder().encode(
+    JSON.stringify({
+      _id: 'pkg',
+      name: 'pkg',
+      'dist-tags': { latest: '1.0.0' },
+      versions: { '1.0.0': { name: 'pkg', version: '1.0.0' } },
+      time: { created: '2020-01-01T00:00:00.000Z', '1.0.0': '2020-01-02T00:00:00.000Z' },
+    }),
+  );
+  await expect(timedRead(live, CHUNK_BYTES, liveTarget(live))).resolves.toBeUndefined();
+  // A read that returns no time would time less work than the probe means to.
+  await expect(timedRead(live, CHUNK_BYTES, { name: 'pkg', version: '9.9.9' })).rejects.toThrow(
+    /no time/,
+  );
+  await expect(timedRead(live, CHUNK_BYTES, { name: 'other', version: '1.0.0' })).rejects.toThrow(
+    /no time/,
+  );
 });

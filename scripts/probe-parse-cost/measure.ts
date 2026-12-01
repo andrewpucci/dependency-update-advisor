@@ -7,8 +7,9 @@
  * the run, so the whole input is counted, and each run checks the reader walked it all. Per size it
  * prints the units counted and the slowest and median of RUNS timed runs after one warm-up; per
  * shape, the ratios of successive timings, which stay near 2 when the cost is linear. Usage:
- * measure.ts <counter>, measure.ts use <corpus directory>, or measure.ts heap (the Dependabot
- * reader's heap at its own caps; see run.ts).
+ * measure.ts <counter>, measure.ts use <corpus directory>, measure.ts heap (the Dependabot
+ * reader's heap at its own caps; see run.ts), or measure.ts publish-times <packument directory>
+ * (publishTimesOf below).
  *
  * Counters: `session` (the W2 GitHub read session's JSON entries, src/github-read.ts),
  * `registry` (the npm registry reader's, src/evidence/npm-registry.ts), `npm` (the npm lockfile
@@ -27,6 +28,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Composer, Parser } from 'yaml';
 import type * as Core from './core.js';
+import type * as PublishTimes from './publish-times.js';
 import type * as Collection from '../../src/collection.js';
 import type * as DependabotRoots from '../../src/dependabot-roots.js';
 import type * as GithubRead from '../../src/github-read.js';
@@ -49,6 +51,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(ROOT, file)).href)) as T;
 const core = await load<typeof Core>('scripts/probe-parse-cost/core.ts');
+const publishTimes = await load<typeof PublishTimes>('scripts/probe-parse-cost/publish-times.ts');
 const { w2EvidenceLimits } = await load<typeof Collection>('src/collection.ts');
 const { parseDependabotRoots } = await load<typeof DependabotRoots>('src/dependabot-roots.ts');
 const { createGithubReadSession } = await load<typeof GithubRead>('src/github-read.ts');
@@ -893,7 +896,78 @@ function eventHeapOf(shape: keyof typeof EVENT_SHAPES): void {
   }
 }
 
+/** RUNS timed runs of `run` after one warm-up, from a collected heap: the slowest and median. */
+async function timed(run: () => unknown): Promise<{ slowestMs: number; medianMs: number }> {
+  collect();
+  await run();
+  const timings: number[] = [];
+  for (let index = 0; index < RUNS; index++) {
+    const start = performance.now();
+    await run();
+    timings.push(performance.now() - start);
+  }
+  return core.timingSummary(timings);
+}
+
+/**
+ * The publish-time token weight probe's timings (the Publish-Time Token Weight Amendment, #514):
+ * the production publish-time reader on the empty packument (the cost a read), every crafted
+ * point (publish-times.ts), and every live packument in `directory`, which run.ts fetched once and
+ * named by position (`<n>.json`), each by a new reader on production's clock; then the work unit,
+ * the `harm research` series of the `objects` shape, timed as that mode times it. One line a point:
+ * shape (a live packument only by position), decoded bytes, parser tokens as `units`, chunk size,
+ * and the slowest and median run. It prints no package name.
+ */
+async function publishTimesOf(directory: string): Promise<void> {
+  const print = (point: Record<string, unknown>) =>
+    console.log(JSON.stringify({ node: process.version, counter: 'publish-times', ...point }));
+  const chunk = publishTimes.CHUNK_BYTES;
+  const empty = encode(publishTimes.EMPTY_PACKUMENT);
+  print({
+    shape: 'empty packument',
+    bytes: empty.length,
+    units: await publishTimes.countTokens(empty, chunk),
+    chunkBytes: chunk,
+    ...(await timed(() => publishTimes.timedRead(empty, chunk))),
+  });
+  for (const { shape, bytes: size, chunkBytes } of publishTimes.publishTimePoints()) {
+    const body = encode(publishTimes.publishTimeBody(shape, size));
+    print({
+      shape,
+      bytes: body.length,
+      units: await publishTimes.countTokens(body, chunkBytes),
+      chunkBytes,
+      ...(await timed(() => publishTimes.timedRead(body, chunkBytes))),
+    });
+  }
+  const files = readdirSync(directory)
+    .filter((file) => /^\d+\.json$/u.test(file))
+    .sort((a, b) => Number.parseInt(a, DECIMAL_RADIX) - Number.parseInt(b, DECIMAL_RADIX));
+  if (files.length === 0) throw new Error('no packuments to read');
+  for (const file of files) {
+    const body = new Uint8Array(readFileSync(join(directory, file)));
+    const target = publishTimes.liveTarget(body);
+    print({
+      shape: `packument ${Number.parseInt(file, DECIMAL_RADIX)}`,
+      bytes: body.length,
+      units: await publishTimes.countTokens(body, chunk),
+      chunkBytes: chunk,
+      ...(await timed(() => publishTimes.timedRead(body, chunk, target))),
+    });
+  }
+  for (const { shape, points } of await researchSeries())
+    if (shape === 'objects')
+      for (const { bytes, units, run } of points)
+        print({ counter: 'research', shape, bytes, units, ...(await timed(run)) });
+}
+
 const [counter, corpus] = process.argv.slice(2);
+if (counter === 'publish-times') {
+  if (corpus === undefined)
+    throw new Error('usage: measure.ts publish-times <packument directory>');
+  await publishTimesOf(corpus);
+  process.exit(0);
+}
 if (counter === 'event') {
   if (!corpus || !(corpus in EVENT_SHAPES))
     throw new Error(`usage: measure.ts event <${Object.keys(EVENT_SHAPES).join('|')}>`);
