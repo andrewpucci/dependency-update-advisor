@@ -55,15 +55,28 @@
  * `packument` (#480) reads a fixed list of public npm packuments the way the publish-time reader
  * does and prints, per packument by position, its decoded bytes and parser tokens, then the lowest
  * tokens per byte, rounded down: the rate limit:npm.packumentMinTokensPerByte records (see
- * packument.ts). It is the
- * one mode that reads the network.
+ * packument.ts).
+ *
+ *   npm run probe:parse-cost -- publish-times
+ *
+ * `publish-times` (the Publish-Time Token Weight Amendment, #514) fetches the same packument list
+ * once into a temporary directory outside the repository, which it removes when the run ends, then
+ * runs HARM_INVOCATIONS invocations of `measure.ts publish-times` on it: the production publish-time
+ * reader, on production's clock, timed on crafted shapes, the empty packument and each live
+ * packument by position, with the research work unit timed in the same invocations (see
+ * publish-times.ts). It prints the header (Node and V8 versions, chunk sizes, clock, top size),
+ * each invocation's points, and every value core.publishTimeResults computes from them.
+ * PUBLISH_TIMES_TOP_BYTES shrinks the sizes for a smoke run, whose output is not a result.
+ * `packument` and `publish-times` are the modes that read the network.
  */
 import { execFile, execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as Core from './core.js';
 import type * as Packument from './packument.js';
+import type * as PublishTimes from './publish-times.js';
 import type * as Format from '../../src/format.js';
 import type * as Limits from '../../src/limits.js';
 
@@ -93,13 +106,12 @@ const LIFTED_DEPENDABOT = ['maxFileBytes', 'maxYamlNodes', 'maxUpdates', 'maxRoo
   .join(',');
 
 const USAGE =
-  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event\n       npm run probe:parse-cost -- packument';
+  'usage: npm run probe:parse-cost -- harm [counter ...]\n       npm run probe:parse-cost -- use <corpus directory>\n       npm run probe:parse-cost -- heap\n       npm run probe:parse-cost -- workflow-heap\n       npm run probe:parse-cost -- workflow-parse\n       npm run probe:parse-cost -- dependabot-parse\n       npm run probe:parse-cost -- event\n       npm run probe:parse-cost -- packument\n       npm run probe:parse-cost -- publish-times';
 /** A young generation no single parse fills, so the heap after it counts all it allocated. */
 const HEAP_FLAGS = ['--min-semi-space-size=1024', '--max-semi-space-size=1024'];
 
 /** Separate processes per harm counter, so one process's luck does not set the figure. */
-// oxlint-disable-next-line no-magic-numbers, limits/no-literal-limit -- probe policy, not a limit (approved 2026-11-28, #383)
-const LEAST_INVOCATIONS = 3;
+const { LEAST_INVOCATIONS } = core;
 const INVOCATIONS = Number(process.env.HARM_INVOCATIONS ?? String(LEAST_INVOCATIONS));
 if (!Number.isSafeInteger(INVOCATIONS) || INVOCATIONS < LEAST_INVOCATIONS)
   throw new Error('HARM_INVOCATIONS must be an integer of at least 3');
@@ -267,6 +279,40 @@ if (mode === 'harm') {
     pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/packument.ts')).href
   )) as typeof Packument;
   await packumentProbe();
+} else if (mode === 'publish-times' && rest.length === 0) {
+  // Reads the public npm registry (#514); see publish-times.ts.
+  const { PACKUMENTS, packumentBytes } = (await import(
+    pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/packument.ts')).href
+  )) as typeof Packument;
+  const publishTimes = (await import(
+    pathToFileURL(join(ROOT, 'scripts/probe-parse-cost/publish-times.ts')).href
+  )) as typeof PublishTimes;
+  await publishTimes.withTemporaryDirectory(async (directory) => {
+    for (const [index, name] of PACKUMENTS.entries())
+      writeFileSync(join(directory, `${index + 1}.json`), await packumentBytes(name));
+    const invocations = Array.from({ length: INVOCATIONS }, () =>
+      output(['publish-times', directory])
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line) as Partial<Core.ProbeTimedPoint>)
+        .filter((line): line is Core.ProbeTimedPoint => typeof line.slowestMs === 'number'),
+    );
+    const results = core.publishTimeResults(invocations, {
+      shapes: [...publishTimes.TOKEN_DENSE_SHAPES, ...publishTimes.BYTE_HEAVY_SHAPES],
+      tokenDense: publishTimes.TOKEN_DENSE_SHAPES,
+      maxWork: limit('research.maxWork'),
+      deadlineMs: limit('evidence.envelope.totalTimeoutMs'),
+    });
+    const header = {
+      node: process.version,
+      v8: process.versions.v8,
+      chunkBytes: [publishTimes.CHUNK_BYTES, publishTimes.SMALL_CHUNK.chunkBytes],
+      clock: 'performance.now()',
+      topBytes: publishTimes.publishTimeTop(),
+      invocations: INVOCATIONS,
+    };
+    for (const line of core.publishTimeLines(results, header)) console.log(line);
+  });
 } else {
   console.error(USAGE);
   process.exit(1);

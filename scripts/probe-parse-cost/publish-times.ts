@@ -5,6 +5,8 @@
  * production publish-time reader (src/evidence/npm-publish-times.ts) with its caps lifted. The
  * formulas over the timings are in core.ts; measure.ts times the reads and run.ts combines them.
  */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
@@ -24,9 +26,14 @@ const { HTTP_STATUS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
 const { limit } = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
-const { createNpmPublishTimeReader } = (await import(
-  pathToFileURL(join(ROOT, 'src/evidence/npm-publish-times.ts')).href
-)) as typeof Reader;
+/**
+ * The production reader, loaded on first use: its module needs Node's TypeScript transform, which
+ * measure.ts runs with and run.ts, which imports this file only for its constants, does not.
+ */
+const readerModule = () =>
+  import(pathToFileURL(join(ROOT, 'src/evidence/npm-publish-times.ts')).href) as Promise<
+    typeof Reader
+  >;
 const { default: parser } = (await import('stream-json/parser.js')) as {
   default: { asStream: (options: Record<string, boolean>) => NodeJS.ReadWriteStream };
 };
@@ -263,6 +270,7 @@ export async function probeRead(
   name = PROBE_NAME,
   version = PROBE_VERSION,
 ): Promise<Reader.NpmTimesResult> {
+  const { createNpmPublishTimeReader } = await readerModule();
   const reader = createNpmPublishTimeReader(
     { ...probeLimits(), ...overrides },
     probeDependencies(body, chunkBytes),
@@ -314,4 +322,20 @@ export async function timedRead(
     throw new Error(
       `the read returned no time: ${JSON.stringify(result.kind === 'times' ? result.reasons : result)}`,
     );
+}
+
+/**
+ * Runs `run` with a new directory under the OS temporary directory, outside the repository, for
+ * the live packuments run.ts fetches, and removes it afterwards, whether or not `run` succeeds: the
+ * fetched documents are never kept or committed.
+ */
+export async function withTemporaryDirectory<T>(
+  run: (directory: string) => Promise<T>,
+): Promise<T> {
+  const directory = await mkdtemp(join(tmpdir(), 'publish-times-'));
+  try {
+    return await run(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }

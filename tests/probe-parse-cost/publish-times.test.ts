@@ -1,3 +1,5 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { doublingSizes } from '../../scripts/probe-parse-cost/core.js';
 import {
@@ -12,6 +14,7 @@ import {
   liveTarget,
   probeDependencies,
   timedRead,
+  withTemporaryDirectory,
   probeRead,
   publishTimeBody,
   publishTimePoints,
@@ -158,4 +161,25 @@ test('a timed read must return a time, crafted or live, or the probe stops', asy
   await expect(timedRead(live, CHUNK_BYTES, { name: 'other', version: '1.0.0' })).rejects.toThrow(
     /no time/,
   );
+});
+
+test('the directory of fetched packuments is removed whether the run succeeds or fails', async () => {
+  let kept = '';
+  await expect(
+    withTemporaryDirectory(async (directory) => {
+      kept = directory;
+      writeFileSync(join(directory, '1.json'), '{}');
+      return 'done';
+    }),
+  ).resolves.toBe('done');
+  expect(existsSync(kept)).toBe(false);
+  await expect(
+    withTemporaryDirectory(async (directory) => {
+      kept = directory;
+      writeFileSync(join(directory, '1.json'), '{}');
+      throw new Error('an invocation failed');
+    }),
+  ).rejects.toThrow('an invocation failed');
+  expect(kept).not.toBe('');
+  expect(existsSync(kept)).toBe(false);
 });

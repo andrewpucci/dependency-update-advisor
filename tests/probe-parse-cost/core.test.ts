@@ -7,6 +7,8 @@ import {
   leastSquares,
   liveEnvelope,
   packumentMinTokensPerByte,
+  publishTimeLines,
+  publishTimeResults,
   roundUpCost,
   workUnitCostAt,
   CLAIM_SHAPES,
@@ -279,4 +281,111 @@ test('costs round up to 4 figures with 0 kept, and a ratio comes from unrounded 
   expect(costRatio(0.16, 0.74800001)).toBe(0.214);
   expect(costRatio(0, 0.5)).toBe(0);
   expect(() => costRatio(1, 0)).toThrow();
+});
+
+/** One stub invocation of `measure.ts publish-times`: a value per point, at the given slowest runs. */
+function probeInvocation(slowest: { r: number; dense: number; heavy: number; live: number }) {
+  const point = (
+    counter: string,
+    shape: string,
+    bytes: number,
+    units: number,
+    slowestMs: number,
+  ) => ({
+    node: 'v24',
+    counter,
+    shape,
+    bytes,
+    units,
+    chunkBytes: 65_536,
+    slowestMs,
+    medianMs: slowestMs / 2,
+  });
+  return [
+    point('publish-times', 'empty packument', 60, 25, slowest.r),
+    point('publish-times', 'numbers', 2000, 1000, slowest.dense),
+    { ...point('publish-times', 'plain strings', 10_000, 40, slowest.heavy), chunkBytes: 1024 },
+    point('publish-times', 'packument 1', 5000, 1000, slowest.live),
+    point('publish-times', 'packument 2', 20_000, 4000, 4 * slowest.live),
+    point('research', 'objects', 300, 100, 0.05),
+    point('research', 'objects', 600, 200, 0.1),
+    point('research', 'objects', 1200, 400, 0.2),
+  ];
+}
+
+const PROBE_OPTIONS = {
+  shapes: ['numbers', 'plain strings'],
+  tokenDense: ['numbers'],
+  maxWork: 800,
+  deadlineMs: 240_000,
+};
+
+test('the probe keeps every point at its slowest run across at least 3 invocations, not their median', () => {
+  // The slowest runs are 4, 9 and 5: their median, 5, is not the slowest.
+  const results = publishTimeResults(
+    [
+      probeInvocation({ r: 0.5, dense: 4, heavy: 1, live: 1 }),
+      probeInvocation({ r: 0.5, dense: 9, heavy: 1, live: 1 }),
+      probeInvocation({ r: 0.5, dense: 5, heavy: 1, live: 1 }),
+    ],
+    PROBE_OPTIONS,
+  );
+  expect(results.points.find((point) => point.shape === 'numbers')?.slowestMs).toBe(9);
+  expect(results.crafted.tokenMs).toBe(0.009);
+  expect(() =>
+    publishTimeResults([probeInvocation({ r: 1, dense: 1, heavy: 1, live: 1 })], PROBE_OPTIONS),
+  ).toThrow(/3 invocations/);
+});
+
+test('the probe results: r, the live and crafted envelopes, the work unit and every ratio', () => {
+  const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
+  const results = publishTimeResults([invocation, invocation, invocation], PROBE_OPTIONS);
+  expect(results.readMs).toBe(0.5);
+  expect(results.live).toEqual([
+    { position: 1, bytes: 5000, tokens: 1000, slowestMs: 1.5 },
+    { position: 2, bytes: 20_000, tokens: 4000, slowestMs: 6 },
+  ]);
+  // e: the larger of (1.5 − 0.5) ÷ 1000 and (6 − 0.5) ÷ 4000.
+  expect(results.liveCosts).toEqual({ slopeMs: 0.0015, envelopeMs: 0.001375 });
+  // A from numbers, 4 ÷ 1000; B from the 1 KiB strings, (0.2 − 0.004 × 40) ÷ 10,000.
+  expect(results.crafted).toEqual({ tokenMs: 0.004, byteMs: 0.000004 });
+  // The work unit costs 0.0005 ms a unit at every count (linear), so 800 units cost the same.
+  expect(results.workUnit).toMatchObject({
+    units: [100, 200, 400],
+    atLargestMs: 0.0005,
+    atSmallestMs: 0.0005,
+    atMaxWorkMs: 0.0005,
+    maxWork: 800,
+  });
+  expect(results.ratios.tokenCost).toEqual({ largest: 8, smallest: 8, maxWork: 8 });
+  expect(results.ratios.byteCost).toEqual({ largest: 0.008, smallest: 0.008, maxWork: 0.008 });
+  expect(results.ratios.liveEnvelope).toEqual({ largest: 2.75, smallest: 2.75, maxWork: 2.75 });
+  expect(results.ratios.liveSlope).toEqual({ largest: 3, smallest: 3, maxWork: 3 });
+  expect(results.shapes).toContainEqual({
+    shape: 'plain strings',
+    chunkBytes: 1024,
+    bytes: 10_000,
+    msPerToken: 0.005,
+    msPerByte: 0.00002,
+  });
+});
+
+test('the printer prints aggregates only: no field or shape a stub point could carry a name in', () => {
+  const leaky = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) => ({
+    ...point,
+    name: 'left-pad',
+    url: 'https://registry.npmjs.org/left-pad',
+  }));
+  const lines = publishTimeLines(publishTimeResults([leaky, leaky, leaky], PROBE_OPTIONS), {
+    node: 'v24',
+  });
+  expect(lines.length).toBeGreaterThan(0);
+  for (const line of lines) {
+    expect(line).not.toMatch(/left-pad|registry\.npmjs/u);
+    expect(() => JSON.parse(line)).not.toThrow();
+  }
+  const named = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 }).map((point) =>
+    point.shape === 'packument 1' ? { ...point, shape: 'left-pad' } : point,
+  );
+  expect(() => publishTimeResults([named, named, named], PROBE_OPTIONS)).toThrow(/unknown shape/);
 });

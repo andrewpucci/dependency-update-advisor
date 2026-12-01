@@ -396,6 +396,10 @@ export function timingSummary(timings: readonly number[]): { slowestMs: number; 
   };
 }
 
+/** Separate processes a harm fit's timings come from (HARM_FIT_RULE in src/limits.ts). */
+// oxlint-disable-next-line no-magic-numbers, limits/no-literal-limit -- probe policy, not a limit (approved 2026-11-28, #383)
+export const LEAST_INVOCATIONS = 3;
+
 /** One timed size as measure.ts prints it. */
 export type TimedPoint = {
   counter: string;
@@ -634,4 +638,198 @@ export function roundUpCost(value: number): number {
 export function costRatio(costMs: number, unitMs: number): number {
   if (!(unitMs > 0)) throw new Error('the work unit must cost something');
   return roundUpCost(costMs / unitMs);
+}
+
+/** One line of `measure.ts publish-times`: a timed point with the chunk size it was fed in. */
+export type ProbeTimedPoint = TimedPoint & { chunkBytes: number };
+
+/**
+ * What the probe needs besides the timings: its crafted shapes, the token-dense ones among them,
+ * the work cap and the deadline.
+ */
+export type PublishTimeOptions = {
+  shapes: readonly string[];
+  tokenDense: readonly string[];
+  maxWork: number;
+  deadlineMs: number;
+};
+
+/** The three counts a work-unit cost is taken at, for each ratio (P1 item 8). */
+export type AtCounts = { largest: number; smallest: number; maxWork: number };
+
+/** Every value `npm run probe:parse-cost -- publish-times` prints (P1 items 1 to 8). */
+export type PublishTimeResults = {
+  /** Each invocation's points, with only the known fields, from which the rest recomputes. */
+  invocations: ProbeTimedPoint[][];
+  points: {
+    counter: string;
+    shape: string;
+    bytes: number;
+    units: number;
+    chunkBytes: number;
+    slowestMs: number;
+    medianMs: number;
+    spread: number;
+  }[];
+  shapes: {
+    shape: string;
+    chunkBytes: number;
+    bytes: number;
+    msPerToken: number;
+    msPerByte: number;
+  }[];
+  workUnit: {
+    units: number[];
+    slowestMs: number[];
+    fit: HarmFit;
+    atLargestMs: number;
+    atSmallestMs: number;
+    atMaxWorkMs: number;
+    maxWork: number;
+  };
+  readMs: number;
+  live: { position: number; bytes: number; tokens: number; slowestMs: number }[];
+  liveCosts: { slopeMs: number; envelopeMs: number };
+  crafted: { tokenMs: number; byteMs: number };
+  ratios: Record<'tokenCost' | 'byteCost' | 'liveEnvelope' | 'liveSlope', AtCounts>;
+};
+
+const LIVE_SHAPE = /^packument (\d+)$/u;
+const EMPTY_SHAPE = 'empty packument';
+const WORK_UNIT = { counter: 'research', shape: 'objects' };
+
+/**
+ * The probe's results from its invocations (HARM_FIT_RULE: at least 3, each point's slowest run
+ * across them): every point, each crafted point's cost a token and a byte, the work unit's fit and
+ * its cost a unit at the largest and smallest counts timed and at `maxWork`, the cost a read r, the
+ * live packuments by position, the live slope and envelope e, the crafted envelope A and B, and
+ * each of A, B, e and the slope over the work unit's cost at each count. Costs are rounded up
+ * (roundUpCost) from unrounded inputs, and only known fields and shapes are kept, so no package
+ * name a point might carry is printed.
+ */
+export function publishTimeResults(
+  invocations: readonly (readonly ProbeTimedPoint[])[],
+  options: PublishTimeOptions,
+): PublishTimeResults {
+  if (invocations.length < LEAST_INVOCATIONS) throw new Error('the probe needs 3 invocations');
+  const chunks = (invocations[0] as readonly ProbeTimedPoint[]).map((point) => point.chunkBytes);
+  if (
+    invocations.some((points) => points.some((point, index) => point.chunkBytes !== chunks[index]))
+  )
+    throw new Error('the invocations timed different chunk sizes');
+  const combined = combineInvocations(invocations).map((point, index) => ({
+    counter: point.counter,
+    shape: point.shape,
+    bytes: point.bytes,
+    units: point.units,
+    chunkBytes: chunks[index] as number,
+    slowestMs: point.slowestMs,
+    medianMs: point.medianMs,
+    spread: point.spread,
+  }));
+  const work = combined.filter(
+    (point) => point.counter === WORK_UNIT.counter && point.shape === WORK_UNIT.shape,
+  );
+  const probe = combined.filter((point) => point.counter === 'publish-times');
+  const empty = probe.filter((point) => point.shape === EMPTY_SHAPE);
+  const live = probe.filter((point) => LIVE_SHAPE.test(point.shape));
+  const crafted = probe.filter(
+    (point) => point.shape !== EMPTY_SHAPE && !LIVE_SHAPE.test(point.shape),
+  );
+  const unknown = combined.filter((point) => !work.includes(point) && !probe.includes(point));
+  if (unknown.length > 0 || crafted.some((point) => !options.shapes.includes(point.shape)))
+    throw new Error('unknown shape in the probe output');
+  if (empty.length !== 1 || work.length < 2 || live.length < 2 || crafted.length === 0)
+    throw new Error(
+      'the probe output lacks the cost a read, the work unit, or live or crafted points',
+    );
+  const cost = (point: { units: number; bytes: number; slowestMs: number }) => ({
+    tokens: point.units,
+    bytes: point.bytes,
+    slowestMs: point.slowestMs,
+  });
+  const units = work.map((point) => point.units);
+  const slowestMs = work.map((point) => point.slowestMs);
+  const at = (count: number) => workUnitCostAt(units, slowestMs, count);
+  const unit = {
+    largest: at(units.at(-1) as number),
+    smallest: at(units[0] as number),
+    maxWork: at(options.maxWork),
+  };
+  const readMs = (empty[0] as { slowestMs: number }).slowestMs;
+  const { slopeMs } = leastSquares(live.map(cost));
+  const envelopeMs = liveEnvelope(live.map(cost), readMs);
+  const { tokenMs, byteMs } = craftedEnvelope(
+    crafted.filter((point) => options.tokenDense.includes(point.shape)).map(cost),
+    crafted.map(cost),
+  );
+  const ratio = (value: number): AtCounts => ({
+    largest: costRatio(value, unit.largest),
+    smallest: costRatio(value, unit.smallest),
+    maxWork: costRatio(value, unit.maxWork),
+  });
+  return {
+    invocations: invocations.map((points) =>
+      points.map((point) => ({
+        counter: point.counter,
+        shape: point.shape,
+        bytes: point.bytes,
+        units: point.units,
+        chunkBytes: point.chunkBytes,
+        slowestMs: point.slowestMs,
+        medianMs: point.medianMs,
+      })),
+    ),
+    points: combined,
+    shapes: crafted.map((point) => ({
+      shape: point.shape,
+      chunkBytes: point.chunkBytes,
+      bytes: point.bytes,
+      msPerToken: roundUpCost(point.slowestMs / point.units),
+      msPerByte: roundUpCost(point.slowestMs / point.bytes),
+    })),
+    workUnit: {
+      units,
+      slowestMs,
+      fit: harmFit(units, slowestMs, options.deadlineMs),
+      atLargestMs: roundUpCost(unit.largest),
+      atSmallestMs: roundUpCost(unit.smallest),
+      atMaxWorkMs: roundUpCost(unit.maxWork),
+      maxWork: options.maxWork,
+    },
+    readMs: roundUpCost(readMs),
+    live: live.map((point) => ({
+      position: Number((LIVE_SHAPE.exec(point.shape) as RegExpExecArray)[1]),
+      bytes: point.bytes,
+      tokens: point.units,
+      slowestMs: point.slowestMs,
+    })),
+    liveCosts: { slopeMs: roundUpCost(Math.max(0, slopeMs)), envelopeMs: roundUpCost(envelopeMs) },
+    crafted: { tokenMs: roundUpCost(tokenMs), byteMs: roundUpCost(byteMs) },
+    ratios: {
+      tokenCost: ratio(tokenMs),
+      byteCost: ratio(byteMs),
+      liveEnvelope: ratio(envelopeMs),
+      liveSlope: ratio(Math.max(0, slopeMs)),
+    },
+  };
+}
+
+/** The probe's printed lines: `header` (versions, chunk sizes, clock), then one line a section. */
+export function publishTimeLines(
+  results: PublishTimeResults,
+  header: Readonly<Record<string, unknown>>,
+): string[] {
+  return [
+    { header },
+    ...results.invocations.map((invocation) => ({ invocation })),
+    ...results.points.map((point) => ({ point })),
+    ...results.shapes.map((shape) => ({ shape })),
+    { workUnit: results.workUnit },
+    { readMs: results.readMs },
+    ...results.live.map((packument) => ({ packument })),
+    { liveCosts: results.liveCosts },
+    { crafted: results.crafted },
+    { ratios: results.ratios },
+  ].map((line) => JSON.stringify(line));
 }
