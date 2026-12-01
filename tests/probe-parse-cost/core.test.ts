@@ -257,8 +257,27 @@ test('degenerate live packuments are refused with a reason, not a bare negative 
     { tokens: 100, slowestMs: 3 },
   ];
   expect(() => leastSquares(same)).toThrow(/different token counts/);
+  // But a repeated count among others, or equal times, is a valid flat fit.
+  expect(
+    leastSquares([
+      { tokens: 100, slowestMs: 2 },
+      { tokens: 100, slowestMs: 2 },
+      { tokens: 200, slowestMs: 2 },
+    ]).slopeMs,
+  ).toBe(0);
   // A cost a read above every packument's time would make e negative.
   expect(() => liveEnvelope(same, 5)).toThrow(/faster than the cost a read/);
+  // But one packument below r, from noise, is not refused, and one exactly at r gives e = 0.
+  expect(
+    liveEnvelope(
+      [
+        { tokens: 100, slowestMs: 1 },
+        { tokens: 100, slowestMs: 6 },
+      ],
+      5,
+    ),
+  ).toBeCloseTo(0.01, 12);
+  expect(liveEnvelope([{ tokens: 100, slowestMs: 5 }], 5)).toBe(0);
 });
 
 test('the crafted envelope: A from the token-dense points, B from every point, floored at 0', () => {
@@ -460,9 +479,11 @@ test('the probe refuses invocations that fed a point in different chunk sizes', 
 test('the probe refuses a later invocation with more points than the first', () => {
   const invocation = probeInvocation({ r: 0.5, dense: 4, heavy: 0.2, live: 1.5 });
   const longer = [...invocation, { ...(invocation.at(-1) as (typeof invocation)[number]) }];
-  expect(() => publishTimeResults([invocation, invocation, longer], PROBE_OPTIONS)).toThrow(
-    /different points/,
-  );
+  for (const invocations of [
+    [invocation, longer, invocation],
+    [invocation, invocation, longer],
+  ])
+    expect(() => publishTimeResults(invocations, PROBE_OPTIONS)).toThrow(/different points/);
 });
 
 test('a publish-time point carries its chunk size and a work-unit point carries none', () => {

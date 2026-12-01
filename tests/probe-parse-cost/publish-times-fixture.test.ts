@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
 import {
+  doublingSizes,
   publishTimeResults,
   type ProbeTimedPoint,
   type PublishTimeResults,
@@ -81,6 +82,12 @@ test('the fixture is a full run: the register, every point, both chunk sizes, th
     expect(point.bytes).toBeLessThanOrEqual(size);
     expect(point.bytes).toBeGreaterThan(size / 2);
   });
+  // And the work unit's whole series, which sets its fit and each ratio at the largest count:
+  // measure.ts's research sizes at its default doublings, 2 below the response cap and 2 above.
+  for (const invocation of FIXTURE.invocations)
+    expect(
+      invocation.filter((point) => point.counter === 'research').map((point) => point.bytes),
+    ).toEqual(doublingSizes(limit('evidence.envelope.maxResponseBytes'), 2, 2));
   expect(FIXTURE.results.live.map((packument) => packument.position)).toEqual(
     PACKUMENTS.map((_, index) => index + 1),
   );
