@@ -21,7 +21,7 @@ export function newestDependabotRun<T extends { actor?: unknown }>(runs: readonl
   return runs.find((run) => byDependabot(run.actor)) ?? null;
 }
 /**
- * Why a measured run produced no research units. When a collector stopped at a register cap, this
+ * Why a measured run's research did not complete. When a collector stopped at a register cap, this
  * names the cap, the count it measured, and the cap's value; otherwise it reports the run's result.
  */
 export function incompleteRunMessage(result: unknown): string {
@@ -49,8 +49,9 @@ export function measuredUnits(changes: Parameters<typeof researchShareUnits>[0])
   };
 }
 /**
- * Counts read off the researched packet. They follow upstream data and the evaluation time, so
- * two measurements at one revision can differ; they are reported apart from the units.
+ * Counts read off the researched packet, reported apart from the units. `records` is the packet's
+ * record count, declarations included, and research never changes it; the others follow upstream
+ * data and the evaluation time, so two measurements at one revision can differ.
  */
 export function researchedCounts(packet: {
   readonly changes: readonly unknown[];

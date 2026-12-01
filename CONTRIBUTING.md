@@ -170,7 +170,8 @@ repository), `MEASURE_CI_WORKFLOW` (default `.github/workflows/ci.yml`), and
 research stage and host, repeated-URL requests, stage stop reasons, `units`
 (the counts research shares scale with, taken from the packet before research,
 so a re-measure at the same revision gives the same units), `researched`
-(counts read off the researched packet, which follow upstream data), and
+(the packet's record count, and counts read off the researched packet that
+follow upstream data), and
 members' evidence states and reasons per category; it records no URL, header,
 token, or response body. Share only aggregate counts for consumer
 repositories.
