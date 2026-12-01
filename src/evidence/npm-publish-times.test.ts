@@ -329,6 +329,90 @@ test('a cached response still respects the per-response cap', async () => {
   expect(result).toEqual({ kind: 'unavailable', reason: 'budget' });
   expect(calls).toHaveLength(1);
 });
+// R1 (#276) spent the work cap after 61 of 105 members, then sent 44 more requests that each
+// stopped on their first parser token. A spent cap or byte share now refuses the lookup unsent.
+test.each(['maxWork', 'maxTotalBytes'] as const)(
+  'once %s is spent, the next lookup is refused with budget and never sent',
+  async (field) => {
+    const calls: string[] = [];
+    const small = Buffer.byteLength(npmBody('fixture-a'));
+    const r = createNpmPublishTimeReader(
+      {
+        ...limits,
+        maxRetainedBytes: 1 << 20,
+        // Room for the first, small packument only; the second is padded far past either cap.
+        ...(field === 'maxWork'
+          ? { maxWork: 1000 }
+          : { maxResponseBytes: 2 * small, maxTotalBytes: 2 * small }),
+      },
+      {
+        now: () => 0,
+        fetch: async (url) => {
+          calls.push(url);
+          const name = decodeURIComponent(url.slice('https://registry.npmjs.org/'.length));
+          const body = JSON.parse(npmBody(name)) as Record<string, unknown>;
+          if (name !== 'fixture-a') body.pad = Array.from({ length: 5000 }, () => 0);
+          return response(JSON.stringify(body));
+        },
+      },
+    );
+    if (r.kind !== 'ready') throw new Error('reader');
+    expect(await r.read({ ...target, name: 'fixture-a' })).toMatchObject({ kind: 'times' });
+    expect(await r.read({ ...target, name: 'fixture-b' })).toEqual({
+      kind: 'unavailable',
+      reason: 'budget',
+    });
+    expect(calls).toHaveLength(2);
+    expect(await r.read({ ...target, name: 'fixture-c' })).toEqual({
+      kind: 'unavailable',
+      reason: 'budget',
+    });
+    r.close();
+    expect(calls).toHaveLength(2);
+  },
+);
+test.each(['maxWork', 'maxTotalBytes'] as const)(
+  'a read that spends exactly %s leaves the next lookup unsent',
+  async (field) => {
+    const calls: string[] = [];
+    const fetch = async (url: string) => {
+      calls.push(url);
+      return response(npmBody(decodeURIComponent(url.slice('https://registry.npmjs.org/'.length))));
+    };
+    const exact = async (cap: number) => {
+      const r = createNpmPublishTimeReader(
+        {
+          ...limits,
+          maxRetainedBytes: 1 << 20,
+          ...(field === 'maxWork'
+            ? { maxWork: cap }
+            : { maxResponseBytes: cap, maxTotalBytes: cap }),
+        },
+        { now: () => 0, fetch },
+      );
+      if (r.kind !== 'ready') throw new Error('reader');
+      return r;
+    };
+    // The smallest cap the first packument fits is exactly what it spends.
+    let cap = field === 'maxWork' ? 1 : Buffer.byteLength(npmBody('fixture-a'));
+    for (;;) {
+      const probe = await exact(cap);
+      const fits = (await probe.read({ ...target, name: 'fixture-a' })).kind === 'times';
+      probe.close();
+      if (fits) break;
+      cap++;
+    }
+    calls.length = 0;
+    const r = await exact(cap);
+    expect(await r.read({ ...target, name: 'fixture-a' })).toMatchObject({ kind: 'times' });
+    expect(await r.read({ ...target, name: 'fixture-b' })).toEqual({
+      kind: 'unavailable',
+      reason: 'budget',
+    });
+    r.close();
+    expect(calls).toHaveLength(1);
+  },
+);
 test('the publish-time request share allows exactly its count and refuses the next lookup unsent', async () => {
   const cap = limit('evidence.allocation.signals.readers.publishTimes.maxRequests');
   const calls: string[] = [];

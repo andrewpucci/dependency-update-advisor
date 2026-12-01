@@ -278,7 +278,15 @@ class TimeReader {
         url,
         accept: 'application/json',
         timeoutMs,
-        charge: () => advisoryCheck(++this.requests <= this.limits.maxRequests, 'budget'),
+        // A spent work cap or byte share fails any live read on its first token or chunk, so the
+        // request is refused unsent. A cache hit skips this charge and may still be parsed.
+        charge: () =>
+          advisoryCheck(
+            this.work < this.limits.maxWork &&
+              this.bytes < this.limits.maxTotalBytes &&
+              ++this.requests <= this.limits.maxRequests,
+            'budget',
+          ),
       },
       (cancel) => {
         this.active = cancel;

@@ -17208,7 +17208,7 @@ var TimeReader = class {
 			url,
 			accept: "application/json",
 			timeoutMs,
-			charge: () => advisoryCheck(++this.requests <= this.limits.maxRequests, "budget")
+			charge: () => advisoryCheck(this.work < this.limits.maxWork && this.bytes < this.limits.maxTotalBytes && ++this.requests <= this.limits.maxRequests, "budget")
 		}, (cancel) => {
 			this.active = cancel;
 		}, async (response, aborted, cached) => {
