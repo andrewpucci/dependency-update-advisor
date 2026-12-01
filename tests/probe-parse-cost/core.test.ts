@@ -306,10 +306,11 @@ function probeInvocation(slowest: { r: number; dense: number; heavy: number; liv
     point('publish-times', 'numbers', 2000, 1000, slowest.dense),
     { ...point('publish-times', 'plain strings', 10_000, 40, slowest.heavy), chunkBytes: 1024 },
     point('publish-times', 'packument 1', 5000, 1000, slowest.live),
-    point('publish-times', 'packument 2', 20_000, 4000, 4 * slowest.live),
+    point('publish-times', 'packument 2', 20_000, 4000, 4 * slowest.live + 0.5),
+    // Superlinear and not exact to 4 figures, so each count's cost a unit differs.
     point('research', 'objects', 300, 100, 0.05),
-    point('research', 'objects', 600, 200, 0.1),
-    point('research', 'objects', 1200, 400, 0.2),
+    point('research', 'objects', 600, 200, 0.11),
+    point('research', 'objects', 1200, 400, 0.2501),
   ];
 }
 
@@ -343,24 +344,31 @@ test('the probe results: r, the live and crafted envelopes, the work unit and ev
   expect(results.readMs).toBe(0.5);
   expect(results.live).toEqual([
     { position: 1, bytes: 5000, tokens: 1000, slowestMs: 1.5 },
-    { position: 2, bytes: 20_000, tokens: 4000, slowestMs: 6 },
+    { position: 2, bytes: 20_000, tokens: 4000, slowestMs: 6.5 },
   ]);
-  // e: the larger of (1.5 − 0.5) ÷ 1000 and (6 − 0.5) ÷ 4000.
-  expect(results.liveCosts).toEqual({ slopeMs: 0.0015, envelopeMs: 0.001375 });
+  // The slope is (6.5 − 1.5) ÷ 3000, with an intercept of −1/6, neither 0 nor r. e is the larger
+  // of (1.5 − 0.5) ÷ 1000 and (6.5 − 0.5) ÷ 4000.
+  expect(results.liveCosts).toEqual({ slopeMs: 0.001667, envelopeMs: 0.0015 });
   // A from numbers, 4 ÷ 1000; B from the 1 KiB strings, (0.2 − 0.004 × 40) ÷ 10,000.
   expect(results.crafted).toEqual({ tokenMs: 0.004, byteMs: 0.000004 });
-  // The work unit costs 0.0005 ms a unit at every count (linear), so 800 units cost the same.
+  // c = 0.2501 ÷ 400 = 0.00062525 at N = 400, with the fitted k = 1.16125 (unrounded), so
+  // c × (n ÷ 400)^(k − 1) at 100 and 800 units.
   expect(results.workUnit).toMatchObject({
     units: [100, 200, 400],
-    atLargestMs: 0.0005,
+    atLargestMs: 0.0006253,
     atSmallestMs: 0.0005,
-    atMaxWorkMs: 0.0005,
+    atMaxWorkMs: 0.0006992,
     maxWork: 800,
   });
-  expect(results.ratios.tokenCost).toEqual({ largest: 8, smallest: 8, maxWork: 8 });
-  expect(results.ratios.byteCost).toEqual({ largest: 0.008, smallest: 0.008, maxWork: 0.008 });
-  expect(results.ratios.liveEnvelope).toEqual({ largest: 2.75, smallest: 2.75, maxWork: 2.75 });
-  expect(results.ratios.liveSlope).toEqual({ largest: 3, smallest: 3, maxWork: 3 });
+  // Each ratio from unrounded costs, then rounded up.
+  expect(results.ratios.tokenCost).toEqual({ largest: 6.398, smallest: 8, maxWork: 5.721 });
+  expect(results.ratios.byteCost).toEqual({
+    largest: 0.006398,
+    smallest: 0.008,
+    maxWork: 0.005721,
+  });
+  expect(results.ratios.liveEnvelope).toEqual({ largest: 2.4, smallest: 3, maxWork: 2.146 });
+  expect(results.ratios.liveSlope).toEqual({ largest: 2.666, smallest: 3.334, maxWork: 2.384 });
   expect(results.shapes).toContainEqual({
     shape: 'plain strings',
     chunkBytes: 1024,

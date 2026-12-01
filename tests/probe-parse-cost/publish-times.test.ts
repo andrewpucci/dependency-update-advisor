@@ -120,6 +120,12 @@ test('the reader runs on a clock that advances, as production passes it', async 
   const first = now();
   await new Promise((resolve) => setTimeout(resolve, 5));
   expect(now()).toBeGreaterThan(first);
+  // The reader itself reads that clock on every token: a read of about a million tokens outlasts a
+  // 1 ms total timeout, which a reader on a constant clock would never reach.
+  const body = new TextEncoder().encode(publishTimeBody('numbers', 2_000_000));
+  await expect(
+    probeRead(body, CHUNK_BYTES, { totalTimeoutMs: 1, requestTimeoutMs: 1 }),
+  ).resolves.toEqual({ kind: 'unavailable', reason: 'timeout' });
 });
 
 test('a live packument is read under its own name, for its latest version or else its last', () => {
