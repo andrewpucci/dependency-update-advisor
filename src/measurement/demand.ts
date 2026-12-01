@@ -24,9 +24,11 @@ export function newestDependabotRun<T extends { actor?: unknown }>(runs: readonl
 /**
  * Why a measured run's research did not complete. When a collector stopped at a register cap, this
  * names the cap, the count it measured, and the cap's value; otherwise it reports the run's result.
+ * It takes the run's result, or the report's, which wraps it in the trusted snapshot's outcome.
  */
 export function incompleteRunMessage(result: unknown): string {
-  const gaps: unknown[] = record(result, ['gaps']) && Array.isArray(result.gaps) ? result.gaps : [];
+  const run = record(result, ['kind', 'value']) && result.kind === 'ready' ? result.value : result;
+  const gaps: unknown[] = record(run, ['gaps']) && Array.isArray(run.gaps) ? run.gaps : [];
   for (const gap of gaps) {
     if (!record(gap, ['source', 'limit', 'count']) || typeof gap.limit !== 'string') continue;
     const cap = REGISTER.get(gap.limit);

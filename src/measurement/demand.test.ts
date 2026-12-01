@@ -8,6 +8,7 @@ import {
   labelShare,
   measureAssembled,
   measuredUnits,
+  type MeasuredAssembly,
   newestDependabotRun,
   readerShare,
   researchedCounts,
@@ -16,6 +17,10 @@ import { buildRegister, limit, REGISTER } from '../limits.js';
 import { createNpmPublishTimeReader } from '../evidence/npm-publish-times.js';
 import { scaledDefinitions } from './scale.js';
 import type { ChangeEvidence, EvidenceReason, EvidenceStatus, PacketChange } from '../schema.js';
+import { validateReviewPacket } from '../schema.js';
+import type { PacketAssemblyResult } from '../packet.js';
+import type { ResearchResult } from '../research.js';
+import { upstreamScenario } from '../../tests/parity/upstream.js';
 
 const fakeFetch =
   (body = 'abc', status = 200) =>
@@ -859,6 +864,18 @@ test('an incomplete run names the packet cap a collector stopped at, with its co
   );
 });
 
+test('an incomplete run reported inside its trusted snapshot still names its cap', () => {
+  // A single-PR run passes the report's result, which the snapshot wraps.
+  const cap = limit('packet.changes');
+  const gaps = [{ source: 'npm', reason: 'budget', limit: 'packet.changes', count: cap + 15 }];
+  expect(incompleteRunMessage({ kind: 'ready', value: { packet: 'incomplete', gaps } })).toBe(
+    `npm collection stopped at packet.changes: measured ${cap + 15}, over the cap of ${cap} (count)`,
+  );
+  expect(incompleteRunMessage({ kind: 'unavailable' })).toBe(
+    'research did not complete: {"kind":"unavailable"}',
+  );
+});
+
 const GRAPHQL = 'https://api.github.com/graphql';
 const post = (query = 'q') => ({ method: 'POST', body: JSON.stringify({ query }) });
 const graphqlBody = (cost: unknown) => JSON.stringify({ data: { rateLimit: { cost } } });
@@ -986,7 +1003,7 @@ const member = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 const collected = [
-  { id: 'declaration', basis: 'manifest', ecosystem: 'npm', role: 'direct', kind: 'update' },
+  { id: 'declaration', basis: 'declaration', ecosystem: 'npm', role: 'direct', kind: 'update' },
   member('direct', { role: 'direct' }),
   member('unknown', { role: 'unknown' }),
   member('added', { kind: 'addition', from: null }),
@@ -1039,13 +1056,46 @@ test('measured units stay the same whatever research finds, unlike the researche
 });
 
 // The measured run around research: what `run.demand.ts` reports for each packet and research outcome.
-const readyPacket = { changes: collected, sources: [], findings: [] };
+// The ready packet is validated, as packet assembly hands it to research.
+async function assembledReady() {
+  const fixture = await upstreamScenario();
+  const validated = validateReviewPacket(
+    {
+      version: 1,
+      ...fixture.expected,
+      changes: fixture.input.changes,
+      sources: fixture.input.sources,
+      findings: fixture.input.findings,
+      coverage: fixture.coverage,
+      relationships: fixture.relationships,
+      reachability: [],
+      retryAfter: null,
+    },
+    fixture.expected,
+  );
+  if (!validated.ok) throw new Error(`fixture packet: ${JSON.stringify(validated)}`);
+  return {
+    kind: 'ready',
+    packet: validated.packet,
+    droppedOptional: [],
+  } as const satisfies PacketAssemblyResult;
+}
 const notReady = { units: {}, researched: {}, coverage: {}, completed: false };
+const researchReady = (
+  packet: Awaited<ReturnType<typeof assembledReady>>['packet'],
+  unavailable: Extract<ResearchResult, { kind: 'ready' }>['unavailable'] = [],
+): ResearchResult => ({
+  kind: 'ready',
+  packet,
+  unavailable,
+  upstreamAttempts: [],
+  signalAttempts: [],
+});
 
-test.each([
+test.each<[PacketAssemblyResult, MeasuredAssembly['result']]>([
   [
-    { kind: 'incomplete', gaps: [{ source: 'npm' }] },
-    { packet: 'incomplete', gaps: [{ source: 'npm' }] },
+    { kind: 'incomplete', gaps: [{ source: 'npm', reason: 'budget' }] },
+    { packet: 'incomplete', gaps: [{ source: 'npm', reason: 'budget' }] },
   ],
   [
     { kind: 'context-failure', category: 'context' },
@@ -1054,9 +1104,9 @@ test.each([
   [{ kind: 'stale' }, { packet: 'stale', session: 'unavailable' }],
   [{ kind: 'internal-failure' }, { packet: 'internal-failure', session: 'unavailable' }],
 ])('a %o packet is not researched or measured', async (assembled, result) => {
-  const research = vi.fn();
+  const research = vi.fn(async () => researchReady((await assembledReady()).packet));
   // Not the run's initial 'not opened', so a result that ignores the session's outcome fails.
-  expect(await measureAssembled(assembled as never, research, () => 'unavailable')).toEqual({
+  expect(await measureAssembled(assembled, research, () => 'unavailable')).toEqual({
     ...notReady,
     result,
   });
@@ -1064,47 +1114,55 @@ test.each([
 });
 
 test('a run whose research fails keeps the packet units but is not completed', async () => {
-  const research = vi.fn(async () => ({ kind: 'internal-failure' as const }));
-  const run = await measureAssembled(
-    { kind: 'ready', packet: readyPacket } as never,
-    research,
-    () => 'ready',
-  );
-  expect(research).toHaveBeenCalledWith(readyPacket);
+  const assembled = await assembledReady();
+  const research = vi.fn(async (): Promise<ResearchResult> => ({ kind: 'internal-failure' }));
+  const run = await measureAssembled(assembled, research, () => 'ready');
+  // Researching twice would double the demand the run measures.
+  expect(research).toHaveBeenCalledTimes(1);
+  expect(research).toHaveBeenCalledWith(assembled.packet);
   expect(run).toEqual({
     ...notReady,
-    units: measuredUnits(collected),
+    units: measuredUnits(assembled.packet.changes),
     result: { research: 'internal-failure' },
   });
 });
 
-test('a completed run takes units from the packet and the rest from research', async () => {
-  // The researched packet differs from the assembled one in every count, so a field read from the
-  // wrong packet, or two fields swapped, shows.
-  const researchedPacket = {
-    changes: collected.slice(0, 3).map((change) =>
-      'basis' in change
-        ? change
-        : {
-            ...change,
-            evidence: { vulnerability: { status: 'available', reasons: [], sourceIds: ['s'] } },
-          },
-    ),
-    sources: [{ id: 's', kind: 'release', provenance: { kind: 'upstream', url: 'u' } }],
-    findings: [{ id: 'finding' }],
+test('research that throws ends the measured run with its error, not a failed result', async () => {
+  // The corpus pushes a row for every measured run that returns, so a swallowed error would be
+  // reported as a run that did not complete instead of failing the measurement.
+  const error = new Error('research threw');
+  const research = async (): Promise<ResearchResult> => {
+    throw error;
   };
-  const unavailable = [{ stage: 'signals', reason: 'budget' }];
+  await expect(measureAssembled(await assembledReady(), research, () => 'ready')).rejects.toBe(
+    error,
+  );
+});
+
+test('a completed run takes units from the packet and the rest from research', async () => {
+  const assembled = await assembledReady();
+  const { packet } = assembled;
+  // Research returns one member fewer, so a field read from the wrong packet, or two fields
+  // swapped, shows.
+  const dropped = packet.changes.findIndex((change) => !('basis' in change));
+  const researchedPacket = {
+    ...packet,
+    changes: packet.changes.filter((_, index) => index !== dropped),
+  };
+  const unavailable = [{ stage: 'signals', reason: 'budget' }] as const;
   const run = await measureAssembled(
-    { kind: 'ready', packet: readyPacket } as never,
-    async () => ({ kind: 'ready', packet: researchedPacket, unavailable }) as never,
+    assembled,
+    async () => researchReady(researchedPacket, unavailable),
     () => 'ready',
   );
-  expect(measuredUnits(researchedPacket.changes)).not.toEqual(measuredUnits(collected));
+  expect(measuredUnits(researchedPacket.changes)).not.toEqual(measuredUnits(packet.changes));
+  expect(researchedCounts(researchedPacket)).not.toEqual(researchedCounts(packet));
+  expect(coverageCounts(researchedPacket.changes)).not.toEqual(coverageCounts(packet.changes));
   expect(run).toEqual({
     result: { unavailable },
-    units: measuredUnits(collected),
+    units: measuredUnits(packet.changes),
     researched: researchedCounts(researchedPacket),
-    coverage: coverageCounts(researchedPacket.changes as never),
+    coverage: coverageCounts(researchedPacket.changes),
     completed: true,
   });
   expect(run.coverage).not.toEqual({});
