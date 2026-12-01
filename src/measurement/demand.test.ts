@@ -6,8 +6,10 @@ import {
   incompleteRunMessage,
   labelReader,
   labelShare,
+  measuredUnits,
   newestDependabotRun,
   readerShare,
+  researchedCounts,
 } from './demand.js';
 import { buildRegister, limit, REGISTER } from '../limits.js';
 import { createNpmPublishTimeReader } from '../evidence/npm-publish-times.js';
@@ -966,4 +968,71 @@ test('the GraphQL cost never reaches the report as a body or URL', async () => {
   const text = JSON.stringify(recorder.report({}));
   expect(text).not.toContain('SECRET');
   expect(text).not.toContain('/graphql');
+});
+
+// A declaration record and members across roles, kinds, and ecosystems, before research. Each
+// eligibility count differs from the others, so a swapped or misnamed key shows.
+const side = { name: 'pkg', version: '1.0.0' };
+const unresearched = { status: 'unavailable', reasons: ['missing'], sourceIds: [] };
+const member = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  ecosystem: 'npm',
+  role: 'transitive',
+  kind: 'update',
+  from: side,
+  to: side,
+  evidence: { vulnerability: unresearched },
+  ...overrides,
+});
+const collected = [
+  { id: 'declaration', basis: 'manifest', ecosystem: 'npm', role: 'direct', kind: 'update' },
+  member('direct', { role: 'direct' }),
+  member('unknown', { role: 'unknown' }),
+  member('added', { kind: 'addition', from: null }),
+  member('removed', { kind: 'removal', to: null }),
+  member('uv', { ecosystem: 'uv' }),
+  member('action', { ecosystem: 'actions', role: 'direct' }),
+  member('action-2', { ecosystem: 'actions' }),
+];
+
+test('measured units are the counts research shares scale with, never declaration records', () => {
+  expect(measuredUnits(collected)).toEqual({
+    direct: 2,
+    transitive: 5,
+    added: 1,
+    removed: 1,
+    'eligible.malware': 7,
+    'eligible.publishTimes': 4,
+    'eligible.registry': 4,
+    'eligible.metadata': 1,
+    'eligible.upstream': 2,
+  });
+});
+
+test('measured units stay the same whatever research finds, unlike the researched counts', () => {
+  // Measurement tooling item 3: a re-measure at the same revision gives the same units, though
+  // upstream data, and so the researched packet, may differ between the two runs.
+  const before = { changes: collected, sources: [], findings: [] };
+  const found = { status: 'available', reasons: [], sourceIds: ['release'] };
+  const after = {
+    changes: collected.map((change) =>
+      'basis' in change ? change : { ...change, evidence: { vulnerability: found } },
+    ),
+    // Two upstream release sources share one release, and one release source is not upstream.
+    sources: [
+      { id: 'release', kind: 'release', provenance: { kind: 'upstream', url: 'u' } },
+      { id: 'release-again', kind: 'release', provenance: { kind: 'upstream', url: 'u' } },
+      { id: 'registry', kind: 'release', provenance: { kind: 'registry', url: 'v' } },
+    ],
+    findings: [{ id: 'finding' }, { id: 'other-finding' }],
+  };
+  expect(researchedCounts(after)).toEqual({
+    records: 8,
+    releaseSources: 1,
+    sources: 3,
+    findings: 2,
+    packetBytes: Buffer.byteLength(JSON.stringify(after)),
+  });
+  expect(researchedCounts(after)).not.toEqual(researchedCounts(before));
+  expect(measuredUnits(after.changes)).toEqual(measuredUnits(before.changes));
 });

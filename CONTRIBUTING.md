@@ -167,9 +167,13 @@ It reads the PR's snapshot, collectors, and public research sources with the
 model stubbed, and writes nothing to GitHub. `MEASURE_REPO` (default this
 repository), `MEASURE_CI_WORKFLOW` (default `.github/workflows/ci.yml`), and
 `MEASURE_OUT` (a JSON report path) are optional. The report holds counts per
-research stage and host, repeated-URL requests, stage stop reasons, inventory
-units, and members' evidence states and reasons per category; it records no
-URL, header, token, or response body. Share only aggregate counts for consumer
+research stage and host, repeated-URL requests, stage stop reasons, `units`
+(the counts research shares scale with, taken from the packet before research,
+so a re-measure at the same revision gives the same units), `researched`
+(the packet's record count, and counts read off the researched packet that
+follow upstream data), and
+members' evidence states and reasons per category; it records no URL, header,
+token, or response body. Share only aggregate counts for consumer
 repositories.
 
 `MEASURE_TARGETS_OUT` (a path under `.context/`) also writes the advisory and
