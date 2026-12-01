@@ -556,6 +556,84 @@ test("a failed member's partial additions are removed", async () => {
   expect(result.lookups.filter((l) => l.memberId === anchor.id && l.lookup !== null)).toEqual([]);
 });
 
+test('a member whose findings conflict after one was added keeps none of its new findings', async () => {
+  const { input } = await fixture(false, 3);
+  const anchor = input.changes.find(
+    (c) => !('basis' in c) && (c.to as { name: string } | null)?.name === 'fixture-anchor',
+  )!;
+  // A prior stage already cites the advisory for the proposed target, at a different severity.
+  const prior: PacketSource = {
+    id: 'prior-advisory-source',
+    kind: 'advisory',
+    ecosystems: ['npm'],
+    memberIds: [anchor.id],
+    status: 'available',
+    reasons: [],
+    provenance: {
+      kind: 'upstream',
+      url: advisory.html_url,
+      title: 'Prior advisory citation',
+      excerpt: 'A prior stage cited this advisory for the proposed target.',
+      excerptTruncated: false,
+      subjects: [{ memberId: anchor.id, side: 'head', value: '1.1.0' }],
+      range: { from: null, to: '1.1.0' },
+      advisoryId: advisory.ghsa_id,
+    },
+  };
+  const claim = {
+    id: 'prior-vulnerability',
+    memberId: anchor.id,
+    kind: 'vulnerability' as const,
+    applicability: 'affects_proposed' as const,
+    severity: 'low' as const,
+    references: [prior.id],
+    rationale: 'A prior stage rated this advisory low.',
+    remediation: [],
+    validation: [],
+  };
+  const independent = {
+    ...advisory,
+    ghsa_id: 'GHSA-dddd-eeee-ffff',
+    html_url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff',
+  };
+  // The independent record is attached first, so its finding is added before the conflict.
+  const reader = () => {
+    const opened = createAdvisoryReader(advisoryLimits, {
+      now: () => 0,
+      fetch: async (url) =>
+        Response.json(affects(url, 'fixture-anchor@1.1.0') ? [independent, advisory] : []),
+    });
+    if (opened.kind !== 'ready') throw new Error('reader');
+    return opened;
+  };
+  const plain = reader();
+  const baseline = await enrichAdvisories(input, { reader: plain });
+  plain.close();
+  const claimed = reader();
+  const result = await enrichAdvisories(
+    { ...input, sources: [...input.sources, prior], findings: [claim] },
+    { reader: claimed },
+  );
+  claimed.close();
+  if (baseline.kind !== 'enriched' || result.kind !== 'enriched') throw new Error('evidence');
+  // Without the prior claim the member gets both findings, so a kept partial one is observable.
+  expect(baseline.findings.filter((f) => f.memberId === anchor.id)).toHaveLength(2);
+  expect(result.findings.filter((f) => f.memberId === anchor.id)).toEqual([claim]);
+  const failed = vulnerability(result, anchor.id);
+  expect(failed).toEqual({
+    status: 'unavailable',
+    reasons: ['conflict'],
+    sourceIds: [expect.any(String)],
+  });
+  // The gap source the member cites carries the same reason as its coverage.
+  expect(result.sources.find((s) => s.id === failed.sourceIds[0])).toMatchObject({
+    status: 'unavailable',
+    reasons: ['conflict'],
+  });
+  for (const member of input.changes.filter((c) => !('basis' in c) && c.id !== anchor.id))
+    expect(vulnerability(result, member.id)).toEqual(vulnerability(baseline, member.id));
+});
+
 const BATCHED = 'A complete batched query checked reviewed advisories for this target.';
 const lookupSources = (output: { sources: readonly PacketSource[] }) =>
   output.sources.filter(

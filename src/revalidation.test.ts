@@ -253,6 +253,33 @@ test('keeps members in priority order within packet limits', async () => {
       expect(byId(id)?.evidence[key], `${id} ${key}`).toEqual(reverted(packet, id, key, BUDGET));
 });
 
+test('a member whose research alone is over a packet limit is reverted for budget, not as invalid', async () => {
+  const { fixture, packet, enriched, members } = await enrichedResult();
+  // Last in priority, so the kept prefix is every other member and only this one reverts.
+  const over = members.at(-1)!;
+  const carries = (candidate: unknown) =>
+    enrichedMembers(
+      { changes: (candidate as Packet).changes.filter((change) => change.id === over) },
+      packet,
+    ) > 0;
+  expect(carries(enriched)).toBe(true);
+  rejects = (candidate) =>
+    carries(candidate) ? { ok: false, error: { category: 'budget', field: 'packet' } } : null;
+  const result = reconcilePacket({
+    collected: packet,
+    enriched: enrichedInput(enriched),
+    trusted: fixture.expected,
+    priority: members,
+  });
+  // Mutation "any failure alone is bad": the member is reverted as malformed.
+  expect(result.reasons).toEqual(['budget']);
+  expect(result.whole).toBe(false);
+  expect(result.reverted).toEqual(new Map([[over, 'budget']]));
+  const change = result.packet.changes.find((candidate) => candidate.id === over);
+  for (const key of RESEARCH.filter((category) => category in (change?.evidence ?? {})))
+    expect(change?.evidence[key], key).toEqual(reverted(packet, over, key, BUDGET));
+});
+
 test('over a packet limit, strips the lowest-priority members’ optional signals before any required research', async () => {
   const { fixture, packet, enriched, members } = await enrichedResult();
   const keep = 1;
