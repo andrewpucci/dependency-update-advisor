@@ -270,6 +270,18 @@
     "reason": "measurement: a count of members, units or PRs in a recorded run, not a register value"
   },
   {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "**Chunks.** Every body, live or crafted, is fed to the reader in 64 KiB chunks.",
+    "values": [65536],
+    "reason": "probe parameter: the 64 KiB chunk size the proposed publish-times probe feeds bodies in, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "is also timed in 1 KiB chunks, below `limit:packet.textBytes`, where the",
+    "values": [1024],
+    "reason": "probe parameter: the 1 KiB chunk size the proposed publish-times probe also times, not a register value"
+  },
+  {
     "file": "docs/specs/SPEC-review-packet.md",
     "line": "[scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)",
     "values": [115],
