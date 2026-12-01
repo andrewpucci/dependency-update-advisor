@@ -2054,6 +2054,17 @@ Decisions confirmed by the user on 2026-11-30:
   chose to rewrite the amendment around a committed probe instead of fixing
   the first revision's weights, and after the second and third reviews, to
   fix all of their findings.
+- **Rule out raising the work cap.** Raising `limit:research.maxWork` about
+  six times, as the heaviest corpus PRs would need, would let a slow runner
+  spend more than the evidence deadline parsing. Coverage comes from charging
+  tokens at their measured cost instead.
+- **The tracking issue** is a new task issue, linked from #480 and the #350 R1
+  result. Both are closed, as is #372.
+- **Keep the top size at four times today's share.** At
+  `limit:job.maxEvidenceDeadlineMs` and a charge near a quarter of a unit, the
+  share could reach about twice that, so P3 caps the share at the largest size
+  timed or extends the probe. A top size from the share at that deadline would
+  roughly double an hour-long run, and the heap at that size is not confirmed.
 
 ### Token weight scratch measurements
 
@@ -2169,7 +2180,7 @@ cost a read, r.
 top size. The top size is four times
 `limit:signals.publishTimes.maxTotalBytesMax` at the defaults: fixed by
 today's register, not by the weights it informs, and large enough to cover a
-share up to four times today's (open question 3). By the third review's
+share up to four times today's (see Decisions). By the third review's
 estimate, the three invocations take about an hour on the scratch machine.
 
 - Token-dense: numbers, long numbers of hundreds of digits each, `null`,
@@ -2344,22 +2355,12 @@ proposes the charge. It must cover each of these:
   cut tokens about 2.8 times, but the extractor relies on streamed chunks to
   stop reading long keys and strings, so a whole string would sit in memory.
 - Raising the evidence deadline.
+- Raising `limit:research.maxWork` (see Decisions).
 
 ### Token weight open questions
 
-1. **Whether to rule out raising the work cap.** Best guess: rule it out. It
-   came from the agent's recommendation, not a user decision. Raising
-   `limit:research.maxWork` about six times, as the heaviest corpus PRs would
-   need, would let a slow runner spend more than the evidence deadline
-   parsing. But the user first asked whether to raise the budget.
-2. **Tracking issue.** Best guess: a new task issue linked from #480 and the
-   #350 R1 result. Both are closed, as is #372.
-3. **The top size.** Best guess, and what this revision specifies: four times
-   today's share. At `limit:job.maxEvidenceDeadlineMs` and a charge near a
-   quarter of a unit, the share could reach about twice that, so P3 caps the
-   share at the largest size timed or extends the probe. The alternative, a
-   top size from the share at that deadline, roughly doubles an hour-long run,
-   and the heap at that size is not yet confirmed.
+None. The user decided the earlier three (the work cap, the tracking issue and
+the top size) on 2026-11-30; see Decisions.
 
 ### Token weight review record
 
@@ -2433,8 +2434,8 @@ eight non-blocking findings. The user chose to fix all of them:
 - **Non-blocking, resolved:**
   - the rounding of 0 and the order of rounding, with ratios from unrounded
     costs;
-  - the top size, kept at four times pending open question 3, with the run's
-    estimated length;
+  - the top size, kept at four times (the user agreed, see Decisions), with
+    the run's estimated length;
   - P1's token count on the reader's slices, the live version and name, the
     wrapper's scope, the nesting depth, and the fitted smallest-count cost;
   - criterion 1's combine test, on at least 3 invocations;
