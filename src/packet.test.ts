@@ -151,6 +151,27 @@ test.each([
   });
 });
 
+test.each([
+  ['npm', 'w2.npm.maxRetainedBytes'],
+  ['npm', 'w2.graph.maxGraphWork'],
+  ['actions', 'w2.actions.maxRetainedBytes'],
+  ['uv', 'w2.graph.maxRetainedBytes'],
+] as const)("keeps the %s collector's stopping cap %s with its count", async (source, limit) => {
+  const stopped = async () => ({ kind: 'unavailable', reason: 'budget', limit, count: 9_378 });
+  const collectors = { npm: collector('npm'), actions: collector('actions'), uv: collector('uv') };
+  const result = await assembleReviewPacket({
+    trusted,
+    isCurrent: () => true,
+    openSession: async () => ({ close: () => undefined }),
+    collectors: { ...collectors, [source]: stopped },
+    inventorySource: null,
+  });
+  expect(result).toEqual({
+    kind: 'incomplete',
+    gaps: [{ source, reason: 'budget', limit, count: 9_378 }],
+  });
+});
+
 test('names the packet as the gap when validation rejects the assembled evidence', async () => {
   const result = await assembleReviewPacket({
     trusted,

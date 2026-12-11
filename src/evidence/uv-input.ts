@@ -3,7 +3,7 @@ import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from '../event.js';
 import type { LimitId } from '../limits.js';
 import { packetLimits, type EvidenceReason } from '../schema.js';
-import { isEvidencePath, isPlainObject, byCodeUnit } from './common.js';
+import { isEvidencePath, isPlainObject, byCodeUnit, CollectorFailure } from './common.js';
 import type { UvMetadata, UvMetadataResult, UvFileSnapshot } from './uv.js';
 import type { UvLock, UvPackage, UvSelector, UvSource } from './uv-lock.js';
 import type { UvManifest } from './uv-manifest.js';
@@ -21,23 +21,8 @@ export const uvReasons: readonly EvidenceReason[] = [
   'conflict',
   'unknown',
 ];
-/**
- * The register cap a uv stop exceeded and the count measured against it when the stop was taken.
- * An incremental check stops at the first count over the cap, so its count is a lower bound.
- */
-export type UvCapStop = Readonly<{ limit: LimitId; count: number }>;
-/** A uv failure; a `budget` failure always names the register cap that stopped it. */
-export class UvGraphFailure extends Error {
-  readonly reason: EvidenceReason;
-  readonly cap?: UvCapStop;
-  constructor(reason: Exclude<EvidenceReason, 'budget'>);
-  constructor(reason: 'budget', cap: UvCapStop);
-  constructor(reason: EvidenceReason, cap?: UvCapStop) {
-    super(reason);
-    this.reason = reason;
-    if (cap) this.cap = cap;
-  }
-}
+/** A uv graph failure; a `budget` failure always names the register cap that stopped it. */
+export class UvGraphFailure extends CollectorFailure {}
 /** A stop at a register cap, which `reconcileUvGraph` reports beside its `budget` reason. */
 export function capStop(limit: LimitId, count: number): UvGraphFailure {
   return new UvGraphFailure('budget', { limit, count });

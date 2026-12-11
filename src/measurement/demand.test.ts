@@ -28,6 +28,7 @@ import type { PacketAssemblyResult } from '../packet.js';
 import type { SnapshotResult } from '../snapshot.js';
 import type { ResearchResult } from '../research.js';
 import { upstreamScenario } from '../../tests/parity/upstream.js';
+import { atSettings } from '../../tests/support/settings.js';
 
 const fakeFetch =
   (body = 'abc', status = 200) =>
@@ -872,6 +873,10 @@ test('an incomplete run names the packet cap a collector stopped at, with its co
 });
 
 test.each([
+  ['npm', 'w2.npm.maxRetainedBytes', 'npm collection'],
+  ['npm', 'w2.graph.maxGraphWork', 'npm collection'],
+  ['npm', 'w2.graph.maxRetainedBytes', 'npm collection'],
+  ['actions', 'w2.actions.maxRetainedBytes', 'actions collection'],
   ['uv', 'w2.graph.maxGraphWork', 'uv collection'],
   ['uv', 'w2.uv.maxRetainedBytes', 'uv collection'],
   ['packet', 'packet.bytes', 'packet assembly'],
@@ -884,6 +889,20 @@ test.each([
   };
   expect(incompleteRunMessage(result)).toBe(
     `${stage} stopped at ${id}: measured ${cap.value + 1}, over the cap of ${cap.value} (${cap.unit})`,
+  );
+});
+
+test("an incomplete run gives the cap's value at the run's settings, not the default", () => {
+  const id = 'w2.actions.maxRetainedBytes';
+  const result = {
+    packet: 'incomplete',
+    gaps: [{ source: 'actions', reason: 'budget', limit: id, count: 9_378 }],
+  };
+  expect(
+    atSettings({ 'limits.evidenceBytes.actionsRetained': 1 }, () => incompleteRunMessage(result)),
+  ).toBe(`actions collection stopped at ${id}: measured 9378, over the cap of 1 (bytes)`);
+  expect(incompleteRunMessage(result)).toBe(
+    `actions collection stopped at ${id}: measured 9378, over the cap of ${limit(id)} (bytes)`,
   );
 });
 

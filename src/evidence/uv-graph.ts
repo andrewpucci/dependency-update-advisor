@@ -8,13 +8,13 @@ import type {
   InventoryCoverage,
   PacketRevision,
 } from '../schema.js';
-import { freeze } from './common.js';
+import { failureResult, freeze, type CapStop } from './common.js';
 import type { UvMetadata, UvGap, UvRootSnapshot } from './uv.js';
 import { uvRootInventory } from './uv-inventory.js';
 import { prepareUvOutput, finishUvOutput } from './uv-output.js';
 import { startUvRelationships, proveUvRelationships } from './uv-paths.js';
 import { startUvCorroboration, corroborateUv } from './uv-corroboration.js';
-import { parseGraphInput, UvGraphFailure, type GraphWork, type UvCapStop } from './uv-input.js';
+import { parseGraphInput, UvGraphFailure, type GraphWork } from './uv-input.js';
 
 export type UvChange = Extract<PacketChange, { ecosystem: 'uv' }>;
 export type UvObservation = {
@@ -57,7 +57,7 @@ type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonl
 export type UvGraphResult =
   | DeepReadonly<UvInventory>
   | { readonly kind: 'invalid' | 'obsolete' }
-  | ({ readonly kind: 'unavailable'; readonly reason: UvGap['reason'] } & Partial<UvCapStop>);
+  | ({ readonly kind: 'unavailable'; readonly reason: UvGap['reason'] } & Partial<CapStop>);
 export function addGap(result: UvInventory, gap: UvGap) {
   if (
     !result.gaps.some(
@@ -191,14 +191,6 @@ export function reconcileUvGraph(input: unknown): UvGraphResult {
     proveUvRelationships(result, contexts, work, limits.maxRetainedBytes, relationships);
     return finishUvOutput(result, limits.maxRetainedBytes);
   } catch (error) {
-    if (!(error instanceof UvGraphFailure)) return { kind: 'invalid' };
-    return error.cap
-      ? {
-          kind: 'unavailable',
-          reason: error.reason,
-          limit: error.cap.limit,
-          count: error.cap.count,
-        }
-      : { kind: 'unavailable', reason: error.reason };
+    return error instanceof UvGraphFailure ? failureResult(error) : { kind: 'invalid' };
   }
 }

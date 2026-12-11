@@ -3,7 +3,7 @@ import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding, type RepositoryIdentity } from '../event.js';
 import type { GithubReadSession, GithubFileResult, GithubDiscovery } from '../github-read.js';
 import type { EvidenceReason, PacketRevision } from '../schema.js';
-import { byCodeUnit, isEvidencePath, longestFittingPrefix } from './common.js';
+import { byCodeUnit, capStopResult, isEvidencePath, longestFittingPrefix } from './common.js';
 import { readManifest, type UvManifest } from './uv-manifest.js';
 import { readLock, type UvLock } from './uv-lock.js';
 import {
@@ -469,9 +469,7 @@ function finish(state: State): UvMetadataResult {
     (count) => prefix(state, count),
     fits,
   );
-  return trimmed
-    ? detach(trimmed)
-    : { kind: 'unavailable', reason: 'budget', limit: 'w2.uv.maxRetainedBytes', count: full };
+  return trimmed ? detach(trimmed) : capStopResult('w2.uv.maxRetainedBytes', full);
 }
 /** Bound immutable D1 reads only. U2 must consume all gaps before making any inventory claim. */
 export async function collectUvMetadata(
