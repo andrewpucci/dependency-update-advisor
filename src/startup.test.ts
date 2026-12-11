@@ -421,9 +421,11 @@ function slowModelDependencies(github: ReturnType<typeof mockGithub>, clock: { n
 }
 
 test('records the normal outcome when the model step ends after the 240 s evidence window', async () => {
-  const control = await start(mockGithub({ changes: await upstreamScenario() }));
-  expect(control.stderr).toHaveLength(1);
-  const github = mockGithub({ changes: await upstreamScenario() });
+  const control = await start(await completeEvidenceGithub());
+  expect(control.stderr).toEqual([
+    'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (0 ms), max split depth 0; nothing was published.',
+  ]);
+  const github = await completeEvidenceGithub();
   const clock = { now: 0 };
   const late: string[] = [];
   const base = slowModelDependencies(github, clock);
@@ -439,9 +441,10 @@ test('records the normal outcome when the model step ends after the 240 s eviden
   // The final re-verification ran, and made its reads, after the evidence window.
   expect(late.some((path) => path.endsWith('/actions/runs/401'))).toBe(true);
   expect(late.some((path) => path.endsWith('/pulls/42'))).toBe(true);
-  expect(stderr).not.toEqual(control.stderr);
-  expect(stderr[0]).toContain('analysis 1 call (300000 ms), max split depth 0');
-  expect(stderr.join('')).not.toContain('internal-failure');
+  // The late run records the control's outcome, not `incomplete-evidence` (W2 Amendment 3, Never).
+  expect(stderr).toEqual([
+    'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (300000 ms), max split depth 0; nothing was published.',
+  ]);
   expect(code).toBe(NOT_WIRED_EXIT_CODE);
 });
 
