@@ -707,39 +707,51 @@ four:
 - The Git commit object's `message` is the same text as the compare entry's
   `commit.message`.
 
+Item 4 also relies on a fifth point that the probe, a linear comparison, did
+not test: `commits` lists exactly the commits reachable from the head and not
+from `merge_base_commit`. With more than one merge base (criss-cross merges),
+a commit reachable from the base but not from the reported merge base could
+be listed or not depending on which rule GitHub uses. See the open questions.
+
 ### File-list overflow: decision for review
 
 1. **First page.** Page 1 is read at `limit:upstream.comparePageSize`, as
    today. When it fits, nothing in this amendment applies.
-2. **One retry of page 1.** When page 1 is refused with `budget` while the
-   reader can still read, it is retried once, at one commit. The sizes
-   between are not tried on page 1. A page of one commit is the smallest
-   page 1 can be. If it fits, the file list fits, and the rest of the
-   comparison is read as the ladder reads it today after a first page of one
-   commit (items 3, 4, 5 and 7 unchanged). If a page of one commit is
-   refused too, no page 1 can be read, so no retry at another size can help.
-3. **File list dropped.** When page 1 at one commit is refused with `budget`
-   while the reader can still read, the comparison reads no file list. It
-   reads the commits from the second commit on, in pages after the first,
-   starting at page 2 of one commit. Those pages follow ladder items 2, 3, 4,
-   5 and 7: a refused page is retried smaller, pages grow back to full size,
-   and a page that claims a next page must hold its full size. The first
-   files-free page validates the comparison's identity and checks (base
+2. **One retry of page 1.** When page 1 is refused because its body exceeded the
+   per-response cap while the reader can still read, it is retried once, at one
+   commit. A `budget` refusal from any other limit, such as the reader's
+   `maxPages` count, which refuses a read without stopping the reader, is not a
+   size refusal: the comparison ends with it as ladder item 5 says. The sizes
+   between are not tried on page 1. A page of one commit is the smallest page 1
+   can be. If it fits, the file list fits, and the rest of the comparison is
+   read as the ladder reads it today after a first page of one commit (items 3,
+   4, 5 and 7 unchanged). If a page of one commit is refused too, no page 1 can
+   be read, so no retry at another size can help.
+3. **File list dropped.** When page 1 at one commit is refused because its body
+   exceeded the per-response cap while the reader can still read, the comparison
+   reads no file list. It reads the commits from the second commit on, in pages
+   after the first, starting at page 2 of one commit. Those pages follow ladder
+   items 2, 3, 4, 5 and 7: a refused page is retried smaller, pages grow back to
+   full size, and a page that claims a next page must hold its full size. The
+   first files-free page validates the comparison's identity and checks (base
    commit, merge base, `status`, `ahead_by`, `behind_by`, `total_commits`)
    exactly as page 1 does today, and every later page must agree with it.
 4. **The earliest commit.** Page 1's one commit, the first in comparison
-   order, is read another way. This step runs only when the files-free pages
-   read every other commit, so the count read is `total_commits` minus one.
+   order, is read another way. This step runs only when `total_commits` is
+   at least one and the files-free pages read every other commit, so the
+   count read is `total_commits` minus one. A comparison with no commits
+   (status `behind`) has no earliest commit, and none is looked for.
    1. When the head is not among the commits read, the earliest commit is
       the head. That is always so when `total_commits` is one.
    2. Otherwise, the candidates are the parents of the commits read that are
       neither among the commits read nor the merge base, in order of first
       appearance (commits in comparison order, each one's parents in listed
-      order). The earliest commit is always a candidate. It is in the range
-      and is not the head, so some commit in the range has it as a parent,
-      and every commit in the range except it was read. Every other
-      candidate is reachable from the merge base. So when there is one
-      candidate, it is the earliest commit, with no further read.
+      order). A parent or merge base whose `sha` is not 40 lowercase hex digits
+      is `malformed`. The earliest commit is always a candidate. It is in the
+      range and is not the head, so some commit in the range has it as a parent,
+      and every commit in the range except it was read. Every other candidate is
+      reachable from the merge base. So when there is one candidate, it is the
+      earliest commit, with no further read.
    3. With several candidates, each is checked in order until one is in the
       range. A check reads the comparison from the merge base to the
       candidate at page 2 of one commit, which carries no file list. Status
@@ -758,10 +770,13 @@ four:
       comparison's last commit is the head runs on the whole ordered list,
       with the earliest commit in its place.
    5. When the earliest commit is not read, the comparison keeps the others.
-      Its reasons add the failed step's reason: the reader's stop reason
-      when a read was refused unsent, `budget` when the commit object is
-      over the per-response cap (it is not retried smaller, since it holds
-      one commit), or the check's `conflict` or `malformed`.
+      Its reasons add `truncated`, since fewer commits were kept than
+      `total_commits` (item 5), and the failed step's reason: the reader's
+      stop reason when a read was refused unsent, the read's own reason when
+      a sent read failed (for example `rate_limit`, `timeout`, or `budget`
+      when a check page or the commit object is over the per-response cap;
+      neither is retried smaller, since each holds one commit), or the
+      check's `conflict` or `malformed`.
       When the files-free pages did not read every other commit, the
       earliest commit is not looked for, and `truncated` already records the
       missing commits, as today.
@@ -786,13 +801,14 @@ four:
    content.
 7. **Evidence text.** The compare source text keeps its first line (exact
    commits and the partial statement). Next comes a line saying that the
-   changed-file list was not read because it did not fit the response limit,
-   so no file changes were reviewed. When the earliest commit was not read,
-   another line says that one commit's message is missing. Then come the
-   commit messages, in comparison order. There is no patch text. The notes
-   come before the messages so that cutting the excerpt at
-   `limit:packet.textBytes` never removes them. The exact wording is left to
-   the implementation and its tests.
+   changed-file list was not read because the comparison's first page did not
+   fit the response limit, so no file changes were reviewed. The line does not
+   say the file list alone was too large: a first commit whose message is over
+   the cap refuses page 1 the same way. When the earliest commit was not read,
+   another line says that one commit's message is missing. Then come the commit
+   messages, in comparison order. There is no patch text. The notes come before
+   the messages so that cutting the excerpt at `limit:packet.textBytes` never
+   removes them. The exact wording is left to the implementation and its tests.
 8. **Attempts.** The compare attempt records every reason, as today. A
    second attempt records the file list alone: stage `compare`, target
    `<base>...<head> changed files`, the comparison's URL as the compare
@@ -826,7 +842,8 @@ four:
       not looked for.
     - During the candidate checks or the commit object read: every other
       commit is kept, and the comparison is `partial` with `budget` for the
-      file list and the stop reason.
+      file list, `truncated` for the missing earliest commit, and the stop
+      reason.
     - A reader stopped by its time limit gives `timeout` in place of the
       stop's `budget`, as today.
 12. **No new limit.** The amendment adds no register entry and changes no
@@ -844,6 +861,9 @@ The approved text is not edited; its status line gains a pointer here.
 
 - Item 2, for page 1 only: page 1 is retried once, at one commit, not at
   each smaller size. Item 2 still holds for every later page.
+- Item 5's first sentence, for page 1 only: a page 1 of one commit over the
+  cap no longer ends the comparison; the file list is dropped instead. It
+  still holds for every later page.
 - Item 6 in full.
 - In its Verification paragraph, "a one-commit page over the cap that
   reports `budget` after the whole chain" and "a first page over the cap
@@ -935,7 +955,14 @@ Tests to add:
   reports `partial` with `budget` and `truncated`, and reads no commit
   object. Mutation: look for the earliest commit from an incomplete read.
 - The request share spent before the commit object read keeps every other
-  commit and reports the stop. Mutation: report `available`.
+  commit and reports the stop with `truncated`. Mutations: report
+  `available`; omit `truncated`.
+- A downgrade comparison (status `behind`, no commits) whose first page is
+  over the cap reads no commit object. Mutation: read the head as the
+  earliest commit.
+- A page 1 refused by the reader's `maxPages` count, not by its size, is not
+  retried and records no file-list attempt. Mutation: treat any `budget`
+  refusal as a size refusal.
 - The file list's own attempt records `unavailable` with `budget`. Mutation:
   omit it.
 - A page-1 retry at one commit that fits keeps the file list and reads the
@@ -998,7 +1025,14 @@ one.
    this amendment. The compare page no longer loses its commit evidence at
    the cap. What a larger cap would still buy is the file list, and §1 item
    6 rules out raising the cap for that.
-6. **Should file patches be recovered later through get a commit?**
+6. **Does the commit list follow the merge base when there are several?**
+   Item 4.2 needs `commits` to be exactly the commits reachable from the
+   head and not from `merge_base_commit`. Forward comparisons, whose merge
+   base is the base, are unaffected. For a diverged comparison with
+   criss-cross merge bases, the implementing PR should probe this first.
+   Recommendation: if it does not hold, skip the earliest-commit search for
+   non-forward comparisons and record it missing, as item 4.5 says.
+7. **Should file patches be recovered later through get a commit?**
    Recommendation: not now. It costs at least one request per commit, gives
    per-commit patches rather than the comparison's diff, and the patches
    rarely reach the packet excerpt for these comparisons. Revisit only if a
