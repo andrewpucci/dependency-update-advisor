@@ -15665,6 +15665,35 @@ function validateReviewPacket(candidate, trusted) {
 }
 
 // src/evidence/common.ts
+/** The result for a stop at a register cap; packet assembly keeps `limit` and `count` (#469). */
+function capStopResult(limit, count) {
+	return {
+		kind: "unavailable",
+		reason: "budget",
+		limit,
+		count
+	};
+}
+/**
+* A collector stage's failure, with a fixed reason; a `budget` failure always names the register
+* cap that stopped it. Each stage subclasses it, so it catches only its own failures.
+*/
+var CollectorFailure = class extends Error {
+	reason;
+	cap;
+	constructor(reason, cap) {
+		super(reason);
+		this.reason = reason;
+		if (cap) this.cap = cap;
+	}
+};
+/** A failure's `unavailable` result: its reason, and for a cap stop the cap and its count. */
+function failureResult(failure) {
+	return failure.cap ? capStopResult(failure.cap.limit, failure.cap.count) : {
+		kind: "unavailable",
+		reason: failure.reason
+	};
+}
 /** Plain data only: no proxy, foreign prototype, accessor, symbol, or prototype-shaped key. */
 function isPlainObject(value) {
 	if (!value || typeof value !== "object" || types.isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
@@ -30846,9 +30875,11 @@ function assemble$1(state, applicable, snapshots = true) {
 	};
 }
 function finish$2(state, applicable) {
-	const fits = (value) => Buffer.byteLength(JSON.stringify(value)) <= state.limits.maxRetainedBytes;
+	const size = (value) => Buffer.byteLength(JSON.stringify(value));
+	const fits = (value) => size(value) <= state.limits.maxRetainedBytes;
 	const full = assemble$1(state, applicable);
-	if (fits(full)) return freeze$3(structuredClone(full));
+	const fullSize = size(full);
+	if (fullSize <= state.limits.maxRetainedBytes) return freeze$3(structuredClone(full));
 	gap$2(state, "budget");
 	const all = [...state.changes].sort((a, b) => byCodeUnit$1(a.id, b.id));
 	const prefix = (length) => {
@@ -30856,10 +30887,7 @@ function finish$2(state, applicable) {
 		return assemble$1(state, applicable, false);
 	};
 	const trimmed = longestFittingPrefix(all.length, prefix, fits);
-	return trimmed ? freeze$3(structuredClone(trimmed)) : {
-		kind: "unavailable",
-		reason: "budget"
-	};
+	return trimmed ? freeze$3(structuredClone(trimmed)) : capStopResult("w2.actions.maxRetainedBytes", fullSize);
 }
 /** Read-only D1 collection; no PR code, provider calls, credentials or publication capability. */
 async function collectActionsInventory(value, { session }) {
@@ -31554,9 +31582,11 @@ function assemble(state, complete, applicable, snapshots = true) {
 	};
 }
 function finish$1(state, complete, applicable) {
-	const fits = (result) => Buffer.byteLength(JSON.stringify(result)) <= state.input.limits.maxRetainedBytes;
+	const size = (result) => Buffer.byteLength(JSON.stringify(result));
+	const fits = (result) => size(result) <= state.input.limits.maxRetainedBytes;
 	const full = assemble(state, complete, applicable);
-	if (fits(full)) return freeze$3(full);
+	const fullSize = size(full);
+	if (fullSize <= state.input.limits.maxRetainedBytes) return freeze$3(full);
 	gap$1(state, ".", null, null, "budget");
 	const ordered = [...state.changes].sort((a, b) => byCodeUnit$1(a.id, b.id));
 	const prefix = (count) => {
@@ -31564,10 +31594,7 @@ function finish$1(state, complete, applicable) {
 		return assemble(state, false, applicable, false);
 	};
 	const trimmed = longestFittingPrefix(ordered.length, prefix, fits);
-	return trimmed ? freeze$3(trimmed) : {
-		kind: "unavailable",
-		reason: "budget"
-	};
+	return trimmed ? freeze$3(trimmed) : capStopResult("w2.npm.maxRetainedBytes", fullSize);
 }
 function candidateRoots$1(state, files) {
 	const candidates = /* @__PURE__ */ new Set();
@@ -31837,13 +31864,8 @@ function closurePath(closure, lockPath) {
 }
 
 // src/evidence/npm-graph.ts
-var GraphFailure = class extends Error {
-	reason;
-	constructor(reason) {
-		super(reason);
-		this.reason = reason;
-	}
-};
+/** An npm graph failure; a `budget` failure always names the register cap that stopped it. */
+var GraphFailure = class extends CollectorFailure {};
 function need$1(value) {
 	if (!value) throw new Error("invalid graph");
 }
@@ -31857,10 +31879,14 @@ function freeze(value) {
 	}
 	return value;
 }
+/** `maximum` is the graph's work cap, `limit:w2.graph.maxGraphWork`; a stop counts the work spent. */
 function budget(maximum) {
 	let remaining = maximum;
 	return () => {
-		if (--remaining < 0) throw new GraphFailure("budget");
+		if (--remaining < 0) throw new GraphFailure("budget", {
+			limit: "w2.graph.maxGraphWork",
+			count: maximum - remaining
+		});
 	};
 }
 /** Rejects accessors and proxies before cloning or serialization can execute caller code. */
@@ -31944,7 +31970,8 @@ function parse(value) {
 	validLimits(limits);
 	const spend = budget(limits.maxGraphWork);
 	plain(value, spend);
-	if (Buffer.byteLength(JSON.stringify(value)) > limits.maxRetainedBytes) throw new GraphFailure("budget");
+	const size = Buffer.byteLength(JSON.stringify(value));
+	if (size > limits.maxRetainedBytes) failBudget(size);
 	const binding = parseReviewBinding(descriptors.binding.value);
 	need$1(binding);
 	const inventory = descriptors.inventory.value;
@@ -32081,9 +32108,13 @@ function unchangedReach(inventory, root, side, spend) {
 	}
 	return seen;
 }
-const failBudget = () => {
-	throw new GraphFailure("budget");
-};
+/** A retained-bytes stop at `limit:w2.graph.maxRetainedBytes`, with the size it measured. */
+function failBudget(bytes) {
+	throw new GraphFailure("budget", {
+		limit: "w2.graph.maxRetainedBytes",
+		count: bytes
+	});
+}
 const isBudget = (error) => error instanceof GraphFailure && error.reason === "budget";
 /** One closure per changed direct anchor per side in this root; an incomplete one becomes a scope record. */
 function candidatesFor$1(inventory, root, spend, reachability) {
@@ -32257,10 +32288,7 @@ function byId(a, b) {
 	return a.id < b.id ? -1 : 1;
 }
 function failure$3(error) {
-	return error instanceof GraphFailure ? {
-		kind: "unavailable",
-		reason: error.reason
-	} : { kind: "invalid" };
+	return error instanceof GraphFailure ? failureResult(error) : { kind: "invalid" };
 }
 async function lifecycleInput(graph, change, reader) {
 	const result = {};
@@ -32283,12 +32311,6 @@ async function lifecycleInput(graph, change, reader) {
 }
 /** The first packet cap the npm contribution exceeds, or null when it fits every cap. */
 function packetBounds(graph) {
-	const stop = (limit, count) => ({
-		kind: "unavailable",
-		reason: "budget",
-		limit,
-		count
-	});
 	const over = [
 		[
 			"packet.changes",
@@ -32311,7 +32333,7 @@ function packetBounds(graph) {
 			packetLimits().findings
 		]
 	].find(([, count, cap]) => count > cap);
-	if (over) return stop(over[0], over[1]);
+	if (over) return capStopResult(over[0], over[1]);
 	const { changes, sources, relationships, findings } = graph;
 	const bytes = Buffer.byteLength(JSON.stringify({
 		changes,
@@ -32319,7 +32341,7 @@ function packetBounds(graph) {
 		relationships,
 		findings
 	}));
-	return bytes > packetLimits().bytes ? stop("packet.bytes", bytes) : null;
+	return bytes > packetLimits().bytes ? capStopResult("packet.bytes", bytes) : null;
 }
 /** Enriches authentic N1 evidence through one bounded attempt, retaining exact inventory/source identities.
 * Dependencies are trusted transport/clock injection. Invalid or overflowing results expose no partial packet.
@@ -33397,12 +33419,7 @@ function finish(state) {
 	const full = size(state.output);
 	if (full <= state.input.limits.maxRetainedBytes) return detach(state.output);
 	const trimmed = longestFittingPrefix(state.output.roots.length, (count) => prefix(state, count), fits);
-	return trimmed ? detach(trimmed) : {
-		kind: "unavailable",
-		reason: "budget",
-		limit: "w2.uv.maxRetainedBytes",
-		count: full
-	};
+	return trimmed ? detach(trimmed) : capStopResult("w2.uv.maxRetainedBytes", full);
 }
 /** Bound immutable D1 reads only. U2 must consume all gaps before making any inventory claim. */
 async function collectUvMetadata(value, { session }) {
@@ -33468,16 +33485,8 @@ const uvReasons = [
 	"conflict",
 	"unknown"
 ];
-/** A uv failure; a `budget` failure always names the register cap that stopped it. */
-var UvGraphFailure = class extends Error {
-	reason;
-	cap;
-	constructor(reason, cap) {
-		super(reason);
-		this.reason = reason;
-		if (cap) this.cap = cap;
-	}
-};
+/** A uv graph failure; a `budget` failure always names the register cap that stopped it. */
+var UvGraphFailure = class extends CollectorFailure {};
 /** A stop at a register cap, which `reconcileUvGraph` reports beside its `budget` reason. */
 function capStop(limit, count) {
 	return new UvGraphFailure("budget", {
@@ -35429,16 +35438,7 @@ function reconcileUvGraph(input) {
 		proveUvRelationships(result, contexts, work, limits.maxRetainedBytes, relationships);
 		return finishUvOutput(result, limits.maxRetainedBytes);
 	} catch (error) {
-		if (!(error instanceof UvGraphFailure)) return { kind: "invalid" };
-		return error.cap ? {
-			kind: "unavailable",
-			reason: error.reason,
-			limit: error.cap.limit,
-			count: error.cap.count
-		} : {
-			kind: "unavailable",
-			reason: error.reason
-		};
+		return error instanceof UvGraphFailure ? failureResult(error) : { kind: "invalid" };
 	}
 }
 
@@ -36198,14 +36198,9 @@ function timeouts(requestTimeoutMs, left) {
 function noInventory(result) {
 	if (result.kind === "unavailable" && result.reason) {
 		const { reason, limit, count } = result;
-		return limit === void 0 || count === void 0 ? {
+		return reason === "budget" && limit !== void 0 && count !== void 0 ? capStopResult(limit, count) : {
 			kind: "unavailable",
 			reason
-		} : {
-			kind: "unavailable",
-			reason,
-			limit,
-			count
 		};
 	}
 	return {
