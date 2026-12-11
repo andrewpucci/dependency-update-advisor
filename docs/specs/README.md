@@ -341,7 +341,12 @@ By convention, specs are value-free: they cite a register entry as
   2026-12-01 (#514): a committed probe of what the npm publish-time
   reader's parser tokens and bytes cost against a research work unit,
   recorded before a later revision proposes charging
-  `limit:research.maxWork` at that cost.
+  `limit:research.maxWork` at that cost. That revision, the
+  [publish-time token charge amendment](SPEC-limit-register.md#publish-time-token-charge-amendment)
+  for P3 ([#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)),
+  is a draft, first revision, 2026-12-11, not approved: it charges each
+  publish-time read, parser token and decoded byte at its measured cost, in
+  whole millionths of a work unit, against the same cap.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution
   for O1 #23; renderer implementation is pending overall review and merge.
   No desktop or narrow preview yet includes the policy guide link.
