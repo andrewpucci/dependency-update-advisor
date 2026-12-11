@@ -54,6 +54,8 @@ const unchanged = { 'pyproject.toml': null, 'uv.lock': null };
 export function mockGithub(
   options: {
     config?: string;
+    /** The trusted `.github/dependabot.yml`; the default declares only the npm root. */
+    dependabot?: string;
     heads?: string[];
     filesFail?: boolean;
     /** Serve npm, Actions, and uv updates, and the public registries they are researched in. */
@@ -92,7 +94,7 @@ export function mockGithub(
             mode: '100644',
             type: 'blob',
             sha: dependabotBlob,
-            size: Buffer.byteLength(dependabotYaml),
+            size: Buffer.byteLength(options.dependabot ?? dependabotYaml),
           },
         ],
       },
@@ -100,7 +102,7 @@ export function mockGithub(
   ]);
   const blobs = new Map([
     [configBlob, options.config ?? providerConfig],
-    [dependabotBlob, dependabotYaml],
+    [dependabotBlob, options.dependabot ?? dependabotYaml],
   ]);
   const json = (value: unknown) => new Response(JSON.stringify(value));
   const fetch = async (url: string, init: RequestInit) => {
