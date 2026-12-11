@@ -2598,7 +2598,7 @@ cap's CPU twice over, since each term alone may reach it: 2,280.4 ms each,
 **What the byte term costs.** On the 30 live packuments, c × charge is 1.64
 times their measured time: 6,193.6 ms against 3,782.3 ms over all 30. Most of
 B comes from escapes. Without the escape shapes, the largest leftover cost a
-byte would be 0.000003949 ms (`4-byte strings`), 5.76 times less, or 0.005813
+byte would be 0.000003949 ms (`4-byte strings`), 5.76 times less, or 0.005814
 of a unit. Charging escapes apart from other bytes needs a new probe, so it
 is out of scope here (open question 6).
 
@@ -2615,9 +2615,14 @@ is out of scope here (open question 6).
 - **Each weight is a whole number of sub-units in the register** (H12), so no
   floating-point product is formed when the reader runs. Each basis gives the
   ratio its weight rounds.
-- **The reader's limits carry the charge.** `PublishTimeLimits` gains the
-  scale and the three weights as safe integers, which `boundedLimits`
-  checks. `limit:research.maxWork` stays a safe integer in units.
+- **The reader's limits carry the charge.** `PublishTimeLimits` is today an
+  alias of the shared `BoundedLimits`, which the policy metadata reader
+  (`src/evidence/policy-signals-read.ts`) also uses, and `boundedLimits`
+  keeps only its own keys. So `PublishTimeLimits` becomes its own type,
+  `BoundedLimits` plus the scale and the three weights, and the reader's
+  constructor checks them as safe integers after `boundedLimits`. The shared
+  type and validator, and every other reader, are unchanged.
+  `limit:research.maxWork` stays a safe integer in units.
   `src/research.ts` passes the register's values, and a test can pass a scale
   of 1 and small weights, so a boundary falls on a whole sub-unit.
 - **Rejected: a ceiling per charge.** `byteWork` in
@@ -2759,7 +2764,7 @@ while a read that costs more than its charge stays unbounded until found.
 
 ### H6. The CPU bound
 
-A limits test checks each probed shape, the 23 crafted shapes in large chunks
+A limits test checks each probed shape, the 22 crafted shapes in large chunks
 and surrogate pairs in small chunks, at the defaults and at
 `limit:job.maxEvidenceDeadlineMs`:
 
@@ -2937,16 +2942,17 @@ per-member tokens and bytes, and its total bytes, are not recorded.
 - **Estimate.** With all 105 reads charged, the reader can read
   (`limit:research.maxWork` − 105 × 6,781) ÷ (0.3016 + 0.03346 × bytes a
   token) tokens. R1's bytes a token are not recorded, so this takes the live
-  packuments' range:
+  packuments' range. The arithmetic uses the unrounded bytes a token from
+  `results.live`; the first column shows them rounded:
 
 | Bytes a token           | Units a token | Tokens readable | Of R1's 7.8M tokens |
 | ----------------------- | ------------- | --------------- | ------------------- |
-| 4.722 (the least, live) | 0.45960       | 5,755,569       | 73.8%               |
-| 5.591 (pooled, live)    | 0.48868       | 5,412,987       | 69.4%               |
-| 7.237 (the most, live)  | 0.54376       | 4,864,739       | 62.4%               |
+| 4.722 (the least, live) | 0.4595975     | 5,755,569       | 73.8%               |
+| 5.591 (pooled, live)    | 0.4886849     | 5,412,987       | 69.4%               |
+| 7.237 (the most, live)  | 0.5437589     | 4,864,739       | 62.4%               |
 
 Today the reader reads `limit:research.maxWork` tokens, 43.0% of R1's. All
-of R1 would need 105 × 6,781 + 0.48868 × 7.8M = 4,523,747 units at the
+of R1 would need 105 × 6,781 + 0.4886849 × 7.8M = 4,523,747 units at the
 pooled density, 1.35 times the cap. With the H4 and H5 alternatives (the
 cost at the cap and ρ from r), it would read 96.4% at the pooled density.
 
@@ -2999,7 +3005,9 @@ Text that says one unit a token, at `f93dcae`, for the implementation plan:
 - `src/limits.ts:3980` (the share's `bears`: it "spends limit:research.maxWork
   on every token"), `:3994` (the maximum's basis: "one work unit per parser
   token"), `:4009` and `:4022` (`npm.packumentMinTokensPerByte`'s `protects`
-  and `effect`), and `:6404` (`research.maxWork`'s basis).
+  and `effect`). `:6404` (`research.maxWork`'s basis) lists what the other
+  readers spend and leaves out the publish-time reader; it gains its charge
+  (see Changed entries).
 - `src/limits.test.ts:1722-1740`: the share test, with its formula at line
   1739 and its value at line 1740.
 - `src/evidence/npm-publish-times.test.ts:334` and `:374` (H3).
@@ -3009,9 +3017,10 @@ Text that says one unit a token, at `f93dcae`, for the implementation plan:
   work cap over a token rate), 684-686 ("one unit per parser token") and
   688-704 (the lowest probe rate). On approval each gets an "Amended (#523)"
   note after it, as earlier amendments did, and its approved text stays.
-- `docs/budget-guide.md:371`, regenerated (H10).
-- The Token weight amendment's own text (lines 2046 and 2130) describes the
-  reader before this revision, and stays.
+- `docs/budget-guide.md:368` (the default) and `:371` (the maximum),
+  regenerated (H10).
+- The Token weight amendment's own text, at lines 2046, 2130, 2305, 2310
+  and 2402, describes the reader before this revision, and stays.
 
 Lines in this section that state a value which becomes a register value, such
 as the share at the defaults, would then fail `npm run check:limits`. The
@@ -3050,9 +3059,10 @@ implementation allowlists or rewords them.
    left and fails.
 7. **No floating point.** At a scale of 10, ten charges of 0.1 unit and ten
    of 0.2 unit spend exactly a cap of 3 units, so the next charge is refused.
-   Summed in floating-point units they make 2.9999999999999996, which the test
-   asserts, so the mutation shows. Mutation: a floating-point running total in
-   units admits the next charge and fails.
+   Added one at a time in that order to a floating-point running total in
+   units, they make 3.0000000000000004, which the test asserts, so the
+   mutation shows. Mutation: a floating-point running total in units passes
+   the cap on the twentieth charge, refuses it, and fails.
 8. **The share's formula, by hand.** At the defaults the maximum is
    44,697,205 bytes (H10). On stubs (a work cap of 2,000 units, weights of 0.3
    and 0.03, a rate of 0.15 and a largest size timed of 18,000 bytes), it is
