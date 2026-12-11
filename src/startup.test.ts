@@ -368,41 +368,6 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
   },
 );
 
-/** A trusted Dependabot config that declares the npm and uv roots `upstreamScenario` changes. */
-const npmAndUvRoots = [
-  'version: 2',
-  'updates:',
-  '  - package-ecosystem: npm',
-  '    directory: "/"',
-  '  - package-ecosystem: uv',
-  '    directory: "/"',
-  '',
-].join('\n');
-
-/**
- * A GitHub that serves `upstreamScenario`'s changes with complete evidence, so a run ends
- * `complete` unless something under test changes it. Plain `mockGithub` reports no changed files
- * beside a non-empty file list, and declares no uv root, so every run on it ends
- * `incomplete-evidence` whatever its timing (#320).
- */
-async function completeEvidenceGithub() {
-  const changes = await upstreamScenario();
-  const github = mockGithub({ changes, dependabot: npmAndUvRoots });
-  return {
-    ...github,
-    fetch: async (url: string, init: RequestInit) => {
-      const response = await github.fetch(url, init);
-      if (new URL(url).pathname !== '/repos/example/consumer/pulls/42') return response;
-      // The count comes from the scenario that serves the file list; the head stays the mock's.
-      const scenario = (await (await changes.consumerFetch(url, init)).json()) as {
-        changed_files: number;
-      };
-      const pull = (await response.json()) as Record<string, unknown>;
-      return Response.json({ ...pull, changed_files: scenario.changed_files });
-    },
-  };
-}
-
 /** A shared monotonic clock that a model step can advance, as a slow model call would. */
 function slowModelDependencies(github: ReturnType<typeof mockGithub>, clock: { now: number }) {
   const base = dependenciesFor(github, { now: () => clock.now });
@@ -421,11 +386,11 @@ function slowModelDependencies(github: ReturnType<typeof mockGithub>, clock: { n
 }
 
 test('records the normal outcome when the model step ends after the 240 s evidence window', async () => {
-  const control = await start(await completeEvidenceGithub());
+  const control = await start(mockGithub({ changes: await upstreamScenario() }));
   expect(control.stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (0 ms), max split depth 0; nothing was published.',
   ]);
-  const github = await completeEvidenceGithub();
+  const github = mockGithub({ changes: await upstreamScenario() });
   const clock = { now: 0 };
   const late: string[] = [];
   const base = slowModelDependencies(github, clock);
@@ -477,7 +442,7 @@ const FILES_READ_AT = limit('job.preStartupAllowance') + 230_000;
  * the analysis cap, sets the model's deadline; the model then runs to just before it.
  */
 async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
-  const github = await completeEvidenceGithub();
+  const github = mockGithub({ changes: await upstreamScenario() });
   const clock = { now: limit('job.preStartupAllowance') };
   const base = dependenciesFor(github, { now: () => clock.now });
   const analyze = base.model?.analyze;
