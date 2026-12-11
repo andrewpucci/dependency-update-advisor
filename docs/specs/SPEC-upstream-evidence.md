@@ -624,3 +624,382 @@ pages; a heavy page partway through the list; and a short page that claims a
 next page as a `conflict`. `src/evidence/upstream-releases.test.ts` exercises
 `forEachLadderPage` with a compare-shaped target for the skip to a size that
 divides the offset reached, and keeps release sizes fixed after a halving.
+
+## Compare File-List Overflow Amendment
+
+**Status: Draft, awaiting maintainer approval.** Drafted 2026-12-11 for
+[#472](https://github.com/andrewpucci/dependency-update-advisor/issues/472),
+a follow-up from
+[#471](https://github.com/andrewpucci/dependency-update-advisor/issues/471)
+(refs [#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)).
+On 2026-12-11 the maintainer chose the approach this draft specifies: keep
+the commit evidence, drop only the file list, and stop the retries that
+cannot help. That choice is not approval of this text. Until it is
+approved, the [Compare Page-Size Ladder Amendment](#compare-page-size-ladder-amendment)
+stays in force unchanged, and no code may implement this draft. Effort
+tier: L. It amends an approved amendment, changes the compare read in
+`src/evidence/upstream-github.ts`, and adds one fixed GitHub read route.
+
+### File-list overflow: why
+
+GitHub puts a comparison's changed-file list, with patches, on the first
+page only. The ladder shrinks the commit list, not the file list. When page
+1 is over `limit:evidence.envelope.maxResponseBytes` because of the file
+list, ladder item 6 spends one request at each size in the chain, and each
+refused page streams up to the per-response cap against the upstream byte
+share. The comparison then ends `unavailable` with `budget`. It loses its
+checks and every commit message, although every page after the first omits
+the file list.
+
+The #471 live run on a uv PR showed how close this is. About 0.96 MB of a
+1.56 MB first page was the file list and envelope, over nine tenths of the
+cap. The page fit only at a small commit count. A slightly larger diff fails
+at one commit.
+
+What upstream uses from the file list today: `comparisonFiles` keeps each
+file's name and patch, and `collectExactComparison` appends the patches after
+the commit messages in the compare source text. The packet excerpt is cut at
+`limit:packet.textBytes`, header first and messages next, so for a comparison
+whose first page can approach the per-response cap, the patches rarely reach
+the packet. The file list matters mostly for completeness: without it a
+comparison cannot claim a complete change review (see "Discovery, Ranges,
+and Fallbacks"). The commit messages are the evidence the reader and model
+actually see.
+
+The issue weighed three options:
+
+1. **Raise the cap.** Rejected. Evidence coverage §1 item 6 says raising the
+   cap is not the fix, two other caps copy the response cap, and a larger
+   diff still overflows.
+2. **Read the files through a bounded route.** Deferred. GitHub's
+   [get a commit](https://docs.github.com/en/rest/commits/commits#get-a-commit)
+   endpoint pages one commit's files, but that costs at least one request per
+   commit and gives per-commit patches, not the comparison's diff. See the
+   open questions.
+3. **Stop the ladder early.** Folded into this amendment, which also keeps
+   the evidence that option 3 alone would lose.
+
+### File-list overflow: GitHub behavior relied on
+
+From GitHub's
+[compare two commits](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
+documentation (read 2026-12-11): the changed-file list "is only shown on the
+first page of results" and holds at most `limit:github.compareMaxFiles`
+files for the whole comparison; `per_page` and `page` page the commits;
+results are in chronological order. From
+[get a commit object](https://docs.github.com/en/rest/git/commits#get-a-commit-object):
+`GET /repos/{owner}/{repo}/git/commits/{commit_sha}` returns the commit's
+`sha`, `message`, `parents`, `tree`, author, committer and verification, and
+no file list or patch.
+
+The draft found the following four points nowhere in that documentation.
+The repo already relies on the first. A read-only probe of this public
+repository on 2026-12-11, a 15-commit forward comparison, confirmed all
+four:
+
+- Every page after the first omits the `files` key, rather than sending an
+  empty list. D1 already relies on this: `src/github-read.ts` reads
+  `per_page=1&page=2` to check a comparison without its file list.
+- A page past the last commit still returns `status`, `ahead_by`,
+  `behind_by`, `total_commits`, `base_commit` and `merge_base_commit`, with
+  an empty `commits` list and no `next` link.
+- Each entry of `commits` carries `parents` with their `sha`.
+- The Git commit object's `message` is the same text as the compare entry's
+  `commit.message`.
+
+### File-list overflow: decision for review
+
+1. **First page.** Page 1 is read at `limit:upstream.comparePageSize`, as
+   today. When it fits, nothing in this amendment applies.
+2. **One retry of page 1.** When page 1 is refused with `budget` while the
+   reader can still read, it is retried once, at one commit. The sizes
+   between are not tried on page 1. A page of one commit is the smallest
+   page 1 can be. If it fits, the file list fits, and the rest of the
+   comparison is read as the ladder reads it today after a first page of one
+   commit (items 3, 4, 5 and 7 unchanged). If a page of one commit is
+   refused too, no page 1 can be read, so no retry at another size can help.
+3. **File list dropped.** When page 1 at one commit is refused with `budget`
+   while the reader can still read, the comparison reads no file list. It
+   reads the commits from the second commit on, in pages after the first,
+   starting at page 2 of one commit. Those pages follow ladder items 2, 3, 4,
+   5 and 7: a refused page is retried smaller, pages grow back to full size,
+   and a page that claims a next page must hold its full size. The first
+   files-free page validates the comparison's identity and checks (base
+   commit, merge base, `status`, `ahead_by`, `behind_by`, `total_commits`)
+   exactly as page 1 does today, and every later page must agree with it.
+4. **The earliest commit.** Page 1's one commit, the first in comparison
+   order, is read another way. This step runs only when the files-free pages
+   read every other commit, so the count read is `total_commits` minus one.
+   1. When the head is not among the commits read, the earliest commit is
+      the head. That is always so when `total_commits` is one.
+   2. Otherwise, the candidates are the parents of the commits read that are
+      neither among the commits read nor the merge base, in order of first
+      appearance (commits in comparison order, each one's parents in listed
+      order). The earliest commit is always a candidate. It is in the range
+      and is not the head, so some commit in the range has it as a parent,
+      and every commit in the range except it was read. Every other
+      candidate is reachable from the merge base. So when there is one
+      candidate, it is the earliest commit, with no further read.
+   3. With several candidates, each is checked in order until one is in the
+      range. A check reads the comparison from the merge base to the
+      candidate at page 2 of one commit, which carries no file list. Status
+      `behind` or `identical` means the candidate is reachable from the merge
+      base, so it is not in the range. Status `ahead` or `diverged` means it
+      is not reachable from the merge base, so it is the earliest commit. A
+      response whose base commit is not the merge base ends the search with
+      `conflict`. Any other status, or a malformed response, ends it with
+      `malformed`. If every candidate is reachable, the search ends with
+      `conflict`.
+   4. The earliest commit's message is read from its Git commit object,
+      `GET /repos/{owner}/{repo}/git/commits/{sha}`, a new fixed route on the
+      same host and token as the other GitHub research reads. Its `sha` must
+      equal the one asked for and its `message` must be a string. Its message
+      comes first in the source text. Today's check that a forward
+      comparison's last commit is the head runs on the whole ordered list,
+      with the earliest commit in its place.
+   5. When the earliest commit is not read, the comparison keeps the others.
+      Its reasons add the failed step's reason: the reader's stop reason
+      when a read was refused unsent, `budget` when the commit object is
+      over the per-response cap (it is not retried smaller, since it holds
+      one commit), or the check's `conflict` or `malformed`.
+      When the files-free pages did not read every other commit, the
+      earliest commit is not looked for, and `truncated` already records the
+      missing commits, as today.
+5. **Reason.** A dropped file list adds `budget`, not `truncated`, for three
+   reasons. The reader already reports a response over the per-response cap
+   as `budget` (evidence coverage §1 item 1 and ladder item 5), and this is
+   that response. `truncated` keeps its current meaning in this read: GitHub
+   cut the file list at `limit:github.compareMaxFiles`, or fewer commits were
+   kept than `total_commits`. Keeping the two apart lets a diagnostic tell our
+   cap from GitHub's. And evidence coverage §4 gives `budget` the next action
+   "could not check these packages within its limits", which is true, while
+   `truncated` says "the source could not be trusted", which is not.
+6. **Never complete.** A comparison whose file list was dropped is
+   `partial`, even when every commit message was read and every check passed.
+   Its text never says "Complete bounded comparison". "Discovery, Ranges, and
+   Fallbacks" still holds: missing patches and a partial file list cannot
+   prove a complete change review. Because the comparison stays partial, the
+   range and changelog fallbacks still run as they do for any partial
+   comparison. A comparison on this route that read no commit message and no
+   file (for example, one commit whose message alone is over the cap) gives
+   no source and ends `unavailable`, since it has no attributable usable
+   content.
+7. **Evidence text.** The compare source text keeps its first line (exact
+   commits and the partial statement). Next comes a line saying that the
+   changed-file list was not read because it did not fit the response limit,
+   so no file changes were reviewed. When the earliest commit was not read,
+   another line says that one commit's message is missing. Then come the
+   commit messages, in comparison order. There is no patch text. The notes
+   come before the messages so that cutting the excerpt at
+   `limit:packet.textBytes` never removes them. The exact wording is left to
+   the implementation and its tests.
+8. **Attempts.** The compare attempt records every reason, as today. A
+   second attempt records the file list alone: stage `compare`, target
+   `<base>...<head> changed files`, the comparison's URL as the compare
+   attempt cites it, outcome `unavailable` and reason `budget`. A
+   diagnostic can then tell a dropped file list from commits lost to a spent
+   share, which also carry `budget`. This attempt counts against
+   `maxAttempts` like any other.
+9. **Charge.** Every read here is an ordinary request against the upstream
+   request and byte shares, refused or not. A refused page charges the bytes
+   it streamed, up to the per-response cap. Files-free compare pages and
+   candidate checks carry a page number, so each counts against `maxPages`;
+   the commit object read does not. A read the share refuses is not sent.
+10. **Cost.** With the file list dropped and more than one commit, a
+    comparison reads, in order: page 1 at the start size (refused), page 1
+    at one commit (refused), the files-free pages, any candidate checks, and
+    one commit object. The files-free pages are exactly the pages today's
+    ladder reads after a first page of one commit. Linear history has one
+    candidate, so it needs no check. A one-commit comparison reads the two
+    refused pages, one files-free page past the end, and the head's commit
+    object. Today the same comparison reads one refused page per chain size
+    and ends `unavailable`. Two refused page-1 reads, not one per chain
+    size, stream bytes up to the cap.
+11. **Share spent midway.** Each case keeps what was read:
+    - Before the checks are validated, when the page-1 retry or the first
+      files-free page is refused unsent: the comparison ends `unavailable`
+      with the stop reason, as ladder item 5 says today. A first files-free
+      page of one commit over the cap ends it `unavailable` with `budget`.
+    - During the files-free pages: the commits read are kept, and the
+      comparison is `partial` with `budget` for the file list, `truncated`
+      for the missing commits, and the stop reason. The earliest commit is
+      not looked for.
+    - During the candidate checks or the commit object read: every other
+      commit is kept, and the comparison is `partial` with `budget` for the
+      file list and the stop reason.
+    - A reader stopped by its time limit gives `timeout` in place of the
+      stop's `budget`, as today.
+12. **No new limit.** The amendment adds no register entry and changes no
+    value. The candidate checks are bounded by the upstream request share and
+    `maxPages`, not by a count of their own (see the open questions).
+
+The same rules apply wherever `collectExactComparison` runs: package
+comparisons and Actions SHA comparisons.
+
+### File-list overflow: text this supersedes
+
+Once approved, this amendment supersedes the following in the
+[Compare Page-Size Ladder Amendment](#compare-page-size-ladder-amendment).
+The approved text is not edited; its status line gains a pointer here.
+
+- Item 2, for page 1 only: page 1 is retried once, at one commit, not at
+  each smaller size. Item 2 still holds for every later page.
+- Item 6 in full.
+- In its Verification paragraph, "a one-commit page over the cap that
+  reports `budget` after the whole chain" and "a first page over the cap
+  from its file list alone that reports `budget` after one request per
+  size".
+
+### File-list overflow: coverage rules kept
+
+- Evidence coverage §1 item 1: the response over the cap fails only what it
+  bounds. The file list is lost and the comparison is `partial`. Other
+  members and categories keep their results.
+- Evidence coverage §1 item 2: a share spent midway keeps every completed
+  result and reports the stop's actual reason.
+- Evidence coverage §1 item 6: the commits are read in pages that fit the
+  cap, and the cap is not raised. The file list is not a list GitHub lets a
+  reader page smaller, so it is dropped rather than read whole.
+- "Packet Projection and Coverage": a clipped or partial source cannot
+  establish complete upstream coverage. A dropped file list is never shown
+  as checked.
+
+### File-list overflow: register entries
+
+No value changes. The implementing PR updates these entries' text in
+`src/limits.ts`:
+
+- `upstream.comparePageSize`: its effect says that a page of one commit over
+  the cap fails the comparison with `budget`. That now holds for later
+  pages. Page 1 is retried once at one commit, and if that is refused, the
+  file list is dropped and the commits are read from later pages. Its test
+  name may change with the tests below.
+- `github.compareMaxFiles`: its effect covers a file list that was read. Add
+  that a file list never read, because page 1 did not fit at one commit,
+  records `budget`, not `truncated`.
+- `evidence.envelope.maxResponseBytes` and `runner.maxEvidenceResponseBytes`
+  say "revisit with #472", and its basis names "the compare page of #472" as
+  the legitimate response a larger cap would read. The
+  [limit register spec](SPEC-limit-register.md) says "Revisit this when #472
+  lands." See the open questions.
+
+### File-list overflow: verification
+
+`src/evidence/upstream-github.test.ts`. The `pagedComparison` fixture gains
+commit `parents` (linear unless a test says otherwise), a merge-base compare
+route for candidate checks, and a `git/commits/{sha}` route. Each named
+mutation must make at least one test fail.
+
+Tests that change:
+
+- "a first page whose file list alone overflows the cap ends in budget after
+  one try per size" becomes a test that the comparison keeps every commit
+  message in order, has no patch text, is `partial` with `budget` and without
+  `truncated`, and reads page 1 at the start size and at one commit, then
+  the files-free pages and one commit object. It asserts the exact sizes and
+  request count. Mutations: retry page 1 at every chain size; end with
+  `budget` without reading later pages; record `truncated` for the dropped
+  list; report `available`.
+- "a compare page of one commit over the response cap still fails with
+  budget" becomes: page 1 at the start size and at one commit, one
+  files-free page past the end, and the head's commit object, which is over
+  the cap. The comparison is `unavailable` with `budget` and gives no
+  source. Mutation: emit a source with no commit and no file.
+- "a compare page over the response cap is halved until it fits" and "a
+  comparison whose first page fits only one commit climbs back to full
+  pages" assert new sizes, since page 1 now goes from the start size
+  straight to one commit. The cost bound in "a %i-commit comparison with a
+  heavy first page costs one ladder, one climb, then full pages" counts two
+  page-1 reads instead of the chain. Mutation: try the sizes between on
+  page 1.
+- "a compare retry is refused unsent once the request share is spent" keeps
+  its assertion: the one-commit retry of page 1 is not sent.
+
+Tests to add:
+
+- The earliest commit in linear history is read from its Git commit object
+  with no candidate check, and its message comes first. Mutations: skip that
+  read; read it from `/commits/{sha}`, which carries files; put its message
+  last.
+- A range with a merge whose other parent is reachable from the merge base
+  checks candidates in order. One check answers `behind` and the next answers
+  `ahead`, and only the second candidate's commit object is read. A second
+  case is a diverged comparison, whose merge base differs from its base and
+  whose earliest commit answers `diverged`. Mutations: take the first
+  candidate without a check; treat `diverged` as reachable; check from the
+  base instead of the merge base.
+- A check answering a status outside the four, or naming another base
+  commit, leaves the earliest commit unread with `malformed` or `conflict`,
+  and the others are kept.
+- The request share spent during the files-free pages keeps the commits read,
+  reports `partial` with `budget` and `truncated`, and reads no commit
+  object. Mutation: look for the earliest commit from an incomplete read.
+- The request share spent before the commit object read keeps every other
+  commit and reports the stop. Mutation: report `available`.
+- The file list's own attempt records `unavailable` with `budget`. Mutation:
+  omit it.
+- A page-1 retry at one commit that fits keeps the file list and reads the
+  rest as today. Mutation: drop the file list whenever page 1 was refused.
+
+`src/evidence/upstream.test.ts` (or the projection tests beside it): a
+compare source whose file list was dropped keeps its notes in the packet
+excerpt when its commit messages exceed `limit:packet.textBytes`, and its
+category is `partial`. Mutation: append the notes after the messages.
+
+`src/evidence/upstream-read.test.ts`: the reader accepts the Git commit
+object target only for a full 40-hex SHA on an allowed repository, builds
+the fixed URL locally, and rejects a redirect, as for the other targets.
+Mutation: accept an abbreviated SHA.
+
+`npm run check:limits` passes with the updated register text. The code PR
+rebuilds the committed bundle. A live check on a real file-heavy comparison
+is not part of this amendment; the maintainer decides whether and when to run
+one.
+
+### File-list overflow: boundaries
+
+- **Always:** keep the checks and every commit message that fits, mark a
+  comparison without its file list `partial`, and record why.
+- **Ask first:** a cap on candidate checks, reading file patches through
+  another route, raising the response cap, or using GraphQL for commits.
+- **Never:** claim a complete change review without the file list, guess the
+  earliest commit from dates or position, or read a commit's files to get its
+  message.
+
+### File-list overflow: open questions
+
+1. **How should page 1 retry?** (a) Start size, then one commit, as item 2
+   says. (b) Every size in the chain, as today, and drop the file list only
+   after one commit is refused. (c) Like (a), but read the first files-free
+   page before retrying page 1, and skip the retry for a one-commit
+   comparison, whose retry would repeat the refused page. Recommendation:
+   (a). Page 1's weight beyond one commit is mostly its file list, since
+   commit objects are a few KB each (#471), so the sizes between rarely
+   help. (b) spends one more refused read for each size between the start
+   and one commit (three with today's chain), each up to the cap in bytes,
+   on every file-heavy comparison. (a) costs a few more small pages only when
+   commits share the overflow. (c) saves one refused read for one-commit
+   comparisons but adds an ordering exception to the ladder.
+2. **Which reason marks the dropped list?** Recommendation: `budget`, for the
+   reasons in item 5. The alternative is `truncated`, which would mix our cap
+   with GitHub's file cap and give the reader the wrong next action.
+3. **Should candidate checks have their own cap?** Recommendation: no new
+   register entry now. Linear history needs no check. A merge-heavy range
+   needs about one check per branch that forked before the base, which is
+   usually a few, and the request share and `maxPages` bound the rest. After
+   the implementation, measure the check count on the demand corpus, and
+   propose a cap only if it binds.
+4. **Should the dropped file list get its own attempt record (item 8)?**
+   Recommendation: yes. Both a dropped list and a spent share carry `budget`,
+   so without it a diagnostic cannot tell them apart.
+5. **Does this close the "revisit with #472" notes on the response cap?**
+   Recommendation: yes. Keep the cap internal and not a config field, and
+   update the notes in `src/limits.ts` and the limit register spec to cite
+   this amendment. The compare page no longer loses its commit evidence at
+   the cap. What a larger cap would still buy is the file list, and §1 item
+   6 rules out raising the cap for that.
+6. **Should file patches be recovered later through get a commit?**
+   Recommendation: not now. It costs at least one request per commit, gives
+   per-commit patches rather than the comparison's diff, and the patches
+   rarely reach the packet excerpt for these comparisons. Revisit only if a
+   measured case shows the commit messages are not enough.
