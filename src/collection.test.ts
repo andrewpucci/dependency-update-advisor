@@ -406,6 +406,26 @@ test.each([
   });
 });
 
+test('keeps the cap that stopped uv metadata or its graph, with the count it measured', async () => {
+  const { session, collectors } = await readySession();
+  const graphCap = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxGraphWork',
+    count: limit('w2.graph.maxGraphWork') + 1,
+  };
+  vi.mocked(uvGraphModule.reconcileUvGraph).mockReturnValueOnce(graphCap as never);
+  await expect(collectors.uv(session)).resolves.toEqual(graphCap);
+  const metadataCap = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.uv.maxRetainedBytes',
+    count: limit('w2.uv.maxRetainedBytes') + 1,
+  };
+  vi.mocked(uvModule.collectUvMetadata).mockResolvedValueOnce(metadataCap as never);
+  await expect(collectors.uv(session)).resolves.toEqual(metadataCap);
+});
+
 test('reports an unusable N2 result as unavailable, not as the unenriched inventory', async () => {
   const fixture = npmScenario(2, false, 'empty', true);
   const opened = await openEvidenceSession({

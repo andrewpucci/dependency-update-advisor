@@ -14,7 +14,7 @@ import { uvRootInventory } from './uv-inventory.js';
 import { prepareUvOutput, finishUvOutput } from './uv-output.js';
 import { startUvRelationships, proveUvRelationships } from './uv-paths.js';
 import { startUvCorroboration, corroborateUv } from './uv-corroboration.js';
-import { parseGraphInput, UvGraphFailure, type GraphWork } from './uv-input.js';
+import { parseGraphInput, UvGraphFailure, type GraphWork, type UvCapStop } from './uv-input.js';
 
 export type UvChange = Extract<PacketChange, { ecosystem: 'uv' }>;
 export type UvObservation = {
@@ -53,10 +53,11 @@ export type UvInventory = {
   };
 };
 type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+/** A `budget` stop also names the register cap it exceeded and the count it measured. */
 export type UvGraphResult =
   | DeepReadonly<UvInventory>
   | { readonly kind: 'invalid' | 'obsolete' }
-  | { readonly kind: 'unavailable'; readonly reason: UvGap['reason'] };
+  | ({ readonly kind: 'unavailable'; readonly reason: UvGap['reason'] } & Partial<UvCapStop>);
 export function addGap(result: UvInventory, gap: UvGap) {
   if (
     !result.gaps.some(
@@ -190,8 +191,14 @@ export function reconcileUvGraph(input: unknown): UvGraphResult {
     proveUvRelationships(result, contexts, work, limits.maxRetainedBytes, relationships);
     return finishUvOutput(result, limits.maxRetainedBytes);
   } catch (error) {
-    return error instanceof UvGraphFailure
-      ? { kind: 'unavailable', reason: error.reason }
-      : { kind: 'invalid' };
+    if (!(error instanceof UvGraphFailure)) return { kind: 'invalid' };
+    return error.cap
+      ? {
+          kind: 'unavailable',
+          reason: error.reason,
+          limit: error.cap.limit,
+          count: error.cap.count,
+        }
+      : { kind: 'unavailable', reason: error.reason };
   }
 }
