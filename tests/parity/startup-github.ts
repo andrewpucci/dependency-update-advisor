@@ -48,6 +48,8 @@ const providerConfig = JSON.stringify({
   analysis: { provider: 'mistral', model: 'synthetic-model' },
 });
 const dependabotYaml = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: "/"\n';
+/** Declares the npm and uv roots that `upstreamScenario` changes. */
+const npmAndUvYaml = dependabotYaml + '  - package-ecosystem: uv\n    directory: "/"\n';
 const unchanged = { 'pyproject.toml': null, 'uv.lock': null };
 
 /** One mocked GitHub: trusted reads, the default-branch snapshot, and consumer evidence. */
@@ -56,13 +58,17 @@ export function mockGithub(
     config?: string;
     heads?: string[];
     filesFail?: boolean;
-    /** Serve npm, Actions, and uv updates, and the public registries they are researched in. */
+    /**
+     * Serve npm, Actions, and uv updates, and the public registries they are researched in, with a
+     * Dependabot config that declares their npm and uv roots.
+     */
     changes?: Awaited<ReturnType<typeof upstreamScenario>>;
   } = {},
 ) {
   const evidence = options.changes
     ? { fetch: options.changes.consumerFetch }
     : uvMetadataScenario('empty', { files: { base: unchanged, head: unchanged } });
+  const dependabot = options.changes ? npmAndUvYaml : dependabotYaml;
   const heads = options.heads ?? [HEAD];
   let pulls = 0;
   const urls: string[] = [];
@@ -92,7 +98,7 @@ export function mockGithub(
             mode: '100644',
             type: 'blob',
             sha: dependabotBlob,
-            size: Buffer.byteLength(dependabotYaml),
+            size: Buffer.byteLength(dependabot),
           },
         ],
       },
@@ -100,7 +106,7 @@ export function mockGithub(
   ]);
   const blobs = new Map([
     [configBlob, options.config ?? providerConfig],
-    [dependabotBlob, dependabotYaml],
+    [dependabotBlob, dependabot],
   ]);
   const json = (value: unknown) => new Response(JSON.stringify(value));
   const fetch = async (url: string, init: RequestInit) => {
@@ -118,8 +124,17 @@ export function mockGithub(
     if (path === '/actions/workflows/ci.yml' || path === '/actions/workflows/301')
       return json(workflow);
     if (path === '/actions/runs/401') return json(run);
-    if (path === '/pulls/42')
-      return json({ ...pullRequest(heads[Math.min(pulls++, heads.length - 1)]), changed_files: 0 });
+    if (path === '/pulls/42') {
+      // The count matches the file list that the evidence serves, so evidence can be complete.
+      const changedFiles = options.changes
+        ? ((await (await evidence.fetch(url, init)).json()) as { changed_files: number })
+            .changed_files
+        : 0;
+      return json({
+        ...pullRequest(heads[Math.min(pulls++, heads.length - 1)]),
+        changed_files: changedFiles,
+      });
+    }
     if (path === `/compare/${BASE}...${HEAD}`)
       return json({ base_commit: { sha: BASE }, merge_base_commit: { sha: BASE } });
     if (path === '') return json({ private: false, default_branch: 'main' });

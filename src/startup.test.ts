@@ -387,7 +387,9 @@ function slowModelDependencies(github: ReturnType<typeof mockGithub>, clock: { n
 
 test('records the normal outcome when the model step ends after the 240 s evidence window', async () => {
   const control = await start(mockGithub({ changes: await upstreamScenario() }));
-  expect(control.stderr).toHaveLength(1);
+  expect(control.stderr).toEqual([
+    'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (0 ms), max split depth 0; nothing was published.',
+  ]);
   const github = mockGithub({ changes: await upstreamScenario() });
   const clock = { now: 0 };
   const late: string[] = [];
@@ -404,9 +406,10 @@ test('records the normal outcome when the model step ends after the 240 s eviden
   // The final re-verification ran, and made its reads, after the evidence window.
   expect(late.some((path) => path.endsWith('/actions/runs/401'))).toBe(true);
   expect(late.some((path) => path.endsWith('/pulls/42'))).toBe(true);
-  expect(stderr).not.toEqual(control.stderr);
-  expect(stderr[0]).toContain('analysis 1 call (300000 ms), max split depth 0');
-  expect(stderr.join('')).not.toContain('internal-failure');
+  // The late run records the control's outcome, not `incomplete-evidence` (W2 Amendment 3, Never).
+  expect(stderr).toEqual([
+    'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (300000 ms), max split depth 0; nothing was published.',
+  ]);
   expect(code).toBe(NOT_WIRED_EXIT_CODE);
 });
 
@@ -477,11 +480,14 @@ async function runWithPreStartupTime(modelRunsToDeadline: boolean) {
 
 test('leaves the publication reserve intact when the whole pre-startup allowance was spent', async () => {
   const control = await runWithPreStartupTime(false);
-  expect(control.stderr.join('')).not.toContain('internal-failure');
+  // The control's evidence is complete, so a late run that ends any other way is the late call's
+  // doing, not the fixture's (#320).
+  expect(control.stderr).toEqual([
+    'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (0 ms), max split depth 0; nothing was published.',
+  ]);
   const late = await runWithPreStartupTime(true);
-  // The reads of the final freshness check ran, and their stderr matches the control.
+  // The reads of the final freshness check ran.
   expect(late.finalReadEnds.length).toBeGreaterThan(0);
-  expect(late.stderr).not.toEqual(control.stderr);
   // The call runs from the files read at FILES_READ_AT to the analysis deadline (job start at the
   // pre-startup allowance + window − freshness allowance) less the publication reserve, ending 1 ms
   // before it.
@@ -492,7 +498,11 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
     limit('analysis.publicationReserveMs') -
     FILES_READ_AT -
     1;
-  expect(late.stderr[0]).toContain(`analysis 1 call (${callMs} ms), max split depth 0`);
+  // The late run records the control's outcome. A late or unverified result never ends as
+  // `incomplete-evidence` (W2 Amendment 3, Never).
+  expect(late.stderr).toEqual([
+    `dependabot-review: no-write rehearsal recorded complete; analysis 1 call (${callMs} ms), max split depth 0; nothing was published.`,
+  ]);
   // 900,000 ms runner timeout less the 58,195 ms publication reserve, as a literal.
   expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(841_805);
 });
