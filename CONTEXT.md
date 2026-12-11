@@ -19,7 +19,7 @@ split-depth diagnostics, are merged. The R1 `render-size` outcome is decided
 and its comment capacity amendment is merged
 ([#348](https://github.com/andrewpucci/dependency-update-advisor/issues/348)).
 [Evidence coverage](docs/specs/SPEC-evidence-coverage.md) is merged with its
-fitted share values applied
+fitted share values applied and its token charge follow-up #523 still open
 ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350)).
 The [capability map](docs/specs/README.md) is authoritative for all contract
 status and remaining integration gates.
