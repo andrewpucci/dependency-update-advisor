@@ -1,6 +1,6 @@
 Third-party software inlined into dist/index.js.
 
-## @renovatebot/pep440@6.0.0
+## @renovatebot/pep440@6.0.1
 License: Apache-2.0
 
 This software is made available under the terms of *either* of the licenses
