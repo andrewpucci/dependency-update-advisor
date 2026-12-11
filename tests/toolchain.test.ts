@@ -20,7 +20,7 @@ test('pins one exact Node.js release in .tool-versions inside the engines range'
   const exactRelease = /^nodejs +(\d+\.\d+\.\d+)$/;
   expect(nodeLines[0], 'one exact nodejs X.Y.Z release').toMatch(exactRelease);
   const pinned = nodeLines[0]?.match(exactRelease)?.[1] ?? '';
-  // actions/setup-node v7.1.0 reads the first line matching this pattern, which can be
+  // actions/setup-node v7.2.0 reads the first line matching this pattern, which can be
   // a `node` or bare-version line that asdf ignores, so CI must land on the same release.
   const setupNodeReads = toolVersions.match(/^(?:node(js)?\s+)?v?(?<version>[^\s]+)$/m);
   expect(setupNodeReads?.groups?.version, 'the release setup-node reads').toBe(pinned);
