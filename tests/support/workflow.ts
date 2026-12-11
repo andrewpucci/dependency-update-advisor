@@ -1,6 +1,6 @@
 /** The setup-node step every workflow uses: the pinned action reading .tool-versions, no cache. */
 export const SETUP_NODE_STEP =
-  '- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0\n' +
+  '- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0\n' +
   '        with:\n          node-version-file: .tool-versions\n          package-manager-cache: false';
 
 /** A top-level job's indented body and its steps, each starting at its `- ` line. */
