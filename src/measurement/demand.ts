@@ -22,9 +22,10 @@ export function newestDependabotRun<T extends { actor?: unknown }>(runs: readonl
   return runs.find((run) => byDependabot(run.actor)) ?? null;
 }
 /**
- * Why a measured run's research did not complete. When a collector stopped at a register cap, this
- * names the cap, the count it measured, and the cap's value; otherwise it reports the run's result.
- * It takes the run's result, or the report's, which wraps it in the trusted snapshot's outcome.
+ * Why a measured run's research did not complete. When a collector, or the assembled packet,
+ * stopped at a register cap, this names the cap, the count it measured, and the cap's value;
+ * otherwise it reports the run's result. It takes the run's result, or the report's, which wraps it
+ * in the trusted snapshot's outcome.
  */
 export function incompleteRunMessage(result: unknown): string {
   const run = record(result, ['kind', 'value']) && result.kind === 'ready' ? result.value : result;
@@ -32,8 +33,9 @@ export function incompleteRunMessage(result: unknown): string {
   for (const gap of gaps) {
     if (!record(gap, ['source', 'limit', 'count']) || typeof gap.limit !== 'string') continue;
     const cap = REGISTER.get(gap.limit);
+    const stage = gap.source === 'packet' ? 'packet assembly' : `${String(gap.source)} collection`;
     if (cap)
-      return `${String(gap.source)} collection stopped at ${gap.limit}: measured ${String(gap.count)}, over the cap of ${cap.value} (${cap.unit})`;
+      return `${stage} stopped at ${gap.limit}: measured ${String(gap.count)}, over the cap of ${cap.value} (${cap.unit})`;
   }
   return `research did not complete: ${JSON.stringify(run)}`;
 }

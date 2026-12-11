@@ -871,6 +871,22 @@ test('an incomplete run names the packet cap a collector stopped at, with its co
   );
 });
 
+test.each([
+  ['uv', 'w2.graph.maxGraphWork', 'uv collection'],
+  ['uv', 'w2.uv.maxRetainedBytes', 'uv collection'],
+  ['packet', 'packet.bytes', 'packet assembly'],
+  ['packet', 'packet.changes', 'packet assembly'],
+] as const)('an incomplete run names the %s cap %s', (source, id, stage) => {
+  const cap = REGISTER.get(id)!;
+  const result = {
+    packet: 'incomplete',
+    gaps: [{ source, reason: 'budget', limit: id, count: cap.value + 1 }],
+  };
+  expect(incompleteRunMessage(result)).toBe(
+    `${stage} stopped at ${id}: measured ${cap.value + 1}, over the cap of ${cap.value} (${cap.unit})`,
+  );
+});
+
 test('an incomplete run reported inside its trusted snapshot still names its cap', () => {
   // A single-PR run passes the report's result, which the snapshot wraps.
   const cap = limit('packet.changes');
