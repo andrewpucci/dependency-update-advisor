@@ -31,12 +31,13 @@ export function scopeAll(verdicts: readonly ReachabilityVerdict[]): Reachability
 /**
  * Keeps a retained result inside the caller's byte limit by degrading optional evidence only, in this
  * order: pair groups become scope records, second proofs go, then the scope records go. Only a
- * required-content overflow calls `fail`. Every step moves a member toward a standalone unit.
+ * required-content overflow calls `fail`, with the required content's size. Every step moves a
+ * member toward a standalone unit.
  */
 export function fitRetained<T extends OptionalEvidence>(
   result: T,
   limit: number,
-  fail: () => never,
+  fail: (requiredBytes: number) => never,
 ): T {
   if (bytes(result) <= limit) return result;
   let next: T = { ...result, reachability: scopeAll(result.reachability) };
@@ -44,5 +45,6 @@ export function fitRetained<T extends OptionalEvidence>(
   next = { ...next, optionalRelationships: [] };
   if (bytes(next) <= limit) return next;
   next = { ...next, reachability: [] };
-  return bytes(next) <= limit ? next : fail();
+  const required = bytes(next);
+  return required <= limit ? next : fail(required);
 }

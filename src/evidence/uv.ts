@@ -3,7 +3,7 @@ import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding, type RepositoryIdentity } from '../event.js';
 import type { GithubReadSession, GithubFileResult, GithubDiscovery } from '../github-read.js';
 import type { EvidenceReason, PacketRevision } from '../schema.js';
-import { byCodeUnit, isEvidencePath, longestFittingPrefix } from './common.js';
+import { byCodeUnit, capStopResult, isEvidencePath, longestFittingPrefix } from './common.js';
 import { readManifest, type UvManifest } from './uv-manifest.js';
 import { readLock, type UvLock } from './uv-lock.js';
 import {
@@ -78,9 +78,15 @@ export type UvMetadata = {
   comparison: { status: 'available' | 'partial' | 'unavailable'; reasons: EvidenceReason[] };
 };
 type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+/** `limit` and `count` name the register cap a `budget` stop exceeded and the size it measured. */
 export type UvMetadataResult =
   | { readonly kind: 'invalid' | 'obsolete' }
-  | { readonly kind: 'unavailable'; readonly reason: EvidenceReason }
+  | {
+      readonly kind: 'unavailable';
+      readonly reason: EvidenceReason;
+      readonly limit?: 'w2.uv.maxRetainedBytes';
+      readonly count?: number;
+    }
   | DeepReadonly<UvMetadata>;
 type Input = {
   binding: ReviewBinding;
@@ -453,15 +459,17 @@ function prefix(state: State, count: number): UvMetadata {
 function finish(state: State): UvMetadataResult {
   state.output.gaps = orderedGaps(state.output.gaps);
   state.output.sources.sort((a, b) => byCodeUnit(a.id, b.id));
-  const fits = (value: UvMetadata) =>
-    Buffer.byteLength(JSON.stringify(value)) <= state.input.limits.maxRetainedBytes;
-  if (fits(state.output)) return detach(state.output);
+  // `maxRetainedBytes` is `limit:w2.uv.maxRetainedBytes`; a stop names it with the full size.
+  const size = (value: UvMetadata) => Buffer.byteLength(JSON.stringify(value));
+  const fits = (value: UvMetadata) => size(value) <= state.input.limits.maxRetainedBytes;
+  const full = size(state.output);
+  if (full <= state.input.limits.maxRetainedBytes) return detach(state.output);
   const trimmed = longestFittingPrefix(
     state.output.roots.length,
     (count) => prefix(state, count),
     fits,
   );
-  return trimmed ? detach(trimmed) : { kind: 'unavailable', reason: 'budget' };
+  return trimmed ? detach(trimmed) : capStopResult('w2.uv.maxRetainedBytes', full);
 }
 /** Bound immutable D1 reads only. U2 must consume all gaps before making any inventory claim. */
 export async function collectUvMetadata(

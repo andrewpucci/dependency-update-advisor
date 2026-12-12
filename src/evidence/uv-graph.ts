@@ -8,7 +8,7 @@ import type {
   InventoryCoverage,
   PacketRevision,
 } from '../schema.js';
-import { freeze } from './common.js';
+import { failureResult, freeze, type CapStop } from './common.js';
 import type { UvMetadata, UvGap, UvRootSnapshot } from './uv.js';
 import { uvRootInventory } from './uv-inventory.js';
 import { prepareUvOutput, finishUvOutput } from './uv-output.js';
@@ -53,10 +53,11 @@ export type UvInventory = {
   };
 };
 type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+/** A `budget` stop also names the register cap it exceeded and the count it measured. */
 export type UvGraphResult =
   | DeepReadonly<UvInventory>
   | { readonly kind: 'invalid' | 'obsolete' }
-  | { readonly kind: 'unavailable'; readonly reason: UvGap['reason'] };
+  | ({ readonly kind: 'unavailable'; readonly reason: UvGap['reason'] } & Partial<CapStop>);
 export function addGap(result: UvInventory, gap: UvGap) {
   if (
     !result.gaps.some(
@@ -190,8 +191,6 @@ export function reconcileUvGraph(input: unknown): UvGraphResult {
     proveUvRelationships(result, contexts, work, limits.maxRetainedBytes, relationships);
     return finishUvOutput(result, limits.maxRetainedBytes);
   } catch (error) {
-    return error instanceof UvGraphFailure
-      ? { kind: 'unavailable', reason: error.reason }
-      : { kind: 'invalid' };
+    return error instanceof UvGraphFailure ? failureResult(error) : { kind: 'invalid' };
   }
 }

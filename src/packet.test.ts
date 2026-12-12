@@ -151,6 +151,27 @@ test.each([
   });
 });
 
+test.each([
+  ['npm', 'w2.npm.maxRetainedBytes'],
+  ['npm', 'w2.graph.maxGraphWork'],
+  ['actions', 'w2.actions.maxRetainedBytes'],
+  ['uv', 'w2.graph.maxRetainedBytes'],
+] as const)("keeps the %s collector's stopping cap %s with its count", async (source, limit) => {
+  const stopped = async () => ({ kind: 'unavailable', reason: 'budget', limit, count: 9_378 });
+  const collectors = { npm: collector('npm'), actions: collector('actions'), uv: collector('uv') };
+  const result = await assembleReviewPacket({
+    trusted,
+    isCurrent: () => true,
+    openSession: async () => ({ close: () => undefined }),
+    collectors: { ...collectors, [source]: stopped },
+    inventorySource: null,
+  });
+  expect(result).toEqual({
+    kind: 'incomplete',
+    gaps: [{ source, reason: 'budget', limit, count: 9_378 }],
+  });
+});
+
 test('names the packet as the gap when validation rejects the assembled evidence', async () => {
   const result = await assembleReviewPacket({
     trusted,
@@ -729,5 +750,37 @@ test('names a packet that exceeds its size limits as a budget gap', async () => 
     collectors: { npm: tooMany, actions: collector('actions'), uv: collector('uv') },
     inventorySource: null,
   });
-  expect(result).toEqual({ kind: 'incomplete', gaps: [{ source: 'packet', reason: 'budget' }] });
+  // The gap names the packet cap the assembled changes exceed, with their count (#469).
+  expect(result).toEqual({
+    kind: 'incomplete',
+    gaps: [{ source: 'packet', reason: 'budget', limit: 'packet.changes', count: 129 }],
+  });
+});
+
+test('a whole packet over its byte cap names packet.bytes with the size it measured', async () => {
+  const fits = ready(await assembleMixed(lockFragment('npm', 4, 0), lockFragment('uv', 4, 0)));
+  const size = Buffer.byteLength(JSON.stringify(fits.packet));
+  // T4 measures the validated packet; the assembler measures what it built, which is the same size.
+  cap.bytes = size - 1;
+  validations().mockReturnValueOnce({ ok: false, error: { category: 'budget', field: 'packet' } });
+  try {
+    expect(await assembleMixed(lockFragment('npm', 4, 0), lockFragment('uv', 4, 0))).toEqual({
+      kind: 'incomplete',
+      gaps: [{ source: 'packet', reason: 'budget', limit: 'packet.bytes', count: size }],
+    });
+  } finally {
+    cap.bytes = Infinity;
+  }
+});
+
+test.each([
+  ['a byte budget the assembled packet does not exceed', 'packet'],
+  ['a field budget inside a list whose length fits', 'changes'],
+  ['a field with no packet cap', 'context'],
+] as const)('names no cap for %s', async (_label, field) => {
+  validations().mockReturnValueOnce({ ok: false, error: { category: 'budget', field } });
+  expect(await assembleMixed(lockFragment('npm', 4, 0), lockFragment('uv', 4, 0))).toEqual({
+    kind: 'incomplete',
+    gaps: [{ source: 'packet', reason: 'budget' }],
+  });
 });

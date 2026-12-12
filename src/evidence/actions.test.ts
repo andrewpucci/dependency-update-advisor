@@ -636,9 +636,30 @@ test('retention bounds preserve explicit incompleteness, valid packet references
   expect(full.binding.repository.name).toBe('consumer');
   Object.assign(f.input.binding.repository, { name: 'consumer' });
   f.input.limits.maxRetainedBytes = 1;
+  // The workflows' extraction is charged against the same cap, so the measured inventory here is
+  // the one whose reads stopped; the next test pins the count exactly (#469).
+  const stopped = await collectActionsInventory(f.input, { session: f.session });
+  expect(stopped).toMatchObject({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.actions.maxRetainedBytes',
+  });
+  expect(Object.keys(stopped)).toEqual(['kind', 'reason', 'limit', 'count']);
+  expect((stopped as { count: number }).count).toBeGreaterThan(1);
+});
+test('an inventory no change prefix fits names the retained cap with the full inventory size', async () => {
+  // Workflows absent on both sides are never parsed, so the cap bounds only the assembled result.
+  const f = fixture();
+  delete f.files[`base:${workflow}`];
+  delete f.files[`head:${workflow}`];
+  const full = inventory(await collectActionsInventory(f.input, { session: f.session }));
+  const size = Buffer.byteLength(JSON.stringify(full));
+  f.input.limits.maxRetainedBytes = 1;
   expect(await collectActionsInventory(f.input, { session: f.session })).toEqual({
     kind: 'unavailable',
     reason: 'budget',
+    limit: 'w2.actions.maxRetainedBytes',
+    count: size,
   });
 });
 test('occurrence and alias budgets accumulate across base/head files', async () => {
