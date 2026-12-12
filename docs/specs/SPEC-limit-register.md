@@ -2462,17 +2462,23 @@ eight non-blocking findings. The user chose to fix all of them:
 
 ## Publish-Time Token Charge Amendment
 
-**Status: Draft, awaiting maintainer approval. First revision, 2026-12-11.
-Not approved.** This is the later revision that P3 of the
+**Status: first revision, 2026-12-11, merged into `main` in
+[PR #533](https://github.com/andrewpucci/dependency-update-advisor/pull/533)
+on 2026-12-12 with its seven open questions unanswered. The maintainer then
+asked that each be settled by its recommendation, the pick that sets the
+project up best for the long term, and that the amendment be implemented; the
+implementation branch records those picks as decisions (see Token charge
+decisions), and the maintainer can reverse any of them in its review.** This
+is the later revision that P3 of the
 [Publish-Time Token Weight Amendment](#publish-time-token-weight-amendment)
 calls for, tracked in
 [#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523).
 The maintainer asked for this draft on 2026-12-11, for review. No
-fresh-context review has run yet. Effort tier: L. It changes the npm
-publish-time reader's charge, adds four register entries, changes the
-publish-time byte share's hard maximum and formula, amends the #480 notes in
-section 5, and regenerates `docs/budget-guide.md`. It does not change
-`limit:research.maxWork`.
+fresh-context review has run (see Token charge review record). Effort tier:
+L. It changes the npm publish-time reader's charge, adds four register
+entries, changes the publish-time byte share's hard maximum and formula,
+amends the #480 notes in section 5, and regenerates `docs/budget-guide.md`.
+It does not change `limit:research.maxWork`.
 
 The [P1 results](https://github.com/andrewpucci/dependency-update-advisor/issues/514#issuecomment-7313181010),
 recorded in `tests/probe-parse-cost/fixtures/publish-times.json` by
@@ -2492,10 +2498,11 @@ Decided before this revision:
 - **This revision gets its own review and approval** (P3).
 - **How to weigh e was left open.** The P1 results comment on #514
   (2026-12-01) says e looks like fixed cost and noise on small reads, not a
-  heavier token, and leaves its weight to P3. H5 proposes one.
+  heavier token, and leaves its weight to P3. H5 sets one.
 
-This draft proposes choices the maintainer has not made. Each is a numbered
-open question with a recommendation (see Token charge open questions). The
+The first revision left seven choices to the maintainer as open questions,
+each with a recommendation. On 2026-12-12 the maintainer asked that each be
+settled by its recommendation, and each was (see Token charge decisions). The
 main ones:
 
 1. Price against the work unit's cost at the largest count timed (H4).
@@ -2600,7 +2607,7 @@ times their measured time: 6,193.6 ms against 3,782.3 ms over all 30. Most of
 B comes from escapes. Without the escape shapes, the largest leftover cost a
 byte would be 0.000003949 ms (`4-byte strings`), 5.76 times less, or 0.005814
 of a unit. Charging escapes apart from other bytes needs a new probe, so it
-is out of scope here (open question 6).
+is out of scope here (decision 6).
 
 ### H2. Integer units
 
@@ -2681,7 +2688,7 @@ each count's cost.
 | `limit:research.maxWork`, fitted | 0.0007728        | 0.2651 | 0.02941 | 1,205    | 5,960                 | 50,851,775                    | 103,483,215                           |
 | The smallest count timed, fitted | 0.0004516        | 0.4536 | 0.05033 | 2,062    | 10,210                | 29,717,498                    | 60,475,023                            |
 
-**Proposed: the largest count timed.**
+**Decided: the largest count timed** (decision 1).
 
 - **It is measured, not extrapolated.** The cost at the work cap carries the
   fit 2.40 times past the largest count timed (`limit:research.maxWork` over
@@ -2699,9 +2706,10 @@ each count's cost.
 - **The smallest count** is the least representative: the cap is reached at
   millions of units.
 
-**Proposed: keep the ratio rather than re-run the whole `harm` probe on one
-machine.** P1 timed the work unit in the same invocations as the reader, so
-each weight is a ratio of two costs from one machine, Node version and load.
+**Decided: keep the ratio rather than re-run the whole `harm` probe on one
+machine** (decision 3). P1 timed the work unit in the same invocations as the
+reader, so each weight is a ratio of two costs from one machine, Node version
+and load.
 The register's work unit (`limit:runner.parseMsPerResearchWorkUnit`, timed
 under Node 24.22.3) costs 2.39 times P1's at the same count. A whole re-run
 would re-record that entry and everything derived from it. On P1's fit, the
@@ -2709,8 +2717,8 @@ work cap at the defaults would be 6,944,963 units
 (`results.workUnit.fit.harm`), 2.07 times today's. That is close to the raise
 decided against. `HARM_SLOWER_RUNNER` is relative to the measuring machine,
 so a faster measuring machine also loosens every harm-point cap. Each probe
-run is Ask first (see Amendment boundaries), so this draft runs none (open
-question 3).
+run is Ask first (see Amendment boundaries), so this revision runs none
+(decision 3).
 
 ### H5. The cost a read and the live envelope e
 
@@ -2746,20 +2754,21 @@ The options:
   such reads could spend up to 936.9 ms more than the cap's CPU of
   2,280.4 ms on the probe's machine (that many reads times 3.674 ms), 41%
   over.
-- **(c) ρ from the slowest live read. Proposed.** ρ is the largest, over
-  every recorded read, of slowest ÷ c − w_t × tokens − w_b × bytes, from
-  unrounded c, rounded up to 4 significant figures. Packument 26 sets it:
+- **(c) ρ from the slowest live read. Decided** (decision 2). ρ is the
+  largest, over every recorded read, of slowest ÷ c − w_t × tokens − w_b ×
+  bytes, from unrounded c, rounded up to 4 significant figures. Packument 26
+  sets it:
   6.0136 ÷ 0.00067925 − 0.3016 × 4,368 − 0.03346 × 22,573 = 8,853.30 −
   1,317.39 − 755.29 = 6,780.62, rounded up to 6,781 units, 4.606 ms at c.
   Every recorded read is then covered, as the harm rule takes the slowest
   run. It treats e's excess as a cost a read, where the data puts it, and
   charges it once a read instead of on every token.
 - **(d) Extend the probe** to time small reads many times, and set ρ from
-  that. Each probe run is Ask first (open question 2).
+  that. Each probe run is Ask first, so it is a follow-up (decision 2).
 
 Option (c) costs 6,781 − 1,371 = 5,410 units a read more than (b). On R1's
 105 reads that is 568,050 units, 16.9% of `limit:research.maxWork`. It is
-proposed anyway: a later measurement can lower ρ through its measured entry,
+taken anyway: a later measurement can lower ρ through its measured entry,
 while a read that costs more than its charge stays unbounded until found.
 
 ### H6. The CPU bound
@@ -2964,7 +2973,7 @@ of R1 would need 105 × 6,781 + 0.4886849 × 7.8M = 4,523,747 units at the
 pooled density, 1.35 times the cap. With the H4 and H5 alternatives (the
 cost at the cap and ρ from r), it would read 96.4% at the pooled density.
 
-- **Target, proposed.** The R1 re-run records each member's packument bytes
+- **Target** (decision 4). The R1 re-run records each member's packument bytes
   and tokens by research-order position, as aggregates the way the probe
   prints them. It meets the target when:
   1. every member before the first whose cumulative charge, ρ + w_t ×
@@ -2976,12 +2985,12 @@ cost at the cap and ρ from r), it would read 96.4% at the pooled density.
 
   The expected member count is the one rule 1 gives from the recorded
   numbers, posted on #523 with the results. A count can't be set now without
-  R1's per-member numbers (open question 4).
+  R1's per-member numbers (decision 4).
 
 ### H12. Register entries and text
 
-New entries, with proposed ids. Each is `measured`, with the command `npm run
-probe:parse-cost -- publish-times` and the fixture
+New entries, with these ids (decision 5). Each is `measured`, with the
+command `npm run probe:parse-cost -- publish-times` and the fixture
 `tests/probe-parse-cost/fixtures/publish-times.json`, and names a limits test
 that recomputes it from the fixture.
 
@@ -3126,40 +3135,55 @@ implementation allowlists or rewords them.
 - Packing values in the parser (see Token weight out of scope).
 - Raising the evidence deadline.
 
+### Token charge decisions
+
+The first revision asked these seven as open questions, each with a
+recommendation. The maintainer merged it on 2026-12-12 without answering
+them and asked that each be settled by the pick that sets the project up best
+for the long term, not the smallest change. Each recommendation was taken; no
+evidence found while implementing favoured another option. The maintainer can
+reverse any of them.
+
+1. **Which work-unit cost? Decided 2026-12-12: the largest count timed,** as
+   recommended (H4). It is measured, conservative, and keeps the share inside
+   the sizes timed at every deadline. The cost at the cap would read more of
+   R1 (H11) but carries the fit 2.40 times past what was timed, and at the
+   longest deadline its share would pass the largest size timed.
+2. **How to weigh e? Decided 2026-12-12: ρ from the slowest live read,
+   6,781 units,** as recommended (H5), so every recorded read is covered now.
+   Extending the probe with repeated small reads, which could lower ρ, is Ask
+   first, so it was not run; it is a follow-up for the maintainer to decide.
+3. **Re-run the whole `harm` probe on one machine? Decided 2026-12-12: no,
+   not now,** as recommended (H4). The ratio from one set of invocations
+   already cancels the machine. A re-run would move `limit:research.maxWork`
+   about 2.07 times on this machine, close to the raise decided against.
+4. **R1's per-member numbers. Decided 2026-12-12: the R1 re-run records
+   them** (aggregates by research-order position), and the target is H11's
+   rule, with today's 61 as the floor, as recommended. No per-member numbers
+   are recorded from the 2026-11-30 run, so H11 states no member count; the
+   maintainer's R1 re-run owes them, with the count rule 1 gives.
+5. **The register entries. Decided 2026-12-12: as H12 names them,** four
+   measured entries, three of them weights in whole sub-units, as recommended.
+   Integer weights avoid a floating-point product at run time.
+6. **An escape-aware charge. Decided 2026-12-12: a follow-up after this
+   revision,** as recommended. Without the escape shapes, B would be 5.76
+   times smaller, and R1 would come close to fitting, but that needs the probe
+   extended to count escapes, then a third weight. It doesn't block this one.
+7. **The larger unset share. Decided 2026-12-12: accept it,** as recommended.
+   At the defaults the unset share rises 1.84 times (H10), so large npm
+   changes read more bytes in the evidence window. The work cap and the
+   deadline still bound the reader, and an adopter can lower the share.
+
 ### Token charge open questions
 
-1. **Which work-unit cost?** The largest count timed (proposed), the cost at
-   the work cap, or the smallest count (H4). Recommendation: the largest
-   count. It is measured, conservative, and keeps the share inside the sizes
-   timed at every deadline. The cost at the cap would read more of R1 (H11)
-   but carries the fit 2.40 times past what was timed.
-2. **How to weigh e?** ρ from the slowest live read (proposed, 6,781 units),
-   ρ from r alone (1,371 units), or extend the probe first (H5).
-   Recommendation: the slowest live read now, so every recorded read is
-   covered. Then decide whether to extend the probe with repeated small reads
-   (Ask first), which could lower ρ.
-3. **Re-run the whole `harm` probe on one machine?** Recommendation: no, not
-   now (H4). The ratio from one set of invocations already cancels the
-   machine. A re-run would move `limit:research.maxWork` about 2.07 times on
-   this machine, close to the raise decided against.
-4. **R1's per-member numbers.** #512 reports about 7.8M tokens over R1's 105
-   packuments, but no per-member tokens or bytes are recorded. If the
-   maintainer has them from the 2026-11-30 run, H11 can state a member count
-   now. Recommendation: the re-run records them (aggregates by position), and
-   the target is H11's rule, with today's 61 as the floor.
-5. **The register entries.** Four measured entries, three of them weights in
-   whole sub-units (H12), with the ids proposed there. Recommendation: as
-   proposed. Integer weights avoid a floating-point product at run time.
-6. **An escape-aware charge.** Without the escape shapes, B would be 5.76
-   times smaller, and R1 would come close to fitting. That needs the probe
-   extended to count escapes, then a third weight. Recommendation: file it as
-   a follow-up after this revision. It doesn't block this one.
-7. **The larger unset share.** At the defaults the unset share rises 1.84
-   times (H10), so large npm changes read more bytes in the evidence window.
-   Recommendation: accept it. The work cap and the deadline still bound the
-   reader, and an adopter can lower the share.
+None; see Token charge decisions. Two follow-ups stay with the maintainer:
+whether to extend the probe with repeated small reads (decision 2), and the
+escape-aware charge (decision 6).
 
 ### Token charge review record
 
 No fresh-context review yet. Like the earlier revisions, this one needs a
-fresh-context review before approval.
+fresh-context review before approval. The maintainer merged the first
+revision on 2026-12-12 (PR #533) and asked that its open questions be settled
+by recommendation (see Token charge decisions); that merge and request are not
+a review.
