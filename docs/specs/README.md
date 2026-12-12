@@ -101,7 +101,11 @@ By convention, specs are value-free: they cite a register entry as
   [batched tag existence amendment](SPEC-upstream-evidence.md#batched-tag-existence-amendment)
   is approved for planning (#380, 2026-11-19). A
   [compare page-size ladder amendment](SPEC-upstream-evidence.md#compare-page-size-ladder-amendment)
-  is approved and implemented (2026-11-27).
+  is approved and implemented (2026-11-27). A
+  [compare file-list overflow amendment](SPEC-upstream-evidence.md#compare-file-list-overflow-amendment)
+  is a draft, 2026-12-11, not approved (#472): when a comparison's first
+  page does not fit because of its file list, keep the checks and commit
+  messages, drop only the file list, and mark the comparison partial.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
