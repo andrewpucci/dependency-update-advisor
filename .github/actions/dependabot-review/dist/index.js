@@ -1962,7 +1962,7 @@ const DEFINITIONS = [
 		id: "runner.maxEvidenceResponseBytes",
 		unit: "bytes",
 		protects: "Keeps an adopter setting of the response cap from letting the responses in flight exhaust the evidence-phase heap.",
-		effect: "Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; revisit with #472). check:limits evaluates the register at this value.",
+		effect: "Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; kept so by the compare file-list overflow amendment, #472, decided question 5). check:limits evaluates the register at this value.",
 		basis: {
 			kind: "derived",
 			inputs: [
@@ -2506,9 +2506,9 @@ const DEFINITIONS = [
 		test: "none: sum of the six reader shares (src/budget.ts:24, built from src/budget.ts:39-90); each reader stops at its own share (for example src/github-read.ts:396), and only budget.test.ts:53-54 and research.test.ts:414 read the total"
 	}),
 	configured("evidence.envelope.maxResponseBytes", MiB, "bytes", {
-		setting: "internal: not a config field (L12, #384, decision 2(b)); revisit with #472",
+		setting: "internal: not a config field (L12, #384, decision 2(b)); kept internal by the compare file-list overflow amendment (#472, decided question 5)",
 		maximum: "runner.maxEvidenceResponseBytes"
-	}, "The adopter: a larger cap reads larger legitimate responses (such as the compare page of #472) and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383).", {
+	}, "The adopter: a larger cap reads larger legitimate responses and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383). The compare page of #472 no longer needs it: a comparison whose first page does not fit at one commit keeps its commits and loses only its file list, which evidence coverage §1 item 6 rules out raising the cap for (compare file-list overflow amendment, decided question 5).", {
 		protects: "A response body is buffered before its size is checked, so one oversized response could exhaust runner memory; the cap bounds each response.",
 		effect: "A response over the cap fails only its own read with budget and its body is cancelled; other reads continue.",
 		test: "src/evidence/npm-registry.test.ts > a response exactly at the envelope per-response cap reads; one byte more fails only that read"
@@ -4329,7 +4329,7 @@ const DEFINITIONS = [
 			platformValue: 300,
 			margin: "none: the response \"includes up to 300 changed files for the entire comparison\", so a list of that length may be cut and is marked truncated. Approved by the maintainer on 2026-11-27 (L11, #383)."
 		},
-		effect: "At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept.",
+		effect: "At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept. A file list never read, because the first compare page did not fit the response cap at one commit, records budget, not truncated (compare file-list overflow amendment, #472).",
 		test: "src/evidence/upstream-github.test.ts > a comparison keeps its file list complete below the register file cap and truncates at it"
 	},
 	{
@@ -4457,8 +4457,8 @@ const DEFINITIONS = [
 	}),
 	derived("upstream.comparePageSize", "count", ["github.pageSize"], copy, "The compare ladder starts at GitHub's per_page maximum, limit:github.pageSize, the size the compare read asked for before it had a ladder, so a comparison that fits reads in the fewest pages.", {
 		protects: "The start size of the compare page-size ladder is bounded, so a compare page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).",
-		effect: "A compare page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.",
-		test: "src/evidence/upstream-github.test.ts > a compare page over the response cap is halved until it fits"
+		effect: "A first compare page that does not fit is retried once at 1, not at the sizes between (#472). If that is refused too, the file list is dropped with reason budget and the commits are read from later pages, the first commit from its Git commit object. A later page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a later page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.",
+		test: "src/evidence/upstream-github.test.ts > a compare page over the response cap is retried at one commit and climbs back"
 	}),
 	{
 		id: "uv.maxCorroborationCodeUnits",
@@ -18822,9 +18822,11 @@ const RELEASE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.releasePag
 const COMPARE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.comparePageSize")));
 var UpstreamFailure = class extends Error {
 	reason;
-	constructor(reason) {
+	limit;
+	constructor(reason, limit) {
 		super(reason);
 		this.reason = reason;
+		this.limit = limit;
 	}
 };
 function upstreamFailureReason(error) {
@@ -18912,14 +18914,16 @@ function githubTarget(value) {
 		"release",
 		"contents",
 		"compare",
-		"releases"
+		"releases",
+		"gitCommit"
 	].includes(String(value.resource)), "unsupported");
 	if (["ref", "release"].includes(String(value.resource))) requireUpstream(upstreamText(value.ref) && isEvidencePath(value.ref), "unsupported");
 	if (value.resource === "ref") requireUpstream(/^(?:tags|heads)\/.+/u.test(String(value.ref)), "unsupported");
 	if ([
 		"tag",
 		"commit",
-		"contents"
+		"contents",
+		"gitCommit"
 	].includes(String(value.resource))) requireUpstream(typeof value.sha === "string" && /^[a-f\d]{40}$/u.test(value.sha), "unsupported");
 	if (value.resource === "contents") requireUpstream(isEvidencePath(value.path), "unsupported");
 	if (value.resource === "compare") requireUpstream([value.base, value.head].every((sha) => typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha)), "unsupported");
@@ -18949,6 +18953,7 @@ function upstreamGithubUrl(t) {
 		case "contents": return base + "/contents/" + t.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + t.sha;
 		case "compare": return base + "/compare/" + t.base + "..." + t.head + "?per_page=" + t.perPage + "&page=" + t.page;
 		case "releases": return base + "/releases?per_page=" + t.perPage + "&page=" + t.page;
+		case "gitCommit": return base + "/git/commits/" + t.sha;
 	}
 }
 /** The one GraphQL route: tag existence queries only (amendment item 8). */
@@ -19188,7 +19193,8 @@ var Reader = class {
 				size += chunk.value.byteLength;
 				if (!cached) this.bytes += chunk.value.byteLength;
 				if (this.bytes > this.limits.maxTotalBytes) this.exhaust("maxTotalBytes");
-				requireUpstream(!this.stopped && size <= this.limits.maxResponseBytes, "budget");
+				requireUpstream(!this.stopped, "budget");
+				if (size > this.limits.maxResponseBytes) throw new UpstreamFailure("budget", "maxResponseBytes");
 				this.remaining();
 				chunks.push(chunk.value);
 			}
@@ -19305,7 +19311,7 @@ var Reader = class {
 	async githubData(t, url) {
 		const cached = t.resource === "ref" ? null : this.cached(url);
 		if (cached) return cached;
-		if (t.page !== void 0) requireUpstream(++this.pages <= this.limits.maxPages, "budget");
+		if (t.page !== void 0 && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
 		const response = await this.fetchBounded(url, {});
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
@@ -19320,18 +19326,21 @@ var Reader = class {
 	}
 	failedLookup(error, before, url, key) {
 		let reason = upstreamFailureReason(error);
+		let refusedBy = error instanceof UpstreamFailure && reason === "budget" && !this.stopReason() ? error.limit : void 0;
 		if (key && !this.failures.has(key) && this.reads > before) try {
 			this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-			this.failures.set(key, reason);
+			this.failures.set(key, new UpstreamFailure(reason, refusedBy));
 		} catch {
 			reason = "budget";
+			refusedBy = void 0;
 		}
 		return freeze$3({
 			status: "unavailable",
 			fetched: this.reads > before,
 			url,
 			data: null,
-			reasons: [reason]
+			reasons: [reason],
+			...refusedBy ? { refusedBy } : {}
 		});
 	}
 	/**
@@ -19465,7 +19474,7 @@ var Reader = class {
 			url = targetUrl(t);
 			requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 			if (t.kind !== "github" || t.resource !== "ref") key = JSON.stringify([url, t.kind === "npm" ? t.integrity : null]);
-			if (key && this.failures.has(key)) throw new UpstreamFailure(this.failures.get(key));
+			if (key && this.failures.has(key)) throw this.failures.get(key);
 			const data = await this.targetData(t, url);
 			return freeze$3({
 				status: "available",
@@ -20891,39 +20900,77 @@ function readToml(bytes, limits, budget = newBudget()) {
 }
 
 // src/evidence/upstream-releases.ts
+/** A page refused because its body was over the per-response cap, not by any other limit. */
+function overCap(lookup) {
+	return lookup.reasons[0] === "budget" && lookup.refusedBy === "maxResponseBytes";
+}
+/**
+* The page to read after a refused one, or null when the refusal ends the read. Only a reader that
+* can still read retries. Page 1 under `skipFirst` follows that option's rule; any other page is
+* retried at the next smaller size whose boundary falls on the offset reached.
+*/
+function retryAfter(lookup, sizes, { perPage, offset }, reader, options) {
+	if ((reader.stopped?.() ?? null) !== null) return null;
+	if (options.skipFirst && offset === 0) {
+		if (!overCap(lookup)) return null;
+		const smallest = sizes.at(-1);
+		if (perPage > smallest) return {
+			perPage: smallest,
+			offset
+		};
+		options.skipFirst();
+		return {
+			perPage: smallest,
+			offset: smallest
+		};
+	}
+	if (lookup.reasons[0] !== "budget") return null;
+	const smaller = sizes.find((size) => size < perPage && offset % size === 0);
+	return smaller === void 0 ? null : {
+		perPage: smaller,
+		offset
+	};
+}
 /**
 * Reads a paged GitHub resource in order, in pages that fit the per-response cap (coverage §1.6).
 * `sizes` is a divisor chain ending at 1: each size divides every larger one. A page refused with
 * `budget` while the reader can still read is too large for the cap, so it is retried at the next
-* smaller size whose page boundary falls on the offset already reached. With `grow`, each page that
-* claims a next page is followed at the largest size whose boundary falls on the new offset, so
-* one heavy page does not leave the rest of the list in small pages. Every read, retries included,
-* counts against `maxPages` and is charged by the reader as an ordinary request. `visit` checks one
-* page and returns how many items it held; a page that claims a next page must hold exactly
-* `perPage`.
+* smaller size whose page boundary falls on the offset already reached; with `skipFirst`, page 1
+* follows that option's rule instead. With `grow`, each page that claims a next page is followed at
+* the largest size whose boundary falls on the new offset, so one heavy page does not leave the
+* rest of the list in small pages. Every read, retries included, counts against `maxPages` and is
+* charged by the reader as an ordinary request. `visit` checks one page and returns how many items
+* it held; a page that claims a next page must hold exactly `perPage`.
 */
 async function forEachLadderPage(reader, sizes, target, visit, options = {}) {
-	let perPage = sizes[0];
-	let offset = 0;
+	let position = {
+		perPage: sizes[0],
+		offset: 0
+	};
 	let requests = 0;
 	for (;;) {
 		requireUpstream(++requests <= reader.limits.maxPages, "budget");
+		const { perPage, offset } = position;
 		const lookup = await reader.read(target(offset / perPage + 1, perPage));
-		const tooLarge = lookup.status === "unavailable" && lookup.reasons[0] === "budget";
-		const smaller = sizes.find((size) => size < perPage && offset % size === 0);
-		if (tooLarge && smaller !== void 0 && (reader.stopped?.() ?? null) === null) {
-			perPage = smaller;
-			continue;
+		if (lookup.status !== "available") {
+			const retry = retryAfter(lookup, sizes, position, reader, options);
+			if (retry) {
+				position = retry;
+				continue;
+			}
 		}
 		requireUpstream(lookup.status === "available" && lookup.data, lookup.reasons[0] ?? "unknown");
 		const count = await visit({
 			data: lookup.data,
 			offset
 		});
-		offset += count;
+		const reached = offset + count;
 		if (!lookup.nextPage) return;
 		requireUpstream(count === perPage, "conflict");
-		if (options.grow) perPage = sizes.find((size) => offset % size === 0) ?? perPage;
+		position = {
+			perPage: (options.grow ? sizes.find((size) => reached % size === 0) : void 0) ?? perPage,
+			offset: reached
+		};
 	}
 }
 /**
@@ -21238,22 +21285,25 @@ async function collectTargetRelease(target, reader) {
 	result.reasons = [...new Set(result.reasons)];
 	return result;
 }
+const FULL_SHA = /^[a-f\d]{40}$/u;
 function comparisonIdentity$2(data, base, state) {
 	requireUpstream(isPlainObject(data.base_commit) && data.base_commit.sha === base.sha, "conflict");
 	requireUpstream(isPlainObject(data.merge_base_commit));
 	requireUpstream(Number.isSafeInteger(data.total_commits) && Number(data.total_commits) >= 0);
 	requireUpstream(state.total === null || state.total === data.total_commits, "conflict");
 	state.total = Number(data.total_commits);
+	state.mergeBase = data.merge_base_commit.sha;
 	state.forward = data.status === "ahead" && data.behind_by === 0 && data.ahead_by === state.total && data.merge_base_commit.sha === base.sha;
 	if (!state.forward) state.reasons.add("unsupported");
 }
 function comparisonCommits(data, state) {
 	requireUpstream(Array.isArray(data.commits));
 	for (const commit of data.commits) {
-		requireUpstream(isPlainObject(commit) && typeof commit.sha === "string" && /^[a-f\d]{40}$/u.test(commit.sha));
+		requireUpstream(isPlainObject(commit) && typeof commit.sha === "string" && FULL_SHA.test(commit.sha));
 		requireUpstream(isPlainObject(commit.commit) && typeof commit.commit.message === "string");
 		requireUpstream(!state.messages.has(commit.sha), "conflict");
 		state.messages.set(commit.sha, commit.commit.message);
+		state.parents.set(commit.sha, commit.parents);
 	}
 	requireUpstream(state.messages.size <= state.total, "conflict");
 }
@@ -21263,16 +21313,105 @@ function comparisonFiles(data, state) {
 	if (!state.filesComplete) state.reasons.add("truncated");
 	state.patches = data.files.filter((file) => isPlainObject(file) && typeof file.filename === "string" && typeof file.patch === "string").map((file) => file.filename + "\n" + file.patch);
 }
+/** A full commit SHA, or `malformed` (#472, item 4.2). */
+function fullSha$1(value) {
+	requireUpstream(typeof value === "string" && FULL_SHA.test(value));
+	return value;
+}
+/**
+* The parents of the commits read that are neither read nor the merge base, in order of first
+* appearance: commits in comparison order, each one's parents in listed order (#472, item 4.2).
+*/
+function earliestCandidates(state, mergeBase) {
+	const candidates = /* @__PURE__ */ new Set();
+	for (const parents of state.parents.values()) {
+		requireUpstream(Array.isArray(parents));
+		for (const parent of parents) {
+			requireUpstream(isPlainObject(parent));
+			const sha = fullSha$1(parent.sha);
+			if (!state.messages.has(sha) && sha !== mergeBase) candidates.add(sha);
+		}
+	}
+	return [...candidates];
+}
+/**
+* Whether a candidate is in the range: not reachable from the merge base. Read from the comparison
+* of the merge base with the candidate at page 2 of one commit, which carries no file list (#472,
+* item 4.3).
+*/
+async function inRange(repository, mergeBase, candidate, reader) {
+	const data = await githubData(reader, {
+		repository,
+		resource: "compare",
+		base: mergeBase,
+		head: candidate,
+		page: 2,
+		perPage: 1
+	});
+	requireUpstream(isPlainObject(data.base_commit));
+	requireUpstream(data.base_commit.sha === mergeBase, "conflict");
+	if (data.status === "behind" || data.status === "identical") return false;
+	requireUpstream(data.status === "ahead" || data.status === "diverged");
+	return true;
+}
+/**
+* The comparison's first commit, when every other commit was read from the files-free pages (#472,
+* item 4). It is the head when the head was not read; otherwise the one parent of the commits read
+* that is in the range, checked against the merge base only when there are several. A non-forward
+* comparison skips the checks: GitHub documents its commit list as `git log BASE..HEAD`, which with
+* several merge bases is not the list a check against the one merge base it reports describes
+* (open question 6).
+*/
+async function earliestSha(repository, head, state, reader) {
+	if (!state.messages.has(head.sha)) return head.sha;
+	const mergeBase = fullSha$1(state.mergeBase);
+	const candidates = earliestCandidates(state, mergeBase);
+	requireUpstream(candidates.length, "conflict");
+	if (candidates.length === 1) return candidates[0];
+	requireUpstream(state.forward, "unsupported");
+	for (const candidate of candidates) if (await inRange(repository, mergeBase, candidate, reader)) return candidate;
+	throw new UpstreamFailure("conflict");
+}
+/** Reads the first commit's message from its Git commit object, or records why it is missing. */
+async function readEarliest(repository, head, state, reader) {
+	if (!state.total || state.messages.size !== state.total - 1) return;
+	try {
+		const sha = await earliestSha(repository, head, state, reader);
+		const data = await githubData(reader, {
+			repository,
+			resource: "gitCommit",
+			sha
+		});
+		requireUpstream(data.sha === sha, "conflict");
+		requireUpstream(typeof data.message === "string");
+		state.earliest = {
+			sha,
+			message: data.message
+		};
+	} catch (error) {
+		state.reasons.add(upstreamFailureReason(error));
+	}
+}
+/** The commits kept, in comparison order: the first commit read another way comes first. */
+function orderedCommits(state) {
+	const read = [...state.messages];
+	return state.earliest ? [[state.earliest.sha, state.earliest.message], ...read] : read;
+}
 async function comparisonPages(repository, base, head, reader) {
 	const state = {
 		valid: false,
 		total: null,
 		messages: /* @__PURE__ */ new Map(),
+		parents: /* @__PURE__ */ new Map(),
+		mergeBase: null,
 		patches: [],
 		forward: false,
 		filesComplete: false,
+		filesDropped: false,
+		earliest: null,
 		reasons: /* @__PURE__ */ new Set()
 	};
+	let complete = false;
 	try {
 		await forEachLadderPage(reader, COMPARE_PAGE_SIZES, (page, perPage) => ({
 			kind: "github",
@@ -21289,43 +21428,73 @@ async function comparisonPages(repository, base, head, reader) {
 			if (offset === 0) comparisonFiles(data, state);
 			state.valid = true;
 			return state.messages.size - before;
-		}, { grow: true });
-		if (state.messages.size !== state.total) state.reasons.add("truncated");
-		if (state.forward && [...state.messages.keys()].at(-1) !== head.sha) state.reasons.add("conflict");
+		}, {
+			grow: true,
+			skipFirst: () => {
+				state.filesDropped = true;
+			}
+		});
+		complete = true;
 	} catch (error) {
 		state.reasons.add(upstreamFailureReason(error));
 	}
+	if (state.filesDropped) state.reasons.add("budget");
+	if (!complete) {
+		if (state.filesDropped && state.valid) state.reasons.add("truncated");
+		return state;
+	}
+	if (state.filesDropped && state.valid) await readEarliest(repository, head, state, reader);
+	const commits = orderedCommits(state);
+	if (commits.length !== state.total) state.reasons.add("truncated");
+	const headKnown = !state.filesDropped || state.earliest !== null || state.messages.has(head.sha);
+	if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) state.reasons.add("conflict");
 	return state;
+}
+/** The compare source's notes, ahead of the messages so a cut excerpt keeps them (#472, item 7). */
+function droppedFileNotes(state) {
+	if (!state.filesDropped) return "";
+	const notes = ["The changed-file list was not read because the comparison's first page did not fit the response limit, so no file changes were reviewed."];
+	if (state.earliest === null && state.total) notes.push("One commit's message is missing: the comparison's first commit was not read.");
+	return notes.join("\n") + "\n";
 }
 async function collectExactComparison(repository, base, head, reader) {
 	const state = await comparisonPages(repository, base, head, reader);
 	const url = "https://github.com/" + repository + "/compare/" + base.sha + "..." + head.sha;
 	const reasons = [...state.reasons];
-	const status = !state.valid ? "unavailable" : reasons.length ? "partial" : "available";
+	const commits = orderedCommits(state);
+	const usable = state.valid && (!state.filesDropped || commits.length > 0);
+	const status = !usable ? "unavailable" : reasons.length ? "partial" : "available";
+	const range = {
+		from: base.value,
+		to: head.value
+	};
+	const attempts = [{
+		stage: "compare",
+		target: base.value + "..." + head.value,
+		url,
+		outcome: usable ? "available" : "unavailable",
+		reasons,
+		range
+	}];
+	if (state.filesDropped) attempts.push({
+		stage: "compare",
+		target: base.value + "..." + head.value + " changed files",
+		url,
+		outcome: "unavailable",
+		reasons: ["budget"],
+		range
+	});
 	return {
 		status,
 		reasons,
-		sources: state.valid ? [{
+		sources: usable ? [{
 			kind: "compare",
 			url,
 			title: `${base.value} to ${head.value} upstream comparison`,
-			text: `Exact commits ${base.sha} to ${head.sha}. ${status === "available" ? "Complete bounded comparison." : "Partial comparison; not all changes were reviewed."}\n` + [...state.messages.values(), ...state.patches].join("\n"),
-			range: {
-				from: base.value,
-				to: head.value
-			}
+			text: `Exact commits ${base.sha} to ${head.sha}. ${status === "available" ? "Complete bounded comparison." : "Partial comparison; not all changes were reviewed."}\n` + droppedFileNotes(state) + [...commits.map(([, message]) => message), ...state.patches].join("\n"),
+			range
 		}] : [],
-		attempts: [{
-			stage: "compare",
-			target: base.value + "..." + head.value,
-			url,
-			outcome: state.valid ? "available" : "unavailable",
-			reasons,
-			range: {
-				from: base.value,
-				to: head.value
-			}
-		}]
+		attempts
 	};
 }
 /** An absent later candidate must not hide what an earlier candidate proved wrong. */
