@@ -721,21 +721,27 @@ be listed or not depending on which rule GitHub uses. See the open questions.
    per-response cap while the reader can still read, it is retried once, at one
    commit. A `budget` refusal from any other limit, such as the reader's
    `maxPages` count, which refuses a read without stopping the reader, is not a
-   size refusal: the comparison ends with it as ladder item 5 says. The sizes
-   between are not tried on page 1. A page of one commit is the smallest page 1
-   can be. If it fits, the file list fits, and the rest of the comparison is
-   read as the ladder reads it today after a first page of one commit (items 3,
-   4, 5 and 7 unchanged). If a page of one commit is refused too, no page 1 can
-   be read, so no retry at another size can help.
+   size refusal: the comparison ends with it as ladder item 5 says. Today the
+   reader reports both refusals as `budget` without stopping, so the
+   implementation makes it report a refusal over the per-response cap
+   distinctly from one by its page count, as it already names the limit that
+   stopped it. Only a refusal over the cap triggers this retry or item 3. The
+   sizes between are not tried on page 1. A page of one commit is the smallest
+   page 1 can be. If it fits, the file list fits, and the rest of the
+   comparison is read as the ladder reads it today after a first page of one
+   commit (items 3, 4, 5 and 7 unchanged). If a page of one commit is refused
+   too, no page 1 can be read, so no retry at another size can help.
 3. **File list dropped.** When page 1 at one commit is refused because its body
    exceeded the per-response cap while the reader can still read, the comparison
    reads no file list. It reads the commits from the second commit on, in pages
    after the first, starting at page 2 of one commit. Those pages follow ladder
    items 2, 3, 4, 5 and 7: a refused page is retried smaller, pages grow back to
-   full size, and a page that claims a next page must hold its full size. The
-   first files-free page validates the comparison's identity and checks (base
-   commit, merge base, `status`, `ahead_by`, `behind_by`, `total_commits`)
-   exactly as page 1 does today, and every later page must agree with it.
+   full size, and a page that claims a next page must hold its full size.
+   Ladder item 2 is unchanged for these pages: how it treats a `budget`
+   refusal by the page count is not amended here. The first files-free page
+   validates the comparison's identity and checks (base commit, merge base,
+   `status`, `ahead_by`, `behind_by`, `total_commits`) exactly as page 1 does
+   today, and every later page must agree with it.
 4. **The earliest commit.** Page 1's one commit, the first in comparison
    order, is read another way. This step runs only when `total_commits` is
    at least one and the files-free pages read every other commit, so the
@@ -765,7 +771,8 @@ be listed or not depending on which rule GitHub uses. See the open questions.
    4. The earliest commit's message is read from its Git commit object,
       `GET /repos/{owner}/{repo}/git/commits/{sha}`, a new fixed route on the
       same host and token as the other GitHub research reads. Its `sha` must
-      equal the one asked for and its `message` must be a string. Its message
+      equal the one asked for, or the read ends with `conflict`, and its
+      `message` must be a string, or it ends with `malformed`. Its message
       comes first in the source text. Today's check that a forward
       comparison's last commit is the head runs on the whole ordered list,
       with the earliest commit in its place.
@@ -843,7 +850,9 @@ be listed or not depending on which rule GitHub uses. See the open questions.
     - During the candidate checks or the commit object read: every other
       commit is kept, and the comparison is `partial` with `budget` for the
       file list, `truncated` for the missing earliest commit, and the stop
-      reason.
+      reason. A comparison left with no commit message, such as one of one
+      commit, gives no source and ends `unavailable` with the stop reason, as
+      item 6 says.
     - A reader stopped by its time limit gives `timeout` in place of the
       stop's `budget`, as today.
 12. **No new limit.** The amendment adds no register entry and changes no
@@ -958,8 +967,9 @@ Tests to add:
   commit and reports the stop with `truncated`. Mutations: report
   `available`; omit `truncated`.
 - A downgrade comparison (status `behind`, no commits) whose first page is
-  over the cap reads no commit object. Mutation: read the head as the
-  earliest commit.
+  over the cap reads no commit object and, with no commit message and no
+  file, ends `unavailable` with `budget` (item 6). Mutation: read the head
+  as the earliest commit.
 - A page 1 refused by the reader's `maxPages` count, not by its size, is not
   retried and records no file-list attempt. Mutation: treat any `budget`
   refusal as a size refusal.
@@ -976,7 +986,9 @@ category is `partial`. Mutation: append the notes after the messages.
 `src/evidence/upstream-read.test.ts`: the reader accepts the Git commit
 object target only for a full 40-hex SHA on an allowed repository, builds
 the fixed URL locally, and rejects a redirect, as for the other targets.
-Mutation: accept an abbreviated SHA.
+Mutation: accept an abbreviated SHA. A refusal by the reader's page count and
+a refusal over the per-response cap are reported distinguishably. Mutation:
+report both the same way.
 
 `npm run check:limits` passes with the updated register text. The code PR
 rebuilds the committed bundle. A live check on a real file-heavy comparison
