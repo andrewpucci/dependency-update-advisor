@@ -3,6 +3,7 @@ import { REGISTER } from './limits.js';
 import { fitOptionalEvidence, type DroppedOptional } from './optional-evidence.js';
 import {
   EVIDENCE_REASONS,
+  packetLimits,
   validateReviewPacket,
   type EvidenceReason,
   type PacketResult,
@@ -12,7 +13,8 @@ type Ecosystem = 'npm' | 'actions' | 'uv';
 type Session = Readonly<{ close: () => void }>;
 /**
  * Which source gave no usable evidence, and a fixed reason; never error text. A collector that a
- * register cap stopped also names the cap's id as `limit` and the count it measured.
+ * register cap stopped also names the cap's id as `limit` and the count it measured, and so does a
+ * whole packet over one of its own caps.
  */
 export type PacketGap = Readonly<{
   source: Ecosystem | 'packet' | 'brief';
@@ -26,19 +28,48 @@ function gapReason(value: unknown): EvidenceReason {
   if (value.kind !== 'unavailable') return 'malformed';
   return EVIDENCE_REASONS.find((reason) => reason === value.reason) ?? 'unknown';
 }
+/** A budget gap that names its stopping cap only when `limit` is a register id and `count` a count. */
+function budgetGap(source: PacketGap['source'], limit: unknown, count: unknown): PacketGap {
+  return typeof limit === 'string' &&
+    REGISTER.has(limit) &&
+    typeof count === 'number' &&
+    Number.isSafeInteger(count) &&
+    count >= 0
+    ? { source, reason: 'budget', limit, count }
+    : { source, reason: 'budget' };
+}
 /** A collector's gap, keeping its stopping cap only when it is a register id with a count. */
 function collectorGap(value: unknown, source: Ecosystem): PacketGap {
   const reason = gapReason(value);
-  if (
-    reason !== 'budget' ||
-    !record(value, ['limit', 'count']) ||
-    typeof value.limit !== 'string' ||
-    !REGISTER.has(value.limit) ||
-    !Number.isSafeInteger(value.count) ||
-    (value.count as number) < 0
-  )
-    return { source, reason };
-  return { source, reason, limit: value.limit, count: value.count as number };
+  if (reason !== 'budget' || !record(value, ['limit', 'count'])) return { source, reason };
+  return budgetGap(source, value.limit, value.count);
+}
+/** The packet's own count caps, by the field T4 reports and in the order T4 checks them. */
+const PACKET_COUNTS = [
+  ['changes', 'packet.changes'],
+  ['findings', 'packet.findings'],
+  ['relationships', 'packet.relationships'],
+  ['reachability', 'packet.reachability'],
+  ['sources', 'packet.sources'],
+] as const;
+/**
+ * The gap for an assembled packet T4 rejected for its budget. T4 reports only the field, so the
+ * assembler measures what it built: a whole-packet rejection names `packet.bytes` with the built
+ * packet's size, and a list rejection names that list's cap with its length. A cap is named only
+ * when the measurement confirms the overflow; a budget inside a list entry names none.
+ */
+function packetBudgetGap(candidate: Readonly<Record<string, unknown>>, field: string): PacketGap {
+  if (field === 'packet') {
+    const bytes = Buffer.byteLength(JSON.stringify(candidate));
+    return bytes > packetLimits().bytes
+      ? budgetGap('packet', 'packet.bytes', bytes)
+      : { source: 'packet', reason: 'budget' };
+  }
+  const counted = PACKET_COUNTS.find(([name]) => name === field);
+  const list = counted ? candidate[counted[0]] : undefined;
+  return counted && Array.isArray(list) && list.length > packetLimits()[counted[0]]
+    ? budgetGap('packet', counted[1], list.length)
+    : { source: 'packet', reason: 'budget' };
 }
 export type PacketAssemblyResult =
   | Readonly<{
@@ -195,11 +226,9 @@ export async function assembleReviewPacket<S extends Session>(
       optionalProofs,
       verdicts,
     });
-    let current = fitted.current();
-    let packet = validateReviewPacket(
-      build(current.reachability, current.relationships),
-      context.trusted,
-    );
+    const current = fitted.current();
+    const candidate = build(current.reachability, current.relationships);
+    const packet = validateReviewPacket(candidate, context.trusted);
     if (packet.ok)
       return {
         kind: 'ready',
@@ -209,10 +238,9 @@ export async function assembleReviewPacket<S extends Session>(
     return {
       kind: 'incomplete',
       gaps: [
-        {
-          source: 'packet',
-          reason: packet.error.category === 'budget' ? 'budget' : 'malformed',
-        },
+        packet.error.category === 'budget'
+          ? packetBudgetGap(candidate, packet.error.field)
+          : { source: 'packet', reason: 'malformed' },
       ],
     };
   } catch {

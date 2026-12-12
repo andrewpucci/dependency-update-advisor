@@ -8,7 +8,8 @@ import { collectUvMetadata } from './evidence/uv.js';
 import { reconcileUvGraph } from './evidence/uv-graph.js';
 import type { ResearchCache } from './evidence/research-cache.js';
 import { createGithubReadSession, type GithubReadSession } from './github-read.js';
-import { limit, perRun } from './limits.js';
+import { capStopResult, type CapStopResult } from './evidence/common.js';
+import { limit, perRun, type LimitId } from './limits.js';
 import type { Ecosystem, EvidenceReason } from './schema.js';
 
 /**
@@ -107,13 +108,8 @@ type Fragment = Readonly<{
   reachability?: readonly unknown[];
   optionalRelationships?: readonly unknown[];
 }>;
-/** `limit` and `count` name the register cap that stopped the collector and what it measured. */
-type Unavailable = Readonly<{
-  kind: 'unavailable';
-  reason: EvidenceReason;
-  limit?: string;
-  count?: number;
-}>;
+/** A `budget` stop may name the register cap that stopped the collector and what it measured. */
+type Unavailable = Readonly<{ kind: 'unavailable'; reason: EvidenceReason }> | CapStopResult;
 type Collector = (session: GithubReadSession) => Promise<Fragment | Unavailable>;
 
 /** A request may not be allowed longer than the whole read, so near the deadline both shrink. */
@@ -129,14 +125,14 @@ function timeouts(requestTimeoutMs: number, left: number) {
 function noInventory(result: {
   kind: string;
   reason?: EvidenceReason;
-  limit?: string;
+  limit?: LimitId;
   count?: number;
 }): Unavailable {
   if (result.kind === 'unavailable' && result.reason) {
     const { reason, limit, count } = result;
-    return limit === undefined || count === undefined
-      ? { kind: 'unavailable', reason }
-      : { kind: 'unavailable', reason, limit, count };
+    return reason === 'budget' && limit !== undefined && count !== undefined
+      ? capStopResult(limit, count)
+      : { kind: 'unavailable', reason };
   }
   return {
     kind: 'unavailable',
