@@ -478,6 +478,19 @@ test('retention overflow preserves a bounded known prefix with explicit budget c
   accepted(result);
 });
 
+test('an inventory no change prefix fits names the retained cap with the full inventory size', async () => {
+  const f = fixture();
+  const full = inventory(await collectNpmInventory(f.input, { session: f.session }));
+  const size = Buffer.byteLength(JSON.stringify(full));
+  f.input.limits.maxRetainedBytes = 1;
+  expect(await collectNpmInventory(f.input, { session: f.session })).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.npm.maxRetainedBytes',
+    count: size,
+  });
+});
+
 test('unsupported workspace links and ranged locked versions stay explicit without inventing instances', async () => {
   const f = fixture();
   lock(f, 'head').packages['node_modules/widget'] = { link: true, resolved: 'packages/widget' };

@@ -16,6 +16,9 @@ import { readToml } from './evidence/uv-toml.js';
 import { REGISTER, limit } from './limits.js';
 import { assembleReviewPacket } from './packet.js';
 import { parseRuntime } from './runtime.js';
+import { incompleteRunMessage, measureAssembled } from './measurement/demand.js';
+import { actionsScenario } from '../tests/parity/actions-inventory.js';
+import { atSettings } from '../tests/support/settings.js';
 
 vi.mock('./evidence/npm.js', async (original) => {
   const actual = await original<typeof import('./evidence/npm.js')>();
@@ -405,6 +408,100 @@ test.each([
     reason: (graph as { reason?: string }).reason ?? 'malformed',
   });
 });
+
+test('keeps the cap that stopped uv metadata or its graph, with the count it measured', async () => {
+  const { session, collectors } = await readySession();
+  const graphCap = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxGraphWork',
+    count: limit('w2.graph.maxGraphWork') + 1,
+  };
+  vi.mocked(uvGraphModule.reconcileUvGraph).mockReturnValueOnce(graphCap as never);
+  await expect(collectors.uv(session)).resolves.toEqual(graphCap);
+  const metadataCap = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.uv.maxRetainedBytes',
+    count: limit('w2.uv.maxRetainedBytes') + 1,
+  };
+  vi.mocked(uvModule.collectUvMetadata).mockResolvedValueOnce(metadataCap as never);
+  await expect(collectors.uv(session)).resolves.toEqual(metadataCap);
+});
+
+test('keeps the cap that stopped N1, and drops a cap beside any reason but budget', async () => {
+  const { session, collectors } = await readySession();
+  const capped = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.npm.maxRetainedBytes',
+    count: limit('w2.npm.maxRetainedBytes') + 1,
+  };
+  vi.mocked(npmModule.collectNpmInventory).mockResolvedValueOnce(capped as never);
+  await expect(collectors.npm(session)).resolves.toEqual(capped);
+  vi.mocked(uvModule.collectUvMetadata).mockResolvedValueOnce({
+    ...capped,
+    reason: 'permission',
+  } as never);
+  await expect(collectors.uv(session)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'permission',
+  });
+});
+
+// End to end (#469): a real collector stopped at its retained cap, through packet assembly and the
+// measured run, names that cap in the incomplete-run message.
+test.each([
+  ['npm', 'limits.evidenceBytes.npmRetained', 'w2.npm.maxRetainedBytes'],
+  ['actions', 'limits.evidenceBytes.actionsRetained', 'w2.actions.maxRetainedBytes'],
+] as const)(
+  'an incomplete run names the cap that stopped the real %s collector',
+  async (ecosystem, setting, id) => {
+    const fixture = ecosystem === 'npm' ? npmScenario(2) : actionsScenario();
+    const { binding } = fixture;
+    const configRevision = { repository: binding.repository, sha: 'c'.repeat(40) };
+    const research = vi.fn();
+    await atSettings({ [setting]: 1 }, async () => {
+      const collectors = createEvidenceCollectors({
+        binding,
+        dependabot: configured(configRevision, ecosystem === 'npm' ? ['.'] : [], []),
+        registryFetch: async () => {
+          throw new Error('unexpected registry request');
+        },
+        now: () => 0,
+        deadline: w2EvidenceLimits().totalTimeoutMs,
+      });
+      const assembled = await assembleReviewPacket({
+        trusted: { binding, baseSha: binding.baseSha, contextRevision: configRevision, context },
+        isCurrent: () => true,
+        openSession: async () => {
+          const opened = await openEvidenceSession({
+            binding,
+            fetch: fixture.fetch,
+            now: () => 0,
+            deadline: w2EvidenceLimits().totalTimeoutMs,
+          });
+          if (opened.kind !== 'ready') throw new Error('expected a D1 session');
+          return opened.session;
+        },
+        collectors,
+        inventorySource: null,
+      });
+      expect(assembled).toEqual({
+        kind: 'incomplete',
+        gaps: [{ source: ecosystem, reason: 'budget', limit: id, count: expect.any(Number) }],
+      });
+      if (assembled.kind !== 'incomplete') throw new Error('expected an incomplete packet');
+      const { count } = assembled.gaps[0];
+      expect(count).toBeGreaterThan(1);
+      const measured = await measureAssembled(assembled, research, () => 'ready');
+      expect(research).not.toHaveBeenCalled();
+      expect(incompleteRunMessage(measured.result)).toBe(
+        `${ecosystem} collection stopped at ${id}: measured ${count}, over the cap of 1 (bytes)`,
+      );
+    });
+  },
+);
 
 test('reports an unusable N2 result as unavailable, not as the unenriched inventory', async () => {
   const fixture = npmScenario(2, false, 'empty', true);
