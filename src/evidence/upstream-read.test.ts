@@ -783,6 +783,113 @@ describe('the stop limit names which cumulative limit stopped the reader (#431)'
   });
 });
 
+describe('the Git commit object route (compare file-list overflow amendment, #472)', () => {
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  const commit = (overrides: object = {}) => ({
+    kind: 'github',
+    repository: 'fixture/a',
+    resource: 'gitCommit',
+    sha,
+    ...overrides,
+  });
+
+  test('a full SHA on an allowed repository reads the fixed URL, built locally', async () => {
+    const { reader, fetch } = setup(async () => Response.json({ sha, message: 'First commit' }));
+    expect(await reader.read(commit())).toMatchObject({
+      status: 'available',
+      url: 'https://api.github.com/repos/fixture/a/git/commits/' + sha,
+      data: { sha, message: 'First commit' },
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.github.com/repos/fixture/a/git/commits/' + sha,
+    ]);
+    reader.close();
+  });
+
+  test.each([
+    ['an abbreviated SHA', { sha: sha.slice(0, 12) }],
+    ['an uppercase SHA', { sha: sha.toUpperCase() }],
+    ['a SHA with a path', { sha: sha + '/../x' }],
+    ['a repository that is not owner and name', { repository: 'fixture/a/b' }],
+  ])('%s is unsupported and sends nothing', async (_, overrides) => {
+    const { reader, fetch } = setup(async () => Response.json({ sha, message: 'x' }));
+    expect(await reader.read(commit(overrides))).toMatchObject({
+      status: 'unavailable',
+      reasons: ['unsupported'],
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    reader.close();
+  });
+
+  test('a redirect is refused', async () => {
+    const { reader } = setup(
+      async () =>
+        new Response('{}', { status: 302, headers: { location: 'https://elsewhere.example' } }),
+    );
+    expect(await reader.read(commit())).toMatchObject({
+      status: 'unavailable',
+      reasons: ['unsupported'],
+    });
+    reader.close();
+  });
+});
+
+describe('a refusal names the per-read limit behind it (#472)', () => {
+  const page = (n: number) => ({
+    kind: 'github',
+    repository: 'fixture/a',
+    resource: 'releases',
+    page: n,
+    perPage: 100,
+  });
+
+  test('a response over the per-response cap and a page past the page count are told apart', async () => {
+    const { reader, fetch } = setup(
+      async (url) => Response.json(url.endsWith('&page=1') ? ['x'.repeat(200)] : []),
+      { maxResponseBytes: 100, maxPages: 2 },
+    );
+    expect(await reader.read(page(1))).toMatchObject({
+      reasons: ['budget'],
+      refusedBy: 'maxResponseBytes',
+    });
+    expect(await reader.read(page(2))).toMatchObject({ status: 'available' });
+    expect(await reader.read(page(3))).toMatchObject({
+      reasons: ['budget'],
+      refusedBy: 'maxPages',
+    });
+    // Neither stops the reader; the third page was never sent.
+    expect(reader.stopped?.()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    reader.close();
+  });
+
+  test('a repeated read of an oversized response names the same limit', async () => {
+    const { reader, fetch } = setup(async () => Response.json(['x'.repeat(200)]), {
+      maxResponseBytes: 100,
+    });
+    await reader.read(page(1));
+    expect(await reader.read(page(1))).toMatchObject({
+      reasons: ['budget'],
+      refusedBy: 'maxResponseBytes',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    reader.close();
+  });
+
+  test('a refusal by a spent share names no per-read limit', async () => {
+    const { reader } = setup(async () => Response.json(['x'.repeat(200)]), {
+      maxResponseBytes: 300,
+      maxTotalBytes: 300,
+    });
+    await reader.read(page(1));
+    const refused = await reader.read(page(2));
+    expect(refused).toMatchObject({ reasons: ['budget'] });
+    expect(refused.refusedBy).toBeUndefined();
+    expect(reader.stopped?.()).toBe('budget');
+    reader.close();
+  });
+});
+
 // Test 1 (SPEC-limit-register Verification, Amended L12): below its default, the share the run
 // gives the reader is the setting, and the reader stops there with budget.
 test('limits.githubRequests.upstream below its default: the upstream reader stops at the setting with budget', async () => {

@@ -6644,7 +6644,7 @@ export const DEFINITIONS = [
         'none: the response "includes up to 300 changed files for the entire comparison", so a list of that length may be cut and is marked truncated. Approved by the maintainer on 2026-11-27 (L11, #383).',
     },
     effect:
-      'At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept.',
+      'At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept. A file list never read, because the first compare page did not fit the response cap at one commit, records budget, not truncated (compare file-list overflow amendment, #472).',
     test: 'src/evidence/upstream-github.test.ts > a comparison keeps its file list complete below the register file cap and truncates at it',
   },
   {
@@ -6822,8 +6822,8 @@ export const DEFINITIONS = [
       protects:
         'The start size of the compare page-size ladder is bounded, so a compare page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).',
       effect:
-        'A compare page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.',
-      test: 'src/evidence/upstream-github.test.ts > a compare page over the response cap is halved until it fits',
+        'A first compare page that does not fit is retried once at 1, not at the sizes between (#472). If that is refused too, the file list is dropped with reason budget and the commits are read from later pages, the first commit from its Git commit object. A later page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a later page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.',
+      test: 'src/evidence/upstream-github.test.ts > a compare page over the response cap is retried at one commit and climbs back',
     },
   ),
   {
