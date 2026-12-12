@@ -78,3 +78,13 @@ test('degrades pair verdicts first, then second proofs, then scope records, neve
   expect(third.required).toBe(result.required);
   expect(() => fitRetained(result, bytes(core) - 1, fail)).toThrow('core overflow');
 });
+
+test('a required-content overflow reports the size of the required content alone', () => {
+  const result = sample();
+  const core = { ...result, reachability: [], optionalRelationships: [] };
+  expect(() =>
+    fitRetained(result, bytes(core) - 1, (required) => {
+      throw new Error(`required ${required}`);
+    }),
+  ).toThrow(`required ${bytes(core)}`);
+});

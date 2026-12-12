@@ -191,9 +191,12 @@ test('partial inventory and missing snapshots never prove an absent relationship
   expect(
     proveNpmRelationships({ ...input, inventory: { kind: 'unavailable', reason: 'permission' } }),
   ).toEqual({ kind: 'unavailable', reason: 'permission' });
+  // A work stop names the graph's work cap with the work it spent, one unit past the cap (#469).
   expect(proveNpmRelationships({ ...input, limits: { ...limits, maxGraphWork: 1 } })).toEqual({
     kind: 'unavailable',
     reason: 'budget',
+    limit: 'w2.graph.maxGraphWork',
+    count: 2,
   });
 });
 
@@ -575,13 +578,50 @@ test('late retention overflow returns no partial enriched result', async () => {
   const minimum =
     Math.max(Buffer.byteLength(JSON.stringify(input)), Buffer.byteLength(JSON.stringify(graph))) +
     32;
+  const enrich = (maxRetainedBytes: number, calls: string[]) =>
+    enrichNpmEvidence(
+      { ...input, limits: { ...input.limits, ...registryLimits, maxRetainedBytes } },
+      { now: () => 0, fetch: registryFetch(calls) },
+    );
+  const whole = await enrich(input.limits.maxRetainedBytes, []);
+  if (whole.kind !== 'inventory') throw new Error('expected enriched graph');
+  // The stop names the graph's retained cap with the size of the enriched required content (#469).
+  const required = bytes({ ...whole, reachability: [], optionalRelationships: [] });
+  expect(required).toBeGreaterThan(minimum);
   const calls: string[] = [];
-  const result = await enrichNpmEvidence(
-    { ...input, limits: { ...input.limits, ...registryLimits, maxRetainedBytes: minimum } },
-    { now: () => 0, fetch: registryFetch(calls) },
-  );
-  expect(result).toEqual({ kind: 'unavailable', reason: 'budget' });
+  expect(await enrich(minimum, calls)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
+    count: required,
+  });
   expect(calls.length).toBeGreaterThan(0);
+});
+
+test('an input over the graph retained cap names that cap with the input size', async () => {
+  const input = await graphFixture();
+  // The input carries its own limits, so the cap is written at the input's width before measuring.
+  const capped = { ...input, limits: { ...input.limits, maxRetainedBytes: bytes(input) } };
+  const size = bytes(capped);
+  capped.limits.maxRetainedBytes = size - 1;
+  expect(bytes(capped)).toBe(size);
+  expect(proveNpmRelationships(capped)).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
+    count: size,
+  });
+});
+
+test('an inventory N1 stopped at its retained cap keeps that cap through the graph', async () => {
+  const input = await graphFixture();
+  const stopped = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.npm.maxRetainedBytes',
+    count: 9,
+  } as const;
+  expect(proveNpmRelationships({ ...input, inventory: stopped })).toEqual(stopped);
 });
 
 function validatedGraphUnits(
@@ -1032,7 +1072,12 @@ test('second proofs are dropped after pair verdicts, and core overflow still fai
   const core = bytes({ ...full, reachability: [], optionalRelationships: [] });
   expect(
     proveNpmRelationships({ ...input, limits: { ...input.limits, maxRetainedBytes: core - 1 } }),
-  ).toEqual({ kind: 'unavailable', reason: 'budget' });
+  ).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
+    count: core,
+  });
 });
 
 test('known unchanged-parent sharing is accepted by T4 and preserved within a T5 group', async () => {
@@ -1214,6 +1259,11 @@ test('limits.evidenceBytes.graphRetained below its default: optional proofs drop
         ...input,
         limits: { ...input.limits, maxRetainedBytes: w2EvidenceLimits().graph.maxRetainedBytes },
       }),
-    ).toEqual({ kind: 'unavailable', reason: 'budget' });
+    ).toEqual({
+      kind: 'unavailable',
+      reason: 'budget',
+      limit: 'w2.graph.maxRetainedBytes',
+      count: core,
+    });
   });
 });
