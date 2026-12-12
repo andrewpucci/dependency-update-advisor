@@ -2497,7 +2497,7 @@ export const DEFINITIONS = [
     protects:
       'Keeps an adopter setting of the response cap from letting the responses in flight exhaust the evidence-phase heap.',
     effect:
-      'Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; revisit with #472). check:limits evaluates the register at this value.',
+      'Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; kept so by the compare file-list overflow amendment, #472, decided question 5). check:limits evaluates the register at this value.',
     basis: {
       kind: 'derived',
       inputs: [
@@ -3389,10 +3389,11 @@ export const DEFINITIONS = [
     MiB,
     'bytes',
     {
-      setting: 'internal: not a config field (L12, #384, decision 2(b)); revisit with #472',
+      setting:
+        'internal: not a config field (L12, #384, decision 2(b)); kept internal by the compare file-list overflow amendment (#472, decided question 5)',
       maximum: 'runner.maxEvidenceResponseBytes',
     },
-    'The adopter: a larger cap reads larger legitimate responses (such as the compare page of #472) and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383).',
+    'The adopter: a larger cap reads larger legitimate responses and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383). The compare page of #472 no longer needs it: a comparison whose first page does not fit at one commit keeps its commits and loses only its file list, which evidence coverage §1 item 6 rules out raising the cap for (compare file-list overflow amendment, decided question 5).',
     {
       protects:
         'A response body is buffered before its size is checked, so one oversized response could exhaust runner memory; the cap bounds each response.',

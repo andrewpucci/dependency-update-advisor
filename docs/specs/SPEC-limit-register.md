@@ -433,6 +433,11 @@ each with today's value as its default and the hard maximum named here:
   by the responses in flight at once times their parse amplification, pinned
   by a structural test. The request timeout derives from the cap, not the
   reverse. Revisit this when #472 lands.
+  - Settled (2026-12-12): the
+    [compare file-list overflow amendment](SPEC-upstream-evidence.md#compare-file-list-overflow-amendment)
+    for #472 keeps the cap internal. A comparison whose first page does not
+    fit at one commit now keeps its commits and loses only its file list,
+    and raising the cap for the file list is ruled out.
   - Amended (L11; approved by the maintainer on 2026-11-27,
     [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
     the runner heap here is the evidence phase's share,
