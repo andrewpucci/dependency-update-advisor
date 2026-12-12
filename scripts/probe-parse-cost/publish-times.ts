@@ -46,8 +46,13 @@ export const CHUNK_BYTES = 65_536;
  * decode slices change: surrogate-pair escapes, the costliest a byte in the scratch rows.
  */
 export const SMALL_CHUNK = Object.freeze({ shape: 'surrogate pairs', chunkBytes: 1024 });
-/** The top size, as a multiple of limit:signals.publishTimes.maxTotalBytesMax at the defaults. */
-const TOP_MULTIPLE = 4;
+/**
+ * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults when the
+ * probe first ran (24,310,282 bytes, at one work unit a parser token, #514). It is kept, so a re-run
+ * times the same sizes: limit:npm.publishTimeProbedBytes records it, and since #523 the share's
+ * maximum is capped there rather than setting it. Timing larger sizes is Ask first (#523, H7).
+ */
+const TOP_BYTES = 97_241_128;
 /** Sizes below the top, each half the next: five sizes from a sixteenth of the top. */
 const DOUBLINGS_BELOW = 4;
 /** About the bytes of one long string's content, key or whitespace run. */
@@ -136,12 +141,12 @@ export const BYTE_HEAVY_SHAPES = Object.freeze([
 ]);
 
 /**
- * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults, or
- * PUBLISH_TIMES_TOP_BYTES for a smoke run of the plumbing, which records no result.
+ * The top size: TOP_BYTES, or PUBLISH_TIMES_TOP_BYTES for a smoke run of the plumbing, which
+ * records no result.
  */
 export function publishTimeTop(): number {
   const override = process.env.PUBLISH_TIMES_TOP_BYTES;
-  if (override === undefined) return TOP_MULTIPLE * limit('signals.publishTimes.maxTotalBytesMax');
+  if (override === undefined) return TOP_BYTES;
   const top = Number(override);
   if (!Number.isSafeInteger(top) || top <= 0)
     throw new Error('PUBLISH_TIMES_TOP_BYTES must be a size');

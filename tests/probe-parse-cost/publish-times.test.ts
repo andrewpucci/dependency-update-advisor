@@ -57,7 +57,10 @@ test('the probe times the shapes, sizes and small-chunk points the amendment lis
   expect(CHUNK_BYTES).toBe(65_536);
   expect(SMALL_CHUNK).toEqual({ shape: 'surrogate pairs', chunkBytes: 1024 });
   const sizes = publishTimeSizes();
-  expect(sizes).toEqual(doublingSizes(4 * limit('signals.publishTimes.maxTotalBytesMax'), 4, 0));
+  // Four times the share's maximum at the defaults when the probe ran, at one unit a parser token
+  // (#514); kept since #523 caps that maximum at the size timed.
+  expect(sizes).toEqual(doublingSizes(limit('npm.publishTimeProbedBytes'), 4, 0));
+  expect(limit('npm.publishTimeProbedBytes')).toBe(4 * 24_310_282);
   expect(sizes).toHaveLength(5);
   const points = publishTimePoints();
   const shapes = [...TOKEN_DENSE_SHAPES, ...BYTE_HEAVY_SHAPES];
@@ -263,7 +266,8 @@ test('the header records the versions, chunk sizes, clock, top size and invocati
     v8: process.versions.v8,
     chunkBytes: [CHUNK_BYTES, 1024],
     clock: 'performance.now()',
-    topBytes: 4 * limit('signals.publishTimes.maxTotalBytesMax'),
+    // The size the recorded run timed, kept so a re-run times the same sizes (#523).
+    topBytes: limit('npm.publishTimeProbedBytes'),
     invocations: 3,
   });
   process.env.PUBLISH_TIMES_TOP_BYTES = '40000';

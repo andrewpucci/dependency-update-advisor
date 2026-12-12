@@ -669,6 +669,19 @@ research cache, so the share holds no heap or cache memory:
   maintainer on 2026-11-30 at 01:06Z, choosing "Follow the maximum when
   unset"; the rest of this note was approved on 2026-11-29.
 
+Amended (#523, publish-time token charge; the
+[Publish-Time Token Charge Amendment](#publish-time-token-charge-amendment),
+merged on 2026-12-12 with its open questions settled by recommendation at the
+maintainer's request,
+[#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)):
+the hard maximum is `limit:research.maxWork` divided by the work the reader
+charges a decoded byte at the lowest probed rate,
+`limit:npm.publishTimeTokenWork` × `limit:npm.packumentMinTokensPerByte` +
+`limit:npm.publishTimeByteWork` (in work units), rounded down, and never above
+the largest size the probe timed, `limit:npm.publishTimeProbedBytes` (H10).
+The note above, which divides by the rate alone, describes the reader before
+#523.
+
 Amended (#480, per-response cap; approved by the maintainer on 2026-11-29,
 [#480](https://github.com/andrewpucci/dependency-update-advisor/issues/480)):
 the npm publish-time reader's per-response cap is its byte share, not
@@ -684,6 +697,18 @@ keeps the envelope's response cap.
 - `limit:research.maxWork` still bounds its parse work, one unit per parser
   token, so a packument larger than the envelope cap is read only while the
   work cap allows.
+
+Amended (#523, publish-time token charge; the
+[Publish-Time Token Charge Amendment](#publish-time-token-charge-amendment),
+merged on 2026-12-12 with its open questions settled by recommendation at the
+maintainer's request,
+[#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)):
+`limit:research.maxWork` bounds the reader's work at its measured charge, not
+one unit per parser token: each read `limit:npm.publishTimeReadWork`, each
+parser token `limit:npm.publishTimeTokenWork` and each decoded byte
+`limit:npm.publishTimeByteWork`, in whole millionths of a work unit (H1, H2).
+A packument larger than the envelope cap is still read only while the work cap
+allows.
 
 Amended (#480, lowest probe rate; decided by the maintainer on 2026-11-30 at
 01:06Z,
@@ -703,6 +728,19 @@ under the work cap.
 - The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the
   work-cap stops: members past the cap, in research priority order, get
   publish-time coverage `unavailable` with reason `budget`.
+
+Amended (#523, publish-time token charge; the
+[Publish-Time Token Charge Amendment](#publish-time-token-charge-amendment),
+merged on 2026-12-12 with its open questions settled by recommendation at the
+maintainer's request,
+[#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)):
+the reader charges each chunk's bytes to the work as well as to the share,
+before it parses that chunk's tokens, so the work cap can stop a read on a
+chunk's bytes before any of its tokens. The work cap binds first on any
+packument at or above the lowest probed rate while the read charge covers the
+tokens of bytes not yet parsed; a larger chunk plus parser lag can still trip
+the share first (H10). "To within one network chunk plus parser lag" above
+describes the reader before #523.
 
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,
@@ -2940,8 +2978,8 @@ sub-units over the scale).
   can lower the share.
 - **The budget guide.** `docs/budget-guide.md` states the maximum at the
   defaults. The implementation regenerates it with `npm run limits:guide`,
-  and `npm run check:limits` fails until it does. This draft does not
-  regenerate it: no register value changes here.
+  and `npm run check:limits` fails until it does. The implementation
+  regenerated it.
 
 ### H11. The R1 target
 

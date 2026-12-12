@@ -300,8 +300,11 @@ test('a measured setting of a following share stays pinned, held at most at its 
   const run = (factor: number, value: number) =>
     measuredLimits(production, factor, new Map([[id, value]]), checkSettings, buildRegister);
   const scaledMaximum = run(10, 1).register.get(maximum)!.value;
+  // At factor 10 the scaled work cap would allow more, but the maximum is never above the largest
+  // size the publish-time probe timed (#523, H7), so that size holds it.
+  expect(scaledMaximum).toBe(REGISTER.get('npm.publishTimeProbedBytes')!.value);
   // Pinned and scaled by the factor, as every measured read budget is, while under the maximum.
-  for (const value of [1_000_000, 12_000_000]) {
+  for (const value of [1_000_000, Math.floor(scaledMaximum / 10)]) {
     const at = run(10, value);
     expect(at.register.get(id)?.value).toBe(10 * value);
     expect(at.clamped).toEqual([]);
