@@ -25,7 +25,9 @@ export function newestDependabotRun<T extends { actor?: unknown }>(runs: readonl
  * Why a measured run's research did not complete. When a collector, or the assembled packet,
  * stopped at a register cap, this names the cap, the count it measured, and the cap's value as the
  * current run's register evaluates it, settings included; otherwise it reports the run's result. It
- * takes the run's result, or the report's, which wraps it in the trusted snapshot's outcome.
+ * takes the run's result, or the report's, which wraps it in the trusted snapshot's outcome. A stop
+ * always measures over its run's cap, so a count within this register's cap means the stopped run's
+ * own settings lowered it; the message then says so rather than claim the count is over.
  */
 export function incompleteRunMessage(result: unknown): string {
   const run = record(result, ['kind', 'value']) && result.kind === 'ready' ? result.value : result;
@@ -33,9 +35,12 @@ export function incompleteRunMessage(result: unknown): string {
   for (const gap of gaps) {
     if (!record(gap, ['source', 'limit', 'count']) || typeof gap.limit !== 'string') continue;
     const cap = runLimits().register.get(gap.limit);
+    if (!cap) continue;
     const stage = gap.source === 'packet' ? 'packet assembly' : `${String(gap.source)} collection`;
-    if (cap)
-      return `${stage} stopped at ${gap.limit}: measured ${String(gap.count)}, over the cap of ${cap.value} (${cap.unit})`;
+    const at = `${stage} stopped at ${gap.limit}: measured ${String(gap.count)}`;
+    return typeof gap.count === 'number' && gap.count <= cap.value
+      ? `${at} (${cap.unit}), within this register's cap of ${cap.value}, so the run's settings lowered it`
+      : `${at}, over the cap of ${cap.value} (${cap.unit})`;
   }
   return `research did not complete: ${JSON.stringify(run)}`;
 }

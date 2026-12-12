@@ -901,8 +901,10 @@ test("an incomplete run gives the cap's value at the run's settings, not the def
   expect(
     atSettings({ 'limits.evidenceBytes.actionsRetained': 1 }, () => incompleteRunMessage(result)),
   ).toBe(`actions collection stopped at ${id}: measured 9378, over the cap of 1 (bytes)`);
+  // Outside that run the default register applies, whose cap the count does not exceed: the
+  // message must not claim it does (a measured PR's own config lowered the cap).
   expect(incompleteRunMessage(result)).toBe(
-    `actions collection stopped at ${id}: measured 9378, over the cap of ${limit(id)} (bytes)`,
+    `actions collection stopped at ${id}: measured 9378 (bytes), within this register's cap of ${limit(id)}, so the run's settings lowered it`,
   );
 });
 
