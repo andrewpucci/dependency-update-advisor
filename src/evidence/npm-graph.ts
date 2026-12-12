@@ -7,11 +7,11 @@ import {
   type ReachabilityVerdict,
   type RelationshipProof,
   type NpmSide,
-  type EvidenceReason,
 } from '../schema.js';
 import type { Finding } from '../policy.js';
 import type { NpmInventoryResult, NpmRootSide } from './npm.js';
 import { fitRetained } from './optional-retained.js';
+import { capStopResult, CollectorFailure, failureResult, type CapStopResult } from './common.js';
 import { resolveMultiAnchor } from './multi-anchor.js';
 import { closureFrom, closurePath, supportedTargets, type Closure } from './npm-reach.js';
 import {
@@ -27,20 +27,16 @@ type NpmProof = Extract<RelationshipProof, { ecosystem: 'npm' }>;
 type Resolved = Exclude<Extract<PacketChange, { ecosystem: 'npm' }>, { basis: 'declaration' }>;
 export type NpmGraphLimits = Readonly<{ maxGraphWork: number; maxRetainedBytes: number }>;
 /** A packet cap the npm contribution alone exceeds: the register id and the measured count. */
-export type PacketCapStop = Readonly<{
-  kind: 'unavailable';
-  reason: 'budget';
-  limit:
-    | 'packet.changes'
-    | 'packet.sources'
-    | 'packet.relationships'
-    | 'packet.findings'
-    | 'packet.bytes';
-  count: number;
-}>;
+type PacketCapStop = CapStopResult<
+  'packet.changes' | 'packet.sources' | 'packet.relationships' | 'packet.findings' | 'packet.bytes'
+>;
+/**
+ * A `budget` stop names the register cap it exceeded and the count it measured: a packet cap, the
+ * graph's `w2.graph.maxGraphWork` or `w2.graph.maxRetainedBytes`, or N1's retained-bytes cap.
+ */
 export type NpmGraphResult =
   | Exclude<NpmInventoryResult, Inventory>
-  | PacketCapStop
+  | CapStopResult
   | (Inventory & {
       readonly relationships: readonly NpmProof[];
       /** Proofs beyond the one a group needs; the packet assembler may drop them to fit budgets. */
@@ -49,11 +45,8 @@ export type NpmGraphResult =
       readonly reachability: readonly ReachabilityVerdict[];
       readonly findings: readonly Finding[];
     });
-class GraphFailure extends Error {
-  constructor(readonly reason: EvidenceReason) {
-    super(reason);
-  }
-}
+/** An npm graph failure; a `budget` failure always names the register cap that stopped it. */
+class GraphFailure extends CollectorFailure {}
 function need(value: unknown): asserts value {
   if (!value) throw new Error('invalid graph');
 }
@@ -67,10 +60,15 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
+/** `maximum` is the graph's work cap, `limit:w2.graph.maxGraphWork`; a stop counts the work spent. */
 function budget(maximum: number) {
   let remaining = maximum;
   return () => {
-    if (--remaining < 0) throw new GraphFailure('budget');
+    if (--remaining < 0)
+      throw new GraphFailure('budget', {
+        limit: 'w2.graph.maxGraphWork',
+        count: maximum - remaining,
+      });
   };
 }
 /** Rejects accessors and proxies before cloning or serialization can execute caller code. */
@@ -171,8 +169,9 @@ function parse(value: unknown) {
   validLimits(limits);
   const spend = budget(limits.maxGraphWork);
   plain(value, spend);
-  if (Buffer.byteLength(JSON.stringify(value)) > limits.maxRetainedBytes)
-    throw new GraphFailure('budget');
+  // `maxRetainedBytes` is `limit:w2.graph.maxRetainedBytes`, which every caller passes.
+  const size = Buffer.byteLength(JSON.stringify(value));
+  if (size > limits.maxRetainedBytes) failBudget(size);
   const binding = parseReviewBinding(descriptors.binding.value);
   need(binding);
   const inventory = descriptors.inventory.value as NpmInventoryResult;
@@ -329,9 +328,10 @@ function unchangedReach(
   }
   return seen;
 }
-const failBudget = (): never => {
-  throw new GraphFailure('budget');
-};
+/** A retained-bytes stop at `limit:w2.graph.maxRetainedBytes`, with the size it measured. */
+function failBudget(bytes: number): never {
+  throw new GraphFailure('budget', { limit: 'w2.graph.maxRetainedBytes', count: bytes });
+}
 const isBudget = (error: unknown) => error instanceof GraphFailure && error.reason === 'budget';
 type Candidate = Readonly<{
   change: Resolved;
@@ -546,9 +546,7 @@ function byId(a: { id: string }, b: { id: string }) {
   return a.id < b.id ? -1 : 1;
 }
 function failure(error: unknown): NpmGraphResult {
-  return error instanceof GraphFailure
-    ? { kind: 'unavailable', reason: error.reason }
-    : { kind: 'invalid' };
+  return error instanceof GraphFailure ? failureResult(error) : { kind: 'invalid' };
 }
 /** Uses authentic N1 snapshots and an independently verified binding; no I/O occurs.
  * Limits count cumulative graph/validation work and UTF-8 retained bytes. Output is detached and frozen.
@@ -587,12 +585,6 @@ async function lifecycleInput(
 }
 /** The first packet cap the npm contribution exceeds, or null when it fits every cap. */
 function packetBounds(graph: Extract<NpmGraphResult, { kind: 'inventory' }>): PacketCapStop | null {
-  const stop = (limit: PacketCapStop['limit'], count: number): PacketCapStop => ({
-    kind: 'unavailable',
-    reason: 'budget',
-    limit,
-    count,
-  });
   const counted = [
     ['packet.changes', graph.changes.length, packetLimits().changes],
     ['packet.sources', graph.sources.length, packetLimits().sources],
@@ -600,11 +592,11 @@ function packetBounds(graph: Extract<NpmGraphResult, { kind: 'inventory' }>): Pa
     ['packet.findings', graph.findings.length, packetLimits().findings],
   ] as const;
   const over = counted.find(([, count, cap]) => count > cap);
-  if (over) return stop(over[0], over[1]);
+  if (over) return capStopResult(over[0], over[1]);
   const { changes, sources, relationships, findings } = graph;
   // Serialized only once every count fits, so an oversized inventory is never stringified.
   const bytes = Buffer.byteLength(JSON.stringify({ changes, sources, relationships, findings }));
-  return bytes > packetLimits().bytes ? stop('packet.bytes', bytes) : null;
+  return bytes > packetLimits().bytes ? capStopResult('packet.bytes', bytes) : null;
 }
 /** Enriches authentic N1 evidence through one bounded attempt, retaining exact inventory/source identities.
  * Dependencies are trusted transport/clock injection. Invalid or overflowing results expose no partial packet.

@@ -13,10 +13,12 @@ import type {
 } from '../schema.js';
 import {
   byCodeUnit,
+  capStopResult,
   freeze,
   isEvidencePath,
   isPlainObject,
   longestFittingPrefix,
+  type CapStopResult,
 } from './common.js';
 import {
   readWorkflow,
@@ -67,6 +69,8 @@ type ReadonlyDeep<T> = T extends object ? { readonly [K in keyof T]: ReadonlyDee
 export type ActionsInventoryResult =
   | { readonly kind: 'invalid' | 'obsolete' }
   | { readonly kind: 'unavailable'; readonly reason: EvidenceReason }
+  /** No change prefix fits `limit:w2.actions.maxRetainedBytes`; `count` is the full inventory's size. */
+  | CapStopResult<'w2.actions.maxRetainedBytes'>
   | ReadonlyDeep<ActionsInventory>;
 type State = {
   binding: ReviewBinding;
@@ -647,10 +651,12 @@ function assemble(state: State, applicable: boolean, snapshots = true): ActionsI
   };
 }
 function finish(state: State, applicable: boolean): ActionsInventoryResult {
-  const fits = (value: ActionsInventory) =>
-    Buffer.byteLength(JSON.stringify(value)) <= state.limits.maxRetainedBytes;
+  // `maxRetainedBytes` is `limit:w2.actions.maxRetainedBytes`; a stop names it with the full size.
+  const size = (value: ActionsInventory) => Buffer.byteLength(JSON.stringify(value));
+  const fits = (value: ActionsInventory) => size(value) <= state.limits.maxRetainedBytes;
   const full = assemble(state, applicable);
-  if (fits(full)) return freeze(structuredClone(full));
+  const fullSize = size(full);
+  if (fullSize <= state.limits.maxRetainedBytes) return freeze(structuredClone(full));
   gap(state, 'budget');
   const all = [...state.changes].sort((a, b) => byCodeUnit(a.id, b.id));
   const prefix = (length: number) => {
@@ -658,7 +664,9 @@ function finish(state: State, applicable: boolean): ActionsInventoryResult {
     return assemble(state, applicable, false);
   };
   const trimmed = longestFittingPrefix(all.length, prefix, fits);
-  return trimmed ? freeze(structuredClone(trimmed)) : { kind: 'unavailable', reason: 'budget' };
+  return trimmed
+    ? freeze(structuredClone(trimmed))
+    : capStopResult('w2.actions.maxRetainedBytes', fullSize);
 }
 
 /** Read-only D1 collection; no PR code, provider calls, credentials or publication capability. */

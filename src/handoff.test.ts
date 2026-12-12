@@ -156,17 +156,29 @@ test('keeps a named packet cap out of the handoff and the rehearsal trace', asyn
       limit: 'packet.changes',
       count: limit('packet.changes') + 1,
     },
+    {
+      source: 'uv',
+      reason: 'budget',
+      limit: 'w2.graph.maxGraphWork',
+      count: limit('w2.graph.maxGraphWork') + 1,
+    },
+    { source: 'packet', reason: 'budget', limit: 'packet.bytes', count: limit('packet.bytes') + 1 },
   ] as const;
   const result = await createReviewHandoff(claims, claimed, 'incomplete-evidence', {
     body: false,
     gaps,
   });
   if (result.kind !== 'ready') throw new Error('expected handoff');
-  expect(result.handoff.gaps).toStrictEqual([{ source: 'npm', reason: 'budget' }]);
+  const bare = [
+    { source: 'npm', reason: 'budget' },
+    { source: 'uv', reason: 'budget' },
+    { source: 'packet', reason: 'budget' },
+  ];
+  expect(result.handoff.gaps).toStrictEqual(bare);
   const sink = createRehearsalSink(null);
   if (!sink) throw new Error('expected sink');
   sink.record(result.handoff);
-  expect(sink.traces()[0].gaps).toStrictEqual([{ source: 'npm', reason: 'budget' }]);
+  expect(sink.traces()[0].gaps).toStrictEqual(bare);
 });
 
 test('records bounded counts when packet fitting drops optional evidence', async () => {

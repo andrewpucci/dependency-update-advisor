@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual, types } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from '../event.js';
+import type { LimitId } from '../limits.js';
 import { packetLimits, type EvidenceReason } from '../schema.js';
-import { isEvidencePath, isPlainObject, byCodeUnit } from './common.js';
+import { isEvidencePath, isPlainObject, byCodeUnit, CollectorFailure } from './common.js';
 import type { UvMetadata, UvMetadataResult, UvFileSnapshot } from './uv.js';
 import type { UvLock, UvPackage, UvSelector, UvSource } from './uv-lock.js';
 import type { UvManifest } from './uv-manifest.js';
@@ -20,10 +21,11 @@ export const uvReasons: readonly EvidenceReason[] = [
   'conflict',
   'unknown',
 ];
-export class UvGraphFailure extends Error {
-  constructor(readonly reason: EvidenceReason) {
-    super(reason);
-  }
+/** A uv graph failure; a `budget` failure always names the register cap that stopped it. */
+export class UvGraphFailure extends CollectorFailure {}
+/** A stop at a register cap, which `reconcileUvGraph` reports beside its `budget` reason. */
+export function capStop(limit: LimitId, count: number): UvGraphFailure {
+  return new UvGraphFailure('budget', { limit, count });
 }
 export function need(value: unknown): asserts value {
   if (!value) throw new Error('invalid uv handoff');
@@ -53,13 +55,14 @@ function canonical(value: unknown): unknown {
     );
   return value;
 }
+/** `max` is the graph's work cap, `limit:w2.graph.maxGraphWork`; a stop counts the work spent. */
 function graphWork(max: number): GraphWork {
   let left = max;
   const identities = new Map<string, string>();
   return {
     spend: (count = 1) => {
       left -= count;
-      if (left < 0) throw new UvGraphFailure('budget');
+      if (left < 0) throw capStop('w2.graph.maxGraphWork', max - left);
     },
     id: (kind, value) => {
       const text = JSON.stringify(canonical(value));
@@ -90,7 +93,10 @@ function queueProperties(value: object, stack: GraphFrame[]) {
   }
   return bytes;
 }
-/** Revisit aliases for work accounting, but reject cycles before JSON serialization. */
+/**
+ * Revisit aliases for work accounting, but reject cycles before JSON serialization. `maxBytes` is the
+ * graph's retained-bytes cap, `limit:w2.graph.maxRetainedBytes`, which every caller passes.
+ */
 export function checkGraphData(value: unknown, work: GraphWork, maxBytes: number) {
   const stack: GraphFrame[] = [{ value }],
     active = new Set<object>();
@@ -103,7 +109,7 @@ export function checkGraphData(value: unknown, work: GraphWork, maxBytes: number
       continue;
     }
     if (typeof next === 'string') bytes += Buffer.byteLength(next);
-    if (bytes > maxBytes) throw new UvGraphFailure('budget');
+    if (bytes > maxBytes) throw capStop('w2.graph.maxRetainedBytes', bytes);
     if (next === null || ['string', 'boolean'].includes(typeof next)) continue;
     if (typeof next === 'number') {
       need(Number.isFinite(next));
@@ -115,7 +121,8 @@ export function checkGraphData(value: unknown, work: GraphWork, maxBytes: number
     stack.push({ value: next, exit: true });
     bytes += queueProperties(next, stack);
   }
-  if (Buffer.byteLength(JSON.stringify(value)) > maxBytes) throw new UvGraphFailure('budget');
+  const serialized = Buffer.byteLength(JSON.stringify(value));
+  if (serialized > maxBytes) throw capStop('w2.graph.maxRetainedBytes', serialized);
 }
 function origin(s: UvSource) {
   need(s && typeof s === 'object');
@@ -398,6 +405,19 @@ function graphEnvelope(value: unknown) {
     corroboration: c ? ('value' in c && c.enumerable ? c.value : null) : undefined,
   };
 }
+/** U1's unavailable result: a fixed reason, and for `budget` the one cap U1 names, with its count. */
+function unavailableMetadata(metadata: Extract<UvMetadataResult, { kind: 'unavailable' }>) {
+  const capped = Object.hasOwn(metadata, 'limit') || Object.hasOwn(metadata, 'count');
+  keys(metadata, capped ? ['kind', 'reason', 'limit', 'count'] : ['kind', 'reason']);
+  need(uvReasons.includes(metadata.reason));
+  if (capped)
+    need(
+      metadata.reason === 'budget' &&
+        metadata.limit === 'w2.uv.maxRetainedBytes' &&
+        Number.isSafeInteger(metadata.count) &&
+        (metadata.count ?? -1) >= 0,
+    );
+}
 export function parseGraphInput(value: unknown) {
   const extracted = graphEnvelope(value);
   value = extracted.core;
@@ -415,8 +435,8 @@ export function parseGraphInput(value: unknown) {
   if (metadata.kind === 'metadata') metadataData(metadata as UvMetadata, binding);
   else {
     need(['invalid', 'obsolete', 'unavailable'].includes(metadata.kind));
-    keys(metadata, metadata.kind === 'unavailable' ? ['kind', 'reason'] : ['kind']);
-    if (metadata.kind === 'unavailable') need(uvReasons.includes(metadata.reason));
+    if (metadata.kind === 'unavailable') unavailableMetadata(metadata);
+    else keys(metadata, ['kind']);
   }
   return {
     binding,

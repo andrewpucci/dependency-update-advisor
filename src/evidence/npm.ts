@@ -13,10 +13,12 @@ import type {
 } from '../schema.js';
 import {
   byCodeUnit,
+  capStopResult,
   freeze,
   isEvidencePath,
   isPlainObject,
   longestFittingPrefix,
+  type CapStopResult,
 } from './common.js';
 import { limit } from '../limits.js';
 import { CHAR_CODE, FORMAT_VERSION } from '../format.js';
@@ -67,6 +69,8 @@ export type NpmComparison = Readonly<{
 export type NpmInventoryResult =
   | { readonly kind: 'invalid' | 'obsolete' }
   | { readonly kind: 'unavailable'; readonly reason: EvidenceReason }
+  /** No change prefix fits `limit:w2.npm.maxRetainedBytes`; `count` is the full inventory's size. */
+  | CapStopResult<'w2.npm.maxRetainedBytes'>
   | {
       readonly kind: 'inventory';
       readonly binding: ReviewBinding;
@@ -816,10 +820,13 @@ function assemble(state: State, complete: boolean, applicable: boolean, snapshot
   return result;
 }
 function finish(state: State, complete: boolean, applicable: boolean): NpmInventoryResult {
+  // `maxRetainedBytes` is `limit:w2.npm.maxRetainedBytes`; a stop names it with the full size.
+  const size = (result: ReturnType<typeof assemble>) => Buffer.byteLength(JSON.stringify(result));
   const fits = (result: ReturnType<typeof assemble>) =>
-    Buffer.byteLength(JSON.stringify(result)) <= state.input.limits.maxRetainedBytes;
+    size(result) <= state.input.limits.maxRetainedBytes;
   const full = assemble(state, complete, applicable);
-  if (fits(full)) return freeze(full);
+  const fullSize = size(full);
+  if (fullSize <= state.input.limits.maxRetainedBytes) return freeze(full);
   gap(state, '.', null, null, 'budget');
   const ordered = [...state.changes].sort((a, b) => byCodeUnit(a.id, b.id));
   const prefix = (count: number) => {
@@ -827,7 +834,7 @@ function finish(state: State, complete: boolean, applicable: boolean): NpmInvent
     return assemble(state, false, applicable, false);
   };
   const trimmed = longestFittingPrefix(ordered.length, prefix, fits);
-  return trimmed ? freeze(trimmed) : { kind: 'unavailable', reason: 'budget' };
+  return trimmed ? freeze(trimmed) : capStopResult('w2.npm.maxRetainedBytes', fullSize);
 }
 function candidateRoots(
   state: State,

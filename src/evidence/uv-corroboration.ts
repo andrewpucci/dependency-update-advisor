@@ -9,7 +9,7 @@ import type { UvInventory, UvChange, UvObservation } from './uv-graph.js';
 import type { UvMetadata } from './uv.js';
 import { isPlainObject, byCodeUnit } from './common.js';
 import { limit } from '../limits.js';
-import { UvGraphFailure, uvReasons, type GraphWork } from './uv-input.js';
+import { capStop, UvGraphFailure, uvReasons, type GraphWork } from './uv-input.js';
 
 type Claim =
   | { kind: 'count'; count: number; text: string }
@@ -94,8 +94,9 @@ function description(
     value.headSha !== b.headSha
   )
     throw new UvGraphFailure('conflict');
-  if (value.text.length > maxBytes || Buffer.byteLength(value.text) > maxBytes)
-    throw new UvGraphFailure('budget');
+  // Code units bound the bytes from below, so an over-long text is never encoded to count it.
+  const measured = value.text.length > maxBytes ? value.text.length : Buffer.byteLength(value.text);
+  if (measured > maxBytes) throw capStop('w2.graph.maxRetainedBytes', measured);
   work.spend(value.text.length);
   if (!safeDescriptionText(value.text)) throw new UvGraphFailure('malformed');
   return value as Description;

@@ -64,12 +64,37 @@ test('preserves U1 failure discriminants and reports bounded exhaustion', async 
     { kind: 'unavailable', reason: 'permission', detail: 'x' },
   ])
     expect(reconcileUvGraph({ ...input, metadata })).toEqual({ kind: 'invalid' });
-  expect(reconcileUvGraph({ ...input, limits: { ...input.limits, maxGraphWork: 1 } })).toEqual({
+  // A cap stop names the register cap it exceeded and the count measured against it (#469).
+  const work = reconcileUvGraph({ ...input, limits: { ...input.limits, maxGraphWork: 1 } });
+  expect(work).toEqual({
     kind: 'unavailable',
     reason: 'budget',
+    limit: 'w2.graph.maxGraphWork',
+    count: 2,
   });
-  expect(reconcileUvGraph({ ...input, limits: { ...input.limits, maxRetainedBytes: 1 } })).toEqual({
+  const bytes = reconcileUvGraph({ ...input, limits: { ...input.limits, maxRetainedBytes: 1 } });
+  expect(bytes).toMatchObject({
     kind: 'unavailable',
     reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
   });
+  expect((bytes as { count: number }).count).toBeGreaterThan(1);
+});
+test("keeps U1's named cap and rejects a malformed one", async () => {
+  const input = await uvGraphFixture();
+  const capped = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.uv.maxRetainedBytes',
+    count: 9,
+  };
+  expect(reconcileUvGraph({ ...input, metadata: capped })).toEqual(capped);
+  for (const metadata of [
+    { ...capped, limit: 'secret-text' },
+    { ...capped, count: -1 },
+    { ...capped, count: 1.5 },
+    { ...capped, reason: 'permission' },
+    { kind: 'unavailable', reason: 'budget', limit: 'w2.uv.maxRetainedBytes' },
+  ])
+    expect(reconcileUvGraph({ ...input, metadata })).toEqual({ kind: 'invalid' });
 });

@@ -1,7 +1,21 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { reconcileUvGraph } from './uv-graph.js';
 import { validateReviewPacket } from '../schema.js';
 import { uvGraphFixture, uvLock, uvPackage, uvPacket } from '../../tests/parity/uv-graph.js';
+
+// The register's source cap is far above what a fixture can reach, so one test lowers the cap the
+// graph reads; T4 validation keeps its own.
+const cap = vi.hoisted(() => ({ sources: Infinity }));
+vi.mock('../schema.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../schema.js')>();
+  return {
+    ...original,
+    packetLimits: () => {
+      const limits = original.packetLimits();
+      return { ...limits, sources: Math.min(cap.sources, limits.sources) };
+    },
+  };
+});
 
 export function manyUvFiles(count: number) {
   const deps = Array.from({ length: count - 1 }, (_, i) => `{name="leaf-${i}"}`).join(',');
@@ -60,9 +74,33 @@ test('all failed reads produce unavailable inventory rather than partial empty s
 });
 test('budget exhaustion cannot return a deceptively usable change prefix', async () => {
   const input = await uvGraphFixture(manyUvFiles(35));
-  expect(
-    reconcileUvGraph({ ...input, limits: { ...input.limits, maxRetainedBytes: 10_000 } }),
-  ).toEqual({ kind: 'unavailable', reason: 'budget' });
+  const stopped = reconcileUvGraph({
+    ...input,
+    limits: { ...input.limits, maxRetainedBytes: 10_000 },
+  });
+  expect(stopped).toMatchObject({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
+  });
+  expect(Object.keys(stopped)).toEqual(['kind', 'reason', 'limit', 'count']);
+  expect((stopped as { count: number }).count).toBeGreaterThan(10_000);
+});
+test('a uv result over the packet source cap names that cap and its source count', async () => {
+  const input = await uvGraphFixture(manyUvFiles(35)),
+    whole = reconcileUvGraph(input);
+  if (whole.kind !== 'inventory') throw new Error('inventory');
+  cap.sources = whole.sources.length - 1;
+  try {
+    expect(reconcileUvGraph(input)).toEqual({
+      kind: 'unavailable',
+      reason: 'budget',
+      limit: 'packet.sources',
+      count: whole.sources.length,
+    });
+  } finally {
+    cap.sources = Infinity;
+  }
 });
 test('serialized output bytes are enforced inclusively without trimming observations', async () => {
   const input = await uvGraphFixture(),
@@ -73,9 +111,15 @@ test('serialized output bytes are enforced inclusively without trimming observat
   expect(
     reconcileUvGraph({ ...input, limits: { ...input.limits, maxRetainedBytes: size } }),
   ).toEqual(result);
+  // The stop names the retained-bytes cap with the size the required output measured.
   expect(
     reconcileUvGraph({ ...input, limits: { ...input.limits, maxRetainedBytes: size - 1 } }),
-  ).toEqual({ kind: 'unavailable', reason: 'budget' });
+  ).toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.graph.maxRetainedBytes',
+    count: size,
+  });
 });
 test('unknown normalized fields and cyclic or sparse inputs are rejected without diagnostic leakage', async () => {
   const input = await uvGraphFixture();

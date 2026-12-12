@@ -374,10 +374,13 @@ test('retention keeps a deterministic root prefix and every omitted file scope v
     for (const path of ['sub/pyproject.toml', 'sub/uv.lock'])
       expect(r.gaps).toContainEqual({ root: 'sub', side, path, entry: null, reason: 'budget' });
   expect(r.sources.every((s) => !s.path.startsWith('sub/'))).toBe(true);
+  // With no root that fits, the stop names the cap and the size of the metadata it measured (#469).
   f.input.limits.maxRetainedBytes = 1;
   expect(await collectUvMetadata(f.input, { session: f.session })).toEqual({
     kind: 'unavailable',
     reason: 'budget',
+    limit: 'w2.uv.maxRetainedBytes',
+    count: Buffer.byteLength(JSON.stringify(full)),
   });
 });
 test.each([

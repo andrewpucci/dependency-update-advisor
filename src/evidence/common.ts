@@ -1,6 +1,46 @@
 import { types } from 'node:util';
-import { limit } from '../limits.js';
-import { packetLimits } from '../schema.js';
+import { limit, type LimitId } from '../limits.js';
+import { packetLimits, type EvidenceReason } from '../schema.js';
+
+/**
+ * The register cap a collector stop exceeded and the count measured against it when the stop was
+ * taken. An incremental check stops at the first count over the cap, so its count is a lower bound.
+ */
+export type CapStop<L extends LimitId = LimitId> = Readonly<{ limit: L; count: number }>;
+/** A collector's `budget` result that names the register cap that stopped it, with its count. */
+export type CapStopResult<L extends LimitId = LimitId> = Readonly<{
+  kind: 'unavailable';
+  reason: 'budget';
+  limit: L;
+  count: number;
+}>;
+/** The result for a stop at a register cap; packet assembly keeps `limit` and `count` (#469). */
+export function capStopResult<L extends LimitId>(limit: L, count: number): CapStopResult<L> {
+  return { kind: 'unavailable', reason: 'budget', limit, count };
+}
+/**
+ * A collector stage's failure, with a fixed reason; a `budget` failure always names the register
+ * cap that stopped it. Each stage subclasses it, so it catches only its own failures.
+ */
+export class CollectorFailure extends Error {
+  readonly reason: EvidenceReason;
+  readonly cap?: CapStop;
+  constructor(reason: Exclude<EvidenceReason, 'budget'>);
+  constructor(reason: 'budget', cap: CapStop);
+  constructor(reason: EvidenceReason, cap?: CapStop) {
+    super(reason);
+    this.reason = reason;
+    if (cap) this.cap = cap;
+  }
+}
+/** A failure's `unavailable` result: its reason, and for a cap stop the cap and its count. */
+export function failureResult(
+  failure: CollectorFailure,
+): CapStopResult | Readonly<{ kind: 'unavailable'; reason: EvidenceReason }> {
+  return failure.cap
+    ? capStopResult(failure.cap.limit, failure.cap.count)
+    : { kind: 'unavailable', reason: failure.reason };
+}
 
 /** Plain data only: no proxy, foreign prototype, accessor, symbol, or prototype-shaped key. */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -2,7 +2,7 @@ import { packetLimits, type PacketSource } from '../schema.js';
 import type { UvMetadata } from './uv.js';
 import type { UvInventory, UvObservation, UvChange } from './uv-graph.js';
 import { byCodeUnit, freeze } from './common.js';
-import { checkGraphData, UvGraphFailure, type GraphWork } from './uv-input.js';
+import { capStop, checkGraphData, UvGraphFailure, type GraphWork } from './uv-input.js';
 import { uvSideKey } from './uv-roles.js';
 import { fitRetained } from './optional-retained.js';
 
@@ -37,7 +37,7 @@ function splitSources(result: UvInventory, work: GraphWork) {
         if (!chunk) throw new UvGraphFailure('conflict');
         side.sourceId = chunk.id;
       }
-  if (sources.length > packetLimits().sources) throw new UvGraphFailure('budget');
+  if (sources.length > packetLimits().sources) throw capStop('packet.sources', sources.length);
   result.sources = sources.sort((a, b) => byCodeUnit(a.id, b.id));
 }
 function inventoryCoverage(result: UvInventory, metadata: UvMetadata) {
@@ -97,6 +97,7 @@ export function prepareUvOutput(
   attachObservations(result, work);
   checkGraphData(result, work, maxBytes);
 }
+/** `maxBytes` is `limit:w2.graph.maxRetainedBytes`; a stop names it with the required size. */
 export function finishUvOutput(result: UvInventory, maxBytes: number) {
   result.sources.sort((a, b) => byCodeUnit(a.id, b.id));
   result.gaps.sort((a, b) => byCodeUnit(JSON.stringify(a), JSON.stringify(b)));
@@ -106,8 +107,8 @@ export function finishUvOutput(result: UvInventory, maxBytes: number) {
     list.sort((a, b) => byCodeUnit(JSON.stringify(a), JSON.stringify(b)));
   // Optional absence evidence degrades before required inventory can fail the whole result.
   return freeze(
-    fitRetained(result, maxBytes, () => {
-      throw new UvGraphFailure('budget');
+    fitRetained(result, maxBytes, (bytes) => {
+      throw capStop('w2.graph.maxRetainedBytes', bytes);
     }),
   );
 }
