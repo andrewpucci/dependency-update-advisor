@@ -703,8 +703,9 @@ Amended (#523, publish-time token charge; the
 merged on 2026-12-12 with its open questions settled by recommendation at the
 maintainer's request,
 [#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)):
-`limit:research.maxWork` bounds the reader's work at its measured charge, not
-one unit per parser token: each read `limit:npm.publishTimeReadWork`, each
+`limit:research.maxWork` bounds the reader's work at its measured charge,
+rather than a whole unit for each parser token: each read
+`limit:npm.publishTimeReadWork`, each
 parser token `limit:npm.publishTimeTokenWork` and each decoded byte
 `limit:npm.publishTimeByteWork`, in whole millionths of a work unit (H1, H2).
 A packument larger than the envelope cap is still read only while the work cap
@@ -3211,6 +3212,47 @@ reverse any of them.
    At the defaults the unset share rises 1.84 times (H10), so large npm
    changes read more bytes in the evidence window. The work cap and the
    deadline still bound the reader, and an adopter can lower the share.
+
+### Token charge implementation notes
+
+The implementation branch for
+[#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)
+made these choices where the plan left room. The maintainer reviews them with
+the branch.
+
+- **Field names.** `PublishTimeLimits` is `BoundedLimits` plus `workScale`,
+  `readWork`, `tokenWork` and `byteWork`. The reader's constructor checks each
+  of the four is a positive safe integer, and that the cap in sub-units and L
+  are safe integers; anything else leaves the reader invalid.
+  `publishTimeCharge()` in `src/evidence/npm-publish-times.ts` reads the
+  register's charge, and `src/research.ts` spreads it into the reader's
+  limits.
+- **The probe's top size is pinned.** The probe sized its crafted points at
+  four times the share's maximum at the defaults. That maximum is now capped
+  at the largest size timed (H7), so sizing from it would be circular, and
+  the sizes would move with every weight. `TOP_BYTES` in
+  `scripts/probe-parse-cost/publish-times.ts` keeps the size the recorded run
+  timed, equal to `limit:npm.publishTimeProbedBytes`, and its test checks
+  that. `PUBLISH_TIMES_TOP_BYTES` still overrides it for a test run.
+- **The probe runs the production charge.** `probeLimits()` passes the
+  register's charge, with the work cap lifted as far as the cap in sub-units
+  stays a safe integer, so a re-run times the reader as production runs it.
+  The probe's exact-cap tests use a charge of one unit for the read, each
+  token and each byte.
+- **Shared helpers.** The charge from the fixture (`publishTimeCharge`), the
+  work unit's cost (`workUnitCost`) and the CPU stop on a probed shape
+  (`publishTimeStop`) are in `scripts/probe-parse-cost/core.ts`, beside the
+  probe's other arithmetic, and `src/limits.test.ts` uses them. The CPU test
+  takes r as the fixture records it (`results.readMs`).
+- **Other callers.** Tests that build the reader directly pass the register's
+  charge, except the boundary tests H3 and the success criteria name, which
+  pass their own charge at a scale of 1 or 10.
+- **The measurement scale.** At `MEASURE_SCALE=10` the unset share's scaled
+  maximum is now capped at the largest size timed (H7), so the scale test of
+  a share that follows its maximum checks that cap.
+- **Still owed:** criterion 13, the R1 re-run with its per-member numbers
+  (decision 4), which needs the maintainer's token and data; and a
+  fresh-context review.
 
 ### Token charge open questions
 

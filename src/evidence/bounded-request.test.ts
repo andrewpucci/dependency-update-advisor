@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vite-plus/test';
 import { AdvisoryFailure } from './advisory-read.js';
 import { boundedGet } from './bounded-request.js';
 import { createGithubQuotaGuard } from './github-quota.js';
-import { createNpmPublishTimeReader } from './npm-publish-times.js';
+import { createNpmPublishTimeReader, publishTimeCharge } from './npm-publish-times.js';
 import { createPolicySignalReader } from './policy-signals-read.js';
 import { createResearchCache } from './research-cache.js';
 
@@ -20,6 +20,7 @@ const limits = {
 const readers = {
   publishTimes: {
     create: createNpmPublishTimeReader,
+    limits: { ...limits, ...publishTimeCharge() },
     query: {
       name: 'pkg',
       versions: ['1.0.0'],
@@ -29,6 +30,7 @@ const readers = {
   },
   policySignals: {
     create: createPolicySignalReader,
+    limits,
     query: {
       kind: 'pypi',
       name: 'pkg',
@@ -99,35 +101,50 @@ test('preserves a timeout when an abort-aware fetch rejects immediately', async 
 test.each(Object.keys(readers) as (keyof typeof readers)[])(
   '%s reader rejects incomplete or inconsistent limits',
   (name) => {
-    const { create } = readers[name];
+    const { create, limits: own } = readers[name];
     const deps = { now: () => 0, fetch: neverFetched };
     for (const value of [
       null,
-      { ...limits, maxWork: 0 },
-      { ...limits, maxJsonDepth: 1.5 },
-      { ...limits, totalTimeoutMs: undefined },
-      { ...limits, maxResponseBytes: limits.maxTotalBytes + 1 },
-      { ...limits, requestTimeoutMs: limits.totalTimeoutMs + 1 },
-      { ...limits, requestTimeoutMs: 2 ** 31, totalTimeoutMs: 2 ** 31 },
+      { ...own, maxWork: 0 },
+      { ...own, maxJsonDepth: 1.5 },
+      { ...own, totalTimeoutMs: undefined },
+      { ...own, maxResponseBytes: own.maxTotalBytes + 1 },
+      { ...own, requestTimeoutMs: own.totalTimeoutMs + 1 },
+      { ...own, requestTimeoutMs: 2 ** 31, totalTimeoutMs: 2 ** 31 },
     ])
       expect(create(value, deps)).toEqual({ kind: 'invalid' });
-    expect(create(limits, { now: () => NaN, fetch: neverFetched })).toEqual({ kind: 'invalid' });
-    const ready = create({ ...limits, extra: 1 }, deps);
+    expect(create(own, { now: () => NaN, fetch: neverFetched })).toEqual({ kind: 'invalid' });
+    const ready = create({ ...own, extra: 1 }, deps);
     if (ready.kind !== 'ready') throw new Error('reader');
-    expect(ready.limits).toEqual(limits);
+    expect(ready.limits).toEqual(own);
     ready.close();
   },
 );
+test('the publish-time reader rejects a charge that is not whole positive sub-units or overflows', () => {
+  const own = readers.publishTimes.limits;
+  const deps = { now: () => 0, fetch: neverFetched };
+  for (const value of [
+    limits,
+    { ...own, workScale: 0 },
+    { ...own, readWork: 1.5 },
+    { ...own, tokenWork: -1 },
+    { ...own, byteWork: undefined },
+    { ...own, byteWork: '1' },
+    { ...own, maxWork: Number.MAX_SAFE_INTEGER },
+    { ...own, readWork: Number.MAX_SAFE_INTEGER },
+  ])
+    expect(createNpmPublishTimeReader(value, deps)).toEqual({ kind: 'invalid' });
+});
 test.each(Object.keys(readers) as (keyof typeof readers)[])(
   '%s reader fails a backwards clock or spent total time before fetching',
   async (name) => {
-    const { create, query } = readers[name];
+    const { create, query, limits: own } = readers[name];
     for (const [later, reason] of [
       [-1, 'unknown'],
-      [limits.totalTimeoutMs, 'timeout'],
+      [own.totalTimeoutMs, 'timeout'],
     ] as const) {
       let reads = 0;
-      const r = create(limits, { now: () => (reads++ ? later : 0), fetch: neverFetched });
+      const r = create(own, { now: () => (reads++ ? later : 0), fetch: neverFetched });
       if (r.kind !== 'ready') throw new Error('reader');
       expect(await r.read(query)).toEqual({ kind: 'unavailable', reason });
       r.close();

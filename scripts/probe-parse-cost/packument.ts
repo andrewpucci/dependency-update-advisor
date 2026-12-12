@@ -6,7 +6,7 @@
  * It reads each packument in PACKUMENTS from the public npm registry as the reader does
  * (src/evidence/npm-publish-times.ts): a GET of `https://registry.npmjs.org/<name>` with
  * `accept: application/json`, the decoded body sliced at `packetLimits().textBytes` (limit:packet.textBytes) and streamed
- * through the stream-json parser with the reader's options, one work unit per token. It prints one
+ * through the stream-json parser with the reader's options, counting each token. It prints one
  * line per packument, by its position in the list, with its decoded bytes and tokens, and then the
  * fixture line (tests/probe-parse-cost/fixtures/packument.json) with the lowest rate,
  * rounded down. It prints

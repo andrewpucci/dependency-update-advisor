@@ -1976,13 +1976,13 @@ test('the publish-time byte share is what the work cap lets the reader charge at
     ),
   );
   // By hand: 0.3016 × 0.1381 + 0.03346 = 0.07511096 units a byte, and 3,357,250 ÷ 0.07511096 =
-  // 44,697,205.3, rounded down; 1.84 times the 24,310,282 one unit a token gave.
+  // 44,697,205.3, rounded down; 1.84 times the 24,310,282 that a whole unit for each token gave.
   expect(perByte(rate.value)).toBeCloseTo(0.07511096, 12);
   expect(maximum).toBe(44_697_205);
   expect(Math.floor(limit('research.maxWork') / rate.value)).toBe(24_310_282);
   // On stubs (a work cap of 2,000 units, weights of 0.3 and 0.03, a rate of 0.15 and a largest
-  // size timed of 18,000 bytes), min(⌊2,000 ÷ 0.075⌋, 18,000) = 18,000. One unit a token would
-  // give ⌊2,000 ÷ 0.15⌋ = 13,333, and leaving out the largest size timed 26,666.
+  // size timed of 18,000 bytes), min(⌊2,000 ÷ 0.075⌋, 18,000) = 18,000. A whole unit for each
+  // token would give ⌊2,000 ÷ 0.15⌋ = 13,333, and leaving out the largest size timed 26,666.
   const basis = limitEntry('signals.publishTimes.maxTotalBytesMax').basis;
   if (basis.kind !== 'derived') throw new Error('the maximum is derived');
   expect(basis.inputs).toEqual([
@@ -2012,7 +2012,7 @@ test('the publish-time byte share is what the work cap lets the reader charge at
     expect(limit('research.maxWork') / perByte(point.tokens / point.bytes)).toBeLessThanOrEqual(
       maximum,
     );
-  // The document that showed the largest rate's cap binding first at one unit a token: over
+  // The document that showed the largest rate's cap binding first at a whole unit for each token: over
   // 15,851,038 bytes and under the work cap then, it fits the share.
   expect(PACKUMENT_FIXTURE.points).toContainEqual({ bytes: 15_993_077, tokens: 3_011_092 });
   expect(15_993_077).toBeLessThanOrEqual(maximum);
