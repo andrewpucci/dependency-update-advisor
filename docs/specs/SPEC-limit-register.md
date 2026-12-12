@@ -2870,7 +2870,7 @@ quarter of the evidence deadline:
 | Check                                                          | Defaults  | Longest deadline |
 | -------------------------------------------------------------- | --------- | ---------------- |
 | A quarter of the deadline                                      | 60,000 ms | 132,025.25 ms    |
-| c × the work cap, × 10 (any input, by H1)                      | 22,804 ms | 46,406 ms        |
+| c × the work cap, × 10 (every recorded read, by H1)            | 22,804 ms | 46,406 ms        |
 | The costliest probed shape in H6, × 10                         | 17,488 ms | 36,380 ms        |
 | `limit:runner.parseMsPerResearchWorkUnit` × the work cap, × 10 | 54,488 ms | 110,883 ms       |
 
@@ -2879,10 +2879,13 @@ which was timed 2.39 times slower than P1's (H4). The weights are ratios, so
 on that machine the reader at the cap costs at most what the cap's count of
 copied entries costs at the largest count timed. It holds because the work
 unit grows faster than linearly, and the harm point puts the cap's own fitted
-CPU at exactly a quarter of the deadline over `HARM_SLOWER_RUNNER`. A limits
-test checks the second and third rows at both deadlines. A local wall time
-can't show this: as the Token weight amendment records, R1's whole measured
-run took 77 s, and its four research stages about 38 s.
+CPU at exactly a quarter of the deadline over `HARM_SLOWER_RUNNER`. The
+second and third rows use P1's costs, timed on a machine 2.39 times faster
+than the one `HARM_SLOWER_RUNNER` is relative to, so only the last row has
+the harm rule's margin. A limits test checks the second, third and fourth
+rows at both deadlines. A local wall time can't show this: as the Token
+weight amendment records, R1's whole measured run took 77 s, and its four
+research stages about 38 s.
 
 ### H9. The share at the longest evidence deadline
 
@@ -2916,7 +2919,11 @@ sub-units over the scale).
   cap bind sooner. The caveat "to within one network chunk plus parser lag"
   changes: bytes are now charged to the work and to the share together,
   before parsing, so the work cap can stop a read on a chunk's bytes before
-  any of its tokens.
+  any of its tokens. The tokens of bytes not yet parsed are still uncharged
+  when the share is tested, so the work cap binds first only while ρ covers
+  them: at most ρ ÷ (w_t × `limit:npm.packumentMinTokensPerByte`) =
+  6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults. A larger
+  chunk plus parser lag can still trip the share first.
 - **Left unset, the share follows the maximum** (`followsMaximum`,
   unchanged), and an explicit setting is kept. So at the defaults the unset
   share rises 1.84 times, and a large npm change can read that many more
@@ -2934,11 +2941,12 @@ over the 105 packuments (#512), and 21.4 MB read in all (#350). R1's
 per-member tokens and bytes, and its total bytes, are not recorded.
 
 - **Floor: the 61 stay covered.** Today they fit at one unit a token, with no
-  byte-share stop, so their tokens total at most `limit:research.maxWork`,
-  and their bytes at most today's byte share. Under H1 their charge is at most
-  61 × 6,781 + 0.3016 × `limit:research.maxWork` + 0.03346 × today's share =
-  413,641 + 1,012,546.6 + 813,422.0 = 2,239,609.6 units. That leaves at least
-  1,117,640 units for the other 44.
+  byte-share stop, so the tokens of every read up to the last covered member
+  total at most `limit:research.maxWork`, and their bytes at most today's
+  byte share. Those reads are at most 105, and each is charged ρ whether or
+  not its member is covered. Under H1 their charge is at most
+  105 × 6,781 + 0.3016 × `limit:research.maxWork` + 0.03346 × today's share =
+  712,005 + 1,012,546.6 + 813,422.0 = 2,537,973.6 units, within the cap.
 - **Estimate.** With all 105 reads charged, the reader can read
   (`limit:research.maxWork` − 105 × 6,781) ÷ (0.3016 + 0.03346 × bytes a
   token) tokens. R1's bytes a token are not recorded, so this takes the live
@@ -3080,12 +3088,17 @@ implementation allowlists or rewords them.
    and the test reports it out of range. Mutations: extrapolating past the
    largest size fails it, and so does leaving out r for the other reads
    (14.1 ms).
-10. **The deadline.** A limits test checks H8's second and third rows at both
-    deadlines, and that the cap in sub-units is a safe integer at
+10. **The deadline.** A limits test checks H8's second, third and fourth rows
+    at both deadlines, and that the cap in sub-units is a safe integer at
     `limit:job.maxEvidenceDeadlineMs`.
 11. **No text says one unit a token.** Each place H12 lists is updated, and
-    `rg -n "unit (a|per) (parser )?token"` finds only the Token weight
-    amendment's history and this section.
+    this search finds only the Token weight amendment's history and this
+    section:
+
+    ```sh
+    rg -n "unit (a|per) (parser )?token|maxWork on every token|every parser token to|work units the publish-time reader spends per"
+    ```
+
 12. **The budget guide is regenerated,** and `npm run check:limits` passes.
 13. **The R1 re-run meets H11's target,** with its results on #523.
 14. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`, `npm
@@ -3148,5 +3161,5 @@ implementation allowlists or rewords them.
 
 ### Token charge review record
 
-No review yet. Like the earlier revisions, this one needs a fresh-context
-review before approval.
+No fresh-context review yet. Like the earlier revisions, this one needs a
+fresh-context review before approval.
