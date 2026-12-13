@@ -27,8 +27,9 @@ status and remaining integration gates.
 ## Next action
 
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)
-keeps the required brief under half the comment cap. Its compaction is merged
-(PR #434); the local R1 replay and then the R1 caller re-pin remain.
+keeps the required brief under half the comment cap. Its compaction and the
+twice-R1 fixture are done; the local R1 replay (#539) and then the R1 caller
+re-pin (#540) remain, and need a replay that can run.
 [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)'s
 sanitized `reference` diagnostic follows, as #412 blocks it. The
 [implementation project](https://github.com/users/andrewpucci/projects/2)

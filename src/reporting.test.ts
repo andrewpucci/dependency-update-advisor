@@ -3455,7 +3455,8 @@ test('the twice-R1 fixture renders the normal comment and names every required r
   );
   expect(gapSets.size).toBeGreaterThanOrEqual(2);
 
-  // Two merge units with no evidence gap, finding of their own in a gap, or follow-up.
+  // Two merge units with every required category available and no gap or follow-up. Like every
+  // member they carry the builder's shared findings, so they still have a required record.
   const merges = render.records.flatMap((record, index) =>
     record.assessment?.verdict === 'merge' && units[index].ecosystem === 'npm' ? [index] : [],
   );
