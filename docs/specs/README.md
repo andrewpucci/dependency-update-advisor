@@ -285,8 +285,8 @@ By convention, specs are value-free: they cite a register entry as
   2026-11-16. Its
   [compaction acceptance revision](SPEC-comment-experience.md#compaction-acceptance-revision-412)
   ([#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412))
-  is a draft, 2026-12-13. It covers the twice-R1 fixture, the local R1
-  replay, and the R1 re-pin gate.
+  is approved for planning, 2026-12-13. It covers the twice-R1 fixture, the
+  local R1 replay, and the R1 re-pin gate.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide

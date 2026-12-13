@@ -367,7 +367,8 @@ still holds.
 
 ### Compaction acceptance revision (#412)
 
-**Status: draft, 2026-12-13; not approved for planning.** It covers only
+**Status: approved for planning by the maintainer, 2026-12-13.** Plan and
+execution approval remain separate gates. It covers only
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)'s
 acceptance items still open after the compaction wording merged in
 [PR #434](https://github.com/andrewpucci/dependency-update-advisor/pull/434).
