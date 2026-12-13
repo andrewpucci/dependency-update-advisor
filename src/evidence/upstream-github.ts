@@ -654,8 +654,14 @@ function droppedFileNotes(state: ComparisonState): string {
   const notes = [
     "The changed-file list was not read because the comparison's first page did not fit the response limit, so no file changes were reviewed.",
   ];
-  if (state.earliest === null && state.total)
+  // One missing message is the first commit's; more mean a later page failed too.
+  const missing = (state.total ?? 0) - orderedCommits(state).length;
+  if (missing === 1)
     notes.push("One commit's message is missing: the comparison's first commit was not read.");
+  else if (missing > 1)
+    notes.push(
+      `${missing} of ${state.total} commit messages are missing: the comparison was not read in full.`,
+    );
   return notes.join('\n') + '\n';
 }
 export async function collectExactComparison(

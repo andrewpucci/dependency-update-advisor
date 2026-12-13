@@ -874,6 +874,13 @@ describe('a comparison whose first page does not fit at one commit (#472)', () =
         '3',
         '4',
       ]);
+      // The note counts every missing message, not only the first commit's, ahead of the messages.
+      const text = result.sources[0].text;
+      expect(text).not.toContain("One commit's message is missing");
+      expect(text.indexOf('296 of 300 commit messages are missing')).toBeGreaterThan(-1);
+      expect(text.indexOf('296 of 300 commit messages are missing')).toBeLessThan(
+        text.indexOf('#1#'),
+      );
       expect(f.objectReads()).toEqual([]);
       expect(f.checks()).toEqual([]);
       f.reader.close();
