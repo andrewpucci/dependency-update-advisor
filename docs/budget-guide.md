@@ -365,10 +365,10 @@ own rules, under [Workflow input](#workflow-input).
 
 - Register entry:
   `limit:evidence.allocation.signals.readers.publishTimes.maxTotalBytes`.
-- Default: 24,310,282 bytes at the defaults. Left out, it follows its maximum at
+- Default: 44,697,205 bytes at the defaults. Left out, it follows its maximum at
   your settings, so a setting that lowers the maximum lowers it too.
 - Minimum: 1.
-- Maximum: `limit:signals.publishTimes.maxTotalBytesMax`: 24,310,282 bytes with
+- Maximum: `limit:signals.publishTimes.maxTotalBytesMax`: 44,697,205 bytes with
   every other setting at its default.
 - Why change it: This setting caps time, not memory. To give the npm release-age
   check more time, raise `limits.evidence.deadlineMs`: left unset, this setting

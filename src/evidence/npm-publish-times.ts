@@ -13,8 +13,47 @@ import {
   type BoundedLimits,
 } from './bounded-request.js';
 import { HTTP_STATUS, ISO_DATE_TIME } from '../format.js';
+import { limit, WORK_SUB_UNITS } from '../limits.js';
 
-export type PublishTimeLimits = BoundedLimits;
+/**
+ * The reader's charge against limit:research.maxWork (the Publish-Time Token Charge Amendment,
+ * #523, H1 and H2): a read, a parser token and a decoded byte, each in whole sub-units, `workScale`
+ * of them to a research work unit, so a fractional charge is exact and no floating-point product is
+ * formed while the reader runs.
+ */
+export type PublishTimeCharge = {
+  workScale: number;
+  readWork: number;
+  tokenWork: number;
+  byteWork: number;
+};
+/** The shared bounded limits, whose `maxWork` stays in work units, and the charge. */
+export type PublishTimeLimits = BoundedLimits & PublishTimeCharge;
+const CHARGE_KEYS = ['workScale', 'readWork', 'tokenWork', 'byteWork'] as const;
+/** The register's charge (#523, H12); research passes it to the reader with its share. */
+export function publishTimeCharge(): PublishTimeCharge {
+  return {
+    workScale: WORK_SUB_UNITS,
+    readWork: limit('npm.publishTimeReadWork'),
+    tokenWork: limit('npm.publishTimeTokenWork'),
+    byteWork: limit('npm.publishTimeByteWork'),
+  };
+}
+/**
+ * The shared bounded limits and the charge, each a positive safe integer, with the work cap and the
+ * least a read can spend still safe integers in sub-units; anything else leaves the reader invalid.
+ */
+function publishTimeLimits(value: unknown): PublishTimeLimits {
+  const bounded = boundedLimits(value);
+  advisoryCheck(isPlainObject(value));
+  advisoryCheck(CHARGE_KEYS.every((k) => Number.isSafeInteger(value[k]) && Number(value[k]) > 0));
+  const charge = Object.fromEntries(CHARGE_KEYS.map((k) => [k, value[k]])) as PublishTimeCharge;
+  advisoryCheck(
+    Number.isSafeInteger(bounded.maxWork * charge.workScale) &&
+      Number.isSafeInteger(charge.readWork + charge.tokenWork + charge.byteWork),
+  );
+  return { ...bounded, ...charge };
+}
 type Target = {
   name: string;
   versions: string[];
@@ -245,7 +284,12 @@ function validateResponse(response: Response, url: string) {
 class TimeReader {
   private requests = 0;
   private bytes = 0;
+  /** Work spent, in sub-units; it never passes `cap` (#523, H1). */
   private work = 0;
+  /** limit:research.maxWork in sub-units. */
+  private readonly cap: number;
+  /** The least a read can spend and still parse a token: its read, one token and one byte (H3). */
+  private readonly least: number;
   private readonly clock: BoundedClock;
   private stopped = false;
   private busy = false;
@@ -257,6 +301,8 @@ class TimeReader {
     private deps: BoundedDependencies,
   ) {
     this.clock = new BoundedClock(limits.totalTimeoutMs, deps);
+    this.cap = limits.maxWork * limits.workScale;
+    this.least = limits.readWork + limits.tokenWork + limits.byteWork;
   }
   close() {
     this.stopped = true;
@@ -265,8 +311,17 @@ class TimeReader {
   private remaining() {
     return this.clock.remaining(this.stopped ? 'unknown' : null);
   }
+  /**
+   * Adds `amount` sub-units of work, or stops with budget and adds nothing, so the total never
+   * passes the cap. Compared against what is left, so no sum past the cap is formed.
+   */
+  private charge(amount: number) {
+    advisoryCheck(Number.isSafeInteger(amount) && amount <= this.cap - this.work, 'budget');
+    this.work += amount;
+  }
+  /** Each parser token, as the reader accepts it. */
   private spend = () => {
-    advisoryCheck(++this.work <= this.limits.maxWork, 'budget');
+    this.charge(this.limits.tokenWork);
     this.remaining();
   };
   private async fetch(t: Target): Promise<NpmTimesResult> {
@@ -278,26 +333,34 @@ class TimeReader {
         url,
         accept: 'application/json',
         timeoutMs,
-        // A spent work cap or byte share fails any live read on its first token or chunk, so the
-        // request is refused unsent. A cache hit skips this charge and may still be parsed.
-        charge: () =>
+        // A lookup is sent only while its read charge, one token and one byte still fit the work
+        // cap, and some of the byte share and a request are left; otherwise it could parse nothing,
+        // so it is refused unsent (#512, #523 H3). The work and byte checks run before the request
+        // counts. A sent request is charged its read, whatever the response. A cache hit skips this
+        // charge and is charged its read when it is parsed.
+        charge: () => {
           advisoryCheck(
-            this.work < this.limits.maxWork &&
+            this.least <= this.cap - this.work &&
               this.bytes < this.limits.maxTotalBytes &&
               ++this.requests <= this.limits.maxRequests,
             'budget',
-          ),
+          );
+          this.work += this.limits.readWork;
+        },
       },
       (cancel) => {
         this.active = cancel;
       },
       async (response, aborted, cached) => {
+        if (cached) this.charge(this.limits.readWork);
         validateResponse(response, url);
         advisoryCheck(response.body);
         const stream = response.body.getReader(),
           decoder = new TextDecoder('utf-8', { fatal: true });
         let size = 0;
         const state = extractor(t, this.limits, this.spend);
+        // Each chunk's bytes are charged as it arrives, before any of its tokens is parsed: to the
+        // response cap and the share (a cache hit's to neither total share), and to the work.
         const debitBytes = (count: number) => {
           size += count;
           if (!cached) this.bytes += count;
@@ -306,6 +369,7 @@ class TimeReader {
               (cached || this.bytes <= this.limits.maxTotalBytes),
             'budget',
           );
+          this.charge(count * this.limits.byteWork);
           this.remaining();
         };
         async function* chunks() {
@@ -398,7 +462,7 @@ export function createNpmPublishTimeReader(
   dependencies: BoundedDependencies,
 ): ({ kind: 'ready' } & NpmPublishTimeReader) | { kind: 'invalid' } {
   try {
-    const limits = boundedLimits(value),
+    const limits = publishTimeLimits(value),
       reader = new TimeReader(limits, dependencies);
     return Object.freeze({
       kind: 'ready',

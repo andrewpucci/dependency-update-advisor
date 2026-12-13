@@ -3,7 +3,7 @@ import { npmPublishingFacts } from './policy-signals-npm.js';
 import { enrichPolicySignals } from './policy-signals.js';
 import { createMalwareReader } from './advisory-read.js';
 import { createNpmRegistryReader } from './npm-registry.js';
-import { createNpmPublishTimeReader } from './npm-publish-times.js';
+import { createNpmPublishTimeReader, publishTimeCharge } from './npm-publish-times.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { enrichUpstream } from './upstream.js';
 import { upstreamScenario, upstreamTestLimits } from '../../tests/parity/upstream.js';
@@ -137,7 +137,7 @@ test.each([
     },
   });
   const times = createNpmPublishTimeReader(
-    { ...upstreamTestLimits, maxWork: 100000 },
+    { ...upstreamTestLimits, maxWork: 100000, ...publishTimeCharge() },
     {
       now: () => 0,
       fetch: async (url) =>
@@ -232,7 +232,7 @@ async function proposedSignals(
     },
   });
   const times = createNpmPublishTimeReader(
-    { ...upstreamTestLimits, maxWork: 100000 },
+    { ...upstreamTestLimits, maxWork: 100000, ...publishTimeCharge() },
     {
       now: () => 0,
       fetch: async (url) =>

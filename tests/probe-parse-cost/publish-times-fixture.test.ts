@@ -56,8 +56,8 @@ test('the fixture is a full run: the register, every point, both chunk sizes, th
   expect(FIXTURE.header).toMatchObject({
     chunkBytes: [CHUNK_BYTES, SMALL_CHUNK.chunkBytes],
     clock: 'performance.now()',
-    // Four times the publish-time share's maximum: a smoke run's smaller top size is not a result.
-    topBytes: 4 * limit('signals.publishTimes.maxTotalBytesMax'),
+    // The probe's top size, which the register records: a smoke run's smaller top is not a result.
+    topBytes: limit('npm.publishTimeProbedBytes'),
     invocations: 3,
   });
   expect(FIXTURE.header.node).toMatch(/^v24\./u);
