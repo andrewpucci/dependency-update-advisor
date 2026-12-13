@@ -37,6 +37,8 @@ export type SignalScenarioOptions = {
     | 'artifact-mixed'
     | 'yanked';
   inventory?: Parameters<typeof upstreamScenario>[0];
+  /** Replaces the signal stage's test-only retained-bytes budget, for inventories past about 196 children. */
+  retainedBytes?: number;
 };
 const evaluationTime = Date.parse('2026-11-07T00:00:00Z');
 function advisory(ecosystem: string, name: string, malware: boolean) {
@@ -268,7 +270,11 @@ export async function policySignalScenario(options: SignalScenarioOptions = {}) 
     publicIdentities: upstream.publicIdentities,
     actionVersions: upstream.actionVersions,
     evaluationTime,
-    limits: { ...upstreamTestLimits, maxFindings: 500 },
+    limits: {
+      ...upstreamTestLimits,
+      maxFindings: 500,
+      ...(options.retainedBytes === undefined ? {} : { maxRetainedBytes: options.retainedBytes }),
+    },
     ...(withArtifacts
       ? { artifactLimits: { ...fixture.artifactParseLimits, maxArtifacts: 10 } }
       : {}),

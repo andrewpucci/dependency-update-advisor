@@ -8,6 +8,7 @@ import { analyzeMistralBatch } from '../../src/analysis/mistral.js';
 import { validateReviewPacket, type ChangeEvidence } from '../../src/schema.js';
 import { formDecisionUnits, type UnitInventory } from '../../src/units.js';
 import { analysisDocument, analysisScenario } from './analysis.js';
+import { atSettings } from '../support/settings.js';
 import type { SignalScenarioOptions } from './policy-signals.js';
 
 const CHILD_CATEGORIES = ['upstream', 'vulnerability', 'malware', 'installScript'];
@@ -24,11 +25,18 @@ export type LargeInventoryOptions = {
   ) => ChangeEvidence | null;
   unresolved?: number;
   followups?: number;
-  /** Follow-ups per merge_with_followups unit; the first uses followupText, the rest add ` (n)`. */
-  followupsPerUnit?: number;
+  /**
+   * Follow-ups per merge_with_followups unit; the first uses followupText, the rest add ` (n)`.
+   * A function gets the child's index, as `evidence` does; other units get one.
+   */
+  followupsPerUnit?: number | ((memberIndex: number) => number);
   followupText?: (index: number, name: string) => string;
   /** Each follow-up cites its unit's first member's lockfile source, alternating proposed and base. */
   followupCitations?: boolean;
+  /** Passed to the signal scenario: its retained-bytes budget, needed past about 196 children. */
+  retainedBytes?: number;
+  /** Adopter settings (`limits.<group>.<name>`): the build runs at them and its config carries them. */
+  settings?: Readonly<Record<string, number>>;
 };
 
 type Packet = UnitInventory['packet'];
@@ -126,8 +134,9 @@ function stubReply(
     unresolved: Set<string>;
     order: Map<string, number>;
     names: Map<string, string>;
+    childOrder: Map<string, number>;
     followupText: (index: number, name: string) => string;
-    followupsPerUnit: number;
+    followupsPerUnit: number | ((memberIndex: number) => number);
     followupCitations: boolean;
   },
 ) {
@@ -144,7 +153,14 @@ function stubReply(
     const references = state.followupCitations
       ? [lockfileReference(snapshot, unit.value, side)]
       : [];
-    const followups = Array.from({ length: state.followupsPerUnit }, (_, index) => ({
+    const childIndex = state.childOrder.get(unit.id);
+    const length =
+      typeof state.followupsPerUnit === 'number'
+        ? state.followupsPerUnit
+        : childIndex === undefined
+          ? 1
+          : state.followupsPerUnit(childIndex);
+    const followups = Array.from({ length }, (_, index) => ({
       description: truncateUtf8(
         index === 0 ? base : `${base} (${index + 1})`,
         analysisLimits().followupBytes,
@@ -158,12 +174,30 @@ function stubReply(
 }
 
 /**
+ * Twice the 2026-11-21 R1 recording's counts (#412): 208 children and two nested same-named
+ * copies are 210 npm units, and the builder's two other updates make 212 changes. The signal
+ * scenario's test-only retained-bytes budget stops the builder at 196 children, so it is raised.
+ */
+export const TWICE_R1 = Object.freeze({
+  members: 208,
+  retainedBytes: 20_000_000,
+  /** The change setting at the packet's change count. */
+  settings: Object.freeze({ 'limits.coverage.packetChanges': 212 }),
+});
+
+/**
  * Invented npm inventory through the real collectors and unit formation. Members are the
  * standalone children of an unchanged anchor, with nested same-named copies appended.
  * `unresolved` marks the first children unresolved; `followups` puts an incomplete-evidence
  * gap on the last children. Both are realized through the packet, not the renderer.
  */
-export async function largeInventoryScenario(options: LargeInventoryOptions = {}) {
+export function largeInventoryScenario(options: LargeInventoryOptions = {}) {
+  return options.settings
+    ? atSettings(options.settings, () => buildLargeInventory(options))
+    : buildLargeInventory(options);
+}
+
+async function buildLargeInventory(options: LargeInventoryOptions) {
   const members = options.members ?? 93;
   const duplicateNames = options.duplicateNames ?? 2;
   const unresolved = options.unresolved ?? 0;
@@ -171,6 +205,8 @@ export async function largeInventoryScenario(options: LargeInventoryOptions = {}
   const { scenario, input: base } = await analysisScenario({
     mode: options.mode,
     inventory: { children: members, anchorUnchanged: true, duplicateNames },
+    retainedBytes: options.retainedBytes,
+    settings: options.settings,
   });
   const childCount = base.inventory.packet.changes.filter(isChild).length;
   if (unresolved + followups > childCount)
@@ -195,6 +231,12 @@ export async function largeInventoryScenario(options: LargeInventoryOptions = {}
     ),
     order: new Map(inventory.units.map((unit, index) => [unit.id, index])),
     names: new Map(inventory.units.map((unit) => [unit.id, unit.members[0].name])),
+    childOrder: new Map(
+      inventory.units.flatMap((unit) => {
+        const index = childOrder.get(unit.members[0].id);
+        return index === undefined ? [] : [[unit.id, index] as const];
+      }),
+    ),
     followupText: options.followupText ?? followupText,
     followupsPerUnit: options.followupsPerUnit ?? 1,
     followupCitations: options.followupCitations ?? false,
