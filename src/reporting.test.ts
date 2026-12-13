@@ -11,6 +11,7 @@ import {
 import { formDecisionUnits, summarizeDecisionCoverage, type DecisionUnit } from './units.js';
 import { digestLine, evidenceGap, renderDecisionBrief } from './reporting.js';
 import { limit } from './limits.js';
+import { atSettings } from '../tests/support/settings.js';
 
 // Many tests here build and render a 93-member inventory, a second or two each locally and several
 // times that on a busy CI runner; a fixed allowance keeps them from timing out by chance.
@@ -2170,12 +2171,19 @@ function hasGap(
 async function renderLargeInventory(options: Omit<LargeInventoryOptions, 'duplicateNames'> = {}) {
   const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
   const scenario = await largeInventoryScenario({ members: 93, duplicateNames: 2, ...options });
-  const result = renderDecisionBrief(scenario.render);
+  const render = () => renderDecisionBrief(scenario.render);
+  const result = options.settings ? atSettings(options.settings, render) : render();
   if (!result.ok) throw new Error(`large inventory render failed: ${result.category}`);
   const lines = result.body
     .split('\n')
     .filter((line) => line.startsWith('- ') && line.includes(' — '));
-  return { packet: scenario.packet, body: result.body, lines, render: scenario.render };
+  return {
+    packet: scenario.packet,
+    body: result.body,
+    summary: result.summary,
+    lines,
+    render: scenario.render,
+  };
 }
 
 type LargeRender = Awaited<ReturnType<typeof renderLargeInventory>>['render'];
@@ -3352,6 +3360,115 @@ test('the R1-shaped fixture fits the body limit and names every required record'
   expect(assessedGapsOf(render).filter((entry) => entry.unit === unit)).toHaveLength(0);
   const assessed = render.records.filter((entry) => entry.state.state === 'assessed').length;
   expect(coverageSectionOf(body)).toContain(`${assessed} assessed decision unit`);
+});
+
+/**
+ * Twice the 2026-11-21 R1 recording (#412): 210 npm units, 82 unresolved, two `merge` units
+ * (children 82 and 83) with every required category available, and 126 merge_with_followups
+ * units, the last 16 with two follow-ups. Unresolved children split into two gap sets on malware.
+ */
+function twiceR1Evidence(memberIndex: number, category: string): ChangeEvidence | null {
+  if (memberIndex === 82 || memberIndex === 83) return null;
+  if (category === 'upstream')
+    return { status: 'unavailable', reasons: ['unsupported'], sourceIds: [] };
+  if (category === 'vulnerability')
+    return { status: 'unavailable', reasons: ['budget'], sourceIds: [] };
+  if (category === 'malware') {
+    const reason: EvidenceReason = memberIndex < 20 ? 'budget' : 'missing';
+    return { status: 'unavailable', reasons: [reason], sourceIds: [] };
+  }
+  return null;
+}
+
+test('the twice-R1 fixture renders the normal comment and names every required record', async () => {
+  const { TWICE_R1 } = await import('../tests/parity/large-inventory.js');
+  const { packet, body, summary, lines, render } = await renderLargeInventory({
+    members: TWICE_R1.members,
+    retainedBytes: TWICE_R1.retainedBytes,
+    settings: TWICE_R1.settings,
+    unresolved: 82,
+    followups: 126,
+    followupsPerUnit: (memberIndex) => (memberIndex >= 194 ? 2 : 1),
+    evidence: twiceR1Evidence,
+  });
+  expect(packet.changes).toHaveLength(212);
+  const units = render.coverage.inventory.units;
+  expect(units.filter((unit) => unit.ecosystem === 'npm')).toHaveLength(210);
+
+  // The normal comment, not the decision digest: no step summary beside it, within the limit.
+  expect(summary).toBeUndefined();
+  expect(body).not.toContain('## Decision digest');
+  expect(body.length).toBeLessThanOrEqual(limit('comment.maxBodyCodeUnits'));
+
+  // Every unresolved unit is queued, across at least two distinct gap sets.
+  const unresolved = unresolvedOf(render);
+  expect(unresolved).toHaveLength(82);
+  const queueEntries = queueItemsOf(body).flatMap(queueEntriesOf);
+  expect(queueEntries).toHaveLength(82);
+  for (const { unit } of unresolved)
+    expect(unitQueued(queueEntries, unit), unit.members[0].name).toBe(true);
+  const gapSets = new Set(
+    unresolved.map(({ unit }) =>
+      unit.evidenceLinks
+        .filter((link) => link.status !== 'available')
+        .map(gapKey)
+        .sort()
+        .join('|'),
+    ),
+  );
+  expect(gapSets.size).toBeGreaterThanOrEqual(2);
+
+  // Two merge units with no evidence gap, finding of their own in a gap, or follow-up.
+  const merges = render.records.flatMap((record, index) =>
+    record.assessment?.verdict === 'merge' && units[index].ecosystem === 'npm' ? [index] : [],
+  );
+  const childMerges = merges.filter((index) => units[index].members[0].name.startsWith('child-'));
+  expect(childMerges).toHaveLength(2);
+  for (const index of childMerges) {
+    expect(render.records[index].assessment?.followups ?? []).toHaveLength(0);
+    expect(render.coverage.policyProvenance.assessments.units[index].gaps).toEqual([]);
+  }
+
+  // 142 follow-ups: one each for 126 units, a second for 16; every one is rendered.
+  const perUnit = render.records.map((record) => record.assessment?.followups.length ?? 0);
+  expect(perUnit.filter((count) => count > 0)).toHaveLength(126);
+  expect(perUnit.filter((count) => count === 2)).toHaveLength(16);
+  const section = followupSectionOf(body);
+  const descriptions = render.records.flatMap((record) =>
+    (record.assessment?.followups ?? []).map((followup) => followup.description),
+  );
+  expect(descriptions).toHaveLength(142);
+  for (const description of descriptions)
+    expect(section, description).toContain(renderedText(description));
+
+  // Every assessed unit's gap names its member, same-named members by their own qualifier.
+  const gaps = assessedGapsOf(render);
+  expect(new Set(gaps.map(({ unit }) => unit.id)).size).toBe(126);
+  for (const { link, member } of gaps) {
+    const line = gapLinesOf(body).find((entry) => hasGap(entry, link));
+    expect(line, gapKey(link)).toBeDefined();
+    expect(
+      entryPattern(render, member).test(line!.slice(2, line!.indexOf(': '))),
+      member.name,
+    ).toBe(true);
+  }
+
+  // Every assessed unit's finding names its member on a finding line.
+  const assessed = new Set(
+    units.flatMap((unit, index) =>
+      render.records[index].state.state === 'assessed' ? unit.members.map((m) => m.id) : [],
+    ),
+  );
+  const findings = packet.findings.filter((finding) => assessed.has(finding.memberId));
+  expect(findings.length).toBeGreaterThan(0);
+  for (const finding of findings) {
+    const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
+    const entry = entryPattern(render, member);
+    expect(
+      lines.some((line) => line.includes(`: ${finding.rationale}`) && entry.test(namesPart(line))),
+      member.name,
+    ).toBe(true);
+  }
 });
 
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {

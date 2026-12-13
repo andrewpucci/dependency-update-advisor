@@ -181,8 +181,15 @@ function stubReply(
 export const TWICE_R1 = Object.freeze({
   members: 208,
   retainedBytes: 20_000_000,
-  /** The change setting at the packet's change count. */
-  settings: Object.freeze({ 'limits.coverage.packetChanges': 212 }),
+  /**
+   * The change setting at the packet's change count, and the call budget at the default's two
+   * calls per batch of `limit:analysis.maxUnits` (32 for 128 changes): 2 × ⌈212 / 8⌉ = 54. At the
+   * default 32, the stub's failed and split batches leave units unattempted on call_budget.
+   */
+  settings: Object.freeze({
+    'limits.coverage.packetChanges': 212,
+    'limits.analysis.maxCalls': 54,
+  }),
 });
 
 /**
