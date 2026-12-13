@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDependabot, record } from '../event.js';
 import { researchShareUnits } from '../budget.js';
 import { isGithubApi, quotaReading, type QuotaReading } from '../evidence/github-quota.js';
-import { limit, runLimits } from '../limits.js';
+import { limit, runLimits, type RunLimits } from '../limits.js';
 import type { PacketAssemblyResult } from '../packet.js';
 import type { ResearchObservation, ResearchResult, ResearchStage } from '../research.js';
 import type { DeepReadonly, PacketChange } from '../schema.js';
@@ -23,18 +23,19 @@ export function newestDependabotRun<T extends { actor?: unknown }>(runs: readonl
 }
 /**
  * Why a measured run's research did not complete. When a collector, or the assembled packet,
- * stopped at a register cap, this names the cap, the count it measured, and the cap's value as the
- * current run's register evaluates it, settings included; otherwise it reports the run's result. It
- * takes the run's result, or the report's, which wraps it in the trusted snapshot's outcome. A stop
- * always measures over its run's cap, so a count within this register's cap means the stopped run's
- * own settings lowered it; the message then says so rather than claim the count is over.
+ * stopped at a register cap, this names the cap, the count it measured, and the cap's value in
+ * `limits`, settings included; otherwise it reports the run's result. It takes the run's result, or
+ * the report's, which wraps it in the trusted snapshot's outcome. A caller building the message
+ * after the run has ended passes the limits that run held. A stop always measures over its run's
+ * cap, so a count within the cap given means those limits are not the stopped run's, whose own
+ * settings lowered it; the message then says so rather than claim the count is over.
  */
-export function incompleteRunMessage(result: unknown): string {
+export function incompleteRunMessage(result: unknown, limits: RunLimits = runLimits()): string {
   const run = record(result, ['kind', 'value']) && result.kind === 'ready' ? result.value : result;
   const gaps: unknown[] = record(run, ['gaps']) && Array.isArray(run.gaps) ? run.gaps : [];
   for (const gap of gaps) {
     if (!record(gap, ['source', 'limit', 'count']) || typeof gap.limit !== 'string') continue;
-    const cap = runLimits().register.get(gap.limit);
+    const cap = limits.register.get(gap.limit);
     if (!cap) continue;
     const stage = gap.source === 'packet' ? 'packet assembly' : `${String(gap.source)} collection`;
     const at = `${stage} stopped at ${gap.limit}: measured ${String(gap.count)}`;

@@ -624,6 +624,46 @@ test('an inventory N1 stopped at its retained cap keeps that cap through the gra
   expect(proveNpmRelationships({ ...input, inventory: stopped })).toEqual(stopped);
 });
 
+test("keeps N1's named cap and rejects a malformed one", async () => {
+  const input = await graphFixture();
+  const run = async (inventory: unknown) => {
+    const calls: string[] = [];
+    const enriched = await enrichNpmEvidence(
+      { ...input, limits: { ...input.limits, ...registryLimits }, inventory },
+      { now: () => 0, fetch: registryFetch(calls) },
+    );
+    expect(calls).toHaveLength(0);
+    return [proveNpmRelationships({ ...input, inventory }), enriched];
+  };
+  const capped = {
+    kind: 'unavailable',
+    reason: 'budget',
+    limit: 'w2.npm.maxRetainedBytes',
+    count: 9,
+  };
+  for (const kept of [
+    capped,
+    { kind: 'unavailable', reason: 'budget' },
+    { kind: 'unavailable', reason: 'permission' },
+    { kind: 'invalid' },
+    { kind: 'obsolete' },
+  ])
+    expect(await run(kept)).toEqual([kept, kept]);
+  for (const inventory of [
+    { ...capped, limit: 'secret-text' },
+    { ...capped, limit: 'w2.graph.maxRetainedBytes' },
+    { ...capped, count: -1 },
+    { ...capped, count: 1.5 },
+    { ...capped, reason: 'permission' },
+    { kind: 'unavailable', reason: 'budget', limit: 'w2.npm.maxRetainedBytes' },
+    { kind: 'unavailable', reason: 'budget', count: 9 },
+    { ...capped, extra: true },
+    { kind: 'unavailable', reason: 'not-a-reason' },
+    { kind: 'invalid', reason: 'permission' },
+  ])
+    expect(await run(inventory)).toEqual([{ kind: 'invalid' }, { kind: 'invalid' }]);
+});
+
 function validatedGraphUnits(
   input: Awaited<ReturnType<typeof graphFixture>>,
   graph: Extract<ReturnType<typeof proveNpmRelationships>, { kind: 'inventory' }>,

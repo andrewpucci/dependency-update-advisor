@@ -74,7 +74,7 @@ import {
 } from '../../src/measurement/corpus.js';
 import { createGithubQuotaGuard } from '../../src/evidence/github-quota.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
-import { limit, REGISTER, runLimits } from '../../src/limits.js';
+import { limit, REGISTER, runLimits, type RunLimits } from '../../src/limits.js';
 import {
   createDemandRecorder,
   incompleteRunMessage,
@@ -368,6 +368,8 @@ type Measured = {
   report: Record<string, unknown> & ReturnType<ReturnType<typeof createDemandRecorder>['report']>;
   completed: boolean;
   snapshot: unknown;
+  /** The limits the snapshot run held, at its config's settings; the measured ones if none ran. */
+  limits: RunLimits;
   observed: Observed[];
   /** The run register's value of each requested or config setting, by config field. */
   effective: Record<string, number>;
@@ -419,12 +421,12 @@ async function measurePr(
   let coverage: DemandCoverage = {};
   // Packet assembly turns a thrown session failure into internal-failure; keep why it failed.
   let sessionOutcome = 'not opened';
-  // The register the run evaluated: the snapshot's, at the config's settings, once it starts one.
-  let runRegister = runLimits().register;
+  // The limits the run evaluated: the snapshot's, at the config's settings, once it starts one.
+  let runAt = runLimits();
   const snapshot = await withTrustedSnapshot(
     { repository, reads: createGithubSnapshotReads(transport) },
     async (trusted) => {
-      runRegister = runLimits().register;
+      runAt = runLimits();
       const collectors = createEvidenceCollectors({
         binding: bound,
         dependabot: await trusted.dependabotRoots(),
@@ -481,7 +483,10 @@ async function measurePr(
       return run.result;
     },
   );
-  const effective = effectiveSettings([...requested.keys(), ...hooks.config.keys()], runRegister);
+  const effective = effectiveSettings(
+    [...requested.keys(), ...hooks.config.keys()],
+    runAt.register,
+  );
   // Where the run held a setting at its scaled maximum, the effective value is that maximum; the
   // clamp records the scaled value it replaced (measurement only, #480).
   const clamped = clampsByField([...hooks.measuredClamps, ...hooks.configClamps], REGISTER);
@@ -511,6 +516,7 @@ async function measurePr(
     report,
     completed,
     snapshot,
+    limits: runAt,
     observed,
     effective,
     clamped,
@@ -561,7 +567,7 @@ if (env.MEASURE_CORPUS) {
     const targetsOut = env.MEASURE_TARGETS_OUT
       ? contextPath('MEASURE_TARGETS_OUT', env.MEASURE_TARGETS_OUT)
       : null;
-    const { report, completed, snapshot, observed } = await measurePr(token, pr, { pr });
+    const { report, completed, snapshot, observed, limits } = await measurePr(token, pr, { pr });
     const text = JSON.stringify(report, null, 2);
     if (env.MEASURE_OUT) writeFileSync(env.MEASURE_OUT, text + '\n');
     console.log(text);
@@ -576,6 +582,6 @@ if (env.MEASURE_CORPUS) {
       mkdirSync(dirname(targetsOut), { recursive: true });
       writeFileSync(targetsOut, JSON.stringify(targets, null, 2) + '\n');
     }
-    if (!completed) throw new Error(incompleteRunMessage(snapshot));
+    if (!completed) throw new Error(incompleteRunMessage(snapshot, limits));
   });
 }
