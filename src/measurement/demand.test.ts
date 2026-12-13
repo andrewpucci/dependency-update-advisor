@@ -13,7 +13,7 @@ import {
   readerShare,
   researchedCounts,
 } from './demand.js';
-import { buildRegister, limit, REGISTER } from '../limits.js';
+import { buildRegister, limit, REGISTER, runLimits } from '../limits.js';
 import { createNpmPublishTimeReader, publishTimeCharge } from '../evidence/npm-publish-times.js';
 import { scaledDefinitions } from './scale.js';
 import type {
@@ -906,6 +906,24 @@ test("an incomplete run gives the cap's value at the run's settings, not the def
   // message must not claim it does (a measured PR's own config lowered the cap).
   expect(incompleteRunMessage(result)).toBe(
     `actions collection stopped at ${id}: measured 9378 (bytes), within this register's cap of ${limit(id)}, so the run's settings lowered it`,
+  );
+});
+
+test('an incomplete run cites the cap of the run it was given, raised or lowered', () => {
+  // A single-PR measurement builds the message after its snapshot run has ended, so it passes the
+  // limits that run held rather than relying on the register in scope.
+  const id = 'w2.actions.maxRetainedBytes';
+  const at = (count: number) => ({
+    packet: 'incomplete',
+    gaps: [{ source: 'actions', reason: 'budget', limit: id, count }],
+  });
+  const raised = atSettings({ 'limits.evidenceBytes.actionsRetained': 3_000_000 }, runLimits);
+  expect(incompleteRunMessage(at(3_500_000), raised)).toBe(
+    `actions collection stopped at ${id}: measured 3500000, over the cap of 3000000 (bytes)`,
+  );
+  const lowered = atSettings({ 'limits.evidenceBytes.actionsRetained': 1 }, runLimits);
+  expect(incompleteRunMessage(at(9_378), lowered)).toBe(
+    `actions collection stopped at ${id}: measured 9378, over the cap of 1 (bytes)`,
   );
 });
 

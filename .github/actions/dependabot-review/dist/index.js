@@ -32092,6 +32092,27 @@ function checkChanges(inventory) {
 		}
 	}
 }
+/**
+* N1's result when it has no inventory: `kind` alone, or `unavailable` with a fixed reason and, for
+* a stop at N1's retained-bytes cap, that cap and its count. Anything else is not authentic N1 data.
+*/
+function checkStopped(inventory) {
+	const has = (fields) => isDeepStrictEqual(Object.keys(inventory).sort(byCodeUnit$1), fields.sort(byCodeUnit$1));
+	if (inventory.kind !== "unavailable") {
+		need$1(has(["kind"]));
+		return;
+	}
+	const capped = Object.hasOwn(inventory, "limit") || Object.hasOwn(inventory, "count");
+	need$1(has(capped ? [
+		"kind",
+		"reason",
+		"limit",
+		"count"
+	] : ["kind", "reason"]) && EVIDENCE_REASONS.includes(inventory.reason));
+	if (!capped) return;
+	const { limit, count } = inventory;
+	need$1(inventory.reason === "budget" && limit === "w2.npm.maxRetainedBytes" && Number.isSafeInteger(count) && count >= 0);
+}
 function parse(value) {
 	need$1(value && typeof value === "object" && !types.isProxy(value));
 	const descriptors = Object.getOwnPropertyDescriptors(value);
@@ -32125,7 +32146,7 @@ function parse(value) {
 			checkSide(root.root, root.base, "base", inventory);
 			checkSide(root.root, root.head, "head", inventory);
 		}
-	}
+	} else checkStopped(inventory);
 	return {
 		inventory,
 		binding,

@@ -60,6 +60,7 @@ const PACKET_COUNTS = [
  */
 function packetBudgetGap(candidate: Readonly<Record<string, unknown>>, field: string): PacketGap {
   if (field === 'packet') {
+    // T4 does not trim, coerce, or repair values (SPEC-review-packet), so this equals its measure.
     const bytes = Buffer.byteLength(JSON.stringify(candidate));
     return bytes > packetLimits().bytes
       ? budgetGap('packet', 'packet.bytes', bytes)
