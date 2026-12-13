@@ -3097,22 +3097,34 @@ function memberPattern(
   inventory: LargeRender['coverage']['inventory'],
   member: DecisionUnit['members'][number],
 ) {
+  return new RegExp(`(?:^|, )${escapeRegExp(exactName(inventory, member))}(?:,|$)`, 'u');
+}
+
+/**
+ * A member's exact names-list entry: its name, and for a member sharing its name and ecosystem
+ * with another, the qualifier the spec names: ecosystem, location, and version.
+ */
+function exactName(
+  inventory: LargeRender['coverage']['inventory'],
+  member: DecisionUnit['members'][number],
+) {
   const shared = inventory.units
     .flatMap((unit) => unit.members)
     .some(
       (item) =>
         item.id !== member.id && item.name === member.name && item.ecosystem === member.ecosystem,
     );
-  if (!shared) return new RegExp(`(?:^|, )${escapeRegExp(member.name)}(?:,|$)`, 'u');
+  if (!shared) return member.name;
   const change = inventory.packet.changes.find((item) => item.id === member.id);
   const side = change?.to ?? change?.from;
   if (!side || !('root' in side)) throw new Error(`no root side for ${member.name}`);
   const version = member.proposedVersion ?? member.currentVersion ?? 'unknown';
-  const qualifier = `${member.ecosystem}, root ${side.root}, ${version}`;
-  return new RegExp(
-    `(?:^|, )${escapeRegExp(member.name)} \\(${escapeRegExp(qualifier)}\\)(?:,|$)`,
-    'u',
-  );
+  return `${member.name} (${member.ecosystem}, root ${side.root}, ${version})`;
+}
+
+/** A unit's exact names prefix: each member's exact entry, comma-separated. */
+function unitNames(render: LargeRender, unit: DecisionUnit) {
+  return unit.members.map((member) => exactName(render.coverage.inventory, member)).join(', ');
 }
 
 /** Independently derived from the units, per the evidence coverage spec. */
@@ -3403,10 +3415,14 @@ test('the twice-R1 fixture renders the normal comment and names every required r
   // Every unresolved unit is queued, across at least two distinct gap sets.
   const unresolved = unresolvedOf(render);
   expect(unresolved).toHaveLength(82);
+  // One entry per unresolved unit, each with its exact names (same-named members qualified) and
+  // its changed-update count, so a dropped, collapsed, or swapped name fails.
   const queueEntries = queueItemsOf(body).flatMap(queueEntriesOf);
-  expect(queueEntries).toHaveLength(82);
-  for (const { unit } of unresolved)
-    expect(unitQueued(queueEntries, unit), unit.members[0].name).toBe(true);
+  const expectedEntries = unresolved.map(({ unit }) => {
+    const noun = unit.memberCount === 1 ? 'update' : 'updates';
+    return `${unitNames(render, unit)} (${unit.memberCount} changed ${noun})`;
+  });
+  expect([...queueEntries].sort()).toEqual([...expectedEntries].sort());
   const gapSets = new Set(
     unresolved.map(({ unit }) =>
       unit.evidenceLinks
@@ -3433,13 +3449,32 @@ test('the twice-R1 fixture renders the normal comment and names every required r
   const perUnit = render.records.map((record) => record.assessment?.followups.length ?? 0);
   expect(perUnit.filter((count) => count > 0)).toHaveLength(126);
   expect(perUnit.filter((count) => count === 2)).toHaveLength(16);
-  const section = followupSectionOf(body);
-  const descriptions = render.records.flatMap((record) =>
-    (record.assessment?.followups ?? []).map((followup) => followup.description),
-  );
-  expect(descriptions).toHaveLength(142);
-  for (const description of descriptions)
-    expect(section, description).toContain(renderedText(description));
+  // Each unit's follow-ups sit under its exact names, as one line or as nested lines in record
+  // order, with the model text unchanged. Exact lines matter: a second follow-up's text starts
+  // with the first's, so a containment check could not tell whether the first was rendered.
+  const section = followupSectionOf(body).split('\n');
+  let followupUnits = 0;
+  let followupCount = 0;
+  for (const [index, record] of render.records.entries()) {
+    const followups = record.assessment?.followups ?? [];
+    if (!followups.length) continue;
+    followupUnits++;
+    followupCount += followups.length;
+    const names = unitNames(render, units[index]);
+    const block =
+      followups.length === 1
+        ? [`- ${names}: ${renderedText(followups[0].description)} `]
+        : [
+            `- ${names}:`,
+            ...followups.map((followup) => `  - ${renderedText(followup.description)} `),
+          ];
+    const start = section.indexOf(block[0]);
+    expect(start, names).toBeGreaterThanOrEqual(0);
+    expect(section.lastIndexOf(block[0]), names).toBe(start);
+    expect(section.slice(start, start + block.length), names).toEqual(block);
+  }
+  expect(followupUnits).toBe(126);
+  expect(followupCount).toBe(142);
 
   // Every assessed unit's gap names its member, same-named members by their own qualifier.
   const gaps = assessedGapsOf(render);
@@ -3453,13 +3488,9 @@ test('the twice-R1 fixture renders the normal comment and names every required r
     ).toBe(true);
   }
 
-  // Every assessed unit's finding names its member on a finding line.
-  const assessed = new Set(
-    units.flatMap((unit, index) =>
-      render.records[index].state.state === 'assessed' ? unit.members.map((m) => m.id) : [],
-    ),
-  );
-  const findings = packet.findings.filter((finding) => assessed.has(finding.memberId));
+  // Every finding names its member on a finding line, for unresolved units as well as assessed.
+  const findings = units.flatMap((unit) => unit.findings);
+  expect(findings).toHaveLength(packet.findings.length);
   expect(findings.length).toBeGreaterThan(0);
   for (const finding of findings) {
     const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
