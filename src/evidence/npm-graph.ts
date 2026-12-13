@@ -2,6 +2,7 @@ import { isDeepStrictEqual, types } from 'node:util';
 import { createHash } from 'node:crypto';
 import { parseReviewBinding } from '../event.js';
 import {
+  EVIDENCE_REASONS,
   packetLimits,
   type PacketChange,
   type ReachabilityVerdict,
@@ -156,6 +157,27 @@ function checkChanges(inventory: Inventory) {
     }
   }
 }
+/**
+ * N1's result when it has no inventory: `kind` alone, or `unavailable` with a fixed reason and, for
+ * a stop at N1's retained-bytes cap, that cap and its count. Anything else is not authentic N1 data.
+ */
+function checkStopped(inventory: Exclude<NpmInventoryResult, { kind: 'inventory' }>) {
+  const keys = Object.keys(inventory).length;
+  if (inventory.kind !== 'unavailable') {
+    need(keys === 1);
+    return;
+  }
+  const capped = Object.hasOwn(inventory, 'limit') || Object.hasOwn(inventory, 'count');
+  need(keys === (capped ? 4 : 2) && EVIDENCE_REASONS.includes(inventory.reason));
+  if (!capped) return;
+  const { limit, count } = inventory as CapStopResult;
+  need(
+    inventory.reason === 'budget' &&
+      limit === 'w2.npm.maxRetainedBytes' &&
+      Number.isSafeInteger(count) &&
+      count >= 0,
+  );
+}
 function parse(value: unknown) {
   need(value && typeof value === 'object' && !types.isProxy(value));
   const descriptors = Object.getOwnPropertyDescriptors(value);
@@ -184,7 +206,7 @@ function parse(value: unknown) {
       checkSide(root.root, root.base, 'base', inventory);
       checkSide(root.root, root.head, 'head', inventory);
     }
-  }
+  } else checkStopped(inventory);
   return { inventory, binding, limits, spend };
 }
 function resolved(change: PacketChange): change is Resolved {
