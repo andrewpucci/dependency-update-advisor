@@ -87,12 +87,33 @@ function fixture() {
   return { packet, expected };
 }
 
+const serializedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function accepted(input: { packet: unknown; expected: unknown } = fixture()) {
   const result = validateReviewPacket(input.packet, input.expected);
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error('expected valid packet');
+  // Packet assembly measures its candidate to name `packet.bytes`; that equals T4's measure only
+  // while T4 neither trims, coerces, nor repairs a value (#469).
+  expect(serializedBytes(result.packet)).toBe(serializedBytes(input.packet));
   return result.packet;
 }
+
+test("a validated packet serializes to its candidate's byte size", () => {
+  const timed = fixture();
+  timed.packet.retryAfter = '2026-11-21T00:01:00Z';
+  for (const input of [
+    fixture(),
+    timed,
+    npmFixture(3),
+    declarationFixture(),
+    ecosystemFixture('actions'),
+    ecosystemFixture('uv'),
+    findingFixture(),
+    relationshipFixture(),
+    reachabilityFixture(),
+  ])
+    accepted(input);
+});
 
 test('accepts a self-describing immutable zero-change packet', () => {
   const f = fixture();
