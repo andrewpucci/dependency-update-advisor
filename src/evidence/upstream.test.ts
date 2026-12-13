@@ -17,6 +17,7 @@ import { graphqlTagAnswer } from '../../tests/parity/upstream.js';
 import { enrichUpstream, attachUpstreamResearch, upstreamBounds } from './upstream.js';
 import { limit, UPSTREAM_FIXED_ATTEMPTS } from '../limits.js';
 import { createUpstreamReader, GITHUB_GRAPHQL_URL, type TagExistenceMap } from './upstream-read.js';
+import { collectExactComparison } from './upstream-github.js';
 
 /** Whether a recorded call went to the GitHub REST API host. */
 const isGitHubApi = (url: string) => new URL(url).host === 'api.github.com';
@@ -191,6 +192,75 @@ test('independent partial fallbacks retain all earlier category citations', asyn
     });
   expect(change.evidence.upstream.sourceIds).toHaveLength(original.length + 2);
   expect(original.every((id) => change.evidence.upstream.sourceIds.includes(id))).toBe(true);
+  r.reader.close();
+});
+test('a comparison whose file list was dropped keeps its notes in the excerpt and is partial (#472)', async () => {
+  const input = await fixture(),
+    r = reader();
+  const result = await enrichUpstream(input, r);
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  const output = structuredClone(result),
+    change = output.changes[0];
+  // Two commits whose messages together pass limit:packet.textBytes, behind a file list that
+  // alone overflows the 50,000-byte response cap.
+  const base = 'c'.repeat(40),
+    first = 'd'.repeat(40),
+    head = 'a'.repeat(40);
+  const message = (marker: string) => marker.padEnd(limit('packet.textBytes'), '.');
+  const compare = createUpstreamReader(limits, {
+    now: () => 0,
+    fetch: async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/git/commits/' + first))
+        return Response.json({ sha: first, message: message('first commit') });
+      const page = Number(searchParams.get('page'));
+      return Response.json({
+        base_commit: { sha: base },
+        merge_base_commit: { sha: base },
+        status: 'ahead',
+        ahead_by: 2,
+        behind_by: 0,
+        total_commits: 2,
+        commits:
+          page === 1
+            ? [
+                {
+                  sha: first,
+                  commit: { message: message('first commit') },
+                  parents: [{ sha: base }],
+                },
+              ]
+            : [
+                {
+                  sha: head,
+                  commit: { message: message('head commit') },
+                  parents: [{ sha: first }],
+                },
+              ],
+        ...(page === 1 ? { files: [{ filename: 'a.js', patch: 'x'.repeat(60_000) }] } : {}),
+      });
+    },
+  });
+  if (compare.kind !== 'ready') throw new Error('reader');
+  const research = await collectExactComparison(
+    'fixture/orbit',
+    { sha: base, value: '1.0.0' },
+    { sha: head, value: '2.0.0' },
+    compare.reader,
+  );
+  compare.reader.close();
+  expect(research).toMatchObject({ status: 'partial', reasons: ['budget'] });
+  attachUpstreamResearch(input, output, change, research);
+  const source = output.sources.find((s) => s.kind === 'compare');
+  if (source?.provenance.kind !== 'upstream') throw new Error('compare source');
+  expect(source.status).toBe('partial');
+  expect(source.provenance.excerptTruncated).toBe(true);
+  // The notes come before the messages, so cutting the excerpt keeps them.
+  expect(source.provenance.excerpt).toContain('changed-file list was not read');
+  expect(source.provenance.excerpt).toContain('first commit');
+  expect(source.provenance.excerpt).not.toContain('head commit');
+  expect(change.evidence.upstream.status).toBe('partial');
+  expect(change.evidence.upstream.reasons).toContain('budget');
   r.reader.close();
 });
 test('malformed category records and getters are rejected before any request', async () => {
@@ -656,7 +726,7 @@ test('upstream bounds keep exactly research.maxAttempts attempts and refuse one 
 
 test('a package member records at most research.maxTagCandidates + 1 + the fixed attempts', async () => {
   // The worst path: every stage runs and every fixed site records its attempt. Both release tags
-  // fail, the comparison is unavailable and its final recheck fails, every release the range scan
+  // fail, the comparison drops its file list and is unavailable, its final recheck fails, every release the range scan
   // reads fails and the next one stops the scan, and all three changelog paths are missing.
   const input = await fixture(3);
   const index = input.changes.findIndex((c) => c.from && c.to);
@@ -721,6 +791,10 @@ test('a package member records at most research.maxTagCandidates + 1 + the fixed
       if (path === '/contents/package.json')
         return manifest(u.searchParams.get('ref') === sha.base ? base : head);
       if (path === '/releases') return Response.json(releases);
+      // Page 1 is over the response cap at every size, so the file list is dropped and records an
+      // attempt of its own; the files-free pages then fail, so the comparison is unavailable.
+      if (path.startsWith('/compare/') && u.searchParams.get('page') === '1')
+        return Response.json({ files: 'x'.repeat(limits.maxResponseBytes + 1) });
       return Response.json({}, { status: 404 });
     },
   );
@@ -738,7 +812,7 @@ test('a package member records at most research.maxTagCandidates + 1 + the fixed
     compare: count('compare'),
     range: count('range'),
     changelog: count('changelog'),
-  }).toEqual({ metadata: 3, release: 2, compare: 2, range: candidates + 1, changelog: 3 });
+  }).toEqual({ metadata: 3, release: 2, compare: 3, range: candidates + 1, changelog: 3 });
   expect(stages).toHaveLength(candidates + 1 + UPSTREAM_FIXED_ATTEMPTS);
 });
 

@@ -421,11 +421,19 @@ type ComparisonState = {
   valid: boolean;
   total: number | null;
   messages: Map<string, string>;
+  /** Each commit's `parents` as the compare page listed them, checked only when they are used. */
+  parents: Map<string, unknown>;
+  mergeBase: unknown;
   patches: string[];
   forward: boolean;
   filesComplete: boolean;
+  /** Page 1 did not fit at one commit, so no file list was read (#472, item 3). */
+  filesDropped: boolean;
+  /** The comparison's first commit, read from its Git commit object when the file list was dropped. */
+  earliest: { sha: string; message: string } | null;
   reasons: Set<EvidenceReason>;
 };
+const FULL_SHA = /^[a-f\d]{40}$/u;
 function comparisonIdentity(
   data: Readonly<Record<string, unknown>>,
   base: Endpoint,
@@ -436,6 +444,12 @@ function comparisonIdentity(
   requireUpstream(Number.isSafeInteger(data.total_commits) && Number(data.total_commits) >= 0);
   requireUpstream(state.total === null || state.total === data.total_commits, 'conflict');
   state.total = Number(data.total_commits);
+  // The first-commit search trusts one merge base, so every page must report the same one.
+  requireUpstream(
+    state.mergeBase === null || state.mergeBase === data.merge_base_commit.sha,
+    'conflict',
+  );
+  state.mergeBase = data.merge_base_commit.sha;
   state.forward =
     data.status === 'ahead' &&
     data.behind_by === 0 &&
@@ -447,11 +461,12 @@ function comparisonCommits(data: Readonly<Record<string, unknown>>, state: Compa
   requireUpstream(Array.isArray(data.commits));
   for (const commit of data.commits) {
     requireUpstream(
-      isPlainObject(commit) && typeof commit.sha === 'string' && /^[a-f\d]{40}$/u.test(commit.sha),
+      isPlainObject(commit) && typeof commit.sha === 'string' && FULL_SHA.test(commit.sha),
     );
     requireUpstream(isPlainObject(commit.commit) && typeof commit.commit.message === 'string');
     requireUpstream(!state.messages.has(commit.sha), 'conflict');
     state.messages.set(commit.sha, commit.commit.message);
+    state.parents.set(commit.sha, commit.parents);
   }
   requireUpstream(state.messages.size <= state.total!, 'conflict');
 }
@@ -471,6 +486,101 @@ function comparisonFiles(data: Readonly<Record<string, unknown>>, state: Compari
     )
     .map((file) => file.filename + '\n' + file.patch);
 }
+/** A full commit SHA, or `malformed` (#472, item 4.2). */
+function fullSha(value: unknown): string {
+  requireUpstream(typeof value === 'string' && FULL_SHA.test(value));
+  return value;
+}
+/**
+ * The parents of the commits read that are neither read nor the merge base, in order of first
+ * appearance: commits in comparison order, each one's parents in listed order (#472, item 4.2).
+ */
+function earliestCandidates(state: ComparisonState, mergeBase: string): string[] {
+  const candidates = new Set<string>();
+  for (const parents of state.parents.values()) {
+    requireUpstream(Array.isArray(parents));
+    for (const parent of parents) {
+      requireUpstream(isPlainObject(parent));
+      const sha = fullSha(parent.sha);
+      if (!state.messages.has(sha) && sha !== mergeBase) candidates.add(sha);
+    }
+  }
+  return [...candidates];
+}
+/**
+ * Whether a candidate is in the range: not reachable from the merge base. Read from the comparison
+ * of the merge base with the candidate at page 2 of one commit, which carries no file list (#472,
+ * item 4.3).
+ */
+async function inRange(
+  repository: string,
+  mergeBase: string,
+  candidate: string,
+  reader: UpstreamReader,
+): Promise<boolean> {
+  const data = await githubData(reader, {
+    repository,
+    resource: 'compare',
+    base: mergeBase,
+    head: candidate,
+    page: 2,
+    perPage: 1,
+  });
+  requireUpstream(isPlainObject(data.base_commit));
+  requireUpstream(data.base_commit.sha === mergeBase, 'conflict');
+  if (data.status === 'behind' || data.status === 'identical') return false;
+  requireUpstream(data.status === 'ahead' || data.status === 'diverged');
+  return true;
+}
+/**
+ * The comparison's first commit, when every other commit was read from the files-free pages (#472,
+ * item 4). It is the head when the head was not read; otherwise the one parent of the commits read
+ * that is in the range, checked against the merge base only when there are several. A non-forward
+ * comparison skips the checks: GitHub documents its commit list as `git log BASE..HEAD`, which with
+ * several merge bases is not the list a check against the one merge base it reports describes
+ * (open question 6).
+ */
+async function earliestSha(
+  repository: string,
+  head: Endpoint,
+  state: ComparisonState,
+  reader: UpstreamReader,
+): Promise<string> {
+  if (!state.messages.has(head.sha)) return head.sha;
+  const mergeBase = fullSha(state.mergeBase);
+  const candidates = earliestCandidates(state, mergeBase);
+  requireUpstream(candidates.length, 'conflict');
+  if (candidates.length === 1) return candidates[0];
+  requireUpstream(state.forward, 'unsupported');
+  for (const candidate of candidates)
+    if (await inRange(repository, mergeBase, candidate, reader)) return candidate;
+  throw new UpstreamFailure('conflict');
+}
+/** Reads the first commit's message from its Git commit object, or records why it is missing. */
+async function readEarliest(
+  repository: string,
+  head: Endpoint,
+  state: ComparisonState,
+  reader: UpstreamReader,
+) {
+  // Only a read of every other commit leaves exactly one to find (item 4).
+  if (!state.total || state.messages.size !== state.total - 1) return;
+  try {
+    const sha = await earliestSha(repository, head, state, reader);
+    const data = await githubData(reader, { repository, resource: 'gitCommit', sha });
+    requireUpstream(data.sha === sha, 'conflict');
+    requireUpstream(typeof data.message === 'string');
+    state.earliest = { sha, message: data.message };
+  } catch (error) {
+    // The missing commit itself is recorded as `truncated` by the count (item 4.5).
+    state.reasons.add(upstreamFailureReason(error));
+  }
+}
+/** The commits kept, in comparison order: the first commit read another way comes first. */
+function orderedCommits(state: ComparisonState): Array<[string, string]> {
+  const read = [...state.messages];
+  return state.earliest ? [[state.earliest.sha, state.earliest.message], ...read] : read;
+}
 async function comparisonPages(
   repository: string,
   base: Endpoint,
@@ -481,11 +591,16 @@ async function comparisonPages(
     valid: false,
     total: null,
     messages: new Map(),
+    parents: new Map(),
+    mergeBase: null,
     patches: [],
     forward: false,
     filesComplete: false,
+    filesDropped: false,
+    earliest: null,
     reasons: new Set(),
   };
+  let complete = false;
   try {
     await forEachLadderPage(
       reader,
@@ -508,16 +623,51 @@ async function comparisonPages(
         state.valid = true;
         return state.messages.size - before;
       },
-      // Only the first page carries the file list, so later pages climb back to full size.
-      { grow: true },
+      {
+        // Only the first page carries the file list, so later pages climb back to full size.
+        grow: true,
+        // A first page that does not fit at one commit loses only its file list (#472).
+        skipFirst: () => {
+          state.filesDropped = true;
+        },
+      },
     );
-    if (state.messages.size !== state.total) state.reasons.add('truncated');
-    if (state.forward && [...state.messages.keys()].at(-1) !== head.sha)
-      state.reasons.add('conflict');
+    complete = true;
   } catch (error) {
     state.reasons.add(upstreamFailureReason(error));
   }
+  // A dropped file list is our cap, not GitHub's: `budget`, never `truncated` (item 5).
+  if (state.filesDropped) state.reasons.add('budget');
+  if (!complete) {
+    // Commits read before a failed page are kept; on the files-free route the missing ones are
+    // recorded too (item 11).
+    if (state.filesDropped && state.valid) state.reasons.add('truncated');
+    return state;
+  }
+  if (state.filesDropped && state.valid) await readEarliest(repository, head, state, reader);
+  const commits = orderedCommits(state);
+  if (commits.length !== state.total) state.reasons.add('truncated');
+  // The head check runs on the whole ordered list; a missing first commit that is the head leaves
+  // nothing to check it against.
+  const headKnown = !state.filesDropped || state.earliest !== null || state.messages.has(head.sha);
+  if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) state.reasons.add('conflict');
   return state;
+}
+/** The compare source's notes, ahead of the messages so a cut excerpt keeps them (#472, item 7). */
+function droppedFileNotes(state: ComparisonState): string {
+  if (!state.filesDropped) return '';
+  const notes = [
+    "The changed-file list was not read because the comparison's first page did not fit the response limit, so no file changes were reviewed.",
+  ];
+  // One missing message is the first commit's; more mean a later page failed too.
+  const missing = (state.total ?? 0) - orderedCommits(state).length;
+  if (missing === 1)
+    notes.push("One commit's message is missing: the comparison's first commit was not read.");
+  else if (missing > 1)
+    notes.push(
+      `${missing} of ${state.total} commit messages are missing: the comparison was not read in full.`,
+    );
+  return notes.join('\n') + '\n';
 }
 export async function collectExactComparison(
   repository: string,
@@ -528,11 +678,35 @@ export async function collectExactComparison(
   const state = await comparisonPages(repository, base, head, reader);
   const url = 'https://github.com/' + repository + '/compare/' + base.sha + '...' + head.sha;
   const reasons = [...state.reasons];
-  const status = !state.valid ? 'unavailable' : reasons.length ? 'partial' : 'available';
+  const commits = orderedCommits(state);
+  // With no file list, a comparison needs a commit message to be attributable content (item 6).
+  const usable = state.valid && (!state.filesDropped || commits.length > 0);
+  const status = !usable ? 'unavailable' : reasons.length ? 'partial' : 'available';
+  const range = { from: base.value, to: head.value };
+  const attempts: ResearchAttempt[] = [
+    {
+      stage: 'compare',
+      target: base.value + '...' + head.value,
+      url,
+      outcome: usable ? 'available' : 'unavailable',
+      reasons,
+      range,
+    },
+  ];
+  // The file list's own record tells a dropped list from commits lost to a spent share (item 8).
+  if (state.filesDropped)
+    attempts.push({
+      stage: 'compare',
+      target: base.value + '...' + head.value + ' changed files',
+      url,
+      outcome: 'unavailable',
+      reasons: ['budget'],
+      range,
+    });
   return {
     status,
     reasons,
-    sources: state.valid
+    sources: usable
       ? [
           {
             kind: 'compare',
@@ -540,21 +714,13 @@ export async function collectExactComparison(
             title: `${base.value} to ${head.value} upstream comparison`,
             text:
               `Exact commits ${base.sha} to ${head.sha}. ${status === 'available' ? 'Complete bounded comparison.' : 'Partial comparison; not all changes were reviewed.'}\n` +
-              [...state.messages.values(), ...state.patches].join('\n'),
-            range: { from: base.value, to: head.value },
+              droppedFileNotes(state) +
+              [...commits.map(([, message]) => message), ...state.patches].join('\n'),
+            range,
           },
         ]
       : [],
-    attempts: [
-      {
-        stage: 'compare',
-        target: base.value + '...' + head.value,
-        url,
-        outcome: state.valid ? 'available' : 'unavailable',
-        reasons,
-        range: { from: base.value, to: head.value },
-      },
-    ],
+    attempts,
   };
 }
 /** An absent later candidate must not hide what an earlier candidate proved wrong. */

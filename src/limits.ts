@@ -2173,10 +2173,11 @@ export const Q10_RETAINED_INPUTS = [
 
 /**
  * The attempts one upstream member records outside the range scan, at most: 2 metadata reads and
- * the metadata fallback record, 2 release tag candidates, the comparison and its final recheck,
- * and 3 changelog paths. Pinned by the structural test named on research.maxAttempts.
+ * the metadata fallback record, 2 release tag candidates, the comparison, its dropped file list
+ * (#472) and its final recheck, and 3 changelog paths. Pinned by the structural test named on
+ * research.maxAttempts.
  */
-export const UPSTREAM_FIXED_ATTEMPTS = 10;
+export const UPSTREAM_FIXED_ATTEMPTS = 11;
 
 /**
  * The parts of a signal excerpt around untrusted registry text, in UTF-16 code units, pinned by
@@ -2591,7 +2592,7 @@ export const DEFINITIONS = [
     protects:
       'Keeps an adopter setting of the response cap from letting the responses in flight exhaust the evidence-phase heap.',
     effect:
-      'Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; revisit with #472). check:limits evaluates the register at this value.',
+      'Not enforced: the response cap stays internal and is not a config field (L12, decision 2(b), #384; kept so by the compare file-list overflow amendment, #472, decided question 5). check:limits evaluates the register at this value.',
     basis: {
       kind: 'derived',
       inputs: [
@@ -3483,10 +3484,11 @@ export const DEFINITIONS = [
     MiB,
     'bytes',
     {
-      setting: 'internal: not a config field (L12, #384, decision 2(b)); revisit with #472',
+      setting:
+        'internal: not a config field (L12, #384, decision 2(b)); kept internal by the compare file-list overflow amendment (#472, decided question 5)',
       maximum: 'runner.maxEvidenceResponseBytes',
     },
-    'The adopter: a larger cap reads larger legitimate responses (such as the compare page of #472) and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383).',
+    'The adopter: a larger cap reads larger legitimate responses and spends more runner heap per read and a longer request timeout. Section 5 admitted the response cap as configuration on 2026-11-27 (L11, Q3(a), #383). The compare page of #472 no longer needs it: a comparison whose first page does not fit at one commit keeps its commits and loses only its file list, which evidence coverage §1 item 6 rules out raising the cap for (compare file-list overflow amendment, decided question 5).',
     {
       protects:
         'A response body is buffered before its size is checked, so one oversized response could exhaust runner memory; the cap bounds each response.',
@@ -6580,7 +6582,7 @@ export const DEFINITIONS = [
       kind: 'derived',
       inputs: ['packet.changes', 'research.maxTagCandidates'],
       formula: (changes, candidates) => changes * (candidates + 1 + UPSTREAM_FIXED_ATTEMPTS),
-      description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${UPSTREAM_FIXED_ATTEMPTS} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison. So 128 × (100 + 1 + ${UPSTREAM_FIXED_ATTEMPTS}) = 14,208 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${UPSTREAM_FIXED_ATTEMPTS}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison and final recheck (2), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 14,208 of them would need 171,760,512 bytes against the 103,585,792 limit:research.maxRetainedBytes allows, which holds about 8,568 (the count cap would bind only below about 7,290 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one; no value changes.`,
+      description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${UPSTREAM_FIXED_ATTEMPTS} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 128 × (100 + 1 + ${UPSTREAM_FIXED_ATTEMPTS}) = 14,336 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${UPSTREAM_FIXED_ATTEMPTS}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 14,336 of them would need 173,307,904 bytes against the 103,585,792 limit:research.maxRetainedBytes allows, which holds about 8,568 (the count cap would bind only below about 7,225 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the defaults; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
       structuralTest:
         'src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts',
     },
@@ -6749,7 +6751,7 @@ export const DEFINITIONS = [
         'none: the response "includes up to 300 changed files for the entire comparison", so a list of that length may be cut and is marked truncated. Approved by the maintainer on 2026-11-27 (L11, #383).',
     },
     effect:
-      'At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept.',
+      'At or above the cap, filesComplete is false and the reason truncated is recorded; the patches already read are kept. A file list never read, because the first compare page did not fit the response cap at one commit, records budget, not truncated (compare file-list overflow amendment, #472).',
     test: 'src/evidence/upstream-github.test.ts > a comparison keeps its file list complete below the register file cap and truncates at it',
   },
   {
@@ -6927,8 +6929,8 @@ export const DEFINITIONS = [
       protects:
         'The start size of the compare page-size ladder is bounded, so a compare page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).',
       effect:
-        'A compare page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.',
-      test: 'src/evidence/upstream-github.test.ts > a compare page over the response cap is halved until it fits',
+        'A first compare page that does not fit is retried once at 1, not at the sizes between (#472). If that is refused too, the file list is dropped with reason budget and the commits are read from later pages, the first commit from its Git commit object. A later page that does not fit is retried at the next smaller size of a divisor chain from this value down to 1, and each later page returns to the largest size whose boundary falls on the commits already read; a later page of one commit over the cap fails the comparison with reason budget. Each retry is an ordinary request against the upstream share.',
+      test: 'src/evidence/upstream-github.test.ts > a compare page over the response cap is retried at one commit and climbs back',
     },
   ),
   {

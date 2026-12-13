@@ -575,7 +575,10 @@ The amendment's text is not edited.
 
 ## Compare Page-Size Ladder Amendment
 
-**Status: approved, 2026-11-27.** The maintainer approved compare retries
+**Status: approved, 2026-11-27.** Page 1's retry, item 6 and two sentences
+of the verification paragraph are superseded by the
+[Compare File-List Overflow Amendment](#compare-file-list-overflow-amendment)
+(#472); see its "text this supersedes". The maintainer approved compare retries
 after live uv measurement found one member's first compare page over
 `limit:evidence.envelope.maxResponseBytes` on each of four real uv
 Dependabot PRs. The compare read had a fixed page size and gave up on a
@@ -627,18 +630,24 @@ divides the offset reached, and keeps release sizes fixed after a halving.
 
 ## Compare File-List Overflow Amendment
 
-**Status: Draft, awaiting maintainer approval.** Drafted 2026-12-11 for
+**Status: approved for implementation, 2026-12-12; implemented on
+`claude/472-compare-overflow-impl`, pending review and merge.** Drafted
+2026-12-11 for
 [#472](https://github.com/andrewpucci/dependency-update-advisor/issues/472),
 a follow-up from
 [#471](https://github.com/andrewpucci/dependency-update-advisor/issues/471)
 (refs [#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)).
-On 2026-12-11 the maintainer chose the approach this draft specifies: keep
-the commit evidence, drop only the file list, and stop the retries that
-cannot help. That choice is not approval of this text. Until it is
-approved, the [Compare Page-Size Ladder Amendment](#compare-page-size-ladder-amendment)
-stays in force unchanged, and no code may implement this draft. Effort
-tier: L. It amends an approved amendment, changes the compare read in
-`src/evidence/upstream-github.ts`, and adds one fixed GitHub read route.
+On 2026-12-11 the maintainer chose the approach this amendment specifies:
+keep the commit evidence, drop only the file list, and stop the retries that
+cannot help. The maintainer merged the draft in
+[PR #532](https://github.com/andrewpucci/dependency-update-advisor/pull/532)
+without answering its open questions, and on 2026-12-12 asked the
+implementing change to settle each with the option that sets the project up
+best for the long term. Those decisions are recorded in
+"File-list overflow: decided questions"; the maintainer can reverse any of
+them in review. Effort tier: L. It amends an approved amendment, changes the
+compare read in `src/evidence/upstream-github.ts`, and adds one fixed GitHub
+read route.
 
 ### File-list overflow: why
 
@@ -674,8 +683,8 @@ The issue weighed three options:
 2. **Read the files through a bounded route.** Deferred. GitHub's
    [get a commit](https://docs.github.com/en/rest/commits/commits#get-a-commit)
    endpoint pages one commit's files, but that costs at least one request per
-   commit and gives per-commit patches, not the comparison's diff. See the
-   open questions.
+   commit and gives per-commit patches, not the comparison's diff. See
+   decided question 7.
 3. **Stop the ladder early.** Folded into this amendment, which also keeps
    the evidence that option 3 alone would lose.
 
@@ -711,9 +720,17 @@ Item 4 also relies on a fifth point that the probe, a linear comparison, did
 not test: `commits` lists exactly the commits reachable from the head and not
 from `merge_base_commit`. With more than one merge base (criss-cross merges),
 a commit reachable from the base but not from the reported merge base could
-be listed or not depending on which rule GitHub uses. See the open questions.
+be listed or not depending on which rule GitHub uses. The same
+documentation (read 2026-12-12) says the endpoint "is equivalent to running
+the `git log BASE..HEAD` command". Under that rule the list leaves out every
+ancestor of the base, which with several merge bases is more than the
+ancestors of the one merge base GitHub reports. The fifth point therefore
+holds for forward comparisons, whose only merge base is the base, and for a
+comparison with one merge base, but not for one with several. Item 4.3
+limits the candidate checks accordingly; see decided question 6. No probe
+of a criss-cross comparison has been run.
 
-### File-list overflow: decision for review
+### File-list overflow: decision
 
 1. **First page.** Page 1 is read at `limit:upstream.comparePageSize`, as
    today. When it fits, nothing in this amendment applies.
@@ -721,16 +738,17 @@ be listed or not depending on which rule GitHub uses. See the open questions.
    per-response cap while the reader can still read, it is retried once, at one
    commit. A `budget` refusal from any other limit, such as the reader's
    `maxPages` count, which refuses a read without stopping the reader, is not a
-   size refusal: the comparison ends with it as ladder item 5 says. Today the
-   reader reports both refusals as `budget` without stopping, so the
-   implementation makes it report a refusal over the per-response cap
-   distinctly from one by its page count, as it already names the limit that
-   stopped it. Only a refusal over the cap triggers this retry or item 3. The
-   sizes between are not tried on page 1. A page of one commit is the smallest
-   page 1 can be. If it fits, the file list fits, and the rest of the
-   comparison is read as the ladder reads it today after a first page of one
-   commit (items 3, 4, 5 and 7 unchanged). If a page of one commit is refused
-   too, no page 1 can be read, so no retry at another size can help.
+   size refusal: the comparison ends with it as ladder item 5 says. Before this
+   amendment the reader reported both refusals as `budget` without stopping.
+   It now also names the per-read limit behind such a refusal, so a refusal
+   over the per-response cap is reported distinctly from one by its page
+   count, as it already names the limit that stopped it. Only a refusal over
+   the cap triggers this retry or item 3. The sizes between are not tried on
+   page 1. A page of one commit is the smallest page 1 can be. If it fits,
+   the file list fits, and the rest of the comparison is read as the ladder
+   reads it today after a first page of one commit (items 3, 4, 5 and 7
+   unchanged). If a page of one commit is refused too, no page 1 can be read,
+   so no retry at another size can help.
 3. **File list dropped.** When page 1 at one commit is refused because its body
    exceeded the per-response cap while the reader can still read, the comparison
    reads no file list. It reads the commits from the second commit on, in pages
@@ -767,7 +785,14 @@ be listed or not depending on which rule GitHub uses. See the open questions.
       response whose base commit is not the merge base ends the search with
       `conflict`. Any other status, or a malformed response, ends it with
       `malformed`. If every candidate is reachable, the search ends with
-      `conflict`.
+      `conflict`. A comparison that is not forward runs no check: its merge
+      base may not be its only one, and a check against the reported merge
+      base can then place the wrong commit (decided question 6). Its earliest
+      commit is recorded missing as item 4.5 says, with `unsupported`, which
+      the comparison already carries. Items 4.1 and 4.2 still apply to it:
+      a listed commit's parent is either listed or outside the range under
+      either rule, so the head case and a single candidate do not depend on
+      which rule GitHub uses.
    4. The earliest commit's message is read from its Git commit object,
       `GET /repos/{owner}/{repo}/git/commits/{sha}`, a new fixed route on the
       same host and token as the other GitHub research reads. Its `sha` must
@@ -822,7 +847,11 @@ be listed or not depending on which rule GitHub uses. See the open questions.
    attempt cites it, outcome `unavailable` and reason `budget`. A
    diagnostic can then tell a dropped file list from commits lost to a spent
    share, which also carry `budget`. This attempt counts against
-   `maxAttempts` like any other.
+   `maxAttempts` like any other. It raises the fixed attempts one member
+   can record outside the range scan from 10 to 11, so
+   `limit:research.maxAttempts` grows by `limit:packet.changes`; the
+   maintainer approved that on 2026-12-13 in review of
+   [PR #534](https://github.com/andrewpucci/dependency-update-advisor/pull/534).
 9. **Charge.** Every read here is an ordinary request against the upstream
    request and byte shares, refused or not. A refused page charges the bytes
    it streamed, up to the per-response cap. Files-free compare pages and
@@ -857,16 +886,16 @@ be listed or not depending on which rule GitHub uses. See the open questions.
       stop's `budget`, as today.
 12. **No new limit.** The amendment adds no register entry and changes no
     value. The candidate checks are bounded by the upstream request share and
-    `maxPages`, not by a count of their own (see the open questions).
+    `maxPages`, not by a count of their own (decided question 3).
 
 The same rules apply wherever `collectExactComparison` runs: package
 comparisons and Actions SHA comparisons.
 
 ### File-list overflow: text this supersedes
 
-Once approved, this amendment supersedes the following in the
+This amendment supersedes the following in the
 [Compare Page-Size Ladder Amendment](#compare-page-size-ladder-amendment).
-The approved text is not edited; its status line gains a pointer here.
+The approved text is not edited; its status line points here.
 
 - Item 2, for page 1 only: page 1 is retried once, at one commit, not at
   each smaller size. Item 2 still holds for every later page.
@@ -895,7 +924,7 @@ The approved text is not edited; its status line gains a pointer here.
 
 ### File-list overflow: register entries
 
-No value changes. The implementing PR updates these entries' text in
+No value changes. The implementing PR updated these entries' text in
 `src/limits.ts`:
 
 - `upstream.comparePageSize`: its effect says that a page of one commit over
@@ -910,7 +939,9 @@ No value changes. The implementing PR updates these entries' text in
   say "revisit with #472", and its basis names "the compare page of #472" as
   the legitimate response a larger cap would read. The
   [limit register spec](SPEC-limit-register.md) says "Revisit this when #472
-  lands." See the open questions.
+  lands." Per decided question 5, these notes now cite this amendment, the
+  cap stays internal, and the limit register spec records the item as
+  settled.
 
 ### File-list overflow: verification
 
@@ -937,10 +968,13 @@ Tests that change:
 - "a compare page over the response cap is halved until it fits" and "a
   comparison whose first page fits only one commit climbs back to full
   pages" assert new sizes, since page 1 now goes from the start size
-  straight to one commit. The cost bound in "a %i-commit comparison with a
-  heavy first page costs one ladder, one climb, then full pages" counts two
-  page-1 reads instead of the chain. Mutation: try the sizes between on
-  page 1.
+  straight to one commit. When commits share the overflow, as in the first
+  of these, that costs more small pages than halving did, so its fixture
+  gets the room in `maxPages` that the other many-commit fixtures have. The
+  cost bound in "a %i-commit comparison with a heavy first page costs one
+  ladder, one climb, then full pages" (now "... costs one refused page 1,
+  one climb, then full pages") counts two page-1 reads instead of the
+  chain. Mutation: try the sizes between on page 1.
 - "a compare retry is refused unsent once the request share is spent" keeps
   its assertion: the one-commit retry of page 1 is not sent.
 
@@ -953,16 +987,25 @@ Tests to add:
 - A range with a merge whose other parent is reachable from the merge base
   checks candidates in order. One check answers `behind` and the next answers
   `ahead`, and only the second candidate's commit object is read. A second
-  case is a diverged comparison, whose merge base differs from its base and
-  whose earliest commit answers `diverged`. Mutations: take the first
-  candidate without a check; treat `diverged` as reachable; check from the
-  base instead of the merge base.
+  case is a forward comparison whose earliest commit forked before the base
+  and answers `diverged`. Mutations: take the first candidate without a
+  check; treat `diverged` as reachable.
+- A comparison that is not forward, with several candidates, runs no check
+  and records its earliest commit missing with `truncated`, keeping the
+  others; with one candidate it still reads it (decided question 6).
+  Mutation: check a comparison that is not forward. The earlier mutation
+  "check from the base instead of the merge base" no longer applies: checks
+  run only on forward comparisons, whose merge base is the base.
 - A check answering a status outside the four, or naming another base
   commit, leaves the earliest commit unread with `malformed` or `conflict`,
   and the others are kept.
 - The request share spent during the files-free pages keeps the commits read,
   reports `partial` with `budget` and `truncated`, and reads no commit
-  object. Mutation: look for the earliest commit from an incomplete read.
+  object. A second case fails a files-free page with a server error, so the
+  reader could still read, and adds that read's reason. Mutation: look for
+  the earliest commit from an incomplete read.
+- A first files-free page of one commit over the cap ends the comparison
+  `unavailable` with `budget` and gives no source (item 11).
 - The request share spent before the commit object read keeps every other
   commit and reports the stop with `truncated`. Mutations: report
   `available`; omit `truncated`.
@@ -1005,7 +1048,13 @@ one.
   earliest commit from dates or position, or read a commit's files to get its
   message.
 
-### File-list overflow: open questions
+### File-list overflow: decided questions
+
+The draft left seven questions open, each with a recommendation. The
+maintainer merged it without answering them and asked the implementing
+change to settle each with the option that sets the project up best for the
+long term. Each answer below is recorded with its reason, and the maintainer
+can reverse any of them in review.
 
 1. **How should page 1 retry?** (a) Start size, then one commit, as item 2
    says. (b) Every size in the chain, as today, and drop the file list only
@@ -1019,24 +1068,50 @@ one.
    on every file-heavy comparison. (a) costs a few more small pages only when
    commits share the overflow. (c) saves one refused read for one-commit
    comparisons but adds an ordering exception to the ladder.
+   - **Decided 2026-12-12: (a), as recommended.** A refused page streams up
+     to the cap in bytes, while a small page costs one request of a few KB,
+     so (a) spends the byte share less on file-heavy comparisons. The
+     tests show the trade-off: in a fixture where commits share the
+     overflow, the read takes 14 requests instead of 7, with two refused
+     pages instead of three, because it climbs back from one commit. (c)'s
+     ordering exception would make the ladder harder to reason about for a
+     saving of one read on one-commit comparisons.
 2. **Which reason marks the dropped list?** Recommendation: `budget`, for the
    reasons in item 5. The alternative is `truncated`, which would mix our cap
    with GitHub's file cap and give the reader the wrong next action.
+   - **Decided 2026-12-12: `budget`, as recommended,** for the reasons in
+     item 5.
 3. **Should candidate checks have their own cap?** Recommendation: no new
    register entry now. Linear history needs no check. A merge-heavy range
    needs about one check per branch that forked before the base, which is
    usually a few, and the request share and `maxPages` bound the rest. After
    the implementation, measure the check count on the demand corpus, and
    propose a cap only if it binds.
+   - **Decided 2026-12-12: no new register entry, as recommended.** Checks
+     run only on forward comparisons with more than one candidate (question
+     6), each is one page counted against `maxPages`, and a register entry
+     without a measured value would be an invented threshold. The
+     measurement is still owed: `npm run measure:demand` needs a GitHub
+     token, network access and the maintainer's corpus of consumer PRs, so
+     it could not run in the implementing session, and the demand report
+     does not yet count check reads apart from other compare reads. The
+     follow-up is to count them and run the corpus.
 4. **Should the dropped file list get its own attempt record (item 8)?**
    Recommendation: yes. Both a dropped list and a spent share carry `budget`,
    so without it a diagnostic cannot tell them apart.
+   - **Decided 2026-12-12: yes, as recommended.** The attempt is recorded
+     whenever the file list was dropped, also when the comparison then ends
+     `unavailable`, since the list was still not read for our cap.
 5. **Does this close the "revisit with #472" notes on the response cap?**
    Recommendation: yes. Keep the cap internal and not a config field, and
    update the notes in `src/limits.ts` and the limit register spec to cite
    this amendment. The compare page no longer loses its commit evidence at
    the cap. What a larger cap would still buy is the file list, and §1 item
    6 rules out raising the cap for that.
+   - **Decided 2026-12-12: yes, as recommended.** The notes on
+     `evidence.envelope.maxResponseBytes` and
+     `runner.maxEvidenceResponseBytes` in `src/limits.ts`, and the response
+     cap item in the limit register spec, now cite this amendment.
 6. **Does the commit list follow the merge base when there are several?**
    Item 4.2 needs `commits` to be exactly the commits reachable from the
    head and not from `merge_base_commit`. Forward comparisons, whose merge
@@ -1044,8 +1119,26 @@ one.
    criss-cross merge bases, the implementing PR should probe this first.
    Recommendation: if it does not hold, skip the earliest-commit search for
    non-forward comparisons and record it missing, as item 4.5 says.
+   - **Decided 2026-12-12: the recommendation's safe path, narrowed to the
+     checks; the probe is still owed.** This repository's research access
+     cannot call the compare API on a repository with criss-cross merges,
+     so no probe ran. GitHub's documentation says the endpoint is equivalent
+     to `git log BASE..HEAD` (see "GitHub behavior relied on"), which with
+     several merge bases is not the merge-base rule. A comparison that is
+     not forward therefore runs no candidate check, and with several
+     candidates its earliest commit is recorded missing (item 4.3). This
+     deviates from the recommendation in one way: such a comparison still
+     takes the head (item 4.1) or its single candidate (item 4.2). Both hold
+     under either rule, because a listed commit's parent is either listed or
+     outside the range, so the earliest commit is always a candidate and no
+     other candidate is in the range. Skipping them would drop evidence the
+     reasoning supports. A probe that establishes GitHub's rule could later
+     let checks run on these comparisons too, from the base under the
+     documented rule; until then the reverse is the maintainer's to choose.
 7. **Should file patches be recovered later through get a commit?**
    Recommendation: not now. It costs at least one request per commit, gives
    per-commit patches rather than the comparison's diff, and the patches
    rarely reach the packet excerpt for these comparisons. Revisit only if a
    measured case shows the commit messages are not enough.
+   - **Decided 2026-12-12: not now, as recommended.** The boundaries keep
+     it Ask first.

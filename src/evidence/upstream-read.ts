@@ -63,7 +63,8 @@ export type GithubUpstreamTarget = Readonly<{
     | 'release'
     | 'contents'
     | 'compare'
-    | 'releases';
+    | 'releases'
+    | 'gitCommit';
   ref?: string;
   sha?: string;
   path?: string;
@@ -73,6 +74,11 @@ export type GithubUpstreamTarget = Readonly<{
   perPage?: number;
 }>;
 export type UpstreamTarget = MetadataTarget | GithubUpstreamTarget;
+/**
+ * The per-read limit that refused one read with `budget` without stopping the reader: its response
+ * was over the per-response cap, or it was one page past the reader's page count.
+ */
+export type ReadLimit = 'maxResponseBytes' | 'maxPages';
 export type UpstreamLookup = Readonly<{
   status: 'available' | 'unavailable';
   fetched: boolean;
@@ -80,6 +86,12 @@ export type UpstreamLookup = Readonly<{
   data: Readonly<Record<string, unknown>> | null;
   reasons: readonly EvidenceReason[];
   nextPage?: boolean;
+  /**
+   * Set only on a `budget` refusal by a per-read limit, which leaves the reader able to read: the
+   * compare read retries page 1 only for a response over the cap (compare file-list overflow
+   * amendment, item 2).
+   */
+  refusedBy?: ReadLimit;
 }>;
 /** One exact tag candidate for the batched existence query (S2 Batched Tag Existence Amendment). */
 export type TagCandidate = Readonly<{ repository: string; tag: string }>;
@@ -136,7 +148,11 @@ export type UpstreamDependencies = {
   existence?: TagExistenceMap;
 };
 export class UpstreamFailure extends Error {
-  constructor(readonly reason: EvidenceReason) {
+  constructor(
+    readonly reason: EvidenceReason,
+    /** The per-read limit behind a `budget` refusal that did not stop the reader, if one did. */
+    readonly limit?: ReadLimit,
+  ) {
     super(reason);
   }
 }
@@ -253,16 +269,24 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
   );
   requireUpstream(!['.', '..'].includes(value.repository.split('/')[1]), 'unsupported');
   requireUpstream(
-    ['repository', 'ref', 'tag', 'commit', 'release', 'contents', 'compare', 'releases'].includes(
-      String(value.resource),
-    ),
+    [
+      'repository',
+      'ref',
+      'tag',
+      'commit',
+      'release',
+      'contents',
+      'compare',
+      'releases',
+      'gitCommit',
+    ].includes(String(value.resource)),
     'unsupported',
   );
   if (['ref', 'release'].includes(String(value.resource)))
     requireUpstream(upstreamText(value.ref) && isEvidencePath(value.ref), 'unsupported');
   if (value.resource === 'ref')
     requireUpstream(/^(?:tags|heads)\/.+/u.test(String(value.ref)), 'unsupported');
-  if (['tag', 'commit', 'contents'].includes(String(value.resource)))
+  if (['tag', 'commit', 'contents', 'gitCommit'].includes(String(value.resource)))
     requireUpstream(
       typeof value.sha === 'string' && /^[a-f\d]{40}$/u.test(value.sha),
       'unsupported',
@@ -321,6 +345,9 @@ export function upstreamGithubUrl(t: GithubUpstreamTarget) {
       );
     case 'releases':
       return base + '/releases?per_page=' + t.perPage + '&page=' + t.page;
+    case 'gitCommit':
+      // The Git commit object: message and parents, never a file list or patch (#472).
+      return base + '/git/commits/' + t.sha;
   }
 }
 /** The one GraphQL route: tag existence queries only (amendment item 8). */
@@ -449,7 +476,7 @@ class Reader {
   private waits = 0;
   private readonly cache = new Map<string, Readonly<Record<string, unknown>>>();
   private readonly cacheSizes = new Map<string, number>();
-  private readonly failures = new Map<string, EvidenceReason>();
+  private readonly failures = new Map<string, UpstreamFailure>();
   private readonly npmRetained = new Set<string>();
   private retained = 0;
   private effort = 0;
@@ -590,7 +617,10 @@ class Reader {
         // A cached response was charged to the reader that fetched it.
         if (!cached) this.bytes += chunk.value.byteLength;
         if (this.bytes > this.limits.maxTotalBytes) this.exhaust('maxTotalBytes');
-        requireUpstream(!this.stopped && size <= this.limits.maxResponseBytes, 'budget');
+        requireUpstream(!this.stopped, 'budget');
+        // Over the per-response cap fails this read alone, and says so (#472, item 2).
+        if (size > this.limits.maxResponseBytes)
+          throw new UpstreamFailure('budget', 'maxResponseBytes');
         this.remaining();
         chunks.push(chunk.value);
       }
@@ -732,7 +762,8 @@ class Reader {
   private async githubData(t: GithubUpstreamTarget, url: string) {
     const cached = t.resource === 'ref' ? null : this.cached(url);
     if (cached) return cached;
-    if (t.page !== undefined) requireUpstream(++this.pages <= this.limits.maxPages, 'budget');
+    if (t.page !== undefined && ++this.pages > this.limits.maxPages)
+      throw new UpstreamFailure('budget', 'maxPages');
     const response = await this.fetchBounded(url, {});
     const parsed = JSON.parse(
       new TextDecoder('utf-8', { fatal: true }).decode(await response.arrayBuffer()),
@@ -754,12 +785,18 @@ class Reader {
     key: string | null,
   ): UpstreamLookup {
     let reason = upstreamFailureReason(error);
+    // A per-read limit is reported only while it is the whole story: a stop outranks it.
+    let refusedBy =
+      error instanceof UpstreamFailure && reason === 'budget' && !this.stopReason()
+        ? error.limit
+        : undefined;
     if (key && !this.failures.has(key) && this.reads > before) {
       try {
         this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-        this.failures.set(key, reason);
+        this.failures.set(key, new UpstreamFailure(reason, refusedBy));
       } catch {
         reason = 'budget';
+        refusedBy = undefined;
       }
     }
     return freeze({
@@ -768,6 +805,7 @@ class Reader {
       url,
       data: null,
       reasons: [reason],
+      ...(refusedBy ? { refusedBy } : {}),
     });
   }
   /**
@@ -910,7 +948,7 @@ class Reader {
       requireUpstream(!this.blocked.has(new URL(url).origin), 'rate_limit');
       if (t.kind !== 'github' || t.resource !== 'ref')
         key = JSON.stringify([url, t.kind === 'npm' ? t.integrity : null]);
-      if (key && this.failures.has(key)) throw new UpstreamFailure(this.failures.get(key)!);
+      if (key && this.failures.has(key)) throw this.failures.get(key)!;
       const data = await this.targetData(t, url);
       return freeze({
         status: 'available',

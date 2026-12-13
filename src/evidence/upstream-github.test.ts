@@ -445,11 +445,31 @@ type PagedComparison = {
   /** Serves one commit fewer than asked for on the first page, while still claiming another. */
   short?: boolean;
   readerLimits?: Record<string, unknown>;
+  /** Each commit's parents, by its index; linear history (the base, then the commit before). */
+  parents?: (index: number, shas: readonly string[]) => string[];
+  /**
+   * Overrides the comparison's status fields, for comparisons that are not forward, on every page
+   * or by the offset a page starts at.
+   */
+  identity?: Record<string, unknown> | ((start: number) => Record<string, unknown>);
+  /** More routes, such as the candidate checks a merge needs. */
+  routes?: Record<string, unknown>;
+  /** A page starting at this commit fails with a server error. */
+  failAt?: number;
 };
 
+const compareBase = 'c'.repeat(40);
+const comparePath = '/compare/' + compareBase + '...' + sha;
+/** The SHA of commit `index` in a `total`-commit paged comparison; the last is the head. */
+const commitSha = (index: number, total: number) =>
+  index === total - 1 ? sha : String(index).padStart(40, 'd');
+/** The message of commit `index`, `bytes` long, marked so its order can be read back. */
+const commitMessage = (index: number, bytes: number) => ('#' + index + '#').padEnd(bytes, '.');
+
 /**
- * A forward comparison served in whatever page size the reader asks for, with a next link while
- * commits remain.
+ * A comparison served in whatever page size the reader asks for, with a next link while commits
+ * remain, each commit's Git commit object, and the candidate checks `routes` adds. Forward unless
+ * `identity` says otherwise.
  */
 function pagedComparison({
   total,
@@ -457,24 +477,36 @@ function pagedComparison({
   patchBytes = 10,
   short = false,
   readerLimits = {},
+  parents = (i, shas) => [i === 0 ? compareBase : shas[i - 1]],
+  identity = {},
+  routes = {},
+  failAt,
 }: PagedComparison) {
-  const base = 'c'.repeat(40),
-    path = '/compare/' + base + '...' + sha;
-  const shas = Array.from({ length: total }, (_, i) =>
-    i === total - 1 ? sha : String(i).padStart(40, 'd'),
-  );
+  const base = compareBase,
+    path = comparePath;
+  const shas = Array.from({ length: total }, (_, i) => commitSha(i, total));
   const length = (i: number) => (typeof messageBytes === 'number' ? messageBytes : messageBytes(i));
+  const objects = Object.fromEntries(
+    shas.map((id, i) => [
+      '/git/commits/' + id,
+      { sha: id, message: commitMessage(i, length(i)), parents: parents(i, shas) },
+    ]),
+  );
   const f = setup(
     {
+      ...objects,
+      ...routes,
       [path]: (url: string) => {
         const params = new URL(url).searchParams;
         const perPage = Number(params.get('per_page'));
         const page = Number(params.get('page'));
         const start = (page - 1) * perPage;
+        if (start === failAt) return Response.json({}, { status: 500 });
         const served = short && start === 0 ? perPage - 1 : perPage;
         const commits = shas.slice(start, start + served).map((id, i) => ({
           sha: id,
-          commit: { message: ('#' + (start + i) + '#').padEnd(length(start + i), '.') },
+          commit: { message: commitMessage(start + i, length(start + i)) },
+          parents: parents(start + i, shas).map((parent) => ({ sha: parent })),
         }));
         const next = start + perPage < total;
         return Response.json(
@@ -485,6 +517,7 @@ function pagedComparison({
             ahead_by: total,
             behind_by: 0,
             total_commits: total,
+            ...(typeof identity === 'function' ? identity(start) : identity),
             commits,
             ...(start === 0
               ? { files: [{ filename: 'index.js', patch: '+change'.padEnd(patchBytes, '.') }] }
@@ -509,11 +542,19 @@ function pagedComparison({
       { sha, value: '2.0.0' },
       f.reader,
     );
+  const route = (url: string) => new URL(url).pathname.replace('/repos/fixture/orbit', '');
+  /** The page sizes the comparison itself was read at, in order. */
   const sizes = () =>
     f.calls
-      .filter((url) => url.includes('/compare/'))
+      .filter((url) => route(url) === path)
       .map((url) => Number(new URL(url).searchParams.get('per_page')));
-  return { ...f, compare, sizes };
+  /** The candidate checks: comparisons other than the one collected. */
+  const checks = () =>
+    f.calls.filter((url) => route(url).startsWith('/compare/') && route(url) !== path).map(route);
+  /** The Git commit objects read. */
+  const objectReads = () =>
+    f.calls.filter((url) => route(url).startsWith('/git/commits/')).map(route);
+  return { ...f, compare, sizes, checks, objectReads, shas };
 }
 
 /** Every commit message of a `total`-commit comparison appears once, in order, in its text. */
@@ -531,36 +572,79 @@ const ROOMY = {
 };
 /** A file patch that leaves room on the first page for one light commit, but not for five. */
 const HEAVY_PATCH = 48_800;
+/** A file patch that alone overflows the 50,000-byte response cap. */
+const OVERFLOWING_PATCH = 60_000;
+/** The pages that read commits 1 to 299 of 300 after a first page of one commit. */
+const CLIMB_FROM_ONE = [1, 1, 1, 1, 5, 5, 5, 5, 25, 50, 100, 100];
 
-test('a compare page over the response cap is halved until it fits', async () => {
-  // 100 commits of 1,000-byte messages overflow the 50,000-byte cap at 100 and 50 per page.
-  const f = pagedComparison({ total: 100, messageBytes: 1_000 });
+test('a compare page over the response cap is retried at one commit and climbs back', async () => {
+  // 100 commits of 1,000-byte messages overflow the 50,000-byte cap at 100 and at 50 per page.
+  // When commits share the overflow, page 1 at one commit costs more small pages than halving did
+  // (open question 1), so the page count needs room.
+  const f = pagedComparison({ total: 100, messageBytes: 1_000, readerLimits: ROOMY });
   const result = await f.compare();
   expect(result).toMatchObject({ status: 'available', reasons: [] });
   expectEveryCommit(result.sources[0].text, 100);
   expect(result.sources[0].text).toContain('+change');
-  // Each page that fits is followed at the largest size its offset allows: 50 is tried again at
-  // offset 50 and refused, so the rest of the list is read at 25.
-  expect(f.sizes()).toEqual([100, 50, 25, 25, 50, 25, 25]);
+  // Page 1 goes from the start size straight to one commit, never the sizes between. Each page that
+  // fits is then followed at the largest size its offset allows: 50 is tried at offset 50 and
+  // refused, so the rest of the list is read at 25.
+  expect(f.sizes()).toEqual([100, 1, 1, 1, 1, 1, 5, 5, 5, 5, 25, 50, 25, 25]);
   f.reader.close();
 });
 
-test('a compare page of one commit over the response cap still fails with budget', async () => {
+test('a compare page of one commit over the response cap drops the file list and gives no source when its message alone is over the cap', async () => {
   const f = pagedComparison({ total: 1, messageBytes: 60_000 });
-  expect(await f.compare()).toMatchObject({ status: 'unavailable', reasons: ['budget'] });
-  expect(f.sizes()).toEqual([100, 50, 25, 5, 1]);
+  const result = await f.compare();
+  expect(result.status).toBe('unavailable');
+  expect(result.reasons).toContain('budget');
+  expect(result.sources).toEqual([]);
+  // Page 1 at the start size and at one commit, one files-free page past the end, and the head's
+  // commit object, which is over the cap too.
+  expect(f.sizes()).toEqual([100, 1, 1]);
+  expect(f.calls.map((url) => new URL(url).search)).toEqual([
+    '?per_page=100&page=1',
+    '?per_page=1&page=1',
+    '?per_page=1&page=2',
+    '',
+  ]);
+  expect(f.objectReads()).toEqual(['/git/commits/' + sha]);
   f.reader.close();
 });
 
-test('a first page whose file list alone overflows the cap ends in budget after one try per size', async () => {
+test('a first page whose file list alone overflows the cap keeps every commit message and drops only the file list', async () => {
   const f = pagedComparison({
     total: 300,
     messageBytes: 300,
-    patchBytes: 60_000,
+    patchBytes: OVERFLOWING_PATCH,
     readerLimits: ROOMY,
   });
-  expect(await f.compare()).toMatchObject({ status: 'unavailable', reasons: ['budget'] });
-  expect(f.sizes()).toEqual([100, 50, 25, 5, 1]);
+  const result = await f.compare();
+  // Never complete, and `budget` for our cap rather than `truncated` for GitHub's.
+  expect(result).toMatchObject({ status: 'partial', reasons: ['budget'] });
+  const text = result.sources[0].text;
+  expectEveryCommit(text, 300);
+  expect(text).not.toContain('+change');
+  expect(text).not.toContain('Complete bounded comparison');
+  expect(text).toContain('changed-file list was not read');
+  // Page 1 at the start size and at one commit, then the pages today's ladder reads after a first
+  // page of one commit, and the first commit's object.
+  expect(f.sizes()).toEqual([100, 1, ...CLIMB_FROM_ONE]);
+  expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+  expect(f.checks()).toEqual([]);
+  expect(f.calls).toHaveLength(2 + CLIMB_FROM_ONE.length + 1);
+  // The file list has an attempt of its own.
+  expect(result.attempts).toEqual([
+    expect.objectContaining({ target: '1.0.0...2.0.0', outcome: 'available', reasons: ['budget'] }),
+    {
+      stage: 'compare',
+      target: '1.0.0...2.0.0 changed files',
+      url: 'https://github.com/fixture/orbit/compare/' + compareBase + '...' + sha,
+      outcome: 'unavailable',
+      reasons: ['budget'],
+      range: { from: '1.0.0', to: '2.0.0' },
+    },
+  ]);
   f.reader.close();
 });
 
@@ -573,7 +657,7 @@ test('a compare retry is refused unsent once the request share is spent', async 
   f.reader.close();
 });
 
-test('a comparison whose first page fits only one commit climbs back to full pages', async () => {
+test('a comparison whose first page fits only one commit keeps its file list and climbs back to full pages', async () => {
   const f = pagedComparison({
     total: 300,
     messageBytes: 300,
@@ -583,14 +667,16 @@ test('a comparison whose first page fits only one commit climbs back to full pag
   const result = await f.compare();
   expect(result).toMatchObject({ status: 'available', reasons: [] });
   expectEveryCommit(result.sources[0].text, 300);
-  // Four refusals, then 1 until offset 5, 5 until 25, one page each of 25 and 50, then 100s.
-  expect(f.sizes()).toEqual([100, 50, 25, 5, 1, 1, 1, 1, 1, 5, 5, 5, 5, 25, 50, 100, 100]);
-  expect(f.calls).toHaveLength(17);
+  expect(result.sources[0].text).toContain('+change');
+  expect(result.attempts).toHaveLength(1);
+  // One refusal, then 1 until offset 5, 5 until 25, one page each of 25 and 50, then 100s.
+  expect(f.sizes()).toEqual([100, 1, ...CLIMB_FROM_ONE]);
+  expect(f.calls).toHaveLength(14);
   f.reader.close();
 });
 
 test.each([1, 99, 300, 1_000])(
-  'a %i-commit comparison with a heavy first page costs one ladder, one climb, then full pages',
+  'a %i-commit comparison with a heavy first page costs one refused page 1, one climb, then full pages',
   async (total) => {
     const f = pagedComparison({
       total,
@@ -601,15 +687,15 @@ test.each([1, 99, 300, 1_000])(
     const result = await f.compare();
     expect(result).toMatchObject({ status: 'available', reasons: [] });
     expectEveryCommit(result.sources[0].text, total);
-    // The refusals down the ladder, the pages that climb from 1 back to the top size (each step
-    // takes at most its ratio in pages), and then full pages for the rest of the list.
-    const ladder = COMPARE_PAGE_SIZES.length - 1;
+    // Page 1 read twice, at the start size (refused) and at one commit, which starts the climb from
+    // 1 back to the top size (each step takes at most its ratio in pages), then full pages.
+    const refused = 1;
     const climb = COMPARE_PAGE_SIZES.slice(1).reduce(
       (pages, size, i) => pages + COMPARE_PAGE_SIZES[i] / size,
       0,
     );
     const full = Math.ceil(total / COMPARE_PAGE_SIZES[0]);
-    expect(f.calls.length).toBeLessThanOrEqual(ladder + climb + full);
+    expect(f.calls.length).toBeLessThanOrEqual(refused + climb + full);
     f.reader.close();
   },
 );
@@ -637,6 +723,257 @@ test('a compare page short of its size that still claims a next page is a confli
   expect(result.sources[0].text).toContain('#98#');
   expect(f.sizes()).toEqual([100]);
   f.reader.close();
+});
+
+describe('a comparison whose first page does not fit at one commit (#472)', () => {
+  /** A merge commit outside the range, reachable from the base. */
+  const outside = 'f'.repeat(40);
+  /** A check's answer: the comparison of the merge base with a candidate, page 2 of one commit. */
+  const check = (status: unknown, base = compareBase) => ({
+    base_commit: { sha: base },
+    merge_base_commit: { sha: base },
+    status,
+    ahead_by: 0,
+    behind_by: 0,
+    total_commits: 0,
+    commits: [],
+  });
+  const checkRoute = (candidate: string) => '/compare/' + compareBase + '...' + candidate;
+  /**
+   * Three commits whose second merges `outside` (first parent) with the first commit: two
+   * candidates, the reachable one first.
+   */
+  const merged = (routes: Record<string, unknown>, identity: Record<string, unknown> = {}) =>
+    pagedComparison({
+      total: 3,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      parents: (i, shas) => (i === 0 ? [compareBase] : i === 1 ? [outside, shas[0]] : [shas[1]]),
+      routes,
+      identity,
+    });
+
+  test('the first commit in linear history is read from its Git commit object, first, with no check', async () => {
+    const f = pagedComparison({ total: 3, messageBytes: 300, patchBytes: OVERFLOWING_PATCH });
+    const result = await f.compare();
+    expect(result).toMatchObject({ status: 'partial', reasons: ['budget'] });
+    expectEveryCommit(result.sources[0].text, 3);
+    expect(f.checks()).toEqual([]);
+    // The Git commit object, never the commit route, which carries its files.
+    expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+    expect(
+      f.calls.some((url) => url.includes('/commits/' + f.shas[0]) && !url.includes('/git/')),
+    ).toBe(false);
+    f.reader.close();
+  });
+
+  test('several candidates are checked in order against the merge base until one is in the range', async () => {
+    const f = merged({
+      [checkRoute(outside)]: check('behind'),
+      [checkRoute('0'.padStart(40, 'd'))]: check('ahead'),
+    });
+    const result = await f.compare();
+    expect(result).toMatchObject({ status: 'partial', reasons: ['budget'] });
+    expectEveryCommit(result.sources[0].text, 3);
+    expect(f.checks()).toEqual([checkRoute(outside), checkRoute(f.shas[0])]);
+    expect(f.calls.filter((url) => url.includes(checkRoute(outside)))).toEqual([
+      'https://api.github.com/repos/fixture/orbit' + checkRoute(outside) + '?per_page=1&page=2',
+    ]);
+    // Only the candidate in the range has its commit object read.
+    expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+    f.reader.close();
+  });
+
+  test('a candidate that forked before the base answers diverged and is in the range', async () => {
+    const f = merged({
+      [checkRoute(outside)]: check('identical'),
+      [checkRoute('0'.padStart(40, 'd'))]: check('diverged'),
+    });
+    const result = await f.compare();
+    expect(result).toMatchObject({ status: 'partial', reasons: ['budget'] });
+    expectEveryCommit(result.sources[0].text, 3);
+    expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+    f.reader.close();
+  });
+
+  test.each([
+    ['malformed', check('unknown-status')],
+    ['conflict', check('ahead', 'e'.repeat(40))],
+    ['conflict', check('behind')],
+  ])(
+    'a check that cannot place the first commit leaves it unread with %s and keeps the others',
+    async (reason, answer) => {
+      const f = merged({
+        [checkRoute(outside)]: answer,
+        [checkRoute('0'.padStart(40, 'd'))]: answer,
+      });
+      const result = await f.compare();
+      expect(result.status).toBe('partial');
+      expect(result.reasons).toEqual(expect.arrayContaining(['budget', 'truncated', reason]));
+      const text = result.sources[0].text;
+      expect([...text.matchAll(/#(\d+)#/gu)].map((match) => match[1])).toEqual(['1', '2']);
+      expect(text).toContain("One commit's message is missing");
+      expect(f.objectReads()).toEqual([]);
+      f.reader.close();
+    },
+  );
+
+  test('a comparison that is not forward skips the checks and records the first commit missing', async () => {
+    // GitHub documents the commit list as git log BASE..HEAD: with several merge bases, a check
+    // against the one merge base it reports could place the wrong commit (open question 6).
+    const mergeBase = 'e'.repeat(40);
+    const f = merged(
+      { [checkRoute(outside)]: check('behind'), [checkRoute(mergeBase)]: check('ahead') },
+      {
+        status: 'diverged',
+        behind_by: 2,
+        merge_base_commit: { sha: mergeBase },
+      },
+    );
+    const result = await f.compare();
+    expect(result.status).toBe('partial');
+    expect(result.reasons).toEqual(expect.arrayContaining(['budget', 'truncated', 'unsupported']));
+    expect(f.checks()).toEqual([]);
+    expect(f.objectReads()).toEqual([]);
+    expect(result.sources[0].text).toContain('#1#');
+    f.reader.close();
+  });
+
+  test('a comparison that is not forward still reads its one candidate', async () => {
+    const f = pagedComparison({
+      total: 3,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      identity: { status: 'diverged', behind_by: 1 },
+    });
+    const result = await f.compare();
+    expect(result.status).toBe('partial');
+    expect(result.reasons).not.toContain('truncated');
+    expectEveryCommit(result.sources[0].text, 3);
+    expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+    f.reader.close();
+  });
+
+  test('pages that disagree on the merge base are a conflict, and no first commit is looked for', async () => {
+    const f = pagedComparison({
+      total: 3,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      identity: (start) => (start === 2 ? { merge_base_commit: { sha: 'e'.repeat(40) } } : {}),
+    });
+    const result = await f.compare();
+    expect(result.status).toBe('partial');
+    expect(result.reasons).toEqual(expect.arrayContaining(['budget', 'conflict', 'truncated']));
+    expect(f.objectReads()).toEqual([]);
+    f.reader.close();
+  });
+
+  test.each([
+    // Two refused page-1 reads and four files-free pages; the fifth is refused unsent.
+    ['a spent share', { readerLimits: { ...ROOMY, maxRequests: 6 } }, ['budget', 'truncated']],
+    // The fifth files-free page fails; the reader can still read, but nothing is looked for.
+    ['a failed page', { readerLimits: ROOMY, failAt: 5 }, ['budget', 'truncated', 'unknown']],
+  ])(
+    '%s during the files-free pages keeps the commits read and looks for no first commit',
+    async (_, options, reasons) => {
+      const f = pagedComparison({
+        total: 300,
+        messageBytes: 300,
+        patchBytes: OVERFLOWING_PATCH,
+        ...options,
+      });
+      const result = await f.compare();
+      expect(result.status).toBe('partial');
+      expect([...result.reasons].sort()).toEqual(reasons);
+      expect([...result.sources[0].text.matchAll(/#(\d+)#/gu)].map((match) => match[1])).toEqual([
+        '1',
+        '2',
+        '3',
+        '4',
+      ]);
+      // The note counts every missing message, not only the first commit's, ahead of the messages.
+      const text = result.sources[0].text;
+      expect(text).not.toContain("One commit's message is missing");
+      expect(text.indexOf('296 of 300 commit messages are missing')).toBeGreaterThan(-1);
+      expect(text.indexOf('296 of 300 commit messages are missing')).toBeLessThan(
+        text.indexOf('#1#'),
+      );
+      expect(f.objectReads()).toEqual([]);
+      expect(f.checks()).toEqual([]);
+      f.reader.close();
+    },
+  );
+
+  test('a share spent before the commit object read keeps every other commit and reports the stop', async () => {
+    const f = pagedComparison({
+      total: 3,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      // Two refused page-1 reads and two files-free pages; the commit object is refused unsent.
+      readerLimits: { maxRequests: 4 },
+    });
+    const result = await f.compare();
+    expect(result.status).toBe('partial');
+    expect([...result.reasons].sort()).toEqual(['budget', 'truncated']);
+    const text = result.sources[0].text;
+    expect([...text.matchAll(/#(\d+)#/gu)].map((match) => match[1])).toEqual(['1', '2']);
+    expect(text.indexOf("One commit's message is missing")).toBeLessThan(text.indexOf('#1#'));
+    expect(f.objectReads()).toEqual([]);
+    expect(f.reader.stopLimit?.()).toBe('maxRequests');
+    f.reader.close();
+  });
+
+  test('a downgrade with no commits reads no commit object and, with nothing attributable, is unavailable', async () => {
+    const f = pagedComparison({
+      total: 0,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      identity: { status: 'behind', ahead_by: 0, behind_by: 2 },
+    });
+    const result = await f.compare();
+    expect(result.status).toBe('unavailable');
+    expect(result.reasons).toContain('budget');
+    expect(result.sources).toEqual([]);
+    expect(f.sizes()).toEqual([100, 1, 1]);
+    expect(f.objectReads()).toEqual([]);
+    f.reader.close();
+  });
+
+  test('a page 1 refused by the page count, not its size, is not retried and records no file-list attempt', async () => {
+    const f = pagedComparison({
+      total: 300,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      readerLimits: { ...ROOMY, maxPages: 3 },
+    });
+    // Three earlier paged reads spend the reader's page count.
+    for (const page of [1, 2, 3])
+      await f.reader.read({
+        kind: 'github',
+        repository: 'fixture/orbit',
+        resource: 'releases',
+        page,
+        perPage: 100,
+      });
+    const result = await f.compare();
+    expect(result).toMatchObject({ status: 'unavailable', reasons: ['budget'] });
+    expect(result.attempts).toHaveLength(1);
+    expect(f.sizes()).toEqual([]);
+    f.reader.close();
+  });
+
+  test('a first files-free page of one commit over the cap ends the comparison unavailable', async () => {
+    const f = pagedComparison({
+      total: 3,
+      messageBytes: (i) => (i === 1 ? 60_000 : 300),
+      patchBytes: OVERFLOWING_PATCH,
+    });
+    const result = await f.compare();
+    expect(result).toMatchObject({ status: 'unavailable', reasons: ['budget'], sources: [] });
+    expect(f.sizes()).toEqual([100, 1, 1]);
+    expect(f.objectReads()).toEqual([]);
+    f.reader.close();
+  });
 });
 
 test('package tag candidates stay within the count the upstream byte base assumes (#467)', () => {
