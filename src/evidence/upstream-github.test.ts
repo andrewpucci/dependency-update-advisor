@@ -447,8 +447,11 @@ type PagedComparison = {
   readerLimits?: Record<string, unknown>;
   /** Each commit's parents, by its index; linear history (the base, then the commit before). */
   parents?: (index: number, shas: readonly string[]) => string[];
-  /** Overrides the comparison's status fields, for comparisons that are not forward. */
-  identity?: Record<string, unknown>;
+  /**
+   * Overrides the comparison's status fields, for comparisons that are not forward, on every page
+   * or by the offset a page starts at.
+   */
+  identity?: Record<string, unknown> | ((start: number) => Record<string, unknown>);
   /** More routes, such as the candidate checks a merge needs. */
   routes?: Record<string, unknown>;
   /** A page starting at this commit fails with a server error. */
@@ -514,7 +517,7 @@ function pagedComparison({
             ahead_by: total,
             behind_by: 0,
             total_commits: total,
-            ...identity,
+            ...(typeof identity === 'function' ? identity(start) : identity),
             commits,
             ...(start === 0
               ? { files: [{ filename: 'index.js', patch: '+change'.padEnd(patchBytes, '.') }] }
@@ -848,6 +851,20 @@ describe('a comparison whose first page does not fit at one commit (#472)', () =
     expect(result.reasons).not.toContain('truncated');
     expectEveryCommit(result.sources[0].text, 3);
     expect(f.objectReads()).toEqual(['/git/commits/' + f.shas[0]]);
+    f.reader.close();
+  });
+
+  test('pages that disagree on the merge base are a conflict, and no first commit is looked for', async () => {
+    const f = pagedComparison({
+      total: 3,
+      messageBytes: 300,
+      patchBytes: OVERFLOWING_PATCH,
+      identity: (start) => (start === 2 ? { merge_base_commit: { sha: 'e'.repeat(40) } } : {}),
+    });
+    const result = await f.compare();
+    expect(result.status).toBe('partial');
+    expect(result.reasons).toEqual(expect.arrayContaining(['budget', 'conflict', 'truncated']));
+    expect(f.objectReads()).toEqual([]);
     f.reader.close();
   });
 

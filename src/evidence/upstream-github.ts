@@ -444,6 +444,11 @@ function comparisonIdentity(
   requireUpstream(Number.isSafeInteger(data.total_commits) && Number(data.total_commits) >= 0);
   requireUpstream(state.total === null || state.total === data.total_commits, 'conflict');
   state.total = Number(data.total_commits);
+  // The first-commit search trusts one merge base, so every page must report the same one.
+  requireUpstream(
+    state.mergeBase === null || state.mergeBase === data.merge_base_commit.sha,
+    'conflict',
+  );
   state.mergeBase = data.merge_base_commit.sha;
   state.forward =
     data.status === 'ahead' &&
