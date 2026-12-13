@@ -3423,6 +3423,27 @@ test('the twice-R1 fixture renders the normal comment and names every required r
     return `${unitNames(render, unit)} (${unit.memberCount} changed ${noun})`;
   });
   expect([...queueEntries].sort()).toEqual([...expectedEntries].sort());
+  // Each unresolved unit's required gaps sit in a queue item that names it; gap text never asks
+  // for a CI rerun, and each item states its recovery once and ends with its exact gap actions.
+  for (const { unit } of unresolved) {
+    const links = unit.evidenceLinks.filter(
+      (link) => link.status !== 'available' && REQUIRED_CATEGORIES.includes(link.category),
+    );
+    for (const link of links) {
+      const items = queueItemsOf(body).filter((item) => hasGap(item, link));
+      expect(unitQueued(items.flatMap(queueEntriesOf), unit), gapKey(link)).toBe(true);
+    }
+  }
+  const unitText = [
+    ...new Set(unresolved.map(({ reason }) => reason)),
+    'Rerun CI to retry dependency analysis.',
+  ];
+  const gapItems = queueItemsOf(body)
+    .filter((item) => item.includes(' evidence is '))
+    .map((item) => unitText.reduce((text, sentence) => text.split(sentence).join(''), item));
+  expect(gapItems.length).toBeGreaterThan(0);
+  for (const line of [...gapItems, ...gapLinesOf(body)]) expect(line).not.toMatch(/rerun ci/iu);
+  for (const item of queueItemsOf(body)) expectQueueItemActions(render, item);
   const gapSets = new Set(
     unresolved.map(({ unit }) =>
       unit.evidenceLinks
@@ -3500,6 +3521,12 @@ test('the twice-R1 fixture renders the normal comment and names every required r
       member.name,
     ).toBe(true);
   }
+
+  // The checked-none-found lines name each checked member once, and the counts are right.
+  expectCheckedLines(render, body);
+  const assessedCount = render.records.filter((entry) => entry.state.state === 'assessed').length;
+  expect(assessedCount).toBe(212 - 82);
+  expect(coverageSectionOf(body)).toContain(`${assessedCount} assessed decision unit`);
 });
 
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {
