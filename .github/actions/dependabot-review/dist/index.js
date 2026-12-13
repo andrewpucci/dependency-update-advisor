@@ -21428,6 +21428,7 @@ function comparisonIdentity$2(data, base, state) {
 	requireUpstream(Number.isSafeInteger(data.total_commits) && Number(data.total_commits) >= 0);
 	requireUpstream(state.total === null || state.total === data.total_commits, "conflict");
 	state.total = Number(data.total_commits);
+	requireUpstream(state.mergeBase === null || state.mergeBase === data.merge_base_commit.sha, "conflict");
 	state.mergeBase = data.merge_base_commit.sha;
 	state.forward = data.status === "ahead" && data.behind_by === 0 && data.ahead_by === state.total && data.merge_base_commit.sha === base.sha;
 	if (!state.forward) state.reasons.add("unsupported");
@@ -21590,7 +21591,9 @@ async function comparisonPages(repository, base, head, reader) {
 function droppedFileNotes(state) {
 	if (!state.filesDropped) return "";
 	const notes = ["The changed-file list was not read because the comparison's first page did not fit the response limit, so no file changes were reviewed."];
-	if (state.earliest === null && state.total) notes.push("One commit's message is missing: the comparison's first commit was not read.");
+	const missing = (state.total ?? 0) - orderedCommits(state).length;
+	if (missing === 1) notes.push("One commit's message is missing: the comparison's first commit was not read.");
+	else if (missing > 1) notes.push(`${missing} of ${state.total} commit messages are missing: the comparison was not read in full.`);
 	return notes.join("\n") + "\n";
 }
 async function collectExactComparison(repository, base, head, reader) {
