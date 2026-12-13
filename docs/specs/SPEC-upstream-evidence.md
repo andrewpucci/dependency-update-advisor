@@ -847,7 +847,11 @@ of a criss-cross comparison has been run.
    attempt cites it, outcome `unavailable` and reason `budget`. A
    diagnostic can then tell a dropped file list from commits lost to a spent
    share, which also carry `budget`. This attempt counts against
-   `maxAttempts` like any other.
+   `maxAttempts` like any other. It raises the fixed attempts one member
+   can record outside the range scan from 10 to 11, so
+   `limit:research.maxAttempts` grows by `limit:packet.changes`; the
+   maintainer approved that on 2026-12-13 in review of
+   [PR #534](https://github.com/andrewpucci/dependency-update-advisor/pull/534).
 9. **Charge.** Every read here is an ordinary request against the upstream
    request and byte shares, refused or not. A refused page charges the bytes
    it streamed, up to the per-response cap. Files-free compare pages and

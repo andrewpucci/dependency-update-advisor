@@ -726,7 +726,7 @@ test('upstream bounds keep exactly research.maxAttempts attempts and refuse one 
 
 test('a package member records at most research.maxTagCandidates + 1 + the fixed attempts', async () => {
   // The worst path: every stage runs and every fixed site records its attempt. Both release tags
-  // fail, the comparison is unavailable and its final recheck fails, every release the range scan
+  // fail, the comparison drops its file list and is unavailable, its final recheck fails, every release the range scan
   // reads fails and the next one stops the scan, and all three changelog paths are missing.
   const input = await fixture(3);
   const index = input.changes.findIndex((c) => c.from && c.to);
@@ -791,6 +791,10 @@ test('a package member records at most research.maxTagCandidates + 1 + the fixed
       if (path === '/contents/package.json')
         return manifest(u.searchParams.get('ref') === sha.base ? base : head);
       if (path === '/releases') return Response.json(releases);
+      // Page 1 is over the response cap at every size, so the file list is dropped and records an
+      // attempt of its own; the files-free pages then fail, so the comparison is unavailable.
+      if (path.startsWith('/compare/') && u.searchParams.get('page') === '1')
+        return Response.json({ files: 'x'.repeat(limits.maxResponseBytes + 1) });
       return Response.json({}, { status: 404 });
     },
   );
@@ -808,7 +812,7 @@ test('a package member records at most research.maxTagCandidates + 1 + the fixed
     compare: count('compare'),
     range: count('range'),
     changelog: count('changelog'),
-  }).toEqual({ metadata: 3, release: 2, compare: 2, range: candidates + 1, changelog: 3 });
+  }).toEqual({ metadata: 3, release: 2, compare: 3, range: candidates + 1, changelog: 3 });
   expect(stages).toHaveLength(candidates + 1 + UPSTREAM_FIXED_ATTEMPTS);
 });
 
