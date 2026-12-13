@@ -367,8 +367,14 @@ still holds.
 
 ### Compaction acceptance revision (#412)
 
-**Status: approved for planning by the maintainer, 2026-12-13.** Plan and
-execution approval remain separate gates. It covers only
+**Status: approved for planning and execution by the maintainer,
+2026-12-13.** Item 1 is implemented for
+[#537](https://github.com/andrewpucci/dependency-update-advisor/issues/537) and
+[#538](https://github.com/andrewpucci/dependency-update-advisor/issues/538),
+pending review and merge. The replay and re-pin
+([#539](https://github.com/andrewpucci/dependency-update-advisor/issues/539),
+[#540](https://github.com/andrewpucci/dependency-update-advisor/issues/540))
+wait for a replay that can run. It covers only
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)'s
 acceptance items still open after the compaction wording merged in
 [PR #434](https://github.com/andrewpucci/dependency-update-advisor/pull/434).
@@ -397,15 +403,17 @@ which omits nothing.
      Units are counted as the R1-shaped fixture counts them, by npm units:
      210 npm units, including two pairs of same-named members, plus the
      builder's other units. 82 units are unresolved, across at least two
-     distinct gap sets. Two `merge` units have no evidence category, gap,
-     finding, or follow-up. 126 units have follow-ups, 16 of them with two, for
-     142 follow-ups of about 150 characters. Findings and gaps follow the
+     distinct gap sets. Two `merge` units have every required category
+     available and no gap or follow-up; like every member, they carry the
+     builder's shared findings, as in the R1-shaped fixture. 126 units have
+     follow-ups, 16 of them with two, for 142 follow-ups of about 150
+     characters. Findings and gaps follow the
      R1-shaped fixture's mix.
    - **Pass condition.** The change setting equals the packet's change
      count, within `limit:packet.changesMax`. The comment is the normal
      comment within `limit:comment.maxBodyCodeUnits`. It names every unit with
-     a required record, including all 208 such npm units, all 82 unresolved
-     units, and all 142 follow-ups.
+     a required record (all 210 npm units, through their findings), all 82
+     unresolved units, and all 142 follow-ups.
    - **Named mutations** fail it: taking the digest path, dropping one
      member, and collapsing a same-named pair.
    - **Feasibility.** At `d33661e` the builder reaches 196 children. At

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { collectSourceContext } from '../../src/context.js';
 import { validateReviewPacket } from '../../src/schema.js';
 import { formDecisionUnits } from '../../src/units.js';
+import { settingsDocument } from '../support/settings.js';
 import { policySignalScenario, type SignalScenarioOptions } from './policy-signals.js';
 import {
   analysisLimits,
@@ -13,14 +14,21 @@ import {
   type PreparedAnalysisBatch,
 } from '../../src/analysis/contract.js';
 
-/** Invented immutable inputs through actual collectors and T4/T5; no live services. */
-export async function analysisScenario(options: SignalScenarioOptions = {}) {
+/**
+ * Invented immutable inputs through actual collectors and T4/T5; no live services. `settings`
+ * go into the config, so a caller running at those settings (`atSettings`) matches it.
+ */
+export async function analysisScenario(
+  options: SignalScenarioOptions & { settings?: Readonly<Record<string, number>> } = {},
+) {
   const scenario = await policySignalScenario(options);
+  const analysis = { provider: 'mistral', model: 'synthetic-model' };
   const config = parseReviewConfig(
-    JSON.stringify({
-      version: 1,
-      analysis: { provider: 'mistral', model: 'synthetic-model' },
-    }),
+    JSON.stringify(
+      options.settings
+        ? settingsDocument(options.settings, { analysis })
+        : { version: 1, analysis },
+    ),
   );
   return {
     scenario,

@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { limit } from '../../src/limits.js';
 import { renderDecisionBrief } from '../../src/reporting.js';
-import { largeInventoryScenario } from './large-inventory.js';
+import { largeInventoryScenario, TWICE_R1 } from './large-inventory.js';
 
 // These tests build a 93-member inventory, some of them twice; that is about 2 s locally and
 // several times that on a busy CI runner, so they share the reporting tests' fixed allowance.
@@ -116,4 +116,35 @@ test('two runs with the same options build identical render inputs', async () =>
   const first = (await largeInventoryScenario(options)).render;
   const second = (await largeInventoryScenario(options)).render;
   expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+});
+
+test('builds twice R1 under raised settings: 210 npm units and 212 changes', async () => {
+  // #412: twice the 2026-11-21 R1 recording's 105 units. The packet holds 208 children, two
+  // nested same-named copies, and the builder's two other updates; it only fits the change
+  // setting raised to its change count and the signal scenario's retained-bytes budget raised.
+  const { input, packet } = await largeInventoryScenario({
+    members: TWICE_R1.members,
+    duplicateNames: 2,
+    retainedBytes: TWICE_R1.retainedBytes,
+    settings: TWICE_R1.settings,
+  });
+  expect(packet.changes).toHaveLength(212);
+  const units = input.inventory.units.filter((unit) => unit.ecosystem === 'npm');
+  expect(units).toHaveLength(210);
+  expect(units.every((unit) => unit.kind === 'standalone')).toBe(true);
+});
+
+test('a function followupsPerUnit gives the children it picks two follow-ups', async () => {
+  // Children 90 to 94 are past the 21 unresolved and inside the 71 with a gap, so each is a
+  // merge_with_followups unit: 71 follow-ups plus one more for each of those five.
+  const { analysis } = await largeInventoryScenario({
+    members: 93,
+    duplicateNames: 2,
+    unresolved: 21,
+    followups: 71,
+    followupsPerUnit: (memberIndex) => (memberIndex >= 90 ? 2 : 1),
+  });
+  const counts = analysis.records.map((record) => record.assessment?.followups.length ?? 0);
+  expect(counts.filter((count) => count === 2)).toHaveLength(5);
+  expect(counts.reduce((sum, count) => sum + count, 0)).toBe(76);
 });
