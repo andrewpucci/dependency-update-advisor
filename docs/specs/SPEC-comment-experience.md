@@ -365,6 +365,88 @@ still holds.
   once, with each follow-up as its own nested line in record order. Model text
   is unchanged.
 
+### Compaction acceptance revision (#412)
+
+**Status: draft, 2026-12-13; not approved for planning.** It covers only
+[#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)'s
+acceptance items still open after the compaction wording merged in
+[PR #434](https://github.com/andrewpucci/dependency-update-advisor/pull/434).
+The user chose items 1, 3, and 4 below on 2026-12-13. The compaction wording,
+the required-record set, `limit:comment.maxBodyCodeUnits`, and every rule in
+Amendment boundaries are unchanged.
+
+Two things changed after the #412 decision. The adopter change setting
+(approved 2026-11-29 on
+[#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383))
+lets `limit:packet.changes` rise to `limit:packet.changesMax`, which removes
+the 128-change cap that blocked the larger fixture in PR #434. The decision
+digest (#383, item 5 above) renders a required body that is over the limit
+instead of returning `size`. "It rendered" therefore no longer shows that
+the required body fit, so every check below asserts the full body and no
+digest.
+
+1. **Fixture at twice R1.** A committed fixture doubles each count of the
+   2026-11-21 R1 recording
+   ([results](https://github.com/andrewpucci/dependency-update-advisor/issues/348#issuecomment-7068514044)):
+   210 standalone units, two pairs of same-named members, 82 unresolved units
+   across at least two distinct gap sets, two `merge` units with no evidence
+   category, gap, finding, or follow-up, and 142 model follow-ups of about 150
+   characters. It uses the R1-shaped fixture's mix of findings and gaps. Its
+   change setting is 210, within `limit:packet.changesMax`. The comment is
+   the full body, not the digest, within `limit:comment.maxBodyCodeUnits`. It
+   names every member with a required record, every unresolved unit, and
+   every follow-up. Named mutations fail it: taking the digest path, dropping
+   one member, and collapsing a same-named pair. The fixture raises no shared
+   limit. The current fixture builder hits policy-signal bounds at about 100
+   children. If 210 units can't be reached with adopter settings, the plan
+   stops and reports that. It does not shrink the fixture.
+2. **Replay input.** "The recorded R1 input" is the 2026-11-21 recording: 105
+   units, 104 with a required record, 41 unresolved, 71 follow-ups, recorded
+   on `a6d4667` against PR #276 at head `91de180`. Its counts replace the
+   93/92/21/71 of the earlier recording in the local R1 replay check above,
+   and the result is recorded on #412 instead of #348. The replay runs on the
+   user's machine with the local harness, which stays outside the repository
+   as the [evidence coverage spec](SPEC-evidence-coverage.md#out-of-scope)
+   says. It runs against the exact candidate re-pin revision.
+3. **Input written for an older contract.** If the candidate revision rejects
+   the recorded input, the replay may add only fields that later contracts
+   require, each set to its absent or empty value. It never invents evidence,
+   findings, references, or model text. If that isn't enough, a fresh
+   no-write R1 run on the candidate revision replaces the recording. Its
+   counts become the ones checked, and the record says it is a different
+   input from the one #412 measured.
+4. **Re-pin gate and #412 closure.** These are separate:
+   - The R1 caller is re-pinned when the replay's comment is the full body,
+     not the digest, within `limit:comment.maxBodyCodeUnits`, and names every
+     member with a required record, every unresolved unit, and every
+     follow-up.
+   - #412 closes when the required body on the recorded input is at most
+     half that limit (43,690 code units), the item 1 fixture is merged, and
+     the caller is re-pinned.
+   - A replay that passes the re-pin gate but misses half the limit still
+     allows the re-pin. #412 stays open, and any further compaction needs
+     its own decision within Amendment boundaries.
+5. **Re-pin target.** The target is the passing `main` revision the replay
+   ran against. It must contain the derived cap (PR #425, `8aeda5e`) and the
+   compaction (PR #434, `b402468`). The caller is pinned to `f74a920` today,
+   so the re-pin also brings in every contract merged after PR #345,
+   including the decision digest. The re-pin is recorded in requirement 4 of
+   the [R1 self-adoption spec](SPEC-adoption-self.md). Like the earlier
+   re-pins, it changes no permission, secret, or trigger.
+6. **Sanitized record.** The #412 record states the candidate revision, the
+   input used (the recording, the recording with added fields, or a fresh
+   run), the total and required body in code units, each required section's
+   size, and whether the digest was used. It also gives named counts against
+   the expected counts. It contains no payload, model text, excerpt, or
+   credential.
+
+Verification for this revision: the item 1 fixture and its named mutations,
+plus the preserved checks above. On the implementation revision, run
+`npm test -- --run`, `npm run check`, `npm run lint`, `npm run format:check`,
+and `npm run check:limits`. Then run `npm run build` and confirm the tree is
+clean. The replay has no committed command, so its record on #412 is the
+evidence for items 2 to 6.
+
 ### Amendment boundaries
 
 - **Always:** account for every required decision-bearing record, name every
