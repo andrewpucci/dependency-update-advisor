@@ -12,7 +12,13 @@ import {
 import type { Finding } from '../policy.js';
 import type { NpmInventoryResult, NpmRootSide } from './npm.js';
 import { fitRetained } from './optional-retained.js';
-import { capStopResult, CollectorFailure, failureResult, type CapStopResult } from './common.js';
+import {
+  byCodeUnit,
+  capStopResult,
+  CollectorFailure,
+  failureResult,
+  type CapStopResult,
+} from './common.js';
 import { resolveMultiAnchor } from './multi-anchor.js';
 import { closureFrom, closurePath, supportedTargets, type Closure } from './npm-reach.js';
 import {
@@ -162,13 +168,17 @@ function checkChanges(inventory: Inventory) {
  * a stop at N1's retained-bytes cap, that cap and its count. Anything else is not authentic N1 data.
  */
 function checkStopped(inventory: Exclude<NpmInventoryResult, { kind: 'inventory' }>) {
-  const keys = Object.keys(inventory).length;
+  const has = (fields: string[]) =>
+    isDeepStrictEqual(Object.keys(inventory).sort(byCodeUnit), fields.sort(byCodeUnit));
   if (inventory.kind !== 'unavailable') {
-    need(keys === 1);
+    need(has(['kind']));
     return;
   }
   const capped = Object.hasOwn(inventory, 'limit') || Object.hasOwn(inventory, 'count');
-  need(keys === (capped ? 4 : 2) && EVIDENCE_REASONS.includes(inventory.reason));
+  need(
+    has(capped ? ['kind', 'reason', 'limit', 'count'] : ['kind', 'reason']) &&
+      EVIDENCE_REASONS.includes(inventory.reason),
+  );
   if (!capped) return;
   const { limit, count } = inventory as CapStopResult;
   need(
