@@ -385,8 +385,8 @@ instead of returning `size`. "It rendered" therefore no longer shows that
 the required body fit, so every check below asserts the full body and no
 digest.
 
-1. **Fixture at twice R1.** A committed fixture doubles each count of the
-   2026-11-21 R1 recording
+1. **Fixture at twice R1.** A committed fixture doubles the unit, unresolved,
+   `merge`, and follow-up counts of the 2026-11-21 R1 recording
    ([results](https://github.com/andrewpucci/dependency-update-advisor/issues/348#issuecomment-7068514044)):
    210 standalone units, two pairs of same-named members, 82 unresolved units
    across at least two distinct gap sets, two `merge` units with no evidence
@@ -399,7 +399,10 @@ digest.
    one member, and collapsing a same-named pair. The fixture raises no shared
    limit. The current fixture builder hits policy-signal bounds at about 100
    children. If 210 units can't be reached with adopter settings, the plan
-   stops and reports that. It does not shrink the fixture.
+   stops and reports that. It does not shrink the fixture. With the
+   synthetic mix, which is lighter than real R1, it bounds the synthetic
+   shape at twice R1's counts, not real R1 doubled. The replay covers real
+   R1.
 2. **Replay input.** "The recorded R1 input" is the 2026-11-21 recording: 105
    units, 104 with a required record, 41 unresolved, 71 follow-ups, recorded
    on `a6d4667` against PR #276 at head `91de180`. Its counts replace the
@@ -420,9 +423,10 @@ digest.
      not the digest, within `limit:comment.maxBodyCodeUnits`, and names every
      member with a required record, every unresolved unit, and every
      follow-up.
-   - #412 closes when the required body on the recorded input is at most
+   - #412 closes when the required body on the replay input is at most
      half that limit (43,690 code units), the item 1 fixture is merged, and
-     the caller is re-pinned.
+     the caller is re-pinned. The replay input is whichever item 3 used, as
+     the item 6 record states.
    - A replay that passes the re-pin gate but misses half the limit still
      allows the re-pin. #412 stays open, and any further compaction needs
      its own decision within Amendment boundaries.
