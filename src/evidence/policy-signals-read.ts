@@ -1,12 +1,12 @@
 import { packetLimits, type EvidenceReason } from '../schema.js';
 import { advisoryCheck, AdvisoryFailure, copyAdvisoryData, advisoryText } from './advisory-read.js';
 import { isPlainObject, freeze } from './common.js';
-import type { PublishTimeLimits } from './npm-publish-times.js';
 import {
   boundedGet,
   boundedLimits,
   BoundedClock,
   type BoundedDependencies,
+  type BoundedLimits,
 } from './bounded-request.js';
 import { HTTP_STATUS } from '../format.js';
 
@@ -22,7 +22,7 @@ export type MetadataRead =
   | { kind: 'absent'; url: string }
   | { kind: 'unavailable'; reason: EvidenceReason };
 export type PolicyMetadataReader = {
-  limits: PublishTimeLimits;
+  limits: BoundedLimits;
   read: (value: unknown) => Promise<MetadataRead>;
   spend: (amount: number) => void;
   close: () => void;
@@ -173,7 +173,7 @@ class MetadataReader {
   private cache = new Map<string, MetadataRead>();
   private pending = new Map<string, Promise<MetadataRead>>();
   constructor(
-    readonly limits: PublishTimeLimits,
+    readonly limits: BoundedLimits,
     private deps: BoundedDependencies,
   ) {
     this.clock = new BoundedClock(limits.totalTimeoutMs, deps);

@@ -24,6 +24,7 @@ import {
   EXPANSION_HEAP_SERIES,
   ANALYSIS_TIME_SERIES,
   HARM_SLOWER_RUNNER,
+  WORK_SUB_UNITS,
   analysisTimeCurve,
   analysisTimeMaximum,
   expansionHeapBytesFor,
@@ -34,7 +35,17 @@ import {
   type LimitDefinition,
   type LimitId,
 } from './limits.js';
-import { COUNTERS, harmFit, packumentMinTokensPerByte } from '../scripts/probe-parse-cost/core.js';
+import {
+  COUNTERS,
+  harmFit,
+  packumentMinTokensPerByte,
+  publishTimeCharge,
+  publishTimeStop,
+  workUnitCost,
+  type AtCounts,
+  type PublishTimeResults,
+  type WorkCharge,
+} from '../scripts/probe-parse-cost/core.js';
 import { configRegister, parseReviewConfig } from './config.js';
 import { settingsDocument } from '../tests/support/settings.js';
 
@@ -1719,10 +1730,229 @@ const PACKUMENT_FIXTURE = JSON.parse(
   ),
 ) as { measured: string; minTokensPerByte: number; points: { bytes: number; tokens: number }[] };
 
-test('the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate', () => {
-  // D1, approved by the maintainer on 2026-11-29 (#480): the share is floor(work cap / rate). The
-  // rate is the lowest measured tokens per decoded byte, rounded down, decided on 2026-11-30 at
-  // 01:06Z (#480). Its setting follows that maximum when unset, approved at the same time.
+/** The output of npm run probe:parse-cost -- publish-times, aggregates only (see the file). */
+const PUBLISH_TIMES_FIXTURE = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL('../tests/probe-parse-cost/fixtures/publish-times.json', import.meta.url),
+    ),
+    'utf8',
+  ),
+) as {
+  measured: string;
+  header: { topBytes: number };
+  results: Omit<PublishTimeResults, 'invocations'>;
+};
+
+/** The register's publish-time charge, in sub-units (#523, H1). */
+const registerCharge = (): WorkCharge => ({
+  scale: WORK_SUB_UNITS,
+  read: limit('npm.publishTimeReadWork'),
+  token: limit('npm.publishTimeTokenWork'),
+  byte: limit('npm.publishTimeByteWork'),
+});
+
+/** The work unit's cost a unit at the largest count timed, c, unrounded (#523, H4). */
+const PUBLISH_TIME_UNIT_MS = workUnitCost(PUBLISH_TIMES_FIXTURE.results.workUnit);
+
+/** Every publish-time read the probe recorded: the empty packument, crafted and live points. */
+const PUBLISH_TIME_READS = PUBLISH_TIMES_FIXTURE.results.points.filter(
+  (point) => point.counter === 'publish-times',
+);
+
+/** c × the charge of a read of `tokens` and `bytes`, in milliseconds. */
+const chargedMs = (charge: WorkCharge, tokens: number, bytes: number) =>
+  (PUBLISH_TIME_UNIT_MS * (charge.read + charge.token * tokens + charge.byte * bytes)) /
+  charge.scale;
+
+test('the publish-time charge and probed size recompute from the recorded probe timings', () => {
+  // #523, H1, H5 and H12, decisions 1, 2 and 5 of 2026-12-12: each weight is the probe's ratio at
+  // the largest count timed, in whole sub-units, and the read charge covers the slowest recorded
+  // read; the largest size timed is the fixture's top size.
+  const results = PUBLISH_TIMES_FIXTURE.results;
+  expect(WORK_SUB_UNITS).toBe(1_000_000);
+  expect(registerCharge()).toEqual(publishTimeCharge(results, WORK_SUB_UNITS));
+  expect(limit('npm.publishTimeProbedBytes')).toBe(PUBLISH_TIMES_FIXTURE.header.topBytes);
+  // By hand: A ÷ c and B ÷ c rounded up, 0.3016 and 0.03346 (results.ratios.*.largest); ρ from
+  // packument 26, 8,853.30 − 1,317.39 − 755.29 = 6,780.62, rounded up to 6,781 units.
+  expect(results.ratios.tokenCost.largest).toBe(0.3016);
+  expect(results.ratios.byteCost.largest).toBe(0.03346);
+  expect(registerCharge()).toEqual({
+    scale: 1_000_000,
+    read: 6_781_000_000,
+    token: 301_600,
+    byte: 33_460,
+  });
+  expect(limit('npm.publishTimeProbedBytes')).toBe(97_241_128);
+  // Mutations: the weights at the cap's count (0.2651 and 0.02941), or ρ from the read alone
+  // (r ÷ c, 1,371 units), are not these.
+  const atCap = (cost: AtCounts) => ({
+    ...cost,
+    largest: cost.maxWork,
+  });
+  const capWeights = publishTimeCharge(
+    {
+      ...results,
+      ratios: {
+        ...results.ratios,
+        tokenCost: atCap(results.ratios.tokenCost),
+        byteCost: atCap(results.ratios.byteCost),
+      },
+    },
+    WORK_SUB_UNITS,
+  );
+  expect(capWeights).toMatchObject({ token: 265_100, byte: 29_410 });
+  expect(capWeights).not.toEqual(registerCharge());
+  expect(Math.ceil(results.readMs / PUBLISH_TIME_UNIT_MS)).toBe(1371);
+  for (const id of [
+    'npm.publishTimeReadWork',
+    'npm.publishTimeTokenWork',
+    'npm.publishTimeByteWork',
+    'npm.publishTimeProbedBytes',
+  ] as const)
+    expect(limitEntry(id).basis, id).toMatchObject({
+      kind: 'measured',
+      command: 'npm run probe:parse-cost -- publish-times',
+      measured: PUBLISH_TIMES_FIXTURE.measured,
+    });
+});
+
+test('every recorded publish-time read costs at most its charge at the work unit cost', () => {
+  // #523, criterion 3: the empty packument, every crafted point and every live packument.
+  const charge = registerCharge();
+  expect(PUBLISH_TIME_READS).toHaveLength(1 + 23 * 5 + 30);
+  for (const point of PUBLISH_TIME_READS)
+    expect(chargedMs(charge, point.units, point.bytes), point.shape).toBeGreaterThanOrEqual(
+      point.slowestMs,
+    );
+  // Live packument 26 sets the read charge, a ratio of charge to time of 1.00004.
+  const tightest = PUBLISH_TIME_READS.reduce((a, b) =>
+    chargedMs(charge, b.units, b.bytes) / b.slowestMs <
+    chargedMs(charge, a.units, a.bytes) / a.slowestMs
+      ? b
+      : a,
+  );
+  expect(tightest.shape).toBe('packument 26');
+  expect(chargedMs(charge, tightest.units, tightest.bytes) / tightest.slowestMs).toBeCloseTo(
+    1.00004,
+    5,
+  );
+  // Mutation: the read charged at r alone, 1,371 units, leaves packument 26 uncovered.
+  const fromRead = { ...charge, read: 1371 * WORK_SUB_UNITS };
+  const packument26 = PUBLISH_TIME_READS.find((point) => point.shape === 'packument 26')!;
+  expect(chargedMs(fromRead, packument26.units, packument26.bytes)).toBeLessThan(
+    packument26.slowestMs,
+  );
+});
+
+/** Each probed shape's timed series, from the empty packument up, by shape and chunk size. */
+function probedShapes() {
+  const empty = PUBLISH_TIME_READS.find((point) => point.shape === 'empty packument')!;
+  const crafted = PUBLISH_TIME_READS.filter(
+    (point) => point.shape !== 'empty packument' && !/^packument \d+$/u.test(point.shape),
+  );
+  const keys = [...new Set(crafted.map((point) => `${point.shape}|${point.chunkBytes}`))];
+  const cost = (point: (typeof crafted)[number]) => ({
+    bytes: point.bytes,
+    tokens: point.units,
+    slowestMs: point.slowestMs,
+  });
+  return keys.map((key) => ({
+    key,
+    series: [
+      cost(empty),
+      ...crafted.filter((point) => `${point.shape}|${point.chunkBytes}` === key).map(cost),
+    ],
+  }));
+}
+
+/**
+ * The reader's CPU on every probed shape at a register's work cap and byte share (#523, H6): one
+ * read alone, and after every other read of its request share was an empty read costing r.
+ */
+function publishTimeCpu(register: ReadonlyMap<string, { value: number }>) {
+  const cap = register.get('research.maxWork')!.value;
+  const share = register.get(
+    'evidence.allocation.signals.readers.publishTimes.maxTotalBytes',
+  )!.value;
+  const reads = register.get('evidence.allocation.signals.readers.publishTimes.maxRequests')!.value;
+  const readMs = PUBLISH_TIMES_FIXTURE.results.readMs;
+  return probedShapes().map(({ key, series }) => ({
+    key,
+    one: publishTimeStop(series, registerCharge(), cap, share, 1, readMs),
+    most: publishTimeStop(series, registerCharge(), cap, share, reads, readMs),
+  }));
+}
+
+/** The register at the longest evidence deadline, every other setting at its default (H9). */
+function longestDeadline() {
+  const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
+    entry.basis.kind === 'derived' ? entry : { ...entry, value },
+  );
+  return buildRegister(
+    definitions,
+    new Map([['evidence.envelope.totalTimeoutMs', limit('job.maxEvidenceDeadlineMs')]]),
+  );
+}
+
+test('the publish-time reader stays within the work cap CPU on every probed shape at both deadlines', () => {
+  // #523, H6 and H7: at the defaults and at the longest evidence deadline, each of the 22 crafted
+  // shapes in large chunks and surrogate pairs in small chunks stops inside the sizes timed
+  // (publishTimeStop throws past them), and its CPU, plus r for each other read, is at most the
+  // work cap's count of work units at c.
+  const longest = longestDeadline();
+  expect(longest.get('research.maxWork')!.value).toBe(6_831_994);
+  for (const register of [REGISTER, longest]) {
+    const bound = register.get('research.maxWork')!.value * PUBLISH_TIME_UNIT_MS;
+    const shapes = publishTimeCpu(register);
+    expect(shapes).toHaveLength(23);
+    for (const { key, one, most } of shapes) {
+      expect(one.cpuMs, key).toBeLessThanOrEqual(bound);
+      expect(most.cpuMs, key).toBeLessThanOrEqual(bound);
+      expect(Math.max(one.bytes, most.bytes), key).toBeLessThanOrEqual(
+        limit('npm.publishTimeProbedBytes'),
+      );
+    }
+  }
+  // By hand (H6): the bound is 2,280.4 ms at the defaults and 4,640.6 ms at the longest deadline;
+  // the costliest shape is surrogate pairs in small chunks, 1,748.8 ms on one read at the defaults
+  // and 3,638.0 ms on the most reads at the longest deadline.
+  expect(limit('research.maxWork') * PUBLISH_TIME_UNIT_MS).toBeCloseTo(2280.4, 1);
+  expect(6_831_994 * PUBLISH_TIME_UNIT_MS).toBeCloseTo(4640.6, 1);
+  const small = (register: ReadonlyMap<string, { value: number }>) =>
+    publishTimeCpu(register).find(({ key }) => key === 'surrogate pairs|1024')!;
+  expect(small(REGISTER).one).toMatchObject({ stop: 'share', bytes: 44_697_205 });
+  expect(small(REGISTER).one.cpuMs).toBeCloseTo(1748.8, 1);
+  expect(small(longest).most.stop).toBe('work');
+  expect(small(longest).most.cpuMs).toBeCloseTo(3638.0, 0);
+});
+
+test('the publish-time reader at the work cap takes at most a quarter of the evidence deadline on a slower runner', () => {
+  // #523, H8 and criterion 10: c × the work cap, the costliest probed shape, and the register's
+  // own cost a work unit × the work cap, each on a runner HARM_SLOWER_RUNNER times slower.
+  for (const register of [REGISTER, longestDeadline()]) {
+    const quarter = register.get('evidence.envelope.totalTimeoutMs')!.value / 4;
+    const cap = register.get('research.maxWork')!.value;
+    const costliest = Math.max(
+      ...publishTimeCpu(register).flatMap(({ one, most }) => [one.cpuMs, most.cpuMs]),
+    );
+    expect(HARM_SLOWER_RUNNER * PUBLISH_TIME_UNIT_MS * cap).toBeLessThanOrEqual(quarter);
+    expect(HARM_SLOWER_RUNNER * costliest).toBeLessThanOrEqual(quarter);
+    expect(
+      HARM_SLOWER_RUNNER * limit('runner.parseMsPerResearchWorkUnit') * cap,
+    ).toBeLessThanOrEqual(quarter);
+  }
+  // The work cap in sub-units stays a safe integer at the latest evidence deadline (H2).
+  expect(
+    Number.isSafeInteger(longestDeadline().get('research.maxWork')!.value * WORK_SUB_UNITS),
+  ).toBe(true);
+});
+
+test('the publish-time byte share is what the work cap lets the reader charge at the lowest measured packument rate', () => {
+  // D1, approved by the maintainer on 2026-11-29 (#480), with the rate decided on 2026-11-30 at
+  // 01:06Z (#480) and the charge of #523 (H10): the share is the work cap over the token weight
+  // times the lowest measured tokens per decoded byte plus the byte weight, rounded down, and never
+  // above the largest size the probe timed. Its setting follows that maximum when unset.
   const id = 'evidence.allocation.signals.readers.publishTimes.maxTotalBytes';
   const rate = limitEntry('npm.packumentMinTokensPerByte');
   expect(rate.basis).toMatchObject({
@@ -1735,9 +1965,36 @@ test('the publish-time byte share is what the work cap lets the reader parse at 
   expect(PACKUMENT_FIXTURE.minTokensPerByte).toBe(rate.value);
   for (const point of PACKUMENT_FIXTURE.points)
     expect(point.tokens / point.bytes).toBeGreaterThanOrEqual(rate.value);
+  const charge = registerCharge();
+  const perByte = (tokensPerByte: number) =>
+    (charge.token * tokensPerByte + charge.byte) / WORK_SUB_UNITS;
   const maximum = limit('signals.publishTimes.maxTotalBytesMax');
-  expect(maximum).toBe(Math.floor(limit('research.maxWork') / rate.value));
-  expect(maximum).toBe(24_310_282);
+  expect(maximum).toBe(
+    Math.min(
+      Math.floor(limit('research.maxWork') / perByte(rate.value)),
+      limit('npm.publishTimeProbedBytes'),
+    ),
+  );
+  // By hand: 0.3016 × 0.1381 + 0.03346 = 0.07511096 units a byte, and 3,357,250 ÷ 0.07511096 =
+  // 44,697,205.3, rounded down; 1.84 times the 24,310,282 that a whole unit for each token gave.
+  expect(perByte(rate.value)).toBeCloseTo(0.07511096, 12);
+  expect(maximum).toBe(44_697_205);
+  expect(Math.floor(limit('research.maxWork') / rate.value)).toBe(24_310_282);
+  // On stubs (a work cap of 2,000 units, weights of 0.3 and 0.03, a rate of 0.15 and a largest
+  // size timed of 18,000 bytes), min(⌊2,000 ÷ 0.075⌋, 18,000) = 18,000. A whole unit for each
+  // token would give ⌊2,000 ÷ 0.15⌋ = 13,333, and leaving out the largest size timed 26,666.
+  const basis = limitEntry('signals.publishTimes.maxTotalBytesMax').basis;
+  if (basis.kind !== 'derived') throw new Error('the maximum is derived');
+  expect(basis.inputs).toEqual([
+    'research.maxWork',
+    'npm.packumentMinTokensPerByte',
+    'npm.publishTimeTokenWork',
+    'npm.publishTimeByteWork',
+    'npm.publishTimeProbedBytes',
+  ]);
+  expect(basis.formula(2000, 0.15, 300_000, 30_000, 18_000)).toBe(18_000);
+  expect(basis.formula(2000, 0.15, 300_000, 30_000, 1_000_000)).toBe(26_666);
+  expect(basis.formula(2000, 0.15, 1_000_000, 0, 1_000_000)).toBe(13_333);
   expect(REGISTER.has('npm.packumentTokensPerByte')).toBe(false);
   // The default is the maximum at the defaults, and the setting follows it.
   expect(limitEntry(id).configurable).toMatchObject({
@@ -1748,16 +2005,22 @@ test('the publish-time byte share is what the work cap lets the reader parse at 
   });
   expect(limit(id)).toBe(maximum);
   expect(hardMaximum(REGISTER, id)).toBe(maximum);
-  // The work cap binds first on every packument probed, to within one network chunk plus parser
-  // lag (bytes are charged before their tokens are parsed): at its rate, the bytes the work cap lets
-  // the reader parse are within the share.
+  // The work cap binds first on every packument probed, while the read charge covers the tokens
+  // of bytes charged before they are parsed: at its rate, the bytes the work cap lets the reader
+  // charge are within the share.
   for (const point of PACKUMENT_FIXTURE.points)
-    expect(limit('research.maxWork') / (point.tokens / point.bytes)).toBeLessThanOrEqual(maximum);
-  // The document that showed the largest rate's cap binding first: over 15,851,038 bytes and
-  // under the work cap, it now fits the share.
+    expect(limit('research.maxWork') / perByte(point.tokens / point.bytes)).toBeLessThanOrEqual(
+      maximum,
+    );
+  // The document that showed the largest rate's cap binding first at a whole unit for each token: over
+  // 15,851,038 bytes and under the work cap then, it fits the share.
   expect(PACKUMENT_FIXTURE.points).toContainEqual({ bytes: 15_993_077, tokens: 3_011_092 });
   expect(15_993_077).toBeLessThanOrEqual(maximum);
-  expect(3_011_092).toBeLessThan(limit('research.maxWork'));
+  // At the longest evidence deadline the share is 90,958,682 bytes, inside the largest size timed
+  // (H9), so the cap there does not bind.
+  const longest = longestDeadline();
+  expect(longest.get('signals.publishTimes.maxTotalBytesMax')!.value).toBe(90_958_682);
+  expect(longest.get(id)!.value).toBe(90_958_682);
   // The reader keeps no packument, so the share is neither retained state nor cache.
   expect(Q10_RETAINED_INPUTS).not.toContain(id);
   const cache = limitEntry('research.cache.maxTotalBytes').basis;
@@ -1781,7 +2044,11 @@ test('the publish-time share, unset, follows its maximum when a shorter deadline
   const maximum = run.get('signals.publishTimes.maxTotalBytesMax')!.value;
   expect(maximum).toBeLessThan(limit('signals.publishTimes.maxTotalBytesMax'));
   expect(maximum).toBe(
-    Math.floor(run.get('research.maxWork')!.value / limit('npm.packumentMinTokensPerByte')),
+    Math.floor(
+      (run.get('research.maxWork')!.value * WORK_SUB_UNITS) /
+        (limit('npm.publishTimeTokenWork') * limit('npm.packumentMinTokensPerByte') +
+          limit('npm.publishTimeByteWork')),
+    ),
   );
   expect(run.get(id)!.value).toBe(maximum);
   // An explicit setting is kept, and one above the maximum is refused with category limits.

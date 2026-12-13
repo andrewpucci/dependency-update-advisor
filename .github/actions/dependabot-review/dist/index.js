@@ -1011,6 +1011,12 @@ const HARM_DEADLINE_SHARE = 4;
 /** The allowance of #467 for a hosted runner slower than the machine that measured the cost. */
 const HARM_SLOWER_RUNNER = 10;
 /**
+* Sub-units in one research work unit (#523, H2): the npm publish-time reader keeps its work total
+* and its charge in whole millionths of a unit, so a fractional charge is exact and no
+* floating-point product is formed while it reads. A scale, not a register entry: it bounds nothing.
+*/
+const WORK_SUB_UNITS = 1e6;
+/**
 * The CPU harm point of a parse or work counter (L11, follow-up to Q8(a), approved 2026-11-28,
 * #383): the count at which the slowest run, on a runner HARM_SLOWER_RUNNER times slower, takes
 * 1 / HARM_DEADLINE_SHARE of the evidence deadline, on the measured cost curve
@@ -1139,6 +1145,78 @@ function parseFit(ids, cap, fit) {
 			},
 			effect: `${derives} A larger exponent lowers the cap when the harm point lies beyond the largest count timed.`,
 			test
+		}
+	];
+}
+/** How npm run probe:parse-cost -- publish-times measured the publish-time charge (#514, #523). */
+const PUBLISH_TIME_PROBE = {
+	command: "npm run probe:parse-cost -- publish-times",
+	corpus: "the publish-time probe's 3 invocations on Node v24.18.0 (V8 13.6): the empty packument; 22 crafted shapes in 64 KiB chunks and surrogate pairs in 1 KiB chunks, each at five doubling sizes up to limit:npm.publishTimeProbedBytes, read by the production reader (src/evidence/npm-publish-times.ts) with its caps lifted on production's clock; the 30 public packuments of PACKUMENTS (scripts/probe-parse-cost/packument.ts), 12,925 to 31,635,244 decoded bytes, by position only; and the research work unit's doubling series, timed in the same invocations so each weight is a ratio of two costs from one machine, Node version and load. Fixture: tests/probe-parse-cost/fixtures/publish-times.json holds every point and the values the probe printed, aggregates only",
+	headroom: "none: a platform property, not a demand; the reader at the work cap, on a runner HARM_SLOWER_RUNNER times slower, still takes at most a quarter of the evidence deadline (#523, H8)",
+	measured: "2026-12-01"
+};
+/** The work unit's cost the charge is priced against (#523, decision 1 of 2026-12-12). */
+const PUBLISH_TIME_UNIT_COST = "c, the research work unit's cost a unit at the largest count timed (the slowest run at 1,398,102 units over that count, 0.00067925 ms unrounded, results.workUnit.atLargestMs): measured, not extrapolated, and conservative, since the work unit costs more a unit at larger counts while a parser token's cost is flat across the sizes timed (decided 2026-12-12, #523, decision 1, as recommended; the cost at the work cap would carry the fit 2.40 times past what was timed)";
+const PUBLISH_TIME_TEST = "src/limits.test.ts > the publish-time charge and probed size recompute from the recorded probe timings";
+/**
+* The npm publish-time reader's charge (the Publish-Time Token Charge Amendment, #523): what a read,
+* a parser token and a decoded byte cost in research work units, each in whole sub-units
+* (WORK_SUB_UNITS), and the largest size the probe timed, above which no cost is extrapolated.
+*/
+function publishTimeCharge$1() {
+	const enforced = "The reader keeps one running total of work in sub-units against limit:research.maxWork times WORK_SUB_UNITS; a charge that would pass the cap stops the read with budget and is not added (src/evidence/npm-publish-times.ts).";
+	return [
+		{
+			id: "npm.publishTimeReadWork",
+			value: 6781e6,
+			unit: "count",
+			protects: "Charges each npm publish-time read the slowest recorded read's cost beyond its tokens and bytes, so limit:research.maxWork bounds the reader's CPU on many small packuments as well as on large ones.",
+			basis: {
+				kind: "measured",
+				...PUBLISH_TIME_PROBE,
+				statistic: `ρ, the cost a read in work units: the largest, over every recorded read (the empty packument, every crafted point and every live packument), of its slowest run ÷ c − limit:npm.publishTimeTokenWork × tokens − limit:npm.publishTimeByteWork × bytes (the weights in units), rounded up to 4 significant figures, where c is ${PUBLISH_TIME_UNIT_COST}. Live packument 26 (22,573 bytes, 4,368 tokens, slowest 6.0136 ms) sets it: 8,853.30 − 1,317.39 − 755.29 = 6,780.62, so 6,781 units, 6,781,000,000 sub-units, 4.606 ms at c. Every recorded read is then covered at its slowest run, as the harm rule takes the slowest. The live envelope e (results.liveCosts.envelopeMs) is set by the four packuments with the fewest tokens, whose slow runs recur in every invocation, while every packument above 1 MB costs close to the crafted token cost a token, so its excess is charged once a read rather than on every token. Decided 2026-12-12 (#523, decision 2, as recommended): ρ from the read alone, r ÷ c = 1,371 units, left those four reads uncovered by up to 3.674 ms each. A probe extended to time small reads many times could lower it; each probe run is Ask first, so that is a follow-up`
+			},
+			effect: `Charged when a lookup's request is sent, whatever the response, and when a research-cache hit is parsed. A lookup is refused unsent, with budget and without counting against its request share, unless this charge, one token and one byte still fit what is left of the work cap. ${enforced}`,
+			test: PUBLISH_TIME_TEST
+		},
+		{
+			id: "npm.publishTimeTokenWork",
+			value: 301600,
+			unit: "count",
+			protects: "Charges each parser token the publish-time reader accepts at its measured CPU cost in research work units, so limit:research.maxWork bounds the reader's CPU without charging a token a whole copied entry.",
+			basis: {
+				kind: "measured",
+				...PUBLISH_TIME_PROBE,
+				statistic: `A over c: the crafted token cost A, the largest slowest run ÷ tokens of any token-dense crafted point (0.00020482 ms unrounded, results.crafted.tokenMs, set by true literals), over ${PUBLISH_TIME_UNIT_COST}, from unrounded costs: 0.30153, rounded up to 4 significant figures, 0.3016 (results.ratios.tokenCost.largest), so 301,600 sub-units. Before #523 the reader charged a whole unit for each token, about 3.3 times this. Taken at the cost a unit at limit:research.maxWork it would be 0.2651, and at the smallest count timed 0.4536`
+			},
+			effect: `Charged for each parser token when the reader accepts it. ${enforced}`,
+			test: PUBLISH_TIME_TEST
+		},
+		{
+			id: "npm.publishTimeByteWork",
+			value: 33460,
+			unit: "count",
+			protects: "Charges each decoded packument byte at its measured CPU cost beyond its tokens, so a body of costly bytes (escapes, multibyte text) is bounded by limit:research.maxWork as well as by the byte share, and any mix of token-heavy and byte-heavy shapes stays within the cap's CPU.",
+			basis: {
+				kind: "measured",
+				...PUBLISH_TIME_PROBE,
+				statistic: `B over c: the crafted byte cost B, the largest (slowest run − A × tokens) ÷ bytes over every crafted point, floored at 0 (0.000022725 ms unrounded, results.crafted.byteMs, set by surrogate-pair escapes in 1 KiB chunks), over ${PUBLISH_TIME_UNIT_COST}, from unrounded costs: 0.033457, rounded up to 4 significant figures, 0.03346 (results.ratios.byteCost.largest), so 33,460 sub-units. With the token weight it is a linear envelope of every crafted point, so it bounds a mix of shapes, which a byte share alone would not. Most of it comes from escapes: without the escape shapes the largest cost a byte would be 5.76 times less; an escape-aware charge needs the probe extended, a follow-up (#523, decision 6)`
+			},
+			effect: `Charged for each decoded byte when its chunk arrives, before any of the chunk's tokens is parsed, to the work as well as to the byte share. ${enforced}`,
+			test: PUBLISH_TIME_TEST
+		},
+		{
+			id: "npm.publishTimeProbedBytes",
+			value: 97241128,
+			unit: "bytes",
+			protects: "Records the largest packument size at which the probe timed the publish-time reader, so the reader's byte share never lets it read where its cost a token and a byte was not measured.",
+			basis: {
+				kind: "measured",
+				...PUBLISH_TIME_PROBE,
+				statistic: "the largest crafted size every shape was timed at (header.topBytes): four times the publish-time share's maximum at the defaults when the probe ran, 24,310,282 bytes when the reader charged a whole work unit for each parser token, which the probe keeps as its top size (TOP_BYTES in scripts/probe-parse-cost/publish-times.ts) so a re-run times the same sizes. No cost is extrapolated past it (#523, H7)"
+			},
+			effect: "Not enforced. limit:signals.publishTimes.maxTotalBytesMax is never above it, so the byte share stays inside the sizes the probe timed; extending the probe past it is Ask first.",
+			test: PUBLISH_TIME_TEST
 		}
 	];
 }
@@ -2791,26 +2869,32 @@ const DEFINITIONS = [
 		effect: "The ceiling of the scaled publish-time request share; the lookup past the share is refused with budget and no request is sent.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time request share allows exactly its count and refuses the next lookup unsent"
 	}),
-	configured("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", 24310282, "bytes", {
+	configured("evidence.allocation.signals.readers.publishTimes.maxTotalBytes", 44697205, "bytes", {
 		setting: "limits.evidenceBytes.publishTimeSignal",
 		tradeoff: "This setting caps time, not memory. To give the npm release-age check more time, raise limits.evidence.deadlineMs: left unset, this setting follows its maximum, which the evidence deadline sets. Lower it to cap the time that check spends on large npm packages; fewer packages then get a verified release age.",
 		maximum: "signals.publishTimes.maxTotalBytesMax",
 		followsMaximum: true
-	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age. At the default the work cap, limit:research.maxWork, binds first on any packument at or above the lowest probed rate, limit:npm.packumentMinTokensPerByte, to within one network chunk plus parser lag: the reader charges each chunk's bytes to the share before it parses that chunk's tokens (debitBytes, src/evidence/npm-publish-times.ts), so at the boundary the byte cap can trip up to one chunk early; a packument below that rate can still stop on this byte cap. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and spends limit:research.maxWork on every token. Left unset it follows its hard maximum at the run settings (followsMaximum; approved by the maintainer on 2026-11-30 at 01:06Z, choosing 'Follow the maximum when unset', #480), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; an explicit setting is kept, and one above the maximum is refused. The value here is that maximum at the defaults. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30 at 00:44Z, #480); that acceptance covers work-cap stops: in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.", {
+	}, "The adopter: a smaller share stops the publish-time reader sooner, so fewer npm members get a verified release age. At the default the work cap, limit:research.maxWork, binds first on any packument at or above the lowest probed rate, limit:npm.packumentMinTokensPerByte, while limit:npm.publishTimeReadWork covers the tokens of bytes charged but not yet parsed: the reader charges each chunk's bytes to the work and to this share together before it parses that chunk's tokens (debitBytes, src/evidence/npm-publish-times.ts), so a larger network chunk plus parser lag can still trip this byte cap first; a packument below that rate can still stop on this byte cap. The share is time, not memory: the reader keeps only the times it asked for and bypasses the research cache (#480), so a larger share holds no more heap. Its per-response cap is the share itself, not limit:evidence.envelope.maxResponseBytes (approved by the maintainer on 2026-11-29, #480): the envelope cap guards bodies buffered before their size is checked, and this reader buffers none, charges every chunk to the share as it arrives, and charges limit:research.maxWork for each read, parser token and decoded byte at its measured cost (limit:npm.publishTimeReadWork, limit:npm.publishTimeTokenWork and limit:npm.publishTimeByteWork, #523). Left unset it follows its hard maximum at the run settings (followsMaximum; approved by the maintainer on 2026-11-30 at 01:06Z, choosing 'Follow the maximum when unset', #480), so a shorter evidence deadline, which lowers the work cap, lowers the unset share with it; an explicit setting is kept, and one above the maximum is refused. The value here is that maximum at the defaults. Charging tokens and bytes at their measured cost raised the unset share 1.84 times at the defaults, so a large npm change reads that many more packument bytes inside the evidence deadline; accepted on 2026-12-12 (#523, decision 7), since the work cap and the deadline still bound the reader and an adopter can lower the share. Partial publish-time coverage on large npm changes at limit:research.maxWork is accepted, with no value change (approved by the maintainer on 2026-11-30 at 00:44Z, #480); that acceptance covers work-cap stops: in the #397 sixth demand run (candidate d6ec7866879346328a76968ddc0a2a0af4672cc8, MEASURE_SCALE=10), 10 of the 14 uncensored PRs needed 3.8 to 5.9 × the work cap at a whole unit for each parser token, reading 59 to 93 MB of packuments. The reader reads members in research priority order (researchOrder, src/research.ts), so direct and added members come first, then install-script members, and members past the cap get publish-time coverage unavailable with reason budget.", {
 		protects: "Caps the decoded packument bytes the npm publish-time reader parses, so it spends no more of the evidence window than the work cap allows (CPU and time).",
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time byte share allows exactly its total and refuses the read that exceeds it"
 	}, "Approved by the maintainer on 2026-11-29 (#480, D1): derived from the work cap and the measured packument token rate, with the derived value as the hard maximum; the rate is the lowest probed one since 2026-11-30, approved by the maintainer on 2026-11-30 at 01:06Z (#480, so the work cap binds first, to within one network chunk plus parser lag; the unset setting follows that maximum, approved by the maintainer on 2026-11-30 at 01:06Z (#480, \"Follow the maximum when unset\")"),
-	derived("signals.publishTimes.maxTotalBytesMax", "bytes", ["research.maxWork", "npm.packumentMinTokensPerByte"], (work, tokensPerByte) => Math.floor(work / tokensPerByte), "The decoded packument bytes at which the work cap stops the publish-time reader on the cheapest packument probed: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the lowest measured parser tokens per decoded packument byte, limit:npm.packumentMinTokensPerByte, rounded down: 3,357,250 ÷ 0.1381 = 24,310,282 bytes at the defaults. The reader spends one work unit per parser token over its whole life (src/evidence/npm-publish-times.ts), so at a share of this value the work cap binds first on any packument at or above the lowest probed rate, to within one network chunk plus parser lag: the reader charges the bytes of each chunk to the share before it parses the tokens of that chunk (debitBytes, src/evidence/npm-publish-times.ts), so at the boundary the byte cap can trip up to one chunk early; a packument below that rate can still stop on the byte cap. Decided by the maintainer on 2026-11-30 at 01:06Z (#480): the cap from the lowest probe rate, not the 15,851,038 bytes the largest rate (0.2118) gave, because a probed packument of 15,993,077 bytes and 3,011,092 tokens was over that cap and under the work cap. The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the work-cap stops this leaves. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1).", {
-		protects: "Keeps an adopter setting of the publish-time byte share within the bytes the work cap lets the reader parse on the cheapest packument probed, so a larger share, which the work cap would stop first on every probed packument, cannot be set.",
+	derived("signals.publishTimes.maxTotalBytesMax", "bytes", [
+		"research.maxWork",
+		"npm.packumentMinTokensPerByte",
+		"npm.publishTimeTokenWork",
+		"npm.publishTimeByteWork",
+		"npm.publishTimeProbedBytes"
+	], (work, tokensPerByte, tokenWork, byteWork, probedBytes) => Math.min(Math.floor(work * WORK_SUB_UNITS / (tokenWork * tokensPerByte + byteWork)), probedBytes), "The decoded packument bytes at which the work cap stops the publish-time reader on the cheapest packument probed, never above the largest size the probe timed: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the work the reader charges a decoded byte at the lowest measured parser tokens per decoded packument byte, limit:npm.packumentMinTokensPerByte, which is limit:npm.publishTimeTokenWork times that rate plus limit:npm.publishTimeByteWork (both in sub-units, millionths of a work unit, WORK_SUB_UNITS in src/limits.ts), rounded down, and at most limit:npm.publishTimeProbedBytes: 3,357,250 ÷ (0.3016 × 0.1381 + 0.03346) = 3,357,250 ÷ 0.07511096 = 44,697,205 bytes at the defaults, 46% of the largest size timed, and 90,958,682 at limit:job.maxEvidenceDeadlineMs, 93.5% of it (#523, H10). The reader charges each read limit:npm.publishTimeReadWork and each parser token and decoded byte at those weights (src/evidence/npm-publish-times.ts), so at a share of this value the work cap binds first on any packument at or above the lowest probed rate. Bytes are charged to the work and to the share together before their tokens are parsed (debitBytes), so the work cap binds first only while the read charge covers the tokens of bytes not yet parsed: up to limit:npm.publishTimeReadWork ÷ (limit:npm.publishTimeTokenWork × limit:npm.packumentMinTokensPerByte) = 6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults, so a larger network chunk plus parser lag can still trip the byte cap first; a packument below that rate can still stop on the byte cap. The read charge is left out of the formula because it only makes the work cap bind sooner. The cap at the largest size timed keeps the share inside the sizes at which the probe measured the reader (#523, H7): a lower rate after a re-run, or smaller weights, could make it bind. Charging a whole work unit for each parser token, as before #523, the formula was the work cap over the rate alone, 24,310,282 bytes at the defaults; decided by the maintainer on 2026-11-30 at 01:06Z (#480): the cap from the lowest probe rate, not the 15,851,038 bytes the largest rate (0.2118) gave then, because a probed packument of 15,993,077 bytes and 3,011,092 tokens was over that cap and under the work cap. The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the work-cap stops this leaves. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1); the token and byte charge and the cap at the largest size timed are the Publish-Time Token Charge Amendment (#523), whose open questions were settled by recommendation on 2026-12-12.", {
+		protects: "Keeps an adopter setting of the publish-time byte share within the bytes the work cap lets the reader parse on the cheapest packument probed, and within the sizes the probe timed, so a larger share, which the work cap would stop first on every probed packument, cannot be set.",
 		effect: "The config parser rejects a larger setting, evaluated at the file's settings, with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
-		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate"
+		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader charge at the lowest measured packument rate"
 	}),
 	{
 		id: "npm.packumentMinTokensPerByte",
 		value: .1381,
 		unit: "count",
-		protects: "Records the fewest work units the publish-time reader spends per decoded packument byte, so its byte share can be sized from the work cap and the work cap binds first on every packument probed.",
+		protects: "Records the fewest parser tokens per decoded packument byte, so the publish-time byte share can be sized from the work cap at the reader's charge (a token at limit:npm.publishTimeTokenWork and a byte at limit:npm.publishTimeByteWork) and the work cap binds first on every packument probed.",
 		basis: {
 			kind: "measured",
 			command: "npm run probe:parse-cost -- packument",
@@ -2819,9 +2903,10 @@ const DEFINITIONS = [
 			headroom: "none: a platform property of npm registry documents, not a demand; the rounding down makes it a lower bound for the packuments read",
 			measured: "2026-11-29"
 		},
-		effect: "Not enforced. limit:signals.publishTimes.maxTotalBytesMax divides the work cap by it; a lower rate raises the share.",
-		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader parse at the lowest measured packument rate"
+		effect: "Not enforced. limit:signals.publishTimes.maxTotalBytesMax divides the work cap by the token weight times this rate plus the byte weight; a lower rate raises the share, up to limit:npm.publishTimeProbedBytes.",
+		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader charge at the lowest measured packument rate"
 	},
+	...publishTimeCharge$1(),
 	derived("evidence.allocation.signals.readers.registry.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "One npm registry policy read per side of a change (npmSide, src/evidence/policy-signals-npm.ts:214-230), for at most limit:packet.changes changes: 2 × 128 = 256, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Caps npm registry policy requests in the signals stage, separate from the W2 registry share, so the stage stays inside the envelope.",
 		effect: "The request past the cap returns budget and no request is sent.",
@@ -4159,7 +4244,7 @@ const DEFINITIONS = [
 		"runner.parseMsPerResearchWorkUnit",
 		"runner.parseCountResearchWorkUnit",
 		"runner.parseExponentResearchWorkUnit"
-	], harmPoint, `The CPU harm point of the research work counter (harmPoint in src/limits.ts): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountResearchWorkUnit units at limit:runner.parseMsPerResearchWorkUnit each, growing as the count to the power limit:runner.parseExponentResearchWorkUnit: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 1,398,102 × (6,000 ÷ 2,269.1)^(1/1.11) = 3,357,250 at the defaults, 2.40 times the largest count timed. It follows the evidence deadline setting. A reader spends one unit per copied entry and per scanned release, and decoded manifest bytes and reused cached bytes at limit:research.byteWorkWeight a byte, so the cap is CPU in copied-entry units. The largest legitimate use is still not recorded (a reader's work sums those charges, and the #462 measurement recorded entries, not work; npm run measure:demand with the work reported would give it); the earlier 5,000,000 was above the harm point. A count cap of work enlarges no parsed structure: the responses' bytes and limit:research.maxRetainedBytes bound what is parsed and kept. ${L11_HARM_APPROVAL}.`, {
+	], harmPoint, `The CPU harm point of the research work counter (harmPoint in src/limits.ts): the count at which the slowest run, with the allowance of #467 for a runner 10 times slower, takes a quarter of limit:evidence.envelope.totalTimeoutMs, on the cost curve through the largest count the probe timed, limit:runner.parseCountResearchWorkUnit units at limit:runner.parseMsPerResearchWorkUnit each, growing as the count to the power limit:runner.parseExponentResearchWorkUnit: count × (deadline ÷ 4 ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, so 1,398,102 × (6,000 ÷ 2,269.1)^(1/1.11) = 3,357,250 at the defaults, 2.40 times the largest count timed. It follows the evidence deadline setting. A reader spends one unit per copied entry and per scanned release, and decoded manifest bytes and reused cached bytes at limit:research.byteWorkWeight a byte; the npm publish-time reader charges each read limit:npm.publishTimeReadWork, each parser token limit:npm.publishTimeTokenWork and each decoded byte limit:npm.publishTimeByteWork, in whole millionths of a unit (WORK_SUB_UNITS, #523), each at its measured cost over a work unit's at the largest count timed. So the cap is CPU in copied-entry units. The largest legitimate use is still not recorded (a reader's work sums those charges, and the #462 measurement recorded entries, not work; npm run measure:demand with the work reported would give it); the earlier 5,000,000 was above the harm point. A count cap of work enlarges no parsed structure: the responses' bytes and limit:research.maxRetainedBytes bound what is parsed and kept. ${L11_HARM_APPROVAL}.`, {
 		protects: "The work a research reader does on untrusted data is bounded, so one stage cannot consume unbounded CPU (CPU).",
 		effect: "Spending past the cap sets the stop to budget and throws; the stage stops and its stop is recorded as unavailable.",
 		test: "src/research.test.ts > the upstream reader spends exactly research.maxWork units and refuses the next one"
@@ -17066,6 +17151,36 @@ function createMalwareReader(limits, dependencies) {
 }
 
 // src/evidence/npm-publish-times.ts
+const CHARGE_KEYS = [
+	"workScale",
+	"readWork",
+	"tokenWork",
+	"byteWork"
+];
+/** The register's charge (#523, H12); research passes it to the reader with its share. */
+function publishTimeCharge() {
+	return {
+		workScale: WORK_SUB_UNITS,
+		readWork: limit("npm.publishTimeReadWork"),
+		tokenWork: limit("npm.publishTimeTokenWork"),
+		byteWork: limit("npm.publishTimeByteWork")
+	};
+}
+/**
+* The shared bounded limits and the charge, each a positive safe integer, with the work cap and the
+* least a read can spend still safe integers in sub-units; anything else leaves the reader invalid.
+*/
+function publishTimeLimits(value) {
+	const bounded = boundedLimits(value);
+	advisoryCheck(isPlainObject(value));
+	advisoryCheck(CHARGE_KEYS.every((k) => Number.isSafeInteger(value[k]) && Number(value[k]) > 0));
+	const charge = Object.fromEntries(CHARGE_KEYS.map((k) => [k, value[k]]));
+	advisoryCheck(Number.isSafeInteger(bounded.maxWork * charge.workScale) && Number.isSafeInteger(charge.readWork + charge.tokenWork + charge.byteWork));
+	return {
+		...bounded,
+		...charge
+	};
+}
 function target(value) {
 	advisoryCheck(isPlainObject(value) && isPlainObject(value.source), "unsupported");
 	const v = value, source = v.source;
@@ -17207,7 +17322,12 @@ var TimeReader = class {
 	deps;
 	requests = 0;
 	bytes = 0;
+	/** Work spent, in sub-units; it never passes `cap` (#523, H1). */
 	work = 0;
+	/** limit:research.maxWork in sub-units. */
+	cap;
+	/** The least a read can spend and still parse a token: its read, one token and one byte (H3). */
+	least;
 	clock;
 	stopped = false;
 	busy = false;
@@ -17218,6 +17338,8 @@ var TimeReader = class {
 		this.limits = limits;
 		this.deps = deps;
 		this.clock = new BoundedClock(limits.totalTimeoutMs, deps);
+		this.cap = limits.maxWork * limits.workScale;
+		this.least = limits.readWork + limits.tokenWork + limits.byteWork;
 	}
 	close() {
 		this.stopped = true;
@@ -17226,8 +17348,17 @@ var TimeReader = class {
 	remaining() {
 		return this.clock.remaining(this.stopped ? "unknown" : null);
 	}
+	/**
+	* Adds `amount` sub-units of work, or stops with budget and adds nothing, so the total never
+	* passes the cap. Compared against what is left, so no sum past the cap is formed.
+	*/
+	charge(amount) {
+		advisoryCheck(Number.isSafeInteger(amount) && amount <= this.cap - this.work, "budget");
+		this.work += amount;
+	}
+	/** Each parser token, as the reader accepts it. */
 	spend = () => {
-		advisoryCheck(++this.work <= this.limits.maxWork, "budget");
+		this.charge(this.limits.tokenWork);
 		this.remaining();
 	};
 	async fetch(t) {
@@ -17237,10 +17368,14 @@ var TimeReader = class {
 			url,
 			accept: "application/json",
 			timeoutMs,
-			charge: () => advisoryCheck(this.work < this.limits.maxWork && this.bytes < this.limits.maxTotalBytes && ++this.requests <= this.limits.maxRequests, "budget")
+			charge: () => {
+				advisoryCheck(this.least <= this.cap - this.work && this.bytes < this.limits.maxTotalBytes && ++this.requests <= this.limits.maxRequests, "budget");
+				this.work += this.limits.readWork;
+			}
 		}, (cancel) => {
 			this.active = cancel;
 		}, async (response, aborted, cached) => {
+			if (cached) this.charge(this.limits.readWork);
 			validateResponse(response, url);
 			advisoryCheck(response.body);
 			const stream = response.body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true });
@@ -17250,6 +17385,7 @@ var TimeReader = class {
 				size += count;
 				if (!cached) this.bytes += count;
 				advisoryCheck(size <= this.limits.maxResponseBytes && (cached || this.bytes <= this.limits.maxTotalBytes), "budget");
+				this.charge(count * this.limits.byteWork);
 				this.remaining();
 			};
 			async function* chunks() {
@@ -17334,7 +17470,7 @@ var TimeReader = class {
 };
 function createNpmPublishTimeReader(value, dependencies) {
 	try {
-		const limits = boundedLimits(value), reader = new TimeReader(limits, dependencies);
+		const limits = publishTimeLimits(value), reader = new TimeReader(limits, dependencies);
 		return Object.freeze({
 			kind: "ready",
 			limits: freeze$3(limits),
@@ -37283,7 +37419,10 @@ async function enrichSignalsStage(input, dependencies, readers, progress, fail, 
 	const malware = createMalwareReader(limits(shares.malware, input), shared);
 	const registry = createNpmRegistryReader(limits(shares.registry, input), shared);
 	const { cache: _cache, ...uncached } = shared;
-	const times = createNpmPublishTimeReader(limits(shares.publishTimes, input, "share"), uncached);
+	const times = createNpmPublishTimeReader({
+		...limits(shares.publishTimes, input, "share"),
+		...publishTimeCharge()
+	}, uncached);
 	const upstream = createUpstreamReader(limits(shares.upstream, input), {
 		...shared,
 		githubToken,

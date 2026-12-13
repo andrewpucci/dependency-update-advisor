@@ -859,6 +859,109 @@ export function publishTimeResults(
   };
 }
 
+/*
+ * The publish-time charge (the Publish-Time Token Charge Amendment in
+ * docs/specs/SPEC-limit-register.md, #523): what a read, a parser token and a decoded byte cost in
+ * research work units, priced at the work unit's cost a unit at the largest count timed, and the
+ * reader's CPU where it stops on a probed shape. The register records the charge; src/limits.test.ts
+ * recomputes it here from the fixture.
+ */
+
+/** A charge in whole sub-units, `scale` of them to a research work unit (WORK_SUB_UNITS). */
+export type WorkCharge = { scale: number; read: number; token: number; byte: number };
+
+/** The work unit's cost a unit at the largest count timed, c, unrounded (P1 item 3). */
+export function workUnitCost(
+  workUnit: Pick<PublishTimeResults['workUnit'], 'units' | 'slowestMs'>,
+) {
+  return (workUnit.slowestMs.at(-1) as number) / (workUnit.units.at(-1) as number);
+}
+
+/**
+ * The charge from the probe's results (#523, H1 and H5), in sub-units at `scale`: a token and a
+ * byte at A and B over c, as the probe printed them at the largest count (rounded up from unrounded
+ * costs), and a read at ρ, the largest over every recorded publish-time read of its slowest run ÷
+ * c − the token and byte charge of its tokens and bytes, from unrounded c, rounded up to the harm
+ * fits' significant figures. So c × the charge of every recorded read is at least its slowest run.
+ */
+export function publishTimeCharge(
+  results: Pick<PublishTimeResults, 'points' | 'workUnit' | 'ratios'>,
+  scale: number,
+): WorkCharge {
+  const token = Math.round(results.ratios.tokenCost.largest * scale);
+  const byte = Math.round(results.ratios.byteCost.largest * scale);
+  const unitMs = workUnitCost(results.workUnit);
+  const reads = results.points.filter((point) => point.counter === 'publish-times');
+  if (reads.length === 0) throw new Error('the charge needs recorded publish-time reads');
+  const leftover = Math.max(
+    ...reads.map(
+      (point) => point.slowestMs / unitMs - (token * point.units + byte * point.bytes) / scale,
+    ),
+  );
+  return { scale, token, byte, read: Math.round(roundUpCost(leftover) * scale) };
+}
+
+/** One shape's timed reads, by size from the empty packument up: bytes, tokens and slowest run. */
+export type ShapeSeries = readonly CostPoint[];
+
+/** Where the publish-time reader stops on a shape, and the CPU it spent (#523, H6). */
+export type PublishTimeStop = {
+  stop: 'work' | 'share';
+  bytes: number;
+  tokens: number;
+  /** The shape's interpolated time at the stop. */
+  readMs: number;
+  /** That time plus `readMs` for each other read. */
+  cpuMs: number;
+};
+
+/**
+ * The reader's CPU on `series` (#523, H6): `reads` − 1 empty reads first, each charged the read
+ * charge alone and costing `emptyMs`, then one read of the shape with what is left of the work cap
+ * of `capUnits` work units, until whichever comes first: the work cap (the read charge, then its
+ * tokens and bytes at the charge) or the byte share of `shareBytes`. A shape's tokens and time at a
+ * size are interpolated linearly between its timed points, from the first. A stop past the largest
+ * size timed throws rather than extrapolate (#523, H7).
+ */
+export function publishTimeStop(
+  series: ShapeSeries,
+  charge: WorkCharge,
+  capUnits: number,
+  shareBytes: number,
+  reads: number,
+  emptyMs: number,
+): PublishTimeStop {
+  if (series.length < 2) throw new Error('a shape needs two timed points');
+  const left = capUnits * charge.scale - (reads - 1) * charge.read;
+
+  const spent = (point: CostPoint) =>
+    charge.read + charge.token * point.tokens + charge.byte * point.bytes;
+  if (left < spent(series[0] as CostPoint))
+    throw new Error('the earlier reads leave too little work for the first point');
+  const at = (from: CostPoint, to: CostPoint, fraction: number): CostPoint => ({
+    bytes: from.bytes + fraction * (to.bytes - from.bytes),
+    tokens: from.tokens + fraction * (to.tokens - from.tokens),
+    slowestMs: from.slowestMs + fraction * (to.slowestMs - from.slowestMs),
+  });
+  const stopped = (stop: 'work' | 'share', point: CostPoint): PublishTimeStop => ({
+    stop,
+    bytes: point.bytes,
+    tokens: point.tokens,
+    readMs: point.slowestMs,
+    cpuMs: point.slowestMs + (reads - 1) * emptyMs,
+  });
+  for (let index = 1; index < series.length; index += 1) {
+    const from = series[index - 1] as CostPoint;
+    const to = series[index] as CostPoint;
+    const end = Math.min(shareBytes, to.bytes);
+    const atEnd = at(from, to, (end - from.bytes) / (to.bytes - from.bytes));
+    if (spent(atEnd) > left)
+      return stopped('work', at(from, to, (left - spent(from)) / (spent(to) - spent(from))));
+    if (shareBytes <= to.bytes) return stopped('share', atEnd);
+  }
+  throw new Error('the stop lies past the largest size timed');
+}
+
 /** The probe's result lines, one a section, after its header and invocation lines (run.ts). */
 export function publishTimeLines(results: PublishTimeResults): string[] {
   return [

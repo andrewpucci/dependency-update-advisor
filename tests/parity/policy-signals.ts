@@ -4,7 +4,10 @@ import { enrichUpstream } from '../../src/evidence/upstream.js';
 import { createAdvisoryReader, createMalwareReader } from '../../src/evidence/advisory-read.js';
 import { enrichAdvisories } from '../../src/evidence/advisories.js';
 import { createNpmRegistryReader } from '../../src/evidence/npm-registry.js';
-import { createNpmPublishTimeReader } from '../../src/evidence/npm-publish-times.js';
+import {
+  createNpmPublishTimeReader,
+  publishTimeCharge,
+} from '../../src/evidence/npm-publish-times.js';
 import { createPolicySignalReader } from '../../src/evidence/policy-signals-read.js';
 import { enrichPolicySignals } from '../../src/evidence/policy-signals.js';
 import { validateReviewPacket } from '../../src/schema.js';
@@ -243,7 +246,10 @@ export async function policySignalScenario(options: SignalScenarioOptions = {}) 
       : undefined;
   const malware = createMalwareReader(upstreamTestLimits, { now: () => 0, fetch }),
     npm = createNpmRegistryReader(upstreamTestLimits, { now: () => 0, fetch }),
-    times = createNpmPublishTimeReader(upstreamTestLimits, { now: () => 0, fetch }),
+    times = createNpmPublishTimeReader(
+      { ...upstreamTestLimits, ...publishTimeCharge() },
+      { now: () => 0, fetch },
+    ),
     metadata = createPolicySignalReader(upstreamTestLimits, { now: () => 0, fetch }),
     actions = createUpstreamReader(upstreamTestLimits, { now: () => 0, fetch });
   if (

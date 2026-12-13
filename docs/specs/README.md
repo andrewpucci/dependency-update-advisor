@@ -348,7 +348,10 @@ By convention, specs are value-free: they cite a register entry as
   `limit:research.maxWork` at that cost. That revision, the
   [publish-time token charge amendment](SPEC-limit-register.md#publish-time-token-charge-amendment)
   for P3 ([#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)),
-  is a draft, first revision, 2026-12-11, not approved: it charges each
+  is merged into `main` in
+  [PR #533](https://github.com/andrewpucci/dependency-update-advisor/pull/533),
+  2026-12-12, with its seven open questions settled by recommendation at the
+  maintainer's request, and has had no fresh-context review: it charges each
   publish-time read, parser token and decoded byte at its measured cost, in
   whole millionths of a work unit, against the same cap.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution

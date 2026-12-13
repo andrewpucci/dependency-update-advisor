@@ -23,9 +23,18 @@ import {
   publishTimePoints,
   publishTimeSizes,
 } from '../../scripts/probe-parse-cost/publish-times.js';
-import { limit } from '../../src/limits.js';
+import { limit, WORK_SUB_UNITS } from '../../src/limits.js';
 
 const SMALL = 20_000;
+/**
+ * A charge of one work unit for the read, each token and each byte, so a read of `tokens` tokens and
+ * `bytes` bytes spends exactly 1 + tokens + bytes units and a cap one below stops it.
+ */
+const UNIT_CHARGE = { workScale: 1, readWork: 1, tokenWork: 1, byteWork: 1 };
+const unitCap = (tokens: number, bytes: number) => ({
+  ...UNIT_CHARGE,
+  maxWork: 1 + tokens + bytes,
+});
 
 test('the probe times the shapes, sizes and small-chunk points the amendment lists', () => {
   expect(TOKEN_DENSE_SHAPES).toEqual([
@@ -57,7 +66,10 @@ test('the probe times the shapes, sizes and small-chunk points the amendment lis
   expect(CHUNK_BYTES).toBe(65_536);
   expect(SMALL_CHUNK).toEqual({ shape: 'surrogate pairs', chunkBytes: 1024 });
   const sizes = publishTimeSizes();
-  expect(sizes).toEqual(doublingSizes(4 * limit('signals.publishTimes.maxTotalBytesMax'), 4, 0));
+  // Four times the share's maximum at the defaults when the probe ran, charging a whole unit for
+  // each parser token (#514); kept since #523 caps that maximum at the size timed.
+  expect(sizes).toEqual(doublingSizes(limit('npm.publishTimeProbedBytes'), 4, 0));
+  expect(limit('npm.publishTimeProbedBytes')).toBe(4 * 24_310_282);
   expect(sizes).toHaveLength(5);
   const points = publishTimePoints();
   const shapes = [...TOKEN_DENSE_SHAPES, ...BYTE_HEAVY_SHAPES];
@@ -97,7 +109,7 @@ test('the nested shape reaches the depth limit, counting the outer object, and n
   );
 });
 
-test('the token count is what the reader spends: it reads at that work cap and not one below', async () => {
+test('the token count is what the reader charges: at a unit charge it reads at that cap and not one below', async () => {
   for (const [shape, chunkBytes] of [
     ['short strings', CHUNK_BYTES],
     ['plain strings', CHUNK_BYTES],
@@ -108,9 +120,10 @@ test('the token count is what the reader spends: it reads at that work cap and n
     const body = new TextEncoder().encode(publishTimeBody(shape, SMALL));
     const tokens = await countTokens(body, chunkBytes);
     expect(tokens, shape).toBeGreaterThan(0);
-    const at = await probeRead(body, chunkBytes, { maxWork: tokens });
+    const cap = unitCap(tokens, body.length);
+    const at = await probeRead(body, chunkBytes, cap);
     expect(at.kind, `${shape} ${chunkBytes}`).toBe('times');
-    const below = await probeRead(body, chunkBytes, { maxWork: tokens - 1 });
+    const below = await probeRead(body, chunkBytes, { ...cap, maxWork: cap.maxWork - 1 });
     expect(below, `${shape} ${chunkBytes}`).toEqual({ kind: 'unavailable', reason: 'budget' });
   }
   // A long string yields a token for each slice, so the chunking changes the count.
@@ -235,13 +248,17 @@ test('the reads: the empty packument, every crafted point, then each live packum
         await countTokens(body, point.chunkBytes),
       );
     }
-    // Every read returns a time, spending exactly the tokens counted for it in its own chunks: it
-    // reads at that work cap and stops one below, so it is read in the chunks it was counted in.
+    // Every read returns a time, charging exactly the tokens counted for it in its own chunks: at
+    // a unit charge it reads at that work cap and stops one below, so it is read in the chunks it
+    // was counted in.
     for (const read of reads) {
       const label = `${read.shape} ${read.bytes} ${read.chunkBytes}`;
+      const cap = unitCap(read.units, read.bytes);
       await expect(read.run(), label).resolves.toBeUndefined();
-      await expect(read.run({ maxWork: read.units }), label).resolves.toBeUndefined();
-      await expect(read.run({ maxWork: read.units - 1 }), label).rejects.toThrow(/no time/);
+      await expect(read.run(cap), label).resolves.toBeUndefined();
+      await expect(read.run({ ...cap, maxWork: cap.maxWork - 1 }), label).rejects.toThrow(
+        /no time/,
+      );
     }
   });
   await expect(async () => {
@@ -263,23 +280,28 @@ test('the header records the versions, chunk sizes, clock, top size and invocati
     v8: process.versions.v8,
     chunkBytes: [CHUNK_BYTES, 1024],
     clock: 'performance.now()',
-    topBytes: 4 * limit('signals.publishTimes.maxTotalBytesMax'),
+    // The size the recorded run timed, kept so a re-run times the same sizes (#523).
+    topBytes: limit('npm.publishTimeProbedBytes'),
     invocations: 3,
   });
   process.env.PUBLISH_TIMES_TOP_BYTES = '40000';
   expect(publishTimeHeader(3).topBytes).toBe(40_000);
 });
 
-test('the probe lifts the reader size, entry and work caps, and keeps its depth and retained bytes', () => {
+test('the probe lifts the reader size, entry and work caps, keeps its depth and retained bytes, and charges as production', () => {
   expect(probeLimits()).toEqual({
     maxRequests: 1,
     maxResponseBytes: Number.MAX_SAFE_INTEGER,
     maxTotalBytes: Number.MAX_SAFE_INTEGER,
     maxJsonEntries: Number.MAX_SAFE_INTEGER,
     maxJsonDepth: limit('research.maxJsonDepth'),
-    maxWork: Number.MAX_SAFE_INTEGER,
+    maxWork: Math.floor(Number.MAX_SAFE_INTEGER / WORK_SUB_UNITS),
     maxRetainedBytes: limit('research.maxRetainedBytes'),
     requestTimeoutMs: limit('job.window'),
     totalTimeoutMs: limit('job.window'),
+    workScale: WORK_SUB_UNITS,
+    readWork: limit('npm.publishTimeReadWork'),
+    tokenWork: limit('npm.publishTimeTokenWork'),
+    byteWork: limit('npm.publishTimeByteWork'),
   });
 });

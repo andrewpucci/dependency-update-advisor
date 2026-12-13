@@ -9,7 +9,7 @@ import {
 import type { GithubComparison } from './github-read.js';
 import { enrichAdvisories } from './evidence/advisories.js';
 import { createAdvisoryReader, createMalwareReader } from './evidence/advisory-read.js';
-import { createNpmPublishTimeReader } from './evidence/npm-publish-times.js';
+import { createNpmPublishTimeReader, publishTimeCharge } from './evidence/npm-publish-times.js';
 import { createNpmRegistryReader } from './evidence/npm-registry.js';
 import { enrichPolicySignals } from './evidence/policy-signals.js';
 import type { SignalAttempt } from './evidence/policy-signals.js';
@@ -349,9 +349,13 @@ async function enrichSignalsStage(
   // Its per-response cap is its byte share, not the envelope's response cap (#480, approved by the
   // maintainer on 2026-11-29): that cap guards bodies buffered before their size is checked, and
   // this reader buffers none. It still charges every chunk to the response and share totals as it
-  // arrives, and every parser token to limit:research.maxWork.
+  // arrives. It charges limit:research.maxWork each read, parser token and decoded byte at its
+  // measured cost, in whole millionths of a work unit (the register's charge, #523).
   const { cache: _cache, ...uncached } = shared;
-  const times = createNpmPublishTimeReader(limits(shares.publishTimes, input, 'share'), uncached);
+  const times = createNpmPublishTimeReader(
+    { ...limits(shares.publishTimes, input, 'share'), ...publishTimeCharge() },
+    uncached,
+  );
   const upstream = createUpstreamReader(limits(shares.upstream, input), {
     ...shared,
     githubToken,

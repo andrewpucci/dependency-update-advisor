@@ -18,7 +18,7 @@ import {
 } from './budget.js';
 import { registered, registerShareParameters } from '../tests/parity/shares.js';
 import { researchOrder, runResearch, type ResearchObservation } from './research.js';
-import { limit } from './limits.js';
+import { limit, WORK_SUB_UNITS } from './limits.js';
 import type { PacketChange } from './schema.js';
 import * as schemaModule from './schema.js';
 import { validateReviewPacket } from './schema.js';
@@ -688,6 +688,15 @@ test('opens every research reader with its register limits and the share the reg
       maxFindings: registered('research.maxFindings'),
       requestTimeoutMs: registered('evidence.envelope.requestTimeoutMs'),
       totalTimeoutMs: registered('evidence.envelope.totalTimeoutMs'),
+      // The publish-time reader also carries the register's charge against the work cap (#523).
+      ...(name === 'publish times'
+        ? {
+            workScale: WORK_SUB_UNITS,
+            readWork: registered('npm.publishTimeReadWork'),
+            tokenWork: registered('npm.publishTimeTokenWork'),
+            byteWork: registered('npm.publishTimeByteWork'),
+          }
+        : {}),
     });
   const stage = calls(policySignalsModule.enrichPolicySignals)[0] as {
     limits: { maxRequests: number; maxTotalBytes: number };
@@ -778,7 +787,7 @@ test('a packument over the envelope response cap but within the share is read in
     reason: 'budget',
   });
   // The share total and the work cap still bind: a share one byte short of the body refuses it,
-  // and so does a work cap below its tokens.
+  // and so does a work cap below its charge.
   const short = Buffer.byteLength(body) - 1;
   expect(await read({ ...times, maxResponseBytes: short, maxTotalBytes: short })).toEqual({
     kind: 'unavailable',

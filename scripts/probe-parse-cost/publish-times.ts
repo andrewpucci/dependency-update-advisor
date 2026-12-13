@@ -25,7 +25,9 @@ const core = (await import(
 const { HTTP_STATUS } = (await import(
   pathToFileURL(join(ROOT, 'src/format.ts')).href
 )) as typeof Format;
-const { limit } = (await import(pathToFileURL(join(ROOT, 'src/limits.ts')).href)) as typeof Limits;
+const { limit, WORK_SUB_UNITS } = (await import(
+  pathToFileURL(join(ROOT, 'src/limits.ts')).href
+)) as typeof Limits;
 /**
  * The production reader, loaded on first use: its module needs Node's TypeScript transform, which
  * measure.ts runs with and run.ts, which imports this file only for its constants, does not.
@@ -46,8 +48,14 @@ export const CHUNK_BYTES = 65_536;
  * decode slices change: surrogate-pair escapes, the costliest a byte in the scratch rows.
  */
 export const SMALL_CHUNK = Object.freeze({ shape: 'surrogate pairs', chunkBytes: 1024 });
-/** The top size, as a multiple of limit:signals.publishTimes.maxTotalBytesMax at the defaults. */
-const TOP_MULTIPLE = 4;
+/**
+ * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults when the
+ * probe first ran (24,310,282 bytes, charging a whole work unit for each parser token, #514). It is
+ * kept, so a re-run
+ * times the same sizes: limit:npm.publishTimeProbedBytes records it, and since #523 the share's
+ * maximum is capped there rather than setting it. Timing larger sizes is Ask first (#523, H7).
+ */
+const TOP_BYTES = 97_241_128;
 /** Sizes below the top, each half the next: five sizes from a sixteenth of the top. */
 const DOUBLINGS_BELOW = 4;
 /** About the bytes of one long string's content, key or whitespace run. */
@@ -136,12 +144,12 @@ export const BYTE_HEAVY_SHAPES = Object.freeze([
 ]);
 
 /**
- * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults, or
- * PUBLISH_TIMES_TOP_BYTES for a smoke run of the plumbing, which records no result.
+ * The top size: TOP_BYTES, or PUBLISH_TIMES_TOP_BYTES for a smoke run of the plumbing, which
+ * records no result.
  */
 export function publishTimeTop(): number {
   const override = process.env.PUBLISH_TIMES_TOP_BYTES;
-  if (override === undefined) return TOP_MULTIPLE * limit('signals.publishTimes.maxTotalBytesMax');
+  if (override === undefined) return TOP_BYTES;
   const top = Number(override);
   if (!Number.isSafeInteger(top) || top <= 0)
     throw new Error('PUBLISH_TIMES_TOP_BYTES must be a size');
@@ -199,7 +207,7 @@ async function* slices(body: Uint8Array, chunkBytes: number) {
   yield decoder.decode();
 }
 
-/** The parser tokens the reader spends on `body` fed in `chunkBytes` chunks: one unit each. */
+/** The parser tokens the reader accepts from `body` fed in `chunkBytes` chunks, each charged once. */
 export async function countTokens(body: Uint8Array, chunkBytes: number): Promise<number> {
   let tokens = 0;
   await pipeline(
@@ -230,9 +238,11 @@ function chunkedResponse(body: Uint8Array, chunkBytes: number): Response {
 const LIFTED = Number.MAX_SAFE_INTEGER;
 
 /**
- * The reader's limits for a timed read: the response, total-byte, JSON-entry and work caps lifted,
- * the timeouts lifted to the whole job window (no read here can outlast the job), and the depth and
- * retained-byte caps at the register's defaults.
+ * The reader's limits for a timed read: the response, total-byte, JSON-entry and work caps lifted
+ * (the work cap as far as the reader's total in sub-units stays a safe integer), the timeouts
+ * lifted to the whole job window (no read here can outlast the job), the depth and retained-byte
+ * caps at the register's defaults, and the register's charge, so a timed read runs the charge
+ * production runs (#523).
  */
 export function probeLimits(): Reader.PublishTimeLimits {
   return {
@@ -241,10 +251,14 @@ export function probeLimits(): Reader.PublishTimeLimits {
     maxTotalBytes: LIFTED,
     maxJsonEntries: LIFTED,
     maxJsonDepth: limit('research.maxJsonDepth'),
-    maxWork: LIFTED,
+    maxWork: Math.floor(LIFTED / WORK_SUB_UNITS),
     maxRetainedBytes: limit('research.maxRetainedBytes'),
     requestTimeoutMs: limit('job.window'),
     totalTimeoutMs: limit('job.window'),
+    workScale: WORK_SUB_UNITS,
+    readWork: limit('npm.publishTimeReadWork'),
+    tokenWork: limit('npm.publishTimeTokenWork'),
+    byteWork: limit('npm.publishTimeByteWork'),
   };
 }
 

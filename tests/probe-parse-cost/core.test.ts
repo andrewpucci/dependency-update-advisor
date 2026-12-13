@@ -8,9 +8,12 @@ import {
   liveEnvelope,
   packumentMinTokensPerByte,
   publishTimeInvocationLine,
+  publishTimeCharge,
   publishTimeLines,
   publishTimeResults,
+  publishTimeStop,
   roundUpCost,
+  workUnitCost,
   workUnitCostAt,
   CLAIM_SHAPES,
   COUNTERS,
@@ -507,4 +510,63 @@ test('live packuments keep their positions past 9, and a falling slope prints as
   expect(results.live.map((point) => point.position)).toEqual([1, 12]);
   expect(results.liveCosts.slopeMs).toBe(0);
   expect(results.ratios.liveSlope).toEqual({ largest: 0, smallest: 0, maxWork: 0 });
+});
+
+test('the publish-time charge: a token and a byte at A and B over c, a read at the slowest leftover', () => {
+  // c = 0.4 ÷ 400 = 0.001 ms a unit, at a scale of 1,000 sub-units a unit.
+  const results = {
+    workUnit: { units: [100, 200, 400], slowestMs: [0.09, 0.19, 0.4] },
+    ratios: { tokenCost: { largest: 0.3 }, byteCost: { largest: 0.02 } },
+    points: [
+      { counter: 'publish-times', shape: 'empty packument', bytes: 10, units: 5, slowestMs: 0.5 },
+      { counter: 'publish-times', shape: 'packument 1', bytes: 100, units: 40, slowestMs: 1.23456 },
+      // The work unit's own points are not publish-time reads.
+      { counter: 'research', shape: 'objects', bytes: 999, units: 400, slowestMs: 0.4 },
+    ],
+  } as unknown as Parameters<typeof publishTimeCharge>[0];
+  expect(workUnitCost(results.workUnit)).toBe(0.001);
+  // ρ: the empty read leaves 500 − 1.5 − 0.2 = 498.3 units, the packument 1,234.56 − 12 − 2 =
+  // 1,220.56, rounded up to 4 figures: 1,221 units. Taking ρ from the empty read alone, or counting
+  // the work unit's points as reads, gives another value.
+  const charge = publishTimeCharge(results, 1000);
+  expect(charge).toEqual({ scale: 1000, token: 300, byte: 20, read: 1_221_000 });
+  for (const point of results.points.filter((p) => p.counter === 'publish-times'))
+    expect(
+      (0.001 * (charge.read + charge.token * point.units + charge.byte * point.bytes)) /
+        charge.scale,
+    ).toBeGreaterThanOrEqual(point.slowestMs);
+});
+
+test('the reader stops where the work cap or the share comes first, and never past the probe', () => {
+  // #523, criterion 9: a shape timed at three points, a charge at a scale of 1 (a read 2, a token 1,
+  // a byte 0), and a share above the largest size.
+  const series = [
+    { bytes: 0, tokens: 0, slowestMs: 1 },
+    { bytes: 270, tokens: 90, slowestMs: 10 },
+    { bytes: 540, tokens: 180, slowestMs: 19 },
+  ];
+  const charge = { scale: 1, read: 2, token: 1, byte: 0 };
+  // One read stops on the work cap of 137 at 135 tokens: 405 bytes and 1 + 135 × 0.1 = 14.5 ms.
+  const one = publishTimeStop(series, charge, 137, 1000, 1, 1);
+  expect(one.stop).toBe('work');
+  expect(one.tokens).toBeCloseTo(135, 9);
+  expect(one.bytes).toBeCloseTo(405, 9);
+  expect(one.cpuMs).toBeCloseTo(14.5, 9);
+  // With 3 reads, two empty ones (1 ms, charged 2 each) leave the third 131 tokens, 393 bytes and
+  // 14.1 ms, so 16.1 ms in all: leaving out r for the other reads would give 14.1.
+  const three = publishTimeStop(series, charge, 137, 1000, 3, 1);
+  expect(three.tokens).toBeCloseTo(131, 9);
+  expect(three.bytes).toBeCloseTo(393, 9);
+  expect(three.readMs).toBeCloseTo(14.1, 9);
+  expect(three.cpuMs).toBeCloseTo(16.1, 9);
+  // A share inside the series stops the read there.
+  expect(publishTimeStop(series, charge, 137, 300, 1, 1)).toMatchObject({
+    stop: 'share',
+    bytes: 300,
+    tokens: 100,
+    readMs: 11,
+  });
+  // With a cap of 185 the stop lies past 540 bytes, at 183 tokens: reported, not extrapolated.
+  expect(() => publishTimeStop(series, charge, 185, 1000, 1, 1)).toThrow(/past the largest size/u);
+  expect(() => publishTimeStop(series, charge, 1, 1000, 1, 1)).toThrow(/too little work/u);
 });

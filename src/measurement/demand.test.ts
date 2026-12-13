@@ -14,7 +14,7 @@ import {
   researchedCounts,
 } from './demand.js';
 import { buildRegister, limit, REGISTER, runLimits } from '../limits.js';
-import { createNpmPublishTimeReader } from '../evidence/npm-publish-times.js';
+import { createNpmPublishTimeReader, publishTimeCharge } from '../evidence/npm-publish-times.js';
 import { scaledDefinitions } from './scale.js';
 import type {
   ChangeEvidence,
@@ -265,6 +265,7 @@ test('a publish-time read stopped by its byte share records what it read, not th
       maxRetainedBytes: 4096,
       requestTimeoutMs: 1000,
       totalTimeoutMs: 10000,
+      ...publishTimeCharge(),
     },
     { now: () => 0, fetch: labelShare('signals.publishTimes', fetch) },
   );
