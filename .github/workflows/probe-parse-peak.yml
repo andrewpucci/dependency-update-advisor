@@ -1,0 +1,43 @@
+# Temporary: measures the workflow parse peak on the CI runner for the register amendment
+# (approved by the maintainer on 2026-12-13). Removed before merge.
+name: Probe parse peak
+
+on:
+  push:
+    branches: [claude/parse-reserve-confirmed-minimum]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+          package-manager-cache: false
+      - run: |
+          git rev-parse HEAD
+          node --version
+          uname -m
+          nproc
+          free -m
+      - run: npm ci
+      - name: Pass rate of deep-sequences by old space (20 runs each)
+        run: |
+          for mib in 266 267 268 269 270 271; do
+            ok=0
+            for i in $(seq 20); do
+              if node --max-old-space-size=$mib --expose-gc --experimental-transform-types --no-warnings --max-semi-space-size=1 --import ./scripts/measure-heap/register.mjs scripts/probe-parse-cost/workflow-read.ts register deep-sequences >/dev/null 2>&1; then ok=$((ok+1)); fi
+            done
+            echo "$mib MiB: $ok/20"
+          done
+      - name: Baseline
+        run: node --expose-gc --experimental-transform-types --no-warnings --max-semi-space-size=1 --import ./scripts/measure-heap/register.mjs scripts/probe-parse-cost/workflow-read.ts baseline
+      - name: Workflow parse peaks
+        run: npm run probe:parse-cost -- workflow-parse
