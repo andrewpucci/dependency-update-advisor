@@ -639,7 +639,7 @@ test('the evidence retained state is sized at the retained rate', () => {
   if (parse.kind !== 'derived') throw new Error('derived');
   expect(parse.formula(10, 3, 1, 4, 5)).toBe(10);
   expect(parse.formula(2, 3, 1, 4, 5)).toBe(0);
-  expect(limit('runner.actionsParseHeapBytes')).toBe(204_054_017);
+  expect(limit('runner.actionsParseHeapBytes')).toBe(205_379_016);
 });
 
 test('the composed workflow heap fits its allowance and the node cap stays under its harm point', () => {
@@ -1625,8 +1625,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // decoded bytes (L11, areas 2 and 3) give 38,172 back. The composed workflow heap (L11 exit D7)
   // takes 1,328,720, and the workflow parse peak beyond the response in flight 7,428,249. The
   // publish-time share leaving the research cache total (#480) gives 1,611,035 back. The runtime
-  // baseline re-measured on 2026-11-30 takes 648,918 (from 107,489,374).
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(106_840_456);
+  // baseline re-measured on 2026-11-30 takes 648,918 (from 107,489,374). The workflow parse peak
+  // confirmed by 20 runs on the CI runner (2026-12-13) takes 48,235 (from 106,840,456).
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(106_792_221);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

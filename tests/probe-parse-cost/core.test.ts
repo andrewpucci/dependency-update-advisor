@@ -19,6 +19,8 @@ import {
   COUNTERS,
   claimLine,
   combineInvocations,
+  confirmedMinimum,
+  CONFIRMING_RUNS,
   dependabotDocument,
   doublingRatios,
   doublingSizes,
@@ -109,6 +111,32 @@ test('the smallest passing value is found by doubling and bisection', async () =
   expect(await smallestPassing((value) => value >= 1, 1000)).toBe(1);
   expect(await smallestPassing((value) => value >= 1000, 1000)).toBe(1000);
   expect(await smallestPassing(() => false, 1000)).toBeNull();
+});
+
+test('the parse-peak minimum steps up from a lucky bisection until every run completes', async () => {
+  // 39 completes every other run, as a heap-limited read does near its threshold; 40 always does.
+  let calls = 0;
+  const runsAt = new Map<number, number>();
+  const completes = async (value: number) => {
+    calls += 1;
+    runsAt.set(value, (runsAt.get(value) ?? 0) + 1);
+    return value >= 40 || (value === 39 && calls % 2 === 1);
+  };
+  expect(await confirmedMinimum(completes, 39, 100, CONFIRMING_RUNS, 3)).toEqual({
+    value: 40,
+    passedOver: [39],
+  });
+  expect(runsAt.get(40)).toBe(CONFIRMING_RUNS);
+  expect(await confirmedMinimum(async (value) => value >= 40, 41, 100, 20, 3)).toEqual({
+    value: 41,
+    passedOver: [],
+  });
+  expect(await confirmedMinimum(async () => false, 98, 100, 20, 3)).toBeNull();
+  // The limit itself is tried.
+  expect(await confirmedMinimum(async (value) => value >= 100, 98, 100, 20, 3)).toEqual({
+    value: 100,
+    passedOver: [98, 99],
+  });
 });
 
 test('claim lines have exactly the asked length', () => {

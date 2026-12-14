@@ -359,6 +359,39 @@ export async function smallestPassing(
   return high;
 }
 
+/** Runs at one old space that must all complete before the parse-peak probe keeps it. */
+// oxlint-disable-next-line no-magic-numbers, limits/no-literal-limit -- probe policy, not a limit (approved by the maintainer on 2026-12-13)
+export const CONFIRMING_RUNS = 20;
+
+/**
+ * The smallest value from `start` up to `limit` at which `runs` runs of `completes` all succeed,
+ * with the values passed over. Near its threshold a heap-limited read completes only sometimes, so
+ * a bisection lands where one run happened to pass; this steps up from there until none fails.
+ * Runs go `concurrency` at a time, and a value is passed over at its first failure. Null when no
+ * value up to `limit` passes them all.
+ */
+export async function confirmedMinimum(
+  completes: (value: number) => Promise<boolean>,
+  start: number,
+  limit: number,
+  runs: number,
+  concurrency: number,
+): Promise<{ value: number; passedOver: number[] } | null> {
+  const passedOver: number[] = [];
+  for (let value = start; value <= limit; value++) {
+    let completed = 0;
+    while (completed < runs) {
+      const batch = Math.min(concurrency, runs - completed);
+      const outcomes = await Promise.all(Array.from({ length: batch }, () => completes(value)));
+      if (outcomes.includes(false)) break;
+      completed += batch;
+    }
+    if (completed === runs) return { value, passedOver };
+    passedOver.push(value);
+  }
+  return null;
+}
+
 /**
  * Lines for the corroboration claim regexes, each exactly `length` code units, that make a
  * backtracking matcher do the most work: `link` opens a Markdown link whose URL never closes,
