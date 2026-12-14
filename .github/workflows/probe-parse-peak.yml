@@ -28,16 +28,10 @@ jobs:
           nproc
           free -m
       - run: npm ci
-      - name: Pass rate of deep-sequences by old space (20 runs each)
+      - name: Heap test, 30 runs
         run: |
-          for mib in 266 267 268 269 270 271; do
-            ok=0
-            for i in $(seq 20); do
-              if node --max-old-space-size=$mib --expose-gc --experimental-transform-types --no-warnings --max-semi-space-size=1 --import ./scripts/measure-heap/register.mjs scripts/probe-parse-cost/workflow-read.ts register deep-sequences >/dev/null 2>&1; then ok=$((ok+1)); fi
-            done
-            echo "$mib MiB: $ok/20"
+          pass=0
+          for i in $(seq 30); do
+            if npm test -- --run src/evidence/actions-yaml.heap.test.ts >/dev/null 2>&1; then pass=$((pass+1)); else echo "run $i failed"; fi
           done
-      - name: Baseline
-        run: node --expose-gc --experimental-transform-types --no-warnings --max-semi-space-size=1 --import ./scripts/measure-heap/register.mjs scripts/probe-parse-cost/workflow-read.ts baseline
-      - name: Workflow parse peaks
-        run: npm run probe:parse-cost -- workflow-parse
+          echo "heap test: $pass/30 passed"
