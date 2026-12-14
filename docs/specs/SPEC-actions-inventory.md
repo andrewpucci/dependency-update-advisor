@@ -154,6 +154,14 @@ bisected minimum old space of the production read on the densest shape. A
 parse error or composer error refuses the read as malformed at the first one,
 so malformed text is never composed into one error object per byte.
 
+Amended (workflow parse peak confirmed; approved by the maintainer on
+2026-12-13): near its minimum old space a heap-limited read completes only
+sometimes, so a bisection that tries each size once can keep a size that
+passed once. The probe now steps up from the largest of its bisections until
+20 runs in a row complete, on the Node.js release `.tool-versions` pins, both
+locally and on the CI runner, and the register keeps the larger. The heap
+check grants that peak, so it no longer depends on a lucky run.
+
 Inventory these locations, retaining zero-based step indexes:
 
 | Workflow location                                                                          | Reference inventory                                                                                                                       |
