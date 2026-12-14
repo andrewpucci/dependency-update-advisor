@@ -73,8 +73,17 @@ GitHub App token.
    re-pinned to `f74a9201995a1be5472c8c4626c3ae3794f2cdea`, the passing `main`
    revision that contains the assessment-failure reason and analysis-timing
    diagnostics (PR #345), so the rehearsal names an assessment failure and
-   reports per-call durations and split depth. No re-pin changes a permission,
-   secret, or trigger.
+   reports per-call durations and split depth. It was then re-pinned to
+   `a258af8deb6d8cb6495f4d9023e3510d5aef98f8`, the passing `main` revision
+   that contains the derived comment cap (PR #425) and the required-content
+   compaction (PR #434), after the local R1 replay on that revision passed
+   the re-pin gate
+   ([#412 record](https://github.com/andrewpucci/dependency-update-advisor/issues/412#issuecomment-7683789490)).
+   It also brings in every contract merged after PR #345, including the
+   decision digest and, in the shared workflow, the optional
+   `job_timeout_minutes` input, which replaces the fixed 15-minute job
+   timeout, a step timeout for the app token, and `create-github-app-token`
+   v3.4.0. No re-pin changes a permission, secret, or trigger.
 
 ## Commands
 
