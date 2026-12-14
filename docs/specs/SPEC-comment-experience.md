@@ -370,11 +370,17 @@ still holds.
 **Status: approved for planning and execution by the maintainer,
 2026-12-13.** Item 1 is implemented for
 [#537](https://github.com/andrewpucci/dependency-update-advisor/issues/537) and
-[#538](https://github.com/andrewpucci/dependency-update-advisor/issues/538),
-pending review and merge. The replay and re-pin
-([#539](https://github.com/andrewpucci/dependency-update-advisor/issues/539),
-[#540](https://github.com/andrewpucci/dependency-update-advisor/issues/540))
-wait for a replay that can run. It covers only
+[#538](https://github.com/andrewpucci/dependency-update-advisor/issues/538) and
+merged in
+[PR #542](https://github.com/andrewpucci/dependency-update-advisor/pull/542).
+The replay
+([#539](https://github.com/andrewpucci/dependency-update-advisor/issues/539))
+ran as a fresh run under item 3 and is
+[recorded on #412](https://github.com/andrewpucci/dependency-update-advisor/issues/412#issuecomment-7683789490):
+it passed the re-pin gate but missed half the limit, so #412 stays open. The
+re-pin
+([#540](https://github.com/andrewpucci/dependency-update-advisor/issues/540))
+is implemented, pending review and merge. It covers only
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)'s
 acceptance items still open after the compaction wording merged in
 [PR #434](https://github.com/andrewpucci/dependency-update-advisor/pull/434).
@@ -444,7 +450,10 @@ which omits nothing.
    findings, references, or model text. If that isn't enough, a fresh
    no-write R1 run on an open Dependabot PR in this repository, on the
    candidate revision, may satisfy the re-pin gate in item 4. Its own counts
-   are the ones checked. It cannot close #412.
+   are the ones checked. It cannot close #412. The recording was not
+   available, and no Dependabot PR was open, so on 2026-12-13 the maintainer
+   accepted closed PR #276, read as open at the recording's head `91de180`
+   and bound to the recording's CI run, as that open PR.
 4. **Re-pin gate and #412 closure.** These are separate:
    - The R1 caller is re-pinned when the replay's comment is the normal
      comment within `limit:comment.maxBodyCodeUnits`, and names every member
@@ -460,7 +469,7 @@ which omits nothing.
      #412 on any input other than the recording.
 5. **Re-pin target.** The target is the passing `main` revision the replay
    ran against. It must contain the derived cap (PR #425, `8aeda5e`) and the
-   compaction (PR #434, `b402468`). The caller is pinned to `f74a920` today,
+   compaction (PR #434, `b402468`). The caller was pinned to `f74a920`,
    so the re-pin also brings in every contract merged after PR #345,
    including the decision digest. In the shared workflow these include the
    `job_timeout_minutes` input, which replaces the fixed 15-minute job
