@@ -38,8 +38,10 @@
  * `workflow-parse` (L11, workflow parse heap) reads each parse-probe shape (WORKFLOW_PARSE_SHAPES
  * in core.ts) at limit:w2.actions.maxFileBytes on the production path, `workflow-read.ts register`
  * with the production limits, and bisects the smallest --max-old-space-size at which the read
- * completes, with a 1 MiB semi space, three times side by side, keeping the largest. It prints, per
- * shape, the outcome and that minimum less the heap the loaded modules hold (`workflow-read.ts
+ * completes, with a 1 MiB semi space, three times side by side, keeping the largest. Near that size
+ * the read completes only sometimes, so it then steps up a MiB at a time until 20 runs in a row
+ * complete (core.confirmedMinimum). It prints, per shape, the outcome and that confirmed minimum
+ * less the heap the loaded modules hold (`workflow-read.ts
  * baseline`), in bytes and per input byte, and then the worst shape: the rate
  * limit:runner.heapBytesPerWorkflowByte records.
  *
@@ -217,9 +219,10 @@ async function readMinimum(reader: string, shape: string): Promise<number> {
 /**
  * Per parse-probe shape at its reader's file cap, the heap the production read takes: the smallest
  * old space at which `workflow-read.ts <reader> <shape>` completes (`register` for the workflow
- * reader, `dependabot` for the Dependabot one), the most of
- * PEAK_INVOCATIONS bisections run side by side, less the heap the loaded modules hold (the
- * baseline the heap test adds the parse term to), in bytes and per input byte, with the outcome.
+ * reader, `dependabot` for the Dependabot one), from the most of PEAK_INVOCATIONS bisections run
+ * side by side, stepped up until core.CONFIRMING_RUNS runs all complete, less the heap the loaded
+ * modules hold (the baseline the heap test adds the parse term to), in bytes and per input byte,
+ * with the outcome.
  */
 async function workflowParsePeaks(reader: 'register' | 'dependabot') {
   const baseline = await workflowRead(['baseline']);
@@ -233,7 +236,16 @@ async function workflowParsePeaks(reader: 'register' | 'dependabot') {
     const minima = await Promise.all(
       Array.from({ length: PEAK_INVOCATIONS }, async () => readMinimum(reader, shape)),
     );
-    const peakBytes = Math.max(...minima) * MIB - modules;
+    const confirmed = await core.confirmedMinimum(
+      async (mib) => (await workflowRead([reader, shape], mib)) !== null,
+      Math.max(...minima),
+      Math.floor(limit('runner.heapBytes') / MIB),
+      core.CONFIRMING_RUNS,
+      PEAK_INVOCATIONS,
+    );
+    if (confirmed === null)
+      throw new Error(`${shape} never completes ${core.CONFIRMING_RUNS} runs`);
+    const peakBytes = confirmed.value * MIB - modules;
     lines.push({
       node: process.version,
       reader: reader === 'register' ? 'actions' : 'dependabot',
@@ -241,6 +253,8 @@ async function workflowParsePeaks(reader: 'register' | 'dependabot') {
       ...read,
       modulesHeapUsed: modules,
       minimumMib: minima,
+      confirmedMib: confirmed.value,
+      passedOverMib: confirmed.passedOver,
       peakBytes,
       peakPerByte: peakBytes / read.bytes,
     });
