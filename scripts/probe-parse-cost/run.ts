@@ -41,9 +41,8 @@
  * completes, with a 1 MiB semi space, three times side by side, keeping the largest. Near that size
  * the read completes only sometimes, so it then steps up a MiB at a time until 20 runs in a row
  * complete (core.confirmedMinimum). It prints, per shape, the outcome and that confirmed minimum
- * less the heap the loaded modules hold (`workflow-read.ts
- * baseline`), in bytes and per input byte, and then the worst shape: the rate
- * limit:runner.heapBytesPerWorkflowByte records.
+ * less the heap the loaded modules hold (`workflow-read.ts baseline`), in bytes and per input
+ * byte, and then the worst shape: the rate limit:runner.heapBytesPerWorkflowByte records.
  *
  * `dependabot-parse` bisects the same shapes the same way through the production Dependabot path,
  * `workflow-read.ts dependabot`: each behind a `version: 2` line at limit:dependabot.maxFileBytes,

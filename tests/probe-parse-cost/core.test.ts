@@ -132,6 +132,11 @@ test('the parse-peak minimum steps up from a lucky bisection until every run com
     passedOver: [],
   });
   expect(await confirmedMinimum(async () => false, 98, 100, 20, 3)).toBeNull();
+  // The limit itself is tried.
+  expect(await confirmedMinimum(async (value) => value >= 100, 98, 100, 20, 3)).toEqual({
+    value: 100,
+    passedOver: [98, 99],
+  });
 });
 
 test('claim lines have exactly the asked length', () => {
