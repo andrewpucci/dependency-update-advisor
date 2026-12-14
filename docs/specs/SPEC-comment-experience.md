@@ -494,6 +494,86 @@ clean. The replay has no committed command, so its record on #412 is the
 evidence for items 2, 3, 4, and 6. The caller re-pin commit is the evidence
 for item 5.
 
+### Link and finding compaction revision (#412)
+
+**Status: draft, 2026-12-14. Not approved.** Scoped to
+[#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412),
+which stays open. On 2026-12-14 the maintainer chose a renderer-only step
+first, short link labels by source type, and acceptance by a fixture saving
+confirmed by one live replay. Effort tier: L. It amends Proposed contract
+item 1 and the citation labels that every section renders. It does not
+change model text, the required-record set, `limit:comment.maxBodyCodeUnits`,
+or any rule in Amendment boundaries.
+
+**Evidence.** Two fresh no-write replays on `main`, with the input that
+item 3 above accepts, rendered the normal comment and named every required
+record. Sanitized measurements, in code units:
+
+| Part of the required body                      | Replay 2 (126 follow-ups) | Replay 3 (139 follow-ups) |
+| ---------------------------------------------- | ------------------------: | ------------------------: |
+| Required body                                  |                    62,314 |                    68,835 |
+| Decision coverage                              |                    27,090 |                    27,091 |
+| Finding lines (71)                             |                    23,643 |                    23,643 |
+| Finding lines that differ only by link (lines) |                        63 |                        63 |
+| Non-blocking follow-ups                        |                    33,441 |                    41,203 |
+| Model follow-up text                           |                    16,291 |                    18,555 |
+| Links on follow-ups (labels, URLs, separators) |                    10,709 |                    15,639 |
+
+In replay 3, 197 links carry 8,180 code units of label and 13,157 of URL.
+Many labels repeat the package name and version that the line already
+shows.
+Merging the finding lines that differ only by their link, with each member
+keeping its own links, saves about 7,400. Labels of about 10 code units
+save about 6,500 more in replay 3 and about 5,000 in replay 2. Together
+they bring replay 3 to about 55,000 and replay 2 to about 50,000.
+That is still over half the limit (43,690). Model text and URLs are about
+32,000 of replay 3 and are out of the renderer's reach, so this revision
+cannot close #412 by itself.
+
+1. **Merge findings that differ only by citation.** Findings with identical
+   kind, rationale, applicability, and severity render as one line, even
+   when their citations differ. A citation shared by every member stays once
+   at the end of the line, as today. A citation that differs follows the
+   member it belongs to, so each member keeps exactly the citations it had.
+   Findings that differ in any other rendered field stay separate. Every
+   other part of Proposed contract item 1 holds.
+2. **Short citation labels.** Each citation, linked or not, is labeled by
+   its kind of source with a short fixed label, for example `metadata`,
+   `changelog`, `comparison`, or `publication time`. A label never contains
+   a package name, version, or ref. The plan picks the words, one per kind
+   of source. URLs, link vetting, escaping, and which sources are cited are
+   unchanged.
+3. **Acceptance.**
+   - **Fixture.** A committed fixture shaped from the replay 3 breakdown:
+     about 140 follow-ups with a median of about 125 characters, 71 finding
+     lines of which 63 differ only by their link in at least four groups,
+     and about 200 linked citations whose titles average about 41 code
+     units. Its required body is at least 12,000 code units smaller than on
+     the base revision, which the test records with its revision. It names
+     every member with a required record, every unresolved unit, and every
+     follow-up.
+   - **Named mutations** fail it: merging findings that differ in kind,
+     rationale, applicability, or severity; dropping a member's own
+     citation; attaching a citation to the wrong member; a label that
+     contains the package name or version; and dropping or changing a URL.
+   - **Live confirmation.** One fresh no-write replay on the candidate
+     revision, with the same input, renders the normal comment and names
+     every required record. Its sanitized breakdown is recorded on #412, as
+     item 6 above describes. It does not close #412, and its numbers are
+     not a pass condition, because the model's follow-ups vary from run to
+     run.
+4. **What comes next.** Reaching half the limit needs a separate decision
+   on model follow-ups within Amendment boundaries: moving them out of the
+   required set, bounding their length in M1 validation, or relaxing the
+   half-limit target. Rendering repeated URLs once, as Markdown reference
+   links, was not measured and is not part of this revision.
+
+Verification for this revision: the item 3 fixture and its named mutations,
+plus the preserved checks above. On the implementation revision, run
+`npm test -- --run`, `npm run check`, `npm run lint`, `npm run format:check`,
+and `npm run check:limits`. Then run `npm run build` and confirm the tree is
+clean.
+
 ### Amendment boundaries
 
 - **Always:** account for every required decision-bearing record, name every

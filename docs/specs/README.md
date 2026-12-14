@@ -289,6 +289,9 @@ By convention, specs are value-free: they cite a register entry as
   (#537, #538) is merged, the local R1 replay (#539) is recorded on #412,
   and the R1 re-pin (#540) is merged. The replay missed half the limit, so
   #412 stays open.
+  A renderer-only
+  [link and finding compaction revision](SPEC-comment-experience.md#link-and-finding-compaction-revision-412)
+  is a draft, 2026-12-14.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide
