@@ -380,7 +380,9 @@ ran as a fresh run under item 3 and is
 it passed the re-pin gate but missed half the limit, so #412 stays open. The
 re-pin
 ([#540](https://github.com/andrewpucci/dependency-update-advisor/issues/540))
-is implemented, pending review and merge. It covers only
+is merged in
+[PR #543](https://github.com/andrewpucci/dependency-update-advisor/pull/543).
+It covers only
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)'s
 acceptance items still open after the compaction wording merged in
 [PR #434](https://github.com/andrewpucci/dependency-update-advisor/pull/434).
