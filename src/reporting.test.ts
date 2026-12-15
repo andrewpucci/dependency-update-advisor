@@ -909,6 +909,14 @@ test('renders a validated actionable capability with local context and upstream 
     .split('## New capabilities to adopt now')[1]
     .split('## ')[0];
   expect(capabilitySection).toContain(`](<${capability.sourceUrl}>)`);
+  // The optional sections keep source titles (#412 link and finding compaction revision, item 2).
+  const cited = snapshot.inventory.packet.sources.find(
+    (source) => source.id === capability.sourceId,
+  )!;
+  if (cited.provenance.kind !== 'upstream') throw new Error('capability source provenance');
+  expect(capabilitySection).toContain(
+    `[${renderedTitle(cited.provenance.title)}](<${capability.sourceUrl}>)`,
+  );
   const otherSource = snapshot.inventory.packet.sources.find(
     (source) =>
       source.provenance.kind === 'upstream' &&
@@ -3901,6 +3909,84 @@ test('labels every source kind as the link compaction table gives', async () => 
       ).toBe(
         entry === null ? null : typeof entry === 'string' ? entry : entry[side === 'base' ? 0 : 1],
       );
+});
+
+test('keeps source titles on Package assessments reason citations', async () => {
+  const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
+  const { preparedSnapshot } = await import('./analysis/contract.js');
+  const { analyzeDecisionUnits } = await import('./analysis/batches.js');
+  const { analyzeMistralBatch } = await import('./analysis/mistral.js');
+  const { input, scenario } = await analysisScenario();
+  const cited: { title: string; url: string }[] = [];
+  const analysis = await analyzeDecisionUnits(
+    {
+      ...input,
+      config: parseReviewConfig(
+        JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+      ),
+    },
+    { apiKey: 'test', deadlineMs: 700_000 },
+    {
+      now: () => 0,
+      analyze: (batch, options) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async () => {
+            const snapshot = preparedSnapshot(batch)!;
+            const document = analysisDocument(batch);
+            // Each assessment's reason cites its first member's proposed publication time.
+            for (const assessment of document.assessments) {
+              const unit = snapshot.units.find((item) => item.alias === assessment.unitId)!;
+              const member = snapshot.members.find(
+                (entry) => entry.id === unit.value.members[0].id,
+              )!;
+              const source = snapshot.sources.find(
+                (entry) =>
+                  member.value.evidence.publishTime?.sourceIds.includes(entry.id) &&
+                  entry.value.provenance.kind === 'upstream' &&
+                  entry.value.provenance.subjects.some(
+                    (subject) => subject.memberId === member.id && subject.side === 'head',
+                  ),
+              );
+              if (!source || source.value.provenance.kind !== 'upstream') continue;
+              cited.push(source.value.provenance);
+              assessment.reason.references.push({
+                kind: 'source',
+                sourceId: source.alias,
+                memberId: member.alias,
+                side: 'head',
+                category: 'publishTime',
+              });
+            }
+            return Response.json({
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: { role: 'assistant', content: JSON.stringify(document) },
+                },
+              ],
+            });
+          },
+        }),
+    },
+  );
+  if (!analysis.ok) throw new Error('analysis fixture failed');
+  const result = renderDecisionBrief({
+    binding: input.inventory.packet.binding,
+    generatedAt: '2026-11-08T00:00:00.000Z',
+    coverage: analysis.coverage,
+    records: analysis.records,
+    analysisUnavailable: analysis.analysisUnavailable,
+    signalAttempts: scenario.result.attempts,
+    signalBinding: scenario.result.binding,
+  });
+  if (!result.ok) throw new Error('render failed');
+  const assessments = result.body.split('## Package assessments')[1].split('\n## ')[0];
+  expect(cited.length).toBeGreaterThan(0);
+  for (const { title, url } of cited)
+    expect(assessments).toContain(`[${renderedTitle(title)}](<${new URL(url).href}>)`);
+  expect(assessments).not.toContain('[publication time](<');
 });
 
 test('keeps source titles on Reasons-not-to-merge citations', async () => {
