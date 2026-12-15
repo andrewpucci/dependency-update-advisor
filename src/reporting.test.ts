@@ -3611,6 +3611,15 @@ function citationsOf(packet: ReplayRender['packet'], sourceId: string, memberId:
     .map((subject) => ({ kind: source.kind, side: subject.side }) as Citation);
 }
 
+/**
+ * The side a finding line labels a citation by: the proposed side when the source names it for the
+ * member, since its link is then the proposed document, else the base side.
+ */
+function findingSideOf(packet: ReplayRender['packet'], sourceId: string, memberId: string) {
+  const sides = citationsOf(packet, sourceId, memberId).map((citation) => citation.side);
+  return sides.includes('head') ? ('head' as const) : ('base' as const);
+}
+
 function followupReferencesOf(render: ReplayRender['render']) {
   return render.records.flatMap(
     (record) => record.assessment?.followups.flatMap((followup) => followup.references) ?? [],
@@ -3747,7 +3756,11 @@ test('the replay-shaped fixture holds every case the link and finding checks nee
   // a finding line or a follow-up; the uncitable kinds from none.
   const cited: Citation[] = [
     ...packet.findings.flatMap((finding) =>
-      finding.references.flatMap((id) => citationsOf(packet, id, finding.memberId)),
+      // The side each finding citation renders with.
+      finding.references.map((id) => ({
+        kind: citationsOf(packet, id, finding.memberId)[0].kind,
+        side: findingSideOf(packet, id, finding.memberId),
+      })),
     ),
     ...followupReferencesOf(render).flatMap((reference) =>
       reference.kind === 'source'
@@ -3844,7 +3857,7 @@ test('labels each finding citation by its source kind and side', async () => {
       expectedCitation(packet, {
         kind: 'source',
         sourceId: id,
-        side: citationsOf(packet, id, finding.memberId)[0].side!,
+        side: findingSideOf(packet, id, finding.memberId),
       }),
     );
     expect(
@@ -4090,6 +4103,23 @@ function uncitedTail(line: string) {
   return tailOf(line).replace(CITATION, '').trimEnd();
 }
 
+test('labels a finding citation of a source naming both sides by its proposed side', async () => {
+  const { REPLAY_RANGED_RATIONALE } = await import('../tests/parity/replay-shape.js');
+  const { packet, lines } = await renderReplayShape();
+  const finding = packet.findings.find((item) => item.rationale === REPLAY_RANGED_RATIONALE)!;
+  expect(finding).toBeDefined();
+  const source = packet.sources.find((item) => item.id === finding.references[0])!;
+  if (source.provenance.kind !== 'upstream') throw new Error('ranged release provenance');
+  expect(source.kind).toBe('release');
+  const sides = source.provenance.subjects
+    .filter((subject) => subject.memberId === finding.memberId)
+    .map((subject) => subject.side);
+  expect(sides).toEqual(['base', 'head']);
+  const line = lines.find((item) => item.includes(`: ${renderedText(REPLAY_RANGED_RATIONALE)}`))!;
+  expect(line).toContain(`[proposed release](<${new URL(source.provenance.url).href}>)`);
+  expect(line).not.toContain('base release');
+});
+
 test('merges findings that differ only by citation into one line', async () => {
   const { packet, lines } = await renderReplayShape();
   const sentences = lines.map(uncitedTail);
@@ -4124,7 +4154,7 @@ test("keeps each member's own citations on a merged finding line", async () => {
             expectedCitation(packet, {
               kind: 'source',
               sourceId: id,
-              side: citationsOf(packet, id, finding.memberId)[0].side!,
+              side: findingSideOf(packet, id, finding.memberId),
             }),
           ),
         ),
@@ -4157,7 +4187,7 @@ test('ends a merged finding line with the citations every member shares, once', 
   const shared = expectedCitation(packet, {
     kind: 'source',
     sourceId: sharedIds[0],
-    side: citationsOf(packet, sharedIds[0], findings[0].memberId)[0].side!,
+    side: findingSideOf(packet, sharedIds[0], findings[0].memberId),
   });
   const line = lines.find((item) => item.includes(`: ${renderedText(REPLAY_SHARED_RATIONALE)}`))!;
   expect(memberGroupsOf(line)).toHaveLength(2);

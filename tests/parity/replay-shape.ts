@@ -45,6 +45,8 @@ export const REPLAY_RATIONALE_VARIANT =
   'The public registry records this exact proposed version publication time for this child.';
 export const REPLAY_CONTEXT_PATH = 'src/uses-child.ts';
 export const REPLAY_SHARED_RATIONALE = 'Both members resolve from the same proposed lockfile.';
+/** An informational finding on the `rangeRelease` child that cites its ranged release. */
+export const REPLAY_RANGED_RATIONALE = 'The cited release notes cover both locked versions.';
 
 function nameOf(change: Change) {
   const side = change.to ?? change.from;
@@ -117,8 +119,9 @@ export function shapeForReplay(packet: Packet, expected: PacketExpected) {
   const ranged = child(REPLAY_CASES.rangeRelease);
   const rangedFrom = versionOf(ranged.from)!;
   const rangedTo = versionOf(ranged.to)!;
+  const rangedRelease = sourceOf(packet, ranged, 'release', 'head');
   replace(
-    withProvenance(sourceOf(packet, ranged, 'release', 'head'), {
+    withProvenance(rangedRelease, {
       range: { from: rangedFrom, to: rangedTo },
       subjects: [
         { memberId: ranged.id, side: 'base', value: rangedFrom },
@@ -248,6 +251,16 @@ export function shapeForReplay(packet: Packet, expected: PacketExpected) {
       ['base', 'head'],
     ),
     risk(REPLAY_CASES.kind, { kind: 'malware' }, 'malware', ['head']),
+    {
+      id: `replay:${REPLAY_CASES.rangeRelease}:ranged`,
+      kind: 'informational',
+      memberId: ranged.id,
+      references: [rangedRelease.id],
+      rationale: REPLAY_RANGED_RATIONALE,
+      detail: 'One release document spans both versions.',
+      remediation: [],
+      validation: [],
+    } as Finding,
     shared(left, [lockfile(left, 'to')]),
     shared(right, [lockfile(right, 'to'), lockfile(right, 'from')]),
     {

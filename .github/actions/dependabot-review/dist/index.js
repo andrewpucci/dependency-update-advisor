@@ -29828,7 +29828,8 @@ function findingLines(r) {
 		const citations = finding.references.map((id) => {
 			const source = input.coverage.inventory.packet.sources.find((item) => item.id === id);
 			if (!source || !source.memberIds.includes(finding.memberId)) throw new RenderFailure("reference");
-			const side = source.provenance.kind === "file" ? source.provenance.revision : source.provenance.kind === "upstream" ? source.provenance.subjects.find((subject) => subject.memberId === finding.memberId)?.side : void 0;
+			const sides = source.provenance.kind === "upstream" ? source.provenance.subjects.filter((subject) => subject.memberId === finding.memberId).map((subject) => subject.side) : [];
+			const side = source.provenance.kind === "file" ? source.provenance.revision : sides.includes("head") ? "head" : sides[0];
 			if (side !== "base" && side !== "head") throw new RenderFailure("reference");
 			return reference({
 				kind: "source",

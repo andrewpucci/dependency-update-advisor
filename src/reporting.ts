@@ -1003,13 +1003,19 @@ function findingLines(r: Review): string[] {
         const source = input.coverage.inventory.packet.sources.find((item) => item.id === id);
         if (!source || !source.memberIds.includes(finding.memberId))
           throw new RenderFailure('reference');
+        // A source naming both sides links the proposed document, so it is cited on that side.
+        const sides =
+          source.provenance.kind === 'upstream'
+            ? source.provenance.subjects
+                .filter((subject) => subject.memberId === finding.memberId)
+                .map((subject) => subject.side)
+            : [];
         const side =
           source.provenance.kind === 'file'
             ? source.provenance.revision
-            : source.provenance.kind === 'upstream'
-              ? source.provenance.subjects.find((subject) => subject.memberId === finding.memberId)
-                  ?.side
-              : undefined;
+            : sides.includes('head')
+              ? 'head'
+              : sides[0];
         if (side !== 'base' && side !== 'head') throw new RenderFailure('reference');
         return reference(
           {
