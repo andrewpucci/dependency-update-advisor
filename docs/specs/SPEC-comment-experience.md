@@ -642,6 +642,84 @@ the implementation revision, run `npm test -- --run`, `npm run check`,
 `npm run lint`, `npm run format:check`, and `npm run check:limits`. Then run
 `npm run build` and confirm the tree is clean.
 
+### Closure basis revision (#412)
+
+**Status: draft, 2026-12-14.** Scoped to
+[#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412).
+On 2026-12-14 the maintainer chose to reset the closure target rather than
+compact model follow-ups further. Effort tier: L, because it amends the
+approved Compaction acceptance revision. It amends the #412 closure bullet in
+that revision's item 4 and item 4 of the Link and finding compaction
+revision. It changes no code, no test, no limit, and no rule in Amendment
+boundaries.
+
+**Why the current terms can't be met.** #412 closes when the required body
+on the recorded R1 input is at most half `limit:comment.maxBodyCodeUnits`
+(43,690 code units). The 2026-11-21 recording is not available, and item 3
+of the Compaction acceptance revision says a fresh run cannot close #412. No
+compaction can therefore close it as written.
+
+**Evidence.** Two fresh no-write replays after the link and finding
+compaction, with the input that item 3 of the Compaction acceptance revision
+accepts, rendered the normal comment and named every required record,
+unresolved unit, and follow-up. Sanitized measurements, in code units:
+
+| Measurement                           | Replay 4 (`19b3ade`) | Replay 5 (`89cdadd`) |
+| ------------------------------------- | -------------------: | -------------------: |
+| Required body                         |               47,671 |               46,735 |
+| Unresolved units                      |                   24 |                   24 |
+| Follow-ups                            |                   90 |                   93 |
+| Model follow-up text                  |               15,266 |               13,717 |
+| URLs repeated after their first link  |         not measured |                1,872 |
+| Follow-up text repeating another unit |         not measured |                2,819 |
+
+Both are below the 49,429 baseline that #348 reported, and both are over
+half the limit. Replay 3 had 139 follow-ups on an earlier revision; with the
+link and finding compaction applied, its required body is estimated at about
+55,900, so the follow-up count alone moves a run by several thousand code
+units. The levers left within Amendment boundaries are small next to that:
+reference-style links for repeated URLs save at most the 1,872 above, and
+listing a repeated follow-up once at most 2,819, which also merges
+model-authored text. Making follow-ups optional would omit actions, which
+Amendment boundaries never allow, and shortening them in M1 validation would
+lower the approved `limit:analysis.followupBytes` and fail whole replies.
+
+**What the target protected.** The 2026-11-24 decision on #412 set half the
+limit to leave room for a PR about twice R1's size. Item 1 of the Compaction
+acceptance revision now checks that directly: the merged twice-R1 fixture
+renders the normal comment and names every record. Above the limit, the
+decision digest keeps every unit visible and the full review goes to the step
+summary, as Proposed contract item 5 says.
+
+1. **New closure basis.** #412 closes when all of these hold:
+   - The twice-R1 fixture (item 1 of the Compaction acceptance revision) is
+     merged. It is, in #542.
+   - The R1 caller is re-pinned past the derived limit. It is, in #543.
+   - A fresh no-write replay on `main`, with the input item 3 of the
+     Compaction acceptance revision accepts, renders the normal comment,
+     names every member with a required record, every unresolved unit, and
+     every follow-up, and has a required body below the 49,429 baseline. Its
+     sanitized breakdown is recorded on #412, as item 6 of that revision
+     describes. Replay 5 above meets this; recording it on #412 is the step
+     that remains.
+
+   The required body is measured as before: the required sections without
+   the omission notice.
+
+2. **Half the limit is no longer a closure condition.** It stays a reported
+   figure in each replay record, not a pass condition, because follow-up
+   counts vary from run to run. This replaces the closure bullet in item 4
+   of the Compaction acceptance revision, and item 4 of the Link and finding
+   compaction revision.
+3. **Not pursued.** Reference-style links for repeated URLs, listing a
+   repeated follow-up once, optional follow-ups, and shorter follow-ups,
+   whether asked for in the prompt or enforced in M1 validation. Each needs
+   its own decision; the first is within Amendment boundaries, and the
+   others are Ask first or would change a boundary.
+
+Verification for this revision: `npm run lint:md`, `npm run format:check`,
+`npm run check:limits`, and `git diff --check`.
+
 ### Amendment boundaries
 
 - **Always:** account for every required decision-bearing record, name every
