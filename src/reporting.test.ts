@@ -2241,8 +2241,30 @@ function timeoutOnFirstFive(memberIndex: number, category: string) {
     : null;
 }
 
+/** Finding-line citations: links, and the unlinked file labels. */
+const CITATION = /\[[^\]]*\]\(<[^>]*>\)|(?:base|proposed) file/gu;
+
+/** A finding line's member names, without the citations each group of members carries. */
 function namesPart(line: string) {
-  return line.slice(2, line.indexOf(' — '));
+  return memberGroupsOf(line)
+    .map((group) => group.names)
+    .join(', ');
+}
+
+/** A finding line's groups of members, each with the citations listed after its names. */
+function memberGroupsOf(line: string) {
+  return line
+    .slice(2, line.indexOf(' — '))
+    .split('; ')
+    .map((group) => ({
+      names: group.replace(CITATION, '').trimEnd(),
+      citations: group.match(CITATION) ?? [],
+    }));
+}
+
+/** The citations that end a finding line: those every member on it shares. */
+function sharedCitationsOf(line: string) {
+  return tailOf(line).match(CITATION) ?? [];
 }
 
 function tailOf(line: string) {
@@ -2269,6 +2291,7 @@ function citationKey(
   throw new Error(`unexpected provenance ${source.provenance.kind}`);
 }
 
+// Citations are not part of the key since the #412 link and finding compaction revision.
 test('merges findings that share every rendered field into one line each', async () => {
   const { packet, lines } = await renderLargeInventory();
   const keys = new Set(
@@ -2278,7 +2301,6 @@ test('merges findings that share every rendered field into one line each', async
         finding.rationale,
         'applicability' in finding ? (finding.applicability ?? null) : null,
         'severity' in finding ? (finding.severity ?? null) : null,
-        ...finding.references.map((id) => citationKey(packet, id)),
       ]),
     ),
   );
@@ -2399,28 +2421,6 @@ test('keeps findings that differ only in kind, applicability, or severity on sep
     expect(x, label).toBeGreaterThanOrEqual(0);
     expect(y, label).toBeGreaterThanOrEqual(0);
     expect(x, label).not.toBe(y);
-  }
-});
-
-test('keeps release-metadata findings with differing upstream URLs on separate lines', async () => {
-  const { packet, lines } = await renderLargeInventory();
-  const urlsByRationale = new Map<string, Set<string>>();
-  for (const finding of packet.findings) {
-    const keys = finding.references.map((id) => citationKey(packet, id));
-    const bucket = urlsByRationale.get(finding.rationale) ?? new Set<string>();
-    for (const key of keys) bucket.add(key);
-    urlsByRationale.set(finding.rationale, bucket);
-  }
-  const differing = [...urlsByRationale].filter(([, urls]) => urls.size > 1);
-  expect(differing.length).toBeGreaterThan(0);
-  for (const [rationale] of differing) {
-    const rendered = lines.filter((line) => line.includes(`: ${rationale}`));
-    const distinct = new Set(
-      packet.findings
-        .filter((finding) => finding.rationale === rationale)
-        .map((finding) => finding.references.map((id) => citationKey(packet, id)).join('\n')),
-    );
-    expect(rendered).toHaveLength(distinct.size);
   }
 });
 
@@ -3239,11 +3239,12 @@ test('never lists a partial member on a checked line', async () => {
 
 test('keeps checked-none-found lines when optional detail is omitted', async () => {
   const followupText = (i: number, name: string) =>
-    `Follow-up for ${name} (${i}): ${'Confirm the recorded evidence with a fresh lookup. '.repeat(5)}`.slice(
+    `Follow-up for ${name} (${i}): ${'Confirm the recorded evidence with a fresh lookup. '.repeat(7)}`.slice(
       0,
-      270,
+      340,
     );
-  // Two follow-ups per unit put the long-text body just over the comment limit.
+  // Two follow-ups per unit put the long-text body just over the comment limit (with finding lines
+  // merged by sentence, #412 link and finding compaction revision).
   const plain = await renderLargeInventory({ followups: 71, followupsPerUnit: 2 });
   const pressured = await renderLargeInventory({
     followups: 71,
@@ -3651,17 +3652,22 @@ test('the replay-shaped fixture matches replay 3 and names every required record
   }
   expect(followupUnits).toBe(REPLAY_3.children);
 
-  // About 70 finding lines, most differing from another only by a citation.
-  expect(lines.length).toBeGreaterThanOrEqual(60);
-  expect(lines.length).toBeLessThanOrEqual(80);
-  const uncited = lines.map((line) =>
-    tailOf(line)
-      .replace(/\[[^\]]*\]\(<[^>]*>\)/gu, '')
-      .replace(/(?:Base|Proposed) repository file evidence/gu, '')
-      .trimEnd(),
-  );
-  const repeated = uncited.filter((tail) => uncited.indexOf(tail) !== uncited.lastIndexOf(tail));
-  expect(repeated.length * 2).toBeGreaterThan(lines.length);
+  // About 70 finding lines on the base revision, which kept findings whose citations differ
+  // apart; most of them differ from another only by a citation.
+  const baseLines = new Map<string, string>();
+  for (const finding of packet.findings)
+    baseLines.set(
+      JSON.stringify([
+        findingKey(finding),
+        ...finding.references.map((id) => citationKey(packet, id)),
+      ]),
+      findingKey(finding),
+    );
+  expect(baseLines.size).toBeGreaterThanOrEqual(60);
+  expect(baseLines.size).toBeLessThanOrEqual(80);
+  const sentences = [...baseLines.values()];
+  const repeated = sentences.filter((key) => sentences.indexOf(key) !== sentences.lastIndexOf(key));
+  expect(repeated.length * 2).toBeGreaterThan(baseLines.size);
   // Every finding names its member on a finding line.
   for (const finding of packet.findings) {
     const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
@@ -3972,6 +3978,109 @@ test('keeps source titles on Reasons-not-to-merge citations', async () => {
   for (const { title, url } of cited)
     expect(reasons).toContain(`[${renderedTitle(title)}](<${new URL(url).href}>)`);
   expect(reasons).not.toContain('[publication time](<');
+});
+
+/** A finding's sentence as its line renders it, after the names and without citations. */
+function findingSentence(finding: ReplayRender['packet']['findings'][number]) {
+  const readable = (value: string) =>
+    renderedText(
+      value
+        .replace(
+          /([a-z])([A-Z])/gu,
+          (_, lower: string, upper: string) => `${lower} ${upper.toLowerCase()}`,
+        )
+        .replaceAll('_', ' '),
+    );
+  const applicability = 'applicability' in finding ? readable(finding.applicability) : '';
+  const severity = 'severity' in finding && finding.severity ? renderedText(finding.severity) : '';
+  return ` — ${readable(finding.kind)}: ${renderedText(finding.rationale)} ${applicability} ${severity}`.trimEnd();
+}
+
+/** A finding line's sentence, without the citations that end it. */
+function uncitedTail(line: string) {
+  return tailOf(line).replace(CITATION, '').trimEnd();
+}
+
+test('merges findings that differ only by citation into one line', async () => {
+  const { packet, lines } = await renderReplayShape();
+  const sentences = lines.map(uncitedTail);
+  expect(new Set(sentences).size, 'one line per sentence').toBe(lines.length);
+  expect(new Set(sentences)).toEqual(new Set(packet.findings.map(findingSentence)));
+});
+
+test("keeps each member's own citations on a merged finding line", async () => {
+  const { packet, lines, render } = await renderReplayShape();
+  const members = render.coverage.inventory.units.flatMap((unit) => unit.members);
+  const findings = new Map<string, (typeof packet.findings)[number][]>();
+  for (const finding of packet.findings) {
+    const key = JSON.stringify([finding.memberId, findingSentence(finding)]);
+    findings.set(key, [...(findings.get(key) ?? []), finding]);
+  }
+  expect(
+    [...findings.values()].some((own) => own.length > 1),
+    'a member with two findings',
+  ).toBe(true);
+  for (const own of findings.values()) {
+    const member = members.find((item) => item.id === own[0].memberId)!;
+    const line = lines.find((item) => uncitedTail(item) === findingSentence(own[0]))!;
+    expect(line, member.name).toBeDefined();
+    const groups = memberGroupsOf(line).filter((group) =>
+      entryPattern(render, member).test(group.names),
+    );
+    expect(groups, `${member.name} in one group`).toHaveLength(1);
+    const expected = [
+      ...new Set(
+        own.flatMap((finding) =>
+          finding.references.map((id) =>
+            expectedCitation(packet, {
+              kind: 'source',
+              sourceId: id,
+              side: citationsOf(packet, id, finding.memberId)[0].side!,
+            }),
+          ),
+        ),
+      ),
+    ].sort();
+    expect([...groups[0].citations, ...sharedCitationsOf(line)].sort(), member.name).toEqual(
+      expected,
+    );
+  }
+  // Members whose citations are identical are listed together.
+  for (const line of lines) {
+    const groups = memberGroupsOf(line);
+    expect(new Set(groups.map((group) => JSON.stringify(group.citations))).size, line).toBe(
+      groups.length,
+    );
+  }
+});
+
+test('ends a merged finding line with the citations every member shares, once', async () => {
+  const { REPLAY_SHARED_RATIONALE } = await import('../tests/parity/replay-shape.js');
+  const { packet, lines } = await renderReplayShape();
+  const findings = packet.findings.filter(
+    (finding) => finding.rationale === REPLAY_SHARED_RATIONALE,
+  );
+  expect(new Set(findings.map((finding) => finding.memberId)).size).toBe(2);
+  const sharedIds = findings[0].references.filter((id) =>
+    findings.every((finding) => finding.references.includes(id)),
+  );
+  expect(sharedIds).toHaveLength(1);
+  const shared = expectedCitation(packet, {
+    kind: 'source',
+    sourceId: sharedIds[0],
+    side: citationsOf(packet, sharedIds[0], findings[0].memberId)[0].side!,
+  });
+  const line = lines.find((item) => item.includes(`: ${renderedText(REPLAY_SHARED_RATIONALE)}`))!;
+  expect(memberGroupsOf(line)).toHaveLength(2);
+  expect(sharedCitationsOf(line)).toEqual([shared]);
+  expect(line.split(shared)).toHaveLength(2);
+  // On every line, a shared citation appears only at its end.
+  for (const item of lines)
+    for (const citation of sharedCitationsOf(item))
+      expect(
+        memberGroupsOf(item).flatMap((group) => group.citations),
+        item,
+      ).not.toContain(citation);
 });
 
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {

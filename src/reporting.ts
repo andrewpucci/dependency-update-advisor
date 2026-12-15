@@ -961,14 +961,40 @@ function displayName(r: Review, member: DecisionUnit['members'][number]): string
   return shared ? `${text(member.name)} (${uncheckedQualifier(r, member)})` : text(member.name);
 }
 
-/** Everything after the names; findings with the same tail share one line. */
-function findingTail(finding: DecisionUnit['findings'][number], citations: string[]): string {
-  return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${'applicability' in finding ? readableLabel(finding.applicability) : ''} ${'severity' in finding && finding.severity ? text(finding.severity) : ''} ${citations.join(' ')}`;
+/**
+ * The sentence after the names, without citations; findings with the same sentence share one
+ * line whatever their citations (#412 link and finding compaction revision, item 1).
+ */
+function findingSentence(finding: DecisionUnit['findings'][number]): string {
+  return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${'applicability' in finding ? readableLabel(finding.applicability) : ''} ${'severity' in finding && finding.severity ? text(finding.severity) : ''}`;
+}
+
+/**
+ * One finding line: members with identical citations are listed together, followed by those
+ * citations; the citations every member shares end the line once. Each member keeps exactly its
+ * own citations.
+ */
+function findingLine(sentence: string, members: readonly { name: string; citations: string[] }[]) {
+  const shared = members[0].citations.filter((citation) =>
+    members.every((member) => member.citations.includes(citation)),
+  );
+  const groups = new Map<string, { names: string[]; citations: string[] }>();
+  for (const member of members) {
+    const own = member.citations.filter((citation) => !shared.includes(citation));
+    const key = JSON.stringify(own);
+    const group = groups.get(key) ?? { names: [], citations: own };
+    group.names.push(member.name);
+    groups.set(key, group);
+  }
+  const names = [...groups.values()]
+    .map((group) => [group.names.join(', '), ...group.citations].join(' '))
+    .join('; ');
+  return `- ${names}${sentence} ${shared.join(' ')}`.trimEnd();
 }
 
 function findingLines(r: Review): string[] {
   const { input, units } = r;
-  const groups = new Map<string, Map<string, string>>();
+  const groups = new Map<string, Map<string, { name: string; citations: string[] }>>();
   for (const unit of units) {
     for (const finding of unit.findings) {
       const member = unit.members.find((item) => item.id === finding.memberId);
@@ -999,13 +1025,16 @@ function findingLines(r: Review): string[] {
           true,
         );
       });
-      const tail = findingTail(finding, citations);
-      const members = groups.get(tail) ?? new Map<string, string>();
-      if (!members.has(member.id)) members.set(member.id, displayName(r, member));
-      groups.set(tail, members);
+      const sentence = findingSentence(finding);
+      const members = groups.get(sentence) ?? new Map();
+      const entry = members.get(member.id) ?? { name: displayName(r, member), citations: [] };
+      for (const citation of citations)
+        if (!entry.citations.includes(citation)) entry.citations.push(citation);
+      members.set(member.id, entry);
+      groups.set(sentence, members);
     }
   }
-  return [...groups].map(([tail, members]) => `- ${[...members.values()].join(', ')}${tail}`);
+  return [...groups].map(([sentence, members]) => findingLine(sentence, [...members.values()]));
 }
 
 function assessmentLines({ input, units, summary }: Review): string[] {
