@@ -494,6 +494,150 @@ clean. The replay has no committed command, so its record on #412 is the
 evidence for items 2, 3, 4, and 6. The caller re-pin commit is the evidence
 for item 5.
 
+### Link and finding compaction revision (#412)
+
+**Status: approved for planning by the maintainer, 2026-12-14,** after
+the fresh-context review below. Plan and execution approval remain separate
+gates. Scoped to
+[#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412),
+which stays open. On 2026-12-14 the maintainer chose a renderer-only step
+first, short labels for citations in finding lines and follow-ups only, and
+acceptance by structural checks with one live replay that reports the size
+change. A fresh-context review of the first draft the same day found the
+label scope, the label definition, and the acceptance checks wanting; this
+revision answers it. Effort tier: L. It amends Proposed contract item 1, the
+matching mutation in Required verification, and the citation labels in
+finding lines and Non-blocking follow-ups. It does not change model text,
+the required-record set, `limit:comment.maxBodyCodeUnits`, blocker or queue
+text, or any rule in Amendment boundaries.
+
+**Evidence.** Two fresh no-write replays on `main` (`7752b44`), with the
+input that item 3 of the Compaction acceptance revision accepts, rendered
+the normal comment and named every required record. Sanitized measurements,
+in code units. Indented rows are part of the row above them.
+
+| Part of the required body                  | Replay 2 (126 follow-ups) | Replay 3 (139 follow-ups) |
+| ------------------------------------------ | ------------------------: | ------------------------: |
+| Required body                              |                    62,314 |                    68,835 |
+| Decision coverage                          |                    27,090 |                    27,091 |
+| &nbsp;&nbsp;Finding lines (71 lines)       |                    23,643 |                    23,643 |
+| Non-blocking follow-ups                    |                    33,441 |                    41,203 |
+| &nbsp;&nbsp;Model follow-up text           |                    16,291 |                    18,555 |
+| &nbsp;&nbsp;Citations after follow-up text |                    10,709 |                    15,639 |
+
+Citations after follow-up text include link labels, URLs, unlinked file labels,
+separators, and line ends. Replay 3 also counted links: 197 links, 69 of them
+on finding lines and the rest on follow-ups, carry 8,180 code units of rendered
+label and 13,157 of URL. Of the 71 finding lines, 63 differ from another only
+by a URL; with every citation removed, they fall into four groups whose
+repeated sentences come to 7,423 code units. Labels built from titles such as
+`${name} ${version} metadata` repeat the package name the line already shows,
+and give the only version or side on the line.
+
+Estimates for replay 3: the merge in item 1 saves about 7,400, and the labels
+in item 2 about 5,000, bringing it to about 57,000. Replay 2 did not count
+links, so its figures are estimated from replay 3: finding lines are
+identical, so the merge saves the same, and the labels save about 4,000,
+bringing it to about 51,000. Both stay over half the limit (43,690). Model
+text and URLs, about 32,000 of replay 3, are unchanged by this revision, so
+it cannot close #412 by itself.
+
+1. **Merge findings that differ only by citation.** Findings with identical
+   kind, rationale, applicability, and severity render as one line, even
+   when their citations differ. Members whose citations are identical are
+   listed together, followed by those citations once; a citation that every
+   member shares ends the line once. Each member keeps exactly the
+   citations it had, including a member with several findings in the same
+   group. Findings that differ in any other rendered field stay separate.
+   This replaces "identical … rendered citations" in Proposed contract
+   item 1, and narrows the Required verification mutation "merging records
+   that differ in any rendered field or citation" to findings that differ in
+   kind, rationale, applicability, or severity. It retires two tests in
+   `src/reporting.test.ts`: "keeps release-metadata findings with differing
+   upstream URLs on separate lines", and the citation part of the key in
+   "merges findings that share every rendered field into one line each".
+   Every other part of Proposed contract item 1 holds.
+2. **Short citation labels in finding lines and follow-ups.** There, each
+   citation is labeled by its source's kind, with the side where the table
+   gives one:
+
+   | Source kind      | Label                                  |
+   | ---------------- | -------------------------------------- |
+   | `file`           | `base file` or `proposed file`         |
+   | `file-list`      | `file list`                            |
+   | `comparison`     | `dependency comparison`                |
+   | `dependabot`     | `Dependabot description`               |
+   | `release`        | `base release` or `proposed release`   |
+   | `compare`        | `upstream comparison`                  |
+   | `metadata`       | `base metadata` or `proposed metadata` |
+   | `install-script` | `install scripts`                      |
+   | `publishTime`    | `publication time`                     |
+   | `deprecation`    | `deprecation`                          |
+   | `trust`          | `trust`                                |
+   | `publisher`      | `publisher`                            |
+   | `advisory`       | the advisory title, unchanged          |
+   | `malware`        | the malware record title, unchanged    |
+
+   A repository-context citation keeps `Repository context:` and its path.
+   Reasons not to merge, the Decision queue, and the optional sections keep
+   their current labels, so no blocker text changes. URLs, link vetting,
+   escaping, and which sources are cited are unchanged. The labels still
+   say what each link leads to, as §3.2 and O1's descriptive-link rule ask,
+   and context stays labeled apart from upstream evidence, as §2.4 asks.
+   Changelog context is a `metadata` source, so it reads as metadata.
+
+3. **Acceptance.** There is no size bar; the checks below fix the structure
+   that produces the saving.
+   - **Fixture.** A committed fixture shaped from the replay 3 breakdown: as
+     many follow-ups as replay 3 had, with a median of about 125 characters,
+     and about 70 finding lines on the base revision, most differing from
+     another only by a URL. It also contains findings that differ in exactly
+     one of kind, rationale, applicability, or severity and have different
+     citations; a member with two findings in the same group; a citation shared
+     by every member of a group; every source kind in the table that real
+     collectors can cite from a finding line or a follow-up, with both sides
+     for `file`, `release`, and `metadata`; a repository-context citation; and
+     an advisory citation. It names every member with a required record, every
+     unresolved unit, and every follow-up. A kind in the table that the fixture
+     cannot reach that way has a direct check of its table entry instead; the
+     maintainer accepted this on 2026-12-14, after planning found that
+     `comparison`, `compare`, `dependabot`, and `file-list` are not cited there
+     in the existing scenarios.
+   - **Positive checks.** Findings that differ only by citation render as
+     one line. Every citation label in finding lines and follow-ups equals
+     its table entry. No source title, other than an advisory or malware
+     record title, appears in finding lines or follow-ups. Labels in
+     Reasons not to merge are unchanged.
+   - **Named mutations** fail it: merging findings that differ in kind,
+     rationale, applicability, or severity; leaving findings that differ only
+     by citation on separate lines; dropping a member's own citation,
+     including the second citation of a member with two findings in one
+     group; attaching a citation to the wrong member; a generic label such as
+     `source` for every citation; a label that keeps the title; one label for
+     base and proposed; shortening labels in Reasons not to merge; and
+     dropping or changing a URL.
+   - **Preserved checks.** The escaping check for hostile source titles
+     stays meaningful: it is restated for the sections that still render
+     titles and for advisory and malware titles.
+   - **Live replay.** One fresh no-write replay on the candidate revision,
+     with the same input, renders the normal comment and names every
+     required record. Its sanitized breakdown, including the required body,
+     is recorded on #412, as item 6 of the Compaction acceptance revision
+     describes. It reports the size change; it is not a pass condition,
+     because the model's follow-ups vary from run to run, and it does not
+     close #412.
+4. **What comes next.** Reaching half the limit needs a separate decision
+   on model follow-ups within Amendment boundaries: moving them out of the
+   required set, bounding their length in M1 validation, or relaxing the
+   half-limit target. Rendering repeated URLs once, as Markdown reference
+   links, was not measured and is not part of this revision.
+
+Verification for this revision: the item 3 fixture, positive checks, and
+named mutations, plus the preserved checks above as item 1 narrows them. On
+the implementation revision, run `npm test -- --run`, `npm run check`,
+`npm run lint`, `npm run format:check`, and `npm run check:limits`. Then run
+`npm run build` and confirm the tree is clean.
+
 ### Amendment boundaries
 
 - **Always:** account for every required decision-bearing record, name every
