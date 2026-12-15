@@ -523,14 +523,14 @@ in code units. Indented rows are part of the row above them.
 | &nbsp;&nbsp;Model follow-up text           |                    16,291 |                    18,555 |
 | &nbsp;&nbsp;Citations after follow-up text |                    10,709 |                    15,639 |
 
-Citations after follow-up text include link labels, URLs, unlinked file
-labels, separators, and line ends. Replay 3 also counted links: 197 links
-(69 on finding lines, 128 on follow-ups) carry 8,180 code units of rendered
-label and 13,157 of URL. Of the 71 finding lines, 63 differ from another
-only by a URL; with every citation removed, they fall into four groups whose
-repeated sentences come to 7,423 code units. Labels built from titles such
-as `${name} ${version} metadata` repeat the package name the line already
-shows, and give the only version or side on the line.
+Citations after follow-up text include link labels, URLs, unlinked file labels,
+separators, and line ends. Replay 3 also counted links: 197 links, 69 of them
+on finding lines and the rest on follow-ups, carry 8,180 code units of rendered
+label and 13,157 of URL. Of the 71 finding lines, 63 differ from another only
+by a URL; with every citation removed, they fall into four groups whose
+repeated sentences come to 7,423 code units. Labels built from titles such as
+`${name} ${version} metadata` repeat the package name the line already shows,
+and give the only version or side on the line.
 
 Estimates for replay 3: the merge in item 1 saves about 7,400, and the labels
 in item 2 about 5,000, bringing it to about 57,000. Replay 2 did not count
@@ -586,17 +586,17 @@ it cannot close #412 by itself.
 
 3. **Acceptance.** There is no size bar; the checks below fix the structure
    that produces the saving.
-   - **Fixture.** A committed fixture shaped from the replay 3 breakdown:
-     about 140 follow-ups with a median of about 125 characters, and about
-     70 finding lines on the base revision, most differing from another only
-     by a URL. It also contains findings that differ in exactly one of kind,
-     rationale, applicability, or severity and have different citations; a
-     member with two findings in the same group; a citation shared by every
-     member of a group; every source kind in the table, cited from a finding
-     line or a follow-up, with both sides for `file`, `release`, and
-     `metadata`; a repository-context citation; and an advisory citation.
-     It names every member with a required record, every unresolved unit,
-     and every follow-up.
+   - **Fixture.** A committed fixture shaped from the replay 3 breakdown: as
+     many follow-ups as replay 3 had, with a median of about 125 characters,
+     and about 70 finding lines on the base revision, most differing from
+     another only by a URL. It also contains findings that differ in exactly
+     one of kind, rationale, applicability, or severity and have different
+     citations; a member with two findings in the same group; a citation shared
+     by every member of a group; every source kind in the table, cited from a
+     finding line or a follow-up, with both sides for `file`, `release`, and
+     `metadata`; a repository-context citation; and an advisory citation. It
+     names every member with a required record, every unresolved unit, and
+     every follow-up.
    - **Positive checks.** Findings that differ only by citation render as
      one line. Every citation label in finding lines and follow-ups equals
      its table entry. No source title, other than an advisory or malware
