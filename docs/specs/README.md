@@ -291,7 +291,7 @@ By convention, specs are value-free: they cite a register entry as
   #412 stays open.
   A renderer-only
   [link and finding compaction revision](SPEC-comment-experience.md#link-and-finding-compaction-revision-412)
-  is a draft, 2026-12-14.
+  is approved for planning, 2026-12-14.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide

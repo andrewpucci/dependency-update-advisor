@@ -496,14 +496,16 @@ for item 5.
 
 ### Link and finding compaction revision (#412)
 
-**Status: draft, 2026-12-14. Not approved.** Scoped to
+**Status: approved for planning by the maintainer, 2026-12-14,** after
+the fresh-context review below. Plan and execution approval remain separate
+gates. Scoped to
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412),
 which stays open. On 2026-12-14 the maintainer chose a renderer-only step
 first, short labels for citations in finding lines and follow-ups only, and
 acceptance by structural checks with one live replay that reports the size
 change. A fresh-context review of the first draft the same day found the
 label scope, the label definition, and the acceptance checks wanting; this
-draft answers it. Effort tier: L. It amends Proposed contract item 1, the
+revision answers it. Effort tier: L. It amends Proposed contract item 1, the
 matching mutation in Required verification, and the citation labels in
 finding lines and Non-blocking follow-ups. It does not change model text,
 the required-record set, `limit:comment.maxBodyCodeUnits`, blocker or queue
