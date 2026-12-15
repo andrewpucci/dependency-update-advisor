@@ -648,10 +648,11 @@ the implementation revision, run `npm test -- --run`, `npm run check`,
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412).
 On 2026-12-14 the maintainer chose to reset the closure target rather than
 compact model follow-ups further. Effort tier: L, because it amends the
-approved Compaction acceptance revision. It amends the #412 closure bullet in
-that revision's item 4 and item 4 of the Link and finding compaction
-revision. It changes no code, no test, no limit, and no rule in Amendment
-boundaries.
+approved Compaction acceptance revision. It amends, in that revision, the
+sentence "It cannot close #412." in item 3 and the #412 closure bullets in
+item 4; and, in the Link and finding compaction revision, "and it does not
+close #412" in item 3 and all of item 4. It changes no code, no test, no
+limit, and no rule in Amendment boundaries.
 
 **Why the current terms can't be met.** #412 closes when the required body
 on the recorded R1 input is at most half `limit:comment.maxBodyCodeUnits`
@@ -685,32 +686,39 @@ Amendment boundaries never allow, and shortening them in M1 validation would
 lower the approved `limit:analysis.followupBytes` and fail whole replies.
 
 **What the target protected.** The 2026-11-24 decision on #412 set half the
-limit to leave room for a PR about twice R1's size. Item 1 of the Compaction
-acceptance revision now checks that directly: the merged twice-R1 fixture
-renders the normal comment and names every record. Above the limit, the
-decision digest keeps every unit visible and the full review goes to the step
-summary, as Proposed contract item 5 says.
+limit to leave room for a PR about twice R1's size. Two checks now cover that
+room without it. Item 1 of the Compaction acceptance revision shows that twice
+R1's counts render as the normal comment; its synthetic mix is lighter than
+real R1, so it shows counts, not size. For size, a PR whose required body is
+over the limit still gets the decision digest, which keeps every unit
+visible, with the full review in the step summary, as Proposed contract item
+5 says. Half the limit was a margin before that fallback, not a condition
+for correct output.
 
 1. **New closure basis.** #412 closes when all of these hold:
    - The twice-R1 fixture (item 1 of the Compaction acceptance revision) is
      merged. It is, in #542.
-   - The R1 caller is re-pinned past the derived limit. It is, in #543.
-   - A fresh no-write replay on `main`, with the input item 3 of the
+   - The R1 caller is re-pinned past the derived cap. It is, in #543.
+   - A fresh no-write replay on a `main` revision that includes the link and
+     finding compaction (#551), with the input item 3 of the
      Compaction acceptance revision accepts, renders the normal comment,
      names every member with a required record, every unresolved unit, and
      every follow-up, and has a required body below the 49,429 baseline. Its
      sanitized breakdown is recorded on #412, as item 6 of that revision
-     describes. Replay 5 above meets this; recording it on #412 is the step
-     that remains.
+     describes. Replays 4 and 5 above both meet this, and replay 4 is
+     already [recorded on #412](https://github.com/andrewpucci/dependency-update-advisor/issues/412#issuecomment-7721106531).
 
    The required body is measured as before: the required sections without
    the omission notice.
 
 2. **Half the limit is no longer a closure condition.** It stays a reported
    figure in each replay record, not a pass condition, because follow-up
-   counts vary from run to run. This replaces the closure bullet in item 4
-   of the Compaction acceptance revision, and item 4 of the Link and finding
-   compaction revision.
+   counts vary from run to run. This replaces the #412 closure bullets in
+   item 4 of the Compaction acceptance revision, and item 4 of the Link and
+   finding compaction revision. A fresh run may close #412 under item 1, which
+   replaces "It cannot close #412." in item 3 of the Compaction acceptance
+   revision and "and it does not close #412" in item 3 of the Link and
+   finding compaction revision.
 3. **Not pursued.** Reference-style links for repeated URLs, listing a
    repeated follow-up once, optional follow-ups, and shorter follow-ups,
    whether asked for in the prompt or enforced in M1 validation. Each needs
