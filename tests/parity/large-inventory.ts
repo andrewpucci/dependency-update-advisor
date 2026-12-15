@@ -10,6 +10,7 @@ import { formDecisionUnits, type UnitInventory } from '../../src/units.js';
 import { analysisDocument, analysisScenario } from './analysis.js';
 import { atSettings } from '../support/settings.js';
 import type { SignalScenarioOptions } from './policy-signals.js';
+import { replayConfig, replayFollowupReferences, shapeForReplay } from './replay-shape.js';
 
 const CHILD_CATEGORIES = ['upstream', 'vulnerability', 'malware', 'installScript'];
 
@@ -33,6 +34,11 @@ export type LargeInventoryOptions = {
   followupText?: (index: number, name: string) => string;
   /** Each follow-up cites its unit's first member's lockfile source, alternating proposed and base. */
   followupCitations?: boolean;
+  /**
+   * Reshapes the packet with every case the #412 link and finding checks need (replay-shape.ts),
+   * and has follow-ups cite the unit's upstream, lockfile, and context references instead.
+   */
+  replayShape?: boolean;
   /** Passed to the signal scenario: its retained-bytes budget, needed past about 196 children. */
   retainedBytes?: number;
   /** Adopter settings (`limits.<group>.<name>`): the build runs at them and its config carries them. */
@@ -138,6 +144,7 @@ function stubReply(
     followupText: (index: number, name: string) => string;
     followupsPerUnit: number | ((memberIndex: number) => number);
     followupCitations: boolean;
+    replayShape: boolean;
   },
 ) {
   if (batch.unitIds.every((id) => state.unresolved.has(id)))
@@ -150,10 +157,14 @@ function stubReply(
     const unit = snapshot.units.find((item) => item.alias === entry.unitId)!;
     const base = state.followupText(state.order.get(unit.id)!, state.names.get(unit.id)!);
     const side = state.order.get(unit.id)! % 2 ? 'base' : 'head';
-    const references = state.followupCitations
+    const citations = state.followupCitations
       ? [lockfileReference(snapshot, unit.value, side)]
       : [];
     const childIndex = state.childOrder.get(unit.id);
+    const references = (index: number) =>
+      state.replayShape
+        ? replayFollowupReferences(snapshot, unit.value, childIndex, index)
+        : citations;
     const length =
       typeof state.followupsPerUnit === 'number'
         ? state.followupsPerUnit
@@ -166,7 +177,7 @@ function stubReply(
         analysisLimits().followupBytes,
       ),
       blocking: false,
-      references,
+      references: references(index),
     }));
     return { ...entry, followups };
   });
@@ -223,10 +234,19 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
     options.evidence ?? (() => null),
     childCount - followups,
   );
-  const validated = validateReviewPacket(edited, scenario.fixture.expected);
-  if (!validated.ok) throw new Error('large inventory packet failed validation');
+  const shaped = options.replayShape
+    ? shapeForReplay(edited, scenario.fixture.expected)
+    : { packet: edited, expected: scenario.fixture.expected };
+  const validated = validateReviewPacket(shaped.packet, shaped.expected);
+  if (!validated.ok)
+    throw new Error(`large inventory packet failed validation: ${JSON.stringify(validated.error)}`);
   const inventory = formDecisionUnits(validated.packet);
-  const input = { ...base, inventory, unitIds: inventory.units.map((unit) => unit.id) };
+  const input = {
+    ...base,
+    ...(options.replayShape ? { config: replayConfig(base.config) } : {}),
+    inventory,
+    unitIds: inventory.units.map((unit) => unit.id),
+  };
   const childOrder = new Map(
     validated.packet.changes.filter(isChild).map((change, index) => [change.id, index]),
   );
@@ -247,6 +267,7 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
     followupText: options.followupText ?? followupText,
     followupsPerUnit: options.followupsPerUnit ?? 1,
     followupCitations: options.followupCitations ?? false,
+    replayShape: options.replayShape ?? false,
   };
   const analysis = await analyzeDecisionUnits(
     input,

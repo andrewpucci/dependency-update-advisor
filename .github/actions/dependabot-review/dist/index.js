@@ -29355,11 +29355,39 @@ function contextReference(ref, input) {
 	if (index === void 0 || index < 0) throw new RenderFailure("reference");
 	return `Repository context: ${text(ref.path)}`;
 }
-function fileReference(ref, revision) {
+/**
+* Citation labels in finding lines and follow-ups, by source kind: one label, or base then
+* proposed; null keeps the record's title (SPEC-comment-experience.md, link and finding compaction
+* revision, item 2). Other sections keep source titles.
+*/
+const CITATION_LABELS = {
+	file: ["base file", "proposed file"],
+	"file-list": "file list",
+	comparison: "dependency comparison",
+	dependabot: "Dependabot description",
+	release: ["base release", "proposed release"],
+	compare: "upstream comparison",
+	metadata: ["base metadata", "proposed metadata"],
+	"install-script": "install scripts",
+	publishTime: "publication time",
+	deprecation: "deprecation",
+	trust: "trust",
+	publisher: "publisher",
+	advisory: null,
+	malware: null
+};
+/** The short label for a citation of this source kind on this side, or null to keep its title. */
+function citationLabel(kind, side) {
+	const entry = CITATION_LABELS[kind];
+	return typeof entry === "string" || entry === null ? entry : entry[side === "base" ? 0 : 1];
+}
+function fileReference(ref, revision, short) {
 	if (revision !== ref.side || ref.url !== null) throw new RenderFailure("reference");
+	if (short) return citationLabel("file", ref.side);
 	return ref.side === "base" ? "Base repository file evidence" : "Proposed repository file evidence";
 }
-function reference(ref, unit, input) {
+/** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
+function reference(ref, unit, input, short = false) {
 	if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure("reference");
 	const packet = input.coverage.inventory.packet;
 	if (ref.kind === "context") return contextReference(ref, input);
@@ -29368,11 +29396,11 @@ function reference(ref, unit, input) {
 	const side = ref.side === "base" ? change?.from : change?.to;
 	if (!source || source.status === "unavailable" || !source.memberIds.includes(ref.memberId) || !side) throw new RenderFailure("reference");
 	if (!(change?.evidence[ref.category]?.sourceIds.includes(source.id) || unit.findings.some((finding) => finding.memberId === ref.memberId && finding.references.includes(source.id) && ref.category === source.kind) || source.provenance.kind === "file" && source.id === side.sourceId && ref.category === source.kind)) throw new RenderFailure("reference");
-	if (source.provenance.kind === "file") return fileReference(ref, source.provenance.revision);
+	if (source.provenance.kind === "file") return fileReference(ref, source.provenance.revision, short);
 	if (source.provenance.kind !== "upstream" || source.provenance.url !== ref.url) throw new RenderFailure("reference");
 	const version = "ref" in side ? side.ref : "version" in side ? side.version : null;
 	if (!source.provenance.subjects.some((subject) => subject.memberId === ref.memberId && subject.side === ref.side && subject.value === version)) throw new RenderFailure("reference");
-	return vettedLink(source.provenance.title, ref.url);
+	return vettedLink((short ? citationLabel(source.kind, ref.side) : null) ?? source.provenance.title, ref.url);
 }
 function assessmentSourceForSide(unit, link, side, input) {
 	const packet = input.coverage.inventory.packet;
@@ -29764,9 +29792,32 @@ function coverageLines(r) {
 function displayName(r, member) {
 	return r.units.flatMap((unit) => unit.members).some((item) => item.id !== member.id && item.name === member.name) ? `${text(member.name)} (${uncheckedQualifier(r, member)})` : text(member.name);
 }
-/** Everything after the names; findings with the same tail share one line. */
-function findingTail(finding, citations) {
-	return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${"applicability" in finding ? readableLabel(finding.applicability) : ""} ${"severity" in finding && finding.severity ? text(finding.severity) : ""} ${citations.join(" ")}`;
+/**
+* The sentence after the names, without citations; findings with the same sentence share one
+* line whatever their citations (#412 link and finding compaction revision, item 1).
+*/
+function findingSentence(finding) {
+	return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${"applicability" in finding ? readableLabel(finding.applicability) : ""} ${"severity" in finding && finding.severity ? text(finding.severity) : ""}`;
+}
+/**
+* One finding line: members with identical citations are listed together, followed by those
+* citations; the citations every member shares end the line once. Each member keeps exactly its
+* own citations.
+*/
+function findingLine(sentence, members) {
+	const shared = members[0].citations.filter((citation) => members.every((member) => member.citations.includes(citation)));
+	const groups = /* @__PURE__ */ new Map();
+	for (const member of members) {
+		const own = member.citations.filter((citation) => !shared.includes(citation));
+		const key = JSON.stringify(own);
+		const group = groups.get(key) ?? {
+			names: [],
+			citations: own
+		};
+		group.names.push(member.name);
+		groups.set(key, group);
+	}
+	return `- ${[...groups.values()].map((group) => [group.names.join(", "), ...group.citations].join(" ")).join("; ")}${sentence} ${shared.join(" ")}`.trimEnd();
 }
 function findingLines(r) {
 	const { input, units } = r;
@@ -29774,10 +29825,11 @@ function findingLines(r) {
 	for (const unit of units) for (const finding of unit.findings) {
 		const member = unit.members.find((item) => item.id === finding.memberId);
 		if (!member || !finding.references.length) throw new RenderFailure("reference");
-		const tail = findingTail(finding, finding.references.map((id) => {
+		const citations = finding.references.map((id) => {
 			const source = input.coverage.inventory.packet.sources.find((item) => item.id === id);
 			if (!source || !source.memberIds.includes(finding.memberId)) throw new RenderFailure("reference");
-			const side = source.provenance.kind === "file" ? source.provenance.revision : source.provenance.kind === "upstream" ? source.provenance.subjects.find((subject) => subject.memberId === finding.memberId)?.side : void 0;
+			const sides = source.provenance.kind === "upstream" ? source.provenance.subjects.filter((subject) => subject.memberId === finding.memberId).map((subject) => subject.side) : [];
+			const side = source.provenance.kind === "file" ? source.provenance.revision : sides.includes("head") ? "head" : sides[0];
 			if (side !== "base" && side !== "head") throw new RenderFailure("reference");
 			return reference({
 				kind: "source",
@@ -29786,13 +29838,19 @@ function findingLines(r) {
 				side,
 				category: source.kind,
 				url: source.provenance.kind === "upstream" ? source.provenance.url : null
-			}, unit, input);
-		}));
-		const members = groups.get(tail) ?? /* @__PURE__ */ new Map();
-		if (!members.has(member.id)) members.set(member.id, displayName(r, member));
-		groups.set(tail, members);
+			}, unit, input, true);
+		});
+		const sentence = findingSentence(finding);
+		const members = groups.get(sentence) ?? /* @__PURE__ */ new Map();
+		const entry = members.get(member.id) ?? {
+			name: displayName(r, member),
+			citations: []
+		};
+		for (const citation of citations) if (!entry.citations.includes(citation)) entry.citations.push(citation);
+		members.set(member.id, entry);
+		groups.set(sentence, members);
 	}
-	return [...groups].map(([tail, members]) => `- ${[...members.values()].join(", ")}${tail}`);
+	return [...groups].map(([sentence, members]) => findingLine(sentence, [...members.values()]));
 }
 function assessmentLines({ input, units, summary }) {
 	if (!input.coverage.counts.assessedUnits) return [];
@@ -29851,7 +29909,7 @@ function followupsByUnit(r, followups) {
 	for (const { unit, followup } of followups) byUnit.set(unit, [...byUnit.get(unit) ?? [], followup]);
 	return [...byUnit].flatMap(([unit, entries]) => {
 		const names = unit.members.map((member) => displayName(r, member)).join(", ");
-		const line = (followup) => `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input)).join(" ")}`;
+		const line = (followup) => `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input, true)).join(" ")}`;
 		if (entries.length === 1) return [`- ${names}: ${line(entries[0])}`];
 		return [`- ${names}:`, ...entries.map((followup) => `  - ${lineStart(line(followup))}`)];
 	});
