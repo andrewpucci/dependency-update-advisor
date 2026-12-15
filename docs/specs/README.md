@@ -291,7 +291,9 @@ By convention, specs are value-free: they cite a register entry as
   #412 stays open.
   A renderer-only
   [link and finding compaction revision](SPEC-comment-experience.md#link-and-finding-compaction-revision-412)
-  is approved for planning, 2026-12-14.
+  is approved for planning and execution, 2026-12-14. It is merged
+  (#547–#549, in #551), and its live replay (#550) is recorded on #412. The
+  replay is still over half the limit, so #412 stays open.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide

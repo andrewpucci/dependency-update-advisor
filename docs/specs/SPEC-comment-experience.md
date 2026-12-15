@@ -497,8 +497,12 @@ for item 5.
 ### Link and finding compaction revision (#412)
 
 **Status: approved for planning by the maintainer, 2026-12-14,** after
-the fresh-context review below. Plan and execution approval remain separate
-gates. Scoped to
+the fresh-context review below, and for execution the same day. Items 1–3
+are implemented in
+[#551](https://github.com/andrewpucci/dependency-update-advisor/pull/551),
+merged 2026-12-14, and the item 3 live replay is
+[recorded on #412](https://github.com/andrewpucci/dependency-update-advisor/issues/412#issuecomment-7721106531).
+Scoped to
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412),
 which stays open. On 2026-12-14 the maintainer chose a renderer-only step
 first, short labels for citations in finding lines and follow-ups only, and
