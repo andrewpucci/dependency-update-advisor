@@ -334,8 +334,8 @@ must satisfy the verification below.
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412#issuecomment-7150562565).**
 It keeps `limit:comment.maxBodyCodeUnits` and the set of required records, and
 targets a required body at or below half that limit on the recorded R1 input.
-The draft [Closure basis revision](#closure-basis-revision-412) would replace
-that target as a closure condition.
+The [Closure basis revision](#closure-basis-revision-412) replaces that
+target as a closure condition.
 It revises the wording above as follows; every rule in Amendment boundaries
 still holds.
 
@@ -646,7 +646,9 @@ the implementation revision, run `npm test -- --run`, `npm run check`,
 
 ### Closure basis revision (#412)
 
-**Status: draft, 2026-12-14.** Scoped to
+**Status: approved by the maintainer, 2026-12-14,** after the fresh-context
+review recorded on its pull request. It changes no code, so it needs no plan.
+Scoped to
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412).
 On 2026-12-14 the maintainer chose to reset the closure target rather than
 compact model follow-ups further. This section and its pull request record

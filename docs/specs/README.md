@@ -295,7 +295,7 @@ By convention, specs are value-free: they cite a register entry as
   (#547–#549, in #551), and its live replay (#550) is recorded on #412. The
   replay is still over half the limit, so #412 stays open.
   A [closure basis revision](SPEC-comment-experience.md#closure-basis-revision-412)
-  that replaces the half-limit closure condition is a draft, 2026-12-14.
+  that replaces the half-limit closure condition is approved, 2026-12-14.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide
