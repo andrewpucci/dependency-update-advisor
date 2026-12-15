@@ -7,7 +7,7 @@ import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { ResolvedReference } from './analysis/validation.js';
 import { limit } from './limits.js';
 import { evidenceGaps } from './policy.js';
-import type { EvidenceReason } from './schema.js';
+import type { EvidenceReason, PacketSource } from './schema.js';
 
 export type DecisionBriefInput = Readonly<{
   binding: ReviewBinding;
@@ -275,17 +275,55 @@ function contextReference(
   return `Repository context: ${text(ref.path)}`;
 }
 
+/**
+ * Citation labels in finding lines and follow-ups, by source kind: one label, or base then
+ * proposed; null keeps the record's title (SPEC-comment-experience.md, link and finding compaction
+ * revision, item 2). Other sections keep source titles.
+ */
+const CITATION_LABELS: Readonly<
+  Record<PacketSource['kind'], string | readonly [base: string, head: string] | null>
+> = {
+  file: ['base file', 'proposed file'],
+  'file-list': 'file list',
+  comparison: 'dependency comparison',
+  dependabot: 'Dependabot description',
+  release: ['base release', 'proposed release'],
+  compare: 'upstream comparison',
+  metadata: ['base metadata', 'proposed metadata'],
+  'install-script': 'install scripts',
+  publishTime: 'publication time',
+  deprecation: 'deprecation',
+  trust: 'trust',
+  publisher: 'publisher',
+  advisory: null,
+  malware: null,
+};
+
+/** The short label for a citation of this source kind on this side, or null to keep its title. */
+export function citationLabel(kind: PacketSource['kind'], side: 'base' | 'head'): string | null {
+  const entry = CITATION_LABELS[kind];
+  return typeof entry === 'string' || entry === null ? entry : entry[side === 'base' ? 0 : 1];
+}
+
 function fileReference(
   ref: Extract<ResolvedReference, { kind: 'source' }>,
   revision: 'base' | 'head' | 'context',
+  short: boolean,
 ): string {
   if (revision !== ref.side || ref.url !== null) throw new RenderFailure('reference');
+  if (short) return citationLabel('file', ref.side)!;
   return ref.side === 'base'
     ? 'Base repository file evidence'
     : 'Proposed repository file evidence';
 }
 
-function reference(ref: ResolvedReference, unit: DecisionUnit, input: DecisionBriefInput): string {
+/** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
+function reference(
+  ref: ResolvedReference,
+  unit: DecisionUnit,
+  input: DecisionBriefInput,
+  short = false,
+): string {
   if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure('reference');
   const packet = input.coverage.inventory.packet;
   if (ref.kind === 'context') return contextReference(ref, input);
@@ -311,7 +349,8 @@ function reference(ref: ResolvedReference, unit: DecisionUnit, input: DecisionBr
       source.id === side.sourceId &&
       ref.category === source.kind);
   if (!linked) throw new RenderFailure('reference');
-  if (source.provenance.kind === 'file') return fileReference(ref, source.provenance.revision);
+  if (source.provenance.kind === 'file')
+    return fileReference(ref, source.provenance.revision, short);
   if (source.provenance.kind !== 'upstream' || source.provenance.url !== ref.url)
     throw new RenderFailure('reference');
   const version = 'ref' in side ? side.ref : 'version' in side ? side.version : null;
@@ -322,7 +361,8 @@ function reference(ref: ResolvedReference, unit: DecisionUnit, input: DecisionBr
     )
   )
     throw new RenderFailure('reference');
-  return vettedLink(source.provenance.title, ref.url);
+  const label = short ? citationLabel(source.kind, ref.side) : null;
+  return vettedLink(label ?? source.provenance.title, ref.url);
 }
 
 function assessmentSourceForSide(
@@ -956,6 +996,7 @@ function findingLines(r: Review): string[] {
           },
           unit,
           input,
+          true,
         );
       });
       const tail = findingTail(finding, citations);
@@ -1044,7 +1085,7 @@ function followupsByUnit(
   return [...byUnit].flatMap(([unit, entries]) => {
     const names = unit.members.map((member) => displayName(r, member)).join(', ');
     const line = (followup: (typeof entries)[number]) =>
-      `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input)).join(' ')}`;
+      `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`;
     if (entries.length === 1) return [`- ${names}: ${line(entries[0])}`];
     return [`- ${names}:`, ...entries.map((followup) => `  - ${lineStart(line(followup))}`)];
   });

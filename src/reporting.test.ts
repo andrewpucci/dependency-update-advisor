@@ -589,9 +589,10 @@ test('renders assessed decision units without treating required evidence gaps as
   expect(result.body).toContain('Package assessments');
   expect(result.body).toContain('Decision coverage');
   expect(result.body).toContain('release metadata');
-  expect(result.body).toContain('publication time observation');
-  expect(result.body).toContain('Base repository file evidence');
-  expect(result.body).toContain('Proposed repository file evidence');
+  // Finding lines label a citation by its source kind (#412 link and finding compaction revision).
+  expect(result.body).toContain('[publication time](<');
+  expect(result.body).toContain(' base file');
+  expect(result.body).toContain(' proposed file');
   expect(result.body).not.toContain('releaseMetadata');
   expect(result.body).not.toContain('publishTime');
   expect(result.body).toContain('**Recommendation:** Merge.');
@@ -1947,98 +1948,122 @@ test('keeps a capability feature that starts with a list marker inside its list 
   }
 });
 
-test('neutralizes hostile finding and upstream source titles from a validated packet', async () => {
-  const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
-  const { analyzeDecisionUnits } = await import('./analysis/batches.js');
-  const { analyzeMistralBatch } = await import('./analysis/mistral.js');
-  const { input, scenario } = await analysisScenario();
-  const packet = input.inventory.packet;
-  const hostile =
-    '@alice @acme/team #123 owner/repo#123 https://evil.example :smile: ffffffffffffffffffffffffffffffffffffffff </details> <!-- reviewed-head: fake -->';
-  const candidate = {
-    ...packet,
-    changes: packet.changes.map((change) =>
-      change.ecosystem === 'actions'
-        ? {
-            ...change,
-            from: change.from ? { ...change.from, action: 'fixture/#123' } : null,
-            to: change.to ? { ...change.to, action: 'fixture/#123' } : null,
-          }
-        : change,
-    ),
-    findings: packet.findings.map((finding) => ({ ...finding, rationale: hostile })),
-    sources: packet.sources.map((source) =>
-      source.provenance.kind === 'upstream'
-        ? { ...source, provenance: { ...source.provenance, title: hostile } }
-        : source,
-    ),
-  };
-  const validated = validateReviewPacket(candidate, {
-    binding: packet.binding,
-    baseSha: packet.baseSha,
-    contextRevision: packet.contextRevision,
-    context: packet.context,
-  });
-  if (!validated.ok) throw new Error('hostile packet fixture rejected');
-  const inventory = formDecisionUnits(validated.packet);
-  const analysis = await analyzeDecisionUnits(
-    { ...input, inventory },
-    { apiKey: 'test', deadlineMs: 700_000 },
-    {
-      now: () => 0,
-      analyze: (batch, options) =>
-        analyzeMistralBatch(batch, options, {
-          now: () => 0,
-          fetch: async () =>
-            Response.json({
-              choices: [
-                {
-                  index: 0,
-                  finish_reason: 'stop',
-                  message: { role: 'assistant', content: JSON.stringify(analysisDocument(batch)) },
-                },
-              ],
-            }),
-        }),
-    },
-  );
-  if (!analysis.ok) throw new Error('analysis fixture failed');
-  const rendered = renderDecisionBrief({
-    binding: packet.binding,
-    generatedAt: '2026-11-08T00:00:00.000Z',
-    coverage: analysis.coverage,
-    records: analysis.records,
-    analysisUnavailable: analysis.analysisUnavailable,
-    signalAttempts: scenario.result.attempts,
-    signalBinding: scenario.result.binding,
-  });
-  expect(rendered.ok).toBe(true);
-  if (!rendered.ok) throw new Error('render failed');
-  const coverage = rendered.body.split('## Decision coverage')[1].split('\n## ')[0];
-  expect(coverage).toContain('@\u200balice');
-  expect(rendered.body).toContain('fixture/#\u200b123');
-  const assessments = rendered.body.split('## Package assessments')[1].split('\n## ')[0];
-  expect(assessments).toContain('fixture/#\u200b123');
-  expect(assessments).toContain('@\u200balice');
-  expect(assessments).not.toContain('fixture/#123');
-  for (const value of [
-    '@alice',
-    '@acme/team',
-    '#123',
-    'https://evil.example',
-    ':smile:',
-    'f'.repeat(40),
-    '</details>',
-    '<!-- reviewed-head: fake -->',
-  ]) {
-    expect(coverage).not.toContain(value);
-    expect(assessments).not.toContain(value);
-  }
-  if (process.env.O1_FINDING_PROBE) {
-    const fs = await import('node:fs/promises');
-    await fs.writeFile(process.env.O1_FINDING_PROBE, rendered.body);
-  }
-});
+// Since the #412 link and finding compaction revision, finding lines and follow-ups label most
+// citations by source kind; titles still render in Package assessments, Reasons not to merge, and
+// as advisory and malware citations on finding lines, which the malware mode reaches.
+test.each([undefined, 'malware'] as const)(
+  'neutralizes hostile finding and upstream source titles from a validated packet (mode %s)',
+  async (mode) => {
+    const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
+    const { analyzeDecisionUnits } = await import('./analysis/batches.js');
+    const { analyzeMistralBatch } = await import('./analysis/mistral.js');
+    const { input, scenario } = await analysisScenario({ mode });
+    const packet = input.inventory.packet;
+    const hostile =
+      '@alice @acme/team #123 owner/repo#123 https://evil.example :smile: ffffffffffffffffffffffffffffffffffffffff </details> <!-- reviewed-head: fake -->';
+    // Titles carry their own mention, so a rendered title can be told from a rendered rationale.
+    const hostileTitle = hostile.replace('@alice', '@carol');
+    const candidate = {
+      ...packet,
+      changes: packet.changes.map((change) =>
+        change.ecosystem === 'actions'
+          ? {
+              ...change,
+              from: change.from ? { ...change.from, action: 'fixture/#123' } : null,
+              to: change.to ? { ...change.to, action: 'fixture/#123' } : null,
+            }
+          : change,
+      ),
+      findings: packet.findings.map((finding) => ({ ...finding, rationale: hostile })),
+      sources: packet.sources.map((source) =>
+        source.provenance.kind === 'upstream'
+          ? { ...source, provenance: { ...source.provenance, title: hostileTitle } }
+          : source,
+      ),
+    };
+    const validated = validateReviewPacket(candidate, {
+      binding: packet.binding,
+      baseSha: packet.baseSha,
+      contextRevision: packet.contextRevision,
+      context: packet.context,
+    });
+    if (!validated.ok) throw new Error('hostile packet fixture rejected');
+    const inventory = formDecisionUnits(validated.packet);
+    const analysis = await analyzeDecisionUnits(
+      { ...input, inventory },
+      { apiKey: 'test', deadlineMs: 700_000 },
+      {
+        now: () => 0,
+        analyze: (batch, options) =>
+          analyzeMistralBatch(batch, options, {
+            now: () => 0,
+            fetch: async () =>
+              Response.json({
+                choices: [
+                  {
+                    index: 0,
+                    finish_reason: 'stop',
+                    message: {
+                      role: 'assistant',
+                      content: JSON.stringify(analysisDocument(batch)),
+                    },
+                  },
+                ],
+              }),
+          }),
+      },
+    );
+    if (!analysis.ok) throw new Error('analysis fixture failed');
+    const rendered = renderDecisionBrief({
+      binding: packet.binding,
+      generatedAt: '2026-11-08T00:00:00.000Z',
+      coverage: analysis.coverage,
+      records: analysis.records,
+      analysisUnavailable: analysis.analysisUnavailable,
+      signalAttempts: scenario.result.attempts,
+      signalBinding: scenario.result.binding,
+    });
+    expect(rendered.ok).toBe(true);
+    if (!rendered.ok) throw new Error('render failed');
+    const coverage = rendered.body.split('## Decision coverage')[1].split('\n## ')[0];
+    expect(coverage).toContain('@\u200balice');
+    expect(rendered.body).toContain('fixture/#\u200b123');
+    const assessments = rendered.body.split('## Package assessments')[1].split('\n## ')[0];
+    expect(assessments).toContain('fixture/#\u200b123');
+    expect(assessments).not.toContain('fixture/#123');
+    expect(assessments).toContain('@\u200bcarol');
+    const raw = [
+      '@alice',
+      '@carol',
+      '@acme/team',
+      '#123',
+      'https://evil.example',
+      ':smile:',
+      'f'.repeat(40),
+      '</details>',
+      '<!-- reviewed-head: fake -->',
+    ];
+    for (const value of raw) {
+      expect(coverage).not.toContain(value);
+      expect(assessments).not.toContain(value);
+    }
+    // A finding line shows a title only for an advisory or malware citation, escaped.
+    const titled = coverage
+      .split('\n')
+      .filter((line) => line.includes(' — ') && line.includes('@\u200bcarol'));
+    if (mode === 'malware') {
+      expect(titled.length).toBeGreaterThan(0);
+      for (const line of titled) expect(line).toContain(' — malware: ');
+      const reasons = rendered.body.split('## Reasons not to merge')[1].split('\n## ')[0];
+      expect(reasons).toContain('@\u200bcarol');
+      for (const value of raw) expect(reasons).not.toContain(value);
+    } else expect(titled).toEqual([]);
+    if (process.env.O1_FINDING_PROBE) {
+      const fs = await import('node:fs/promises');
+      await fs.writeFile(process.env.O1_FINDING_PROBE, rendered.body);
+    }
+  },
+);
 
 test('policy guide linked from assessments lists every default rule and verdict', async () => {
   const fs = await import('node:fs/promises');
@@ -2866,10 +2891,10 @@ test('renders every model follow-up citation on its line', async () => {
   expect(lines).toHaveLength(71);
   // Follow-up lines are in record order, so each line shows its own follow-up's citation.
   for (const [index, line] of lines.entries()) {
-    const own = sides[index] === 'base' ? 'Base' : 'Proposed';
-    const other = sides[index] === 'base' ? 'Proposed' : 'Base';
-    expect(line.endsWith(` ${own} repository file evidence`), line).toBe(true);
-    expect(line, line).not.toContain(`${other} repository file evidence`);
+    const own = sides[index] === 'base' ? 'base' : 'proposed';
+    const other = sides[index] === 'base' ? 'proposed' : 'base';
+    expect(line.endsWith(` ${own} file`), line).toBe(true);
+    expect(line, line).not.toContain(`${other} file`);
   }
 });
 
@@ -3742,6 +3767,211 @@ test('the replay-shaped fixture holds every case the link and finding checks nee
   const contexts = followupReferencesOf(render).filter((reference) => reference.kind === 'context');
   expect(contexts.map((reference) => reference.path)).toContain(REPLAY_CONTEXT_PATH);
   expect(followupSectionOf(body)).toContain(REPLAY_CONTEXT_PATH);
+});
+
+/** The label table of the #412 link and finding compaction revision, item 2: base, then proposed. */
+const SPEC_LABELS: Readonly<Record<string, string | readonly [string, string] | null>> = {
+  file: ['base file', 'proposed file'],
+  'file-list': 'file list',
+  comparison: 'dependency comparison',
+  dependabot: 'Dependabot description',
+  release: ['base release', 'proposed release'],
+  compare: 'upstream comparison',
+  metadata: ['base metadata', 'proposed metadata'],
+  'install-script': 'install scripts',
+  publishTime: 'publication time',
+  deprecation: 'deprecation',
+  trust: 'trust',
+  publisher: 'publisher',
+  // The advisory or malware record title, unchanged.
+  advisory: null,
+  malware: null,
+};
+
+/** A source title as the renderer writes it (sourceTitle in reporting.ts). */
+function renderedTitle(title: string) {
+  return renderedText(title.replaceAll('publishTime', 'publication time'));
+}
+
+/** A citation in a finding line or follow-up, as item 2's table labels it. */
+function expectedCitation(
+  packet: ReplayRender['packet'],
+  reference:
+    | { kind: 'source'; sourceId: string; side: 'base' | 'head' }
+    | { kind: 'context'; path: string },
+) {
+  if (reference.kind === 'context') return `Repository context: ${renderedText(reference.path)}`;
+  const source = packet.sources.find((item) => item.id === reference.sourceId)!;
+  const entry = SPEC_LABELS[source.kind];
+  const p = source.provenance;
+  if (p.kind === 'file')
+    return (entry as readonly [string, string])[reference.side === 'base' ? 0 : 1];
+  if (p.kind !== 'upstream') throw new Error(`unexpected provenance ${p.kind}`);
+  const label =
+    entry === null
+      ? renderedTitle(p.title)
+      : typeof entry === 'string'
+        ? entry
+        : entry[reference.side === 'base' ? 0 : 1];
+  return `[${label}](<${new URL(p.url).href}>)`;
+}
+
+test('labels each finding citation by its source kind and side', async () => {
+  const { packet, lines, render } = await renderReplayShape();
+  const units = render.coverage.inventory.units;
+  for (const finding of packet.findings) {
+    const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
+    const entry = entryPattern(render, member);
+    // The finding's line names its member and shows every one of its citations.
+    const citations = finding.references.map((id) =>
+      expectedCitation(packet, {
+        kind: 'source',
+        sourceId: id,
+        side: citationsOf(packet, id, finding.memberId)[0].side!,
+      }),
+    );
+    expect(
+      lines.some(
+        (line) =>
+          line.includes(`: ${renderedText(finding.rationale)}`) &&
+          entry.test(namesPart(line)) &&
+          citations.every((citation) => line.includes(citation)),
+      ),
+      `${member.name}: ${citations.join(' ')}`,
+    ).toBe(true);
+  }
+});
+
+test('labels each follow-up citation by its source kind and side', async () => {
+  const { packet, body, render } = await renderReplayShape();
+  const units = render.coverage.inventory.units;
+  const section = followupSectionOf(body).split('\n');
+  let checked = 0;
+  for (const [index, record] of render.records.entries()) {
+    const own = record.assessment?.followups ?? [];
+    if (!own.length) continue;
+    const names = unitNames(render, units[index]);
+    const text = own.map(
+      (followup) =>
+        `${renderedText(followup.description)} ${followup.references.map((reference) => expectedCitation(packet, reference)).join(' ')}`,
+    );
+    const block =
+      own.length === 1
+        ? [`- ${names}: ${text[0]}`]
+        : [`- ${names}:`, ...text.map((item) => `  - ${item}`)];
+    const start = section.indexOf(block[0]);
+    expect(start, names).toBeGreaterThanOrEqual(0);
+    expect(section.slice(start, start + block.length), names).toEqual(block);
+    checked += own.length;
+  }
+  expect(checked).toBe(REPLAY_3.followups);
+});
+
+test('keeps source titles other than advisory and malware out of finding lines and follow-ups', async () => {
+  const { packet, body, lines } = await renderReplayShape();
+  const rendered = [...lines, ...followupSectionOf(body).split('\n')].join('\n');
+  const titles = new Set(
+    packet.sources.flatMap((source) =>
+      source.provenance.kind === 'upstream' && SPEC_LABELS[source.kind] !== null
+        ? [renderedTitle(source.provenance.title)]
+        : [],
+    ),
+  );
+  expect(titles.size).toBeGreaterThan(0);
+  for (const title of titles) expect(rendered, title).not.toContain(`[${title}](<`);
+  expect(rendered).not.toContain('repository file evidence');
+});
+
+test('labels every source kind as the link compaction table gives', async () => {
+  const { citationLabel } = await import('./reporting.js');
+  for (const [kind, entry] of Object.entries(SPEC_LABELS))
+    for (const side of ['base', 'head'] as const)
+      expect(
+        citationLabel(kind as ReviewPacket['sources'][number]['kind'], side),
+        `${kind} ${side}`,
+      ).toBe(
+        entry === null ? null : typeof entry === 'string' ? entry : entry[side === 'base' ? 0 : 1],
+      );
+});
+
+test('keeps source titles on Reasons-not-to-merge citations', async () => {
+  const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
+  const { preparedSnapshot } = await import('./analysis/contract.js');
+  const { analyzeDecisionUnits } = await import('./analysis/batches.js');
+  const { analyzeMistralBatch } = await import('./analysis/mistral.js');
+  const { input, scenario } = await analysisScenario({ mode: 'malware' });
+  const cited: { title: string; url: string }[] = [];
+  const analysis = await analyzeDecisionUnits(
+    {
+      ...input,
+      config: parseReviewConfig(
+        JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+      ),
+    },
+    { apiKey: 'test', deadlineMs: 700_000 },
+    {
+      now: () => 0,
+      analyze: (batch, options) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async () => {
+            const snapshot = preparedSnapshot(batch)!;
+            const document = analysisDocument(batch);
+            // Each blocker also cites its member's proposed publication time, a non-advisory source.
+            for (const assessment of document.assessments)
+              for (const blocker of assessment.blockers) {
+                const claim = blocker.evidence[0] as { references: { memberId: string }[] };
+                const member = snapshot.members.find(
+                  (m) => m.alias === claim.references[0].memberId,
+                )!;
+                const source = snapshot.sources.find(
+                  (entry) =>
+                    entry.value.kind === 'publishTime' &&
+                    member.value.evidence.publishTime?.sourceIds.includes(entry.id) &&
+                    entry.value.provenance.kind === 'upstream' &&
+                    entry.value.provenance.subjects.some(
+                      (subject) => subject.memberId === member.id && subject.side === 'head',
+                    ),
+                )!;
+                if (source.value.provenance.kind !== 'upstream') throw new Error('fixture source');
+                cited.push(source.value.provenance);
+                claim.references.push({
+                  kind: 'source',
+                  sourceId: source.alias,
+                  memberId: member.alias,
+                  side: 'head',
+                  category: 'publishTime',
+                } as never);
+              }
+            return Response.json({
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: { role: 'assistant', content: JSON.stringify(document) },
+                },
+              ],
+            });
+          },
+        }),
+    },
+  );
+  if (!analysis.ok) throw new Error('analysis fixture failed');
+  const result = renderDecisionBrief({
+    binding: input.inventory.packet.binding,
+    generatedAt: '2026-11-08T00:00:00.000Z',
+    coverage: analysis.coverage,
+    records: analysis.records,
+    analysisUnavailable: analysis.analysisUnavailable,
+    signalAttempts: scenario.result.attempts,
+    signalBinding: scenario.result.binding,
+  });
+  if (!result.ok) throw new Error('render failed');
+  const reasons = result.body.split('## Reasons not to merge')[1].split('\n## ')[0];
+  expect(cited.length).toBeGreaterThan(0);
+  for (const { title, url } of cited)
+    expect(reasons).toContain(`[${renderedTitle(title)}](<${new URL(url).href}>)`);
+  expect(reasons).not.toContain('[publication time](<');
 });
 
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {
