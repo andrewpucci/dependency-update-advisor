@@ -594,11 +594,15 @@ it cannot close #412 by itself.
      another only by a URL. It also contains findings that differ in exactly
      one of kind, rationale, applicability, or severity and have different
      citations; a member with two findings in the same group; a citation shared
-     by every member of a group; every source kind in the table, cited from a
-     finding line or a follow-up, with both sides for `file`, `release`, and
-     `metadata`; a repository-context citation; and an advisory citation. It
-     names every member with a required record, every unresolved unit, and
-     every follow-up.
+     by every member of a group; every source kind in the table that real
+     collectors can cite from a finding line or a follow-up, with both sides
+     for `file`, `release`, and `metadata`; a repository-context citation; and
+     an advisory citation. It names every member with a required record, every
+     unresolved unit, and every follow-up. A kind in the table that the fixture
+     cannot reach that way has a direct check of its table entry instead; the
+     maintainer accepted this on 2026-12-14, after planning found that
+     `comparison`, `compare`, `dependabot`, and `file-list` are not cited there
+     in the existing scenarios.
    - **Positive checks.** Findings that differ only by citation render as
      one line. Every citation label in finding lines and follow-ups equals
      its table entry. No source title, other than an advisory or malware
