@@ -3530,6 +3530,220 @@ test('the twice-R1 fixture renders the normal comment and names every required r
   expect(coverageSectionOf(body)).toContain(`${assessedCount} assessed decision unit`);
 });
 
+/**
+ * Replay 3 of the #412 link and finding compaction revision (SPEC-comment-experience.md, item 3):
+ * 139 follow-ups of about 125 characters, about 70 finding lines, no unresolved unit, and every
+ * case its checks need, shaped as the real collectors emit them (tests/parity/replay-shape.ts).
+ * 62 members and two same-named copies are 64 follow-up units: 11 with three, the rest with two.
+ */
+const REPLAY_3 = Object.freeze({ members: 62, children: 64, followups: 139 });
+
+function replayFollowupText(index: number, name: string) {
+  return `Confirm the recorded evidence gap for ${name} (unit ${index}) with a fresh lookup, then rerun the dependency review before merging.`;
+}
+
+let replayShape: ReturnType<typeof renderLargeInventory> | undefined;
+/** The replay-shaped fixture, built once: Tasks 2 and 3 of #412 check the same render. */
+function renderReplayShape() {
+  replayShape ??= renderLargeInventory({
+    members: REPLAY_3.members,
+    followups: REPLAY_3.children,
+    followupsPerUnit: (memberIndex) => (memberIndex < 11 ? 3 : 2),
+    followupText: replayFollowupText,
+    replayShape: true,
+  });
+  return replayShape;
+}
+
+type ReplayRender = Awaited<ReturnType<typeof renderReplayShape>>;
+type Citation = { kind: string; side: 'base' | 'head' | null };
+
+/** The table kinds of spec item 2, which no finding or follow-up can cite (schema.ts, M1). */
+const UNCITABLE_KINDS = ['comparison', 'dependabot', 'file-list'];
+const SIDED_KINDS = ['file', 'release', 'metadata'];
+
+/** Each kind and side a source supports for a member: a file's revision, an upstream subject's side. */
+function citationsOf(packet: ReplayRender['packet'], sourceId: string, memberId: string) {
+  const source = packet.sources.find((item) => item.id === sourceId)!;
+  const p = source.provenance;
+  if (p.kind === 'file' && p.revision !== 'context')
+    return [{ kind: source.kind, side: p.revision } as Citation];
+  if (p.kind !== 'upstream') throw new Error(`unexpected provenance ${p.kind}`);
+  return p.subjects
+    .filter((subject) => subject.memberId === memberId)
+    .map((subject) => ({ kind: source.kind, side: subject.side }) as Citation);
+}
+
+function followupReferencesOf(render: ReplayRender['render']) {
+  return render.records.flatMap(
+    (record) => record.assessment?.followups.flatMap((followup) => followup.references) ?? [],
+  );
+}
+
+function findingKey(finding: ReplayRender['packet']['findings'][number]) {
+  return JSON.stringify([
+    finding.kind,
+    finding.rationale,
+    'applicability' in finding ? (finding.applicability ?? null) : null,
+    'severity' in finding ? (finding.severity ?? null) : null,
+  ]);
+}
+
+test('the replay-shaped fixture matches replay 3 and names every required record', async () => {
+  const { packet, body, summary, lines, render } = await renderReplayShape();
+  const units = render.coverage.inventory.units;
+
+  // The normal comment, with no unresolved unit, as replay 3 rendered.
+  expect(summary).toBeUndefined();
+  expect(body).not.toContain('## Decision digest');
+  expect(body.length).toBeLessThanOrEqual(limit('comment.maxBodyCodeUnits'));
+  expect(unresolvedOf(render)).toHaveLength(0);
+
+  // Replay 3's follow-ups: 139 on 64 units, a median of about 125 characters.
+  const followups = render.records.flatMap((record) => record.assessment?.followups ?? []);
+  expect(followups).toHaveLength(REPLAY_3.followups);
+  const lengths = followups.map((followup) => followup.description.length).sort((a, b) => a - b);
+  const median = lengths[Math.floor(lengths.length / 2)];
+  expect(median).toBeGreaterThanOrEqual(115);
+  expect(median).toBeLessThanOrEqual(135);
+  // Each unit's follow-ups open its exact names, as one line or as nested lines in record order.
+  const section = followupSectionOf(body).split('\n');
+  let followupUnits = 0;
+  for (const [index, record] of render.records.entries()) {
+    const own = record.assessment?.followups ?? [];
+    if (!own.length) continue;
+    followupUnits++;
+    const names = unitNames(render, units[index]);
+    const block =
+      own.length === 1
+        ? [`- ${names}: ${renderedText(own[0].description)} `]
+        : [`- ${names}:`, ...own.map((item) => `  - ${renderedText(item.description)} `)];
+    const start = section.findIndex((line) => line.startsWith(block[0]));
+    expect(start, names).toBeGreaterThanOrEqual(0);
+    section
+      .slice(start, start + block.length)
+      .forEach((line, offset) => expect(line.startsWith(block[offset]), names).toBe(true));
+  }
+  expect(followupUnits).toBe(REPLAY_3.children);
+
+  // About 70 finding lines, most differing from another only by a citation.
+  expect(lines.length).toBeGreaterThanOrEqual(60);
+  expect(lines.length).toBeLessThanOrEqual(80);
+  const uncited = lines.map((line) =>
+    tailOf(line)
+      .replace(/\[[^\]]*\]\(<[^>]*>\)/gu, '')
+      .replace(/(?:Base|Proposed) repository file evidence/gu, '')
+      .trimEnd(),
+  );
+  const repeated = uncited.filter((tail) => uncited.indexOf(tail) !== uncited.lastIndexOf(tail));
+  expect(repeated.length * 2).toBeGreaterThan(lines.length);
+  // Every finding names its member on a finding line.
+  for (const finding of packet.findings) {
+    const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
+    const entry = entryPattern(render, member);
+    expect(
+      lines.some((line) => line.includes(`: ${finding.rationale}`) && entry.test(namesPart(line))),
+      member.name,
+    ).toBe(true);
+  }
+});
+
+test('the replay-shaped fixture holds every case the link and finding checks need', async () => {
+  const { REPLAY_CASES, REPLAY_CONTEXT_PATH, REPLAY_RISK_RATIONALE } =
+    await import('../tests/parity/replay-shape.js');
+  const { packet, body, render } = await renderReplayShape();
+  const childId = (index: number) =>
+    packet.changes.find((change) => changeName(change) === `child-${index}` && change.from)!.id;
+  const findingsOf = (index: number) =>
+    packet.findings.filter((finding) => finding.memberId === childId(index));
+  const keysOf = (finding: (typeof packet.findings)[number]) =>
+    finding.references.map((id) => citationKey(packet, id)).sort();
+
+  // Pairs that differ in exactly one of kind, rationale, applicability, or severity, and in
+  // their citations.
+  const fields = (finding: (typeof packet.findings)[number]) => JSON.parse(findingKey(finding));
+  const risk = (index: number) =>
+    findingsOf(index).find((finding) => finding.rationale === REPLAY_RISK_RATIONALE)!;
+  const releaseMetadata = (index: number) =>
+    findingsOf(index).find((finding) => finding.kind === 'releaseMetadata')!;
+  const pairs = [
+    [risk(REPLAY_CASES.vulnerability), risk(REPLAY_CASES.severity), 3],
+    [risk(REPLAY_CASES.vulnerability), risk(REPLAY_CASES.applicability), 2],
+    [risk(REPLAY_CASES.vulnerability), risk(REPLAY_CASES.kind), 0],
+    [releaseMetadata(REPLAY_CASES.rangeRelease), releaseMetadata(REPLAY_CASES.rationale), 1],
+  ] as const;
+  for (const [a, b, field] of pairs) {
+    expect(a, `pair on field ${field}`).toBeDefined();
+    expect(b, `pair on field ${field}`).toBeDefined();
+    const [x, y] = [fields(a), fields(b)];
+    const differing = x.flatMap((value: unknown, i: number) => (value === y[i] ? [] : [i]));
+    expect(differing, `pair on field ${field}`).toEqual([field]);
+    expect(keysOf(a), `pair on field ${field}`).not.toEqual(keysOf(b));
+  }
+
+  // A member with two findings in one group, with different citations.
+  const twice = findingsOf(REPLAY_CASES.twoFindings).filter(
+    (finding) => finding.kind === 'releaseMetadata',
+  );
+  expect(twice).toHaveLength(2);
+  expect(findingKey(twice[0])).toBe(findingKey(twice[1]));
+  expect(keysOf(twice[0])).not.toEqual(keysOf(twice[1]));
+
+  // A group of several members with a citation every member cites.
+  const groups = new Map<string, (typeof packet.findings)[number][]>();
+  for (const finding of packet.findings)
+    groups.set(findingKey(finding), [...(groups.get(findingKey(finding)) ?? []), finding]);
+  const shared = [...groups.values()].filter((group) => {
+    if (new Set(group.map((finding) => finding.memberId)).size < 2) return false;
+    return group[0].references.some((id) =>
+      group.every((finding) => finding.references.includes(id)),
+    );
+  });
+  expect(shared.length, 'a group shares a citation').toBeGreaterThan(0);
+
+  // Every citable table kind, both sides of file, release, and metadata, and an advisory, from
+  // a finding line or a follow-up; the uncitable kinds from none.
+  const cited: Citation[] = [
+    ...packet.findings.flatMap((finding) =>
+      finding.references.flatMap((id) => citationsOf(packet, id, finding.memberId)),
+    ),
+    ...followupReferencesOf(render).flatMap((reference) =>
+      reference.kind === 'source'
+        ? citationsOf(packet, reference.sourceId, reference.memberId).filter(
+            (citation) => citation.side === reference.side,
+          )
+        : [],
+    ),
+  ];
+  const keys = new Set(
+    cited.map(({ kind, side }) => (SIDED_KINDS.includes(kind) ? `${kind}:${side}` : kind)),
+  );
+  expect([...keys].sort()).toEqual(
+    [
+      'file:base',
+      'file:head',
+      'release:base',
+      'release:head',
+      'metadata:base',
+      'metadata:head',
+      'compare',
+      'install-script',
+      'publishTime',
+      'deprecation',
+      'trust',
+      'publisher',
+      'advisory',
+      'malware',
+    ].sort(),
+  );
+  for (const kind of UNCITABLE_KINDS) expect(keys.has(kind), kind).toBe(false);
+
+  // A repository-context citation, rendered with its path.
+  const contexts = followupReferencesOf(render).filter((reference) => reference.kind === 'context');
+  expect(contexts.map((reference) => reference.path)).toContain(REPLAY_CONTEXT_PATH);
+  expect(followupSectionOf(body)).toContain(REPLAY_CONTEXT_PATH);
+});
+
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {
   const { body } = await renderLargeInventory();
   const lines = coverageSectionOf(body)
