@@ -29,8 +29,9 @@ status and remaining integration gates.
 [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)'s
 sanitized `reference` diagnostic, now that the R1 caller is re-pinned (#540).
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)
-stays open: the R1 replay's required brief is over half the comment cap, and
-further compaction needs its own decision. The
+stays open: after the link and finding compaction (#551), the R1 replay's
+required brief is still over half the comment cap. Reaching it needs the
+decision on model follow-ups that item 4 of that spec revision describes. The
 [implementation project](https://github.com/users/andrewpucci/projects/2)
 holds the full working order. Each change is accepted by a local R1
 measurement or replay before any re-pin. Publication, production claim
