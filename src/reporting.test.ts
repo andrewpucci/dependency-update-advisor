@@ -1950,8 +1950,8 @@ test('keeps a capability feature that starts with a list marker inside its list 
 
 // Since the #412 link and finding compaction revision, finding lines and follow-ups label most
 // citations by source kind; titles still render in Package assessments, Reasons not to merge, and
-// as advisory and malware citations on finding lines, which the malware mode reaches.
-test.each([undefined, 'malware'] as const)(
+// as advisory and malware citations on finding lines, which the security-fix and malware modes reach.
+test.each([undefined, 'malware', 'security-fix'] as const)(
   'neutralizes hostile finding and upstream source titles from a validated packet (mode %s)',
   async (mode) => {
     const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
@@ -2051,7 +2051,10 @@ test.each([undefined, 'malware'] as const)(
     const titled = coverage
       .split('\n')
       .filter((line) => line.includes(' — ') && line.includes('@\u200bcarol'));
-    if (mode === 'malware') {
+    if (mode === 'security-fix') {
+      expect(titled.length).toBeGreaterThan(0);
+      for (const line of titled) expect(line).toContain(' — vulnerability: ');
+    } else if (mode === 'malware') {
       expect(titled.length).toBeGreaterThan(0);
       for (const line of titled) expect(line).toContain(' — malware: ');
       const reasons = rendered.body.split('## Reasons not to merge')[1].split('\n## ')[0];
