@@ -720,7 +720,7 @@ Write each check first and show it failing on the prior code.
 - **Live remeasure.** No offline test can show that the model follows the rule.
   After merge, a local R1 replay with the #413 diagnostic, on the same input,
   records its breakdown on #413. It must report the diagnostic complete, with
-  no drift. Its pass criterion is the open question below.
+  no drift. Its pass criterion is resolved under Open Questions below.
 
 ### Amendment Boundaries (#413)
 
@@ -742,10 +742,10 @@ Write each check first and show it failing on the prior code.
   adding it is still Ask first.
 - **Remeasure criterion.** Replays vary: three fresh runs on this input left
   8, 24, and 32 units unresolved, and the recordings had 21 and 32 `reference`
-  rejections. Best guess: one replay passes when its `category` failures total
+  rejections. **Resolved 2026-12-16:** the maintainer chose this criterion. One
+  replay passes when its `category` failures total
   at most 5 (a quarter of 21) and fewer than 32 units are rejected as
-  `reference`; a second replay is run only if the first misses. The maintainer
-  sets the threshold and run count.
+  `reference`; a second replay is run only if the first misses.
 
 ## Outcomes, Budgets, and Diagnostics
 
