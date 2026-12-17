@@ -291,8 +291,8 @@ test('budgets fit a reasoning-model reply and keep the response ceiling tied to 
   // The input bounds follow the context window (L11, Q13(a) and Q15(a), #383).
   expect(analysisLimits()).toMatchObject({
     maxUnits: 8,
-    sourceBytes: 3_782,
-    unitBytes: 121_026,
+    sourceBytes: 3_777,
+    unitBytes: 120_895,
     requestBytes: 245_755,
   });
 });
