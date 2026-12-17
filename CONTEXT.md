@@ -26,8 +26,10 @@ status and remaining integration gates.
 
 ## Next action
 
-[#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)'s
-sanitized `reference` diagnostic, now that the R1 caller is re-pinned (#540).
+Review the draft
+[reference category revision](docs/specs/SPEC-mistral-transport.md#reference-category-revision-413)
+for [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
+whose sanitized `reference` breakdown is recorded on the issue.
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)
 stays open: after the link and finding compaction (#551), the R1 replay's
 required brief is below the #348 baseline but over half the comment cap. The
