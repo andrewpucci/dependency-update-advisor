@@ -662,29 +662,38 @@ spec.
    becomes:
 
    > Category is the member's evidence key whose sourceIds list the source.
-   > Only if no key lists it, use the source's kind, and only when a unit
-   > finding for that member cites it or it is the sourceId of the cited side
-   > (base is from, head is to). Never use a finding's kind. Do not cite a
-   > source no category fits.
+   > Only if no key lists it, use the source's top-level kind, and only when a
+   > unit finding for that member cites it or it is the sourceId of the cited
+   > side (base is from, head is to). Never name a key that does not list the
+   > source. Do not cite a source no category fits.
 
    Every category this rule picks passes the validator's category check. It
    names the evidence key whenever one lists the source, though the validator
    also accepts the source's kind there when a finding or the cited side links
-   it. The member, source, and side checks are unchanged.
+   it. The member, source, and side checks are unchanged. "Top-level kind" is
+   the source's `kind`, not its `provenance.kind`, which can also read
+   `upstream`. A finding's kind is not banned outright: `vulnerability` and
+   `malware` are both finding kinds and evidence keys, and a finding-backed
+   blocker must cite its source under the key that lists it.
 
 2. **Validation unchanged.** `src/analysis/validation.ts`, the reference checks
    in [Identity, references, and policy](#identity-references-and-policy), and
    whole-batch rejection stay as they are, so no citation that fails today can
    pass after this revision.
-3. **Fixed request size.** The rule adds 232 UTF-8 bytes to the system message,
+3. **Fixed request size.** The rule adds 262 UTF-8 bytes to the system message,
    with no character that JSON escapes. `ANALYSIS_REQUEST_TEXT.fixedBytes` in
    `src/limits.ts` rises by the same amount, and with it
    `limit:analysis.fixedRequestBytes`. `limit:analysis.unitBytes` is half the
-   request cap less that fixed part, so it falls by 116 bytes, and every limit
+   request cap less that fixed part, so it falls by 131 bytes, and every limit
    derived from it (`limit:packet.contextBytes`,
    `limit:context.maxSourceContextBytes`, `limit:packet.textBytes`,
    `limit:analysis.sourceBytes`) follows its existing formula.
-   `limit:analysis.requestBytes` and every configured limit are unchanged. The
+   `limit:analysis.requestBytes` and every configured default are unchanged.
+   One consumer-visible ceiling moves: `limit:packet.excerptCodeUnitsMax`, the
+   hard maximum of the configured `limits.coverage.excerptCodeUnits` setting,
+   falls by one code unit, so a consumer config at the old maximum would be
+   refused. That is a configured-limit change under Ask first, so approving
+   this revision approves it. The
    figures quoted for the 256,000-token reading in the
    `analysis.model.contextTokens` entry are recomputed.
 4. **Supersedes when implemented.** The prompt sentence in
@@ -694,9 +703,11 @@ spec.
    the fixed-byte and derived-value assertions in
    `src/analysis/projection.test.ts`, `src/analysis/bounds.test.ts`, and
    `src/limits.test.ts`; `docs/budget-guide.md`, regenerated with
-   `npm run limits:guide`; and the built action in
-   `.github/actions/dependabot-review/dist/`, rebuilt so the shipped-action
-   tests pass.
+   `npm run limits:guide`; the register descriptions of
+   `packet.excerptCodeUnitsMax` and `packet.facts`, which quote values that
+   move and which `npm run check:limits` does not check; and the built action
+   in `.github/actions/dependabot-review/dist/`, which carries the old
+   sentence and register text and is rebuilt from the source.
 
 ### Required checks (#413)
 
@@ -707,12 +718,17 @@ Write each check first and show it failing on the prior code.
   match the new prompt.
 - **Rule matches the validator.** An offline test computes, from the wire
   projection alone, the category the rule in decision 1 picks for every
-  member, source, and side in the analysis fixtures, including a
-  finding-cited source and an inventory file. Through the real validator,
-  each picked category is accepted, and where the rule picks none, no
-  category is accepted. Named mutations that must each fail it: dropping the
-  inventory-side clause from the rule function; dropping the finding clause;
-  and changing the validator's accepted categories without changing the rule.
+  member, source, and side in the analysis fixtures. Through the real
+  validator, it tries every candidate category for that triple: the member's
+  evidence keys, the source kinds, and the finding kinds. Where some candidate
+  is accepted, the rule's pick is one of them. Where the rule picks none, no
+  candidate is accepted. A triple that no candidate passes, because a member,
+  source, or side check fails, is out of scope for this check. The fixtures
+  must include an inventory file of the cited side, and a source that a unit
+  finding cites but no evidence key lists (the `security-fix` scenario has
+  one). Named mutations that must each fail it: dropping the inventory-side
+  clause from the rule function; dropping the finding clause; and changing
+  the validator's accepted categories without changing the rule.
 - **Validator untouched.** The implementation diff leaves
   `src/analysis/validation.ts` and its tests unchanged.
 - **Limits.** `npm run check:limits` passes, and the derived values in decision
