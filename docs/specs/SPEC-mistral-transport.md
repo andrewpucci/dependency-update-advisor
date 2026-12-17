@@ -737,9 +737,9 @@ Write each check first and show it failing on the prior code.
 - **Prompt or projection.** A per-member list of each source's citable
   category in the projection would not rely on the model applying a rule. It
   adds bytes for every member and source, and needs the same side logic in
-  data. Best guess: the
-  prompt rule first, with the projection field as the fallback if the
-  remeasure doesn't pass.
+  data. **Resolved 2026-12-16:** the maintainer chose the prompt rule. The
+  projection field stays the fallback if the remeasure doesn't pass, and
+  adding it is still Ask first.
 - **Remeasure criterion.** Replays vary: three fresh runs on this input left
   8, 24, and 32 units unresolved, and the recordings had 21 and 32 `reference`
   rejections. Best guess: one replay passes when its `category` failures total
