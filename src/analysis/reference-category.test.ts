@@ -1,0 +1,155 @@
+import { expect, test } from 'vite-plus/test';
+import { analysisDocument, preparedAnalysis } from '../../tests/parity/analysis.js';
+import {
+  receiveAnalysisReply,
+  validateAnalysisReply,
+  type PreparedAnalysisBatch,
+} from './contract.js';
+
+/*
+ * The prompt tells the model how to pick a source reference's category (SPEC-mistral-transport,
+ * Reference Category Revision (#413), decision 1). This check holds that rule to the validator:
+ * for every member, source, and side, the category the rule picks from the wire projection alone
+ * is one the real validator accepts, and the rule picks none only where the validator accepts none.
+ */
+
+type Evidence = Readonly<{ sourceIds: readonly string[] }>;
+type Side = Readonly<{ sourceId?: string }> | null;
+type WireMember = Readonly<{
+  id: string;
+  evidence: Readonly<Record<string, Evidence>>;
+  from: Side;
+  to: Side;
+}>;
+type WireUnit = Readonly<{
+  id: string;
+  members: readonly WireMember[];
+  findingIds: readonly string[];
+}>;
+type WireSource = Readonly<{ id: string; kind: string; memberIds: readonly string[] }>;
+type WireFinding = Readonly<{
+  id: string;
+  memberId: string;
+  kind: string;
+  references: readonly string[];
+}>;
+type Wire = Readonly<{
+  units: readonly WireUnit[];
+  sources: readonly WireSource[];
+  findings: readonly WireFinding[];
+}>;
+type SideName = 'base' | 'head';
+
+/** Decision 1, read from the wire projection the model sees; every category it allows. */
+function ruleCategories(
+  wire: Wire,
+  unit: WireUnit,
+  member: WireMember,
+  source: WireSource,
+  side: SideName,
+): string[] {
+  const keys = Object.entries(member.evidence)
+    .filter(([, entry]) => entry.sourceIds.includes(source.id))
+    .map(([key]) => key);
+  if (keys.length > 0) return keys;
+  const cited = wire.findings.some(
+    (finding) =>
+      unit.findingIds.includes(finding.id) &&
+      finding.memberId === member.id &&
+      finding.references.includes(source.id),
+  );
+  const citedSide = (side === 'base' ? member.from : member.to)?.sourceId === source.id;
+  return cited || citedSide ? [source.kind] : [];
+}
+
+async function accepted(
+  batch: PreparedAnalysisBatch,
+  unitId: string,
+  reference: Readonly<Record<string, string>>,
+): Promise<boolean> {
+  const document = analysisDocument(batch);
+  document.assessments.find((row) => row.unitId === unitId)!.reason.references = [reference];
+  const reply = await receiveAnalysisReply(batch, async () => document);
+  return validateAnalysisReply(batch, reply).kind === 'validated';
+}
+
+/** Every category a reply could name: evidence keys, source kinds, and finding kinds. */
+function candidates(wire: Wire): string[] {
+  const keys = wire.units.flatMap((unit) =>
+    unit.members.flatMap((member) => Object.keys(member.evidence)),
+  );
+  return [
+    ...new Set([
+      ...keys,
+      ...wire.sources.map((source) => source.kind),
+      ...wire.findings.map((finding) => finding.kind),
+    ]),
+  ].sort();
+}
+
+const MODES = [
+  'clean',
+  'malware',
+  'malware-failed',
+  'malware-failed-group',
+  'optional-failed',
+  'recent',
+  'boundary',
+  'security-fix',
+  'supply',
+  'license',
+  'deprecated',
+  'pypi-provenance',
+  'trust-downgrade',
+] as const;
+
+test('the prompt category rule picks only categories the validator accepts', async () => {
+  const disagreements: string[] = [];
+  const counts = { checked: 0, outOfScope: 0, byKey: 0, byFinding: 0, byCitedSide: 0 };
+  for (const mode of MODES) {
+    const { batch } = await preparedAnalysis({ mode });
+    const wire = JSON.parse(batch.request.messages[1].content) as Wire;
+    const names = candidates(wire);
+    for (const unit of wire.units)
+      for (const member of unit.members)
+        for (const source of wire.sources.filter((entry) => entry.memberIds.includes(member.id)))
+          for (const side of ['base', 'head'] as const) {
+            const reference = { kind: 'source', sourceId: source.id, memberId: member.id, side };
+            const passing: string[] = [];
+            for (const category of names)
+              if (await accepted(batch, unit.id, { ...reference, category }))
+                passing.push(category);
+            if (passing.length === 0) {
+              counts.outOfScope++;
+              // The rule may still name a category here: a member, source or side check failed.
+              continue;
+            }
+            counts.checked++;
+            const picks = ruleCategories(wire, unit, member, source, side);
+            const label = `${mode} ${unit.id}/${member.id}/${source.id}/${side}`;
+            if (picks.length === 0) disagreements.push(`${label}: rule picks none of ${passing}`);
+            for (const pick of picks)
+              if (!passing.includes(pick))
+                disagreements.push(`${label}: rule picks ${pick}, validator accepts ${passing}`);
+            const listed = Object.values(member.evidence).some((entry) =>
+              entry.sourceIds.includes(source.id),
+            );
+            if (listed) counts.byKey++;
+            else if ((side === 'base' ? member.from : member.to)?.sourceId === source.id)
+              counts.byCitedSide++;
+            else counts.byFinding++;
+          }
+  }
+  expect(disagreements).toEqual([]);
+  // Pinned so the check can't pass by emptying its scope: a validator that rejects a rule's pick
+  // for every candidate moves that triple out of scope, which changes these counts. Each clause of
+  // the rule is reached: an evidence key, the cited side's file, and a unit finding. A fixture
+  // change that moves them needs a look at which triples moved before re-pinning.
+  expect(counts).toEqual({
+    checked: 563,
+    outOfScope: 1465,
+    byKey: 447,
+    byCitedSide: 104,
+    byFinding: 12,
+  });
+}, 60_000);
