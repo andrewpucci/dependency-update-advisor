@@ -74,6 +74,11 @@ per batch. The new exports are listed under
 `prepareAnalysisBatch` keeps its signature and results, and `batchId`
 derivation is unchanged.
 
+Reference category revision
+([#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)):
+[approved](#reference-category-revision-413) by the maintainer, 2026-12-16.
+It states the prompt's category rule precisely and changes no validation rule.
+
 ## Implemented Interface and Handoff
 
 M1 is implemented locally, pending review and merge.
@@ -606,6 +611,160 @@ formula.
   pinned model in the R1 consumer config would avoid both the cost and the
   chunk handling, but it was not tested, and `top_p: 1` is still required. Best
   guess: proceed with this amendment and leave the model choice as is.
+
+## Reference Category Revision (#413)
+
+**Status: approved by the maintainer, 2026-12-16,** after the fresh-context
+review recorded on
+[its pull request](https://github.com/andrewpucci/dependency-update-advisor/pull/555#issuecomment-7795481903).
+Approval includes the lower maximum of the configured excerpt setting in
+decision 3. Planning and execution remain separate gates. Scoped to
+[#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
+its second acceptance item. It changes the fixed system message (item 10 of
+[Single-Batch Input and Projection](#single-batch-input-and-projection)) and
+the limits that derive from its size. It replaces no approved sentence in this
+spec, and it changes no validation rule. Effort tier: L, because it changes
+the approved M1 request, and `limit:analysis.unitBytes` and the limits
+derived from it move with it.
+
+### Evidence (#413)
+
+A local diagnostic in the R1 replay harness, outside the repository, walked
+every model reply with the same checks as M1 validation without stopping at
+the first failure. It recorded field paths and failure kinds only. The
+sanitized breakdown is on
+[#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7794227912):
+a fresh no-write run on `b466ab5` with the #412 replay input, live model, 14
+calls.
+
+- All 32 unresolved units were rejected as `reference`, in 4 batches of 8. The
+  diagnostic accounted for all 32 and found no failure in a validated reply.
+- Every failure was the `category` of a source reference: 21 references in 12
+  units. The other 20 units had no failure and were rejected with their batch,
+  as item 1 of [Identity, references, and policy](#identity-references-and-policy)
+  requires.
+- 16 references named a source's kind (`metadata`) where the member's
+  `upstream` evidence key listed the source and no finding cited it, so only
+  `upstream` was accepted.
+- 5 references named a finding's subject (`vulnerability`, `installScript`)
+  for a source that a finding cited but no evidence key listed, so only the
+  source's kind was accepted.
+
+The request already shows the model each member's evidence keys with their
+source aliases, each source's kind, and each finding's references. The prompt
+says only that the category is the "projected evidence category" and that "For
+finding/inventory references the category may be the source's own kind". The
+model applied the exception where it doesn't hold, and used a finding's
+subject where the exception was the only valid label. The validator matches
+item 2 of Identity, references, and policy, so it is not stricter than this
+spec.
+
+### Decisions (#413)
+
+1. **Prompt rule.** In the fixed system message, the sentence "For
+   finding/inventory references the category may be the source's own kind."
+   becomes:
+
+   > Category is the member's evidence key whose sourceIds list the source.
+   > Only if no key lists it, use the source's top-level kind, and only when a
+   > unit finding for that member cites it or it is the sourceId of the cited
+   > side (base is from, head is to). Never name a key that does not list the
+   > source. Do not cite a source no category fits.
+
+   Every category this rule picks passes the validator's category check. It
+   names the evidence key whenever one lists the source, though the validator
+   also accepts the source's kind there when a finding or the cited side links
+   it. The member, source, and side checks are unchanged. "Top-level kind" is
+   the source's `kind`, not its `provenance.kind`, which can also read
+   `upstream`. A finding's kind is not banned outright: `vulnerability` and
+   `malware` are both finding kinds and evidence keys, and a finding-backed
+   blocker must cite its source under the key that lists it.
+
+2. **Validation unchanged.** `src/analysis/validation.ts`, the reference checks
+   in [Identity, references, and policy](#identity-references-and-policy), and
+   whole-batch rejection stay as they are, so no citation that fails today can
+   pass after this revision.
+3. **Fixed request size.** The rule adds 262 UTF-8 bytes to the system message,
+   with no character that JSON escapes. `ANALYSIS_REQUEST_TEXT.fixedBytes` in
+   `src/limits.ts` rises by the same amount, and with it
+   `limit:analysis.fixedRequestBytes`. `limit:analysis.unitBytes` is half the
+   request cap less that fixed part, so it falls by 131 bytes, and every limit
+   derived from it (`limit:packet.contextBytes`,
+   `limit:context.maxSourceContextBytes`, `limit:packet.textBytes`,
+   `limit:analysis.sourceBytes`) follows its existing formula.
+   `limit:analysis.requestBytes` and every configured default are unchanged.
+   One consumer-visible ceiling moves: `limit:packet.excerptCodeUnitsMax`, the
+   hard maximum of the configured `limits.coverage.excerptCodeUnits` setting,
+   falls by one code unit, so a consumer config at the old maximum would be
+   refused. That is a configured-limit change under Ask first, so approving
+   this revision approves it. The
+   figures quoted for the 256,000-token reading in the
+   `analysis.model.contextTokens` entry are recomputed.
+4. **Supersedes when implemented.** The prompt sentence in
+   `src/analysis/projection.ts`; `ANALYSIS_REQUEST_TEXT.fixedBytes`; the pinned
+   batch IDs, request bytes, and hashes in `src/analysis/contract.test.ts`
+   (the batch identity covers the analysis limits, which decision 3 moves);
+   the derived-value assertions in `src/analysis/bounds.test.ts` and
+   `src/limits.test.ts`; `docs/budget-guide.md`, regenerated with
+   `npm run limits:guide`; the register descriptions of
+   `packet.excerptCodeUnitsMax` and `packet.facts`, which quote values that
+   move and which `npm run check:limits` does not check; and the built action
+   in `.github/actions/dependabot-review/dist/`, which carries the old
+   sentence and register text and is rebuilt from the source.
+
+### Required checks (#413)
+
+Write each check first and show it failing on the prior code.
+
+- **Exact prompt.** The request's system message contains the rule in decision
+  1 and not the replaced sentence, and the pinned request bytes and hashes
+  match the new prompt.
+- **Rule matches the validator.** An offline test computes, from the wire
+  projection alone, the category the rule in decision 1 picks for every
+  member, source, and side in the analysis fixtures. Through the real
+  validator, it tries every candidate category for that triple: the member's
+  evidence keys, the source kinds, and the finding kinds. Where some candidate
+  is accepted, the rule's pick is one of them. Where the rule picks none, no
+  candidate is accepted. A triple that no candidate passes, because a member,
+  source, or side check fails, is out of scope for this check. The fixtures
+  must include an inventory file of the cited side, and a source that a unit
+  finding cites but no evidence key lists (the `security-fix` scenario has
+  one). Named mutations that must each fail it: dropping the inventory-side
+  clause from the rule function; dropping the finding clause; and changing
+  the validator's accepted categories without changing the rule.
+- **Validator untouched.** The implementation diff leaves
+  `src/analysis/validation.ts` and its tests unchanged.
+- **Limits.** `npm run check:limits` passes, and the derived values in decision
+  3 are asserted.
+- **Live remeasure.** No offline test can show that the model follows the rule.
+  After merge, a local R1 replay with the #413 diagnostic, on the same input,
+  records its breakdown on #413. It must report the diagnostic complete, with
+  no drift. Its pass criterion is resolved under Open Questions below.
+
+### Amendment Boundaries (#413)
+
+- **Always:** keep validation and whole-batch rejection unchanged; record only
+  field paths, failure kinds, and counts from a replay.
+- **Ask first:** add a per-source category to the projection; change any
+  reference check; reject per unit or drop citations; change a configured
+  limit.
+- **Never:** accept a citation the validator rejects today; record model text,
+  aliases, URLs, or payloads from a replay.
+
+### Open Questions (#413)
+
+- **Prompt or projection.** A per-member list of each source's citable
+  category in the projection would not rely on the model applying a rule. It
+  adds bytes for every member and source, and needs the same side logic in
+  data. **Resolved 2026-12-16:** the maintainer chose the prompt rule. The
+  projection field stays the fallback if the remeasure doesn't pass, and
+  adding it is still Ask first.
+- **Remeasure criterion.** Replays vary: three fresh runs on this input left
+  8, 24, and 32 units unresolved, and the recordings had 21 and 32 `reference`
+  rejections. **Resolved 2026-12-16:** the maintainer chose this criterion. One
+  replay passes when its `category` failures total
+  at most 5 (a quarter of 21) and fewer than 32 units are rejected as
+  `reference`; a second replay is run only if the first misses.
 
 ## Outcomes, Budgets, and Diagnostics
 
