@@ -26,7 +26,7 @@ status and remaining integration gates.
 
 ## Next action
 
-Review the draft
+Plan the approved
 [reference category revision](docs/specs/SPEC-mistral-transport.md#reference-category-revision-413)
 for [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
 whose sanitized `reference` breakdown is recorded on the issue.

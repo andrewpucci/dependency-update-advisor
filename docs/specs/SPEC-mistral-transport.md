@@ -76,7 +76,7 @@ derivation is unchanged.
 
 Reference category revision
 ([#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)):
-a [draft](#reference-category-revision-413) awaiting the maintainer's review.
+[approved](#reference-category-revision-413) by the maintainer, 2026-12-16.
 It states the prompt's category rule precisely and changes no validation rule.
 
 ## Implemented Interface and Handoff
@@ -614,7 +614,11 @@ formula.
 
 ## Reference Category Revision (#413)
 
-**Status: draft, awaiting the maintainer's review.** Scoped to
+**Status: approved by the maintainer, 2026-12-16,** after the fresh-context
+review recorded on
+[its pull request](https://github.com/andrewpucci/dependency-update-advisor/pull/555#issuecomment-7795481903).
+Approval includes the lower maximum of the configured excerpt setting in
+decision 3. Planning and execution remain separate gates. Scoped to
 [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
 its second acceptance item. It changes the fixed system message (item 10 of
 [Single-Batch Input and Projection](#single-batch-input-and-projection)) and

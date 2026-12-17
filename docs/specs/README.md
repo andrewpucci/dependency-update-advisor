@@ -216,8 +216,8 @@ By convention, specs are value-free: they cite a register entry as
   remaining.
   A [reference category revision](SPEC-mistral-transport.md#reference-category-revision-413)
   ([#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413))
-  is a draft awaiting review: a precise prompt rule for reference categories,
-  with validation unchanged.
+  is approved, 2026-12-16: a precise prompt rule for reference categories,
+  with validation unchanged. Planning and execution remain separate gates.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison
