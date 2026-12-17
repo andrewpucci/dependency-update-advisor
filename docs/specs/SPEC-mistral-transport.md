@@ -620,8 +620,8 @@ its second acceptance item. It changes the fixed system message (item 10 of
 [Single-Batch Input and Projection](#single-batch-input-and-projection)) and
 the limits that derive from its size. It replaces no approved sentence in this
 spec, and it changes no validation rule. Effort tier: L, because it changes
-the approved M1 request, and every limit derived from
-`limit:analysis.fixedRequestBytes` moves with it.
+the approved M1 request, and `limit:analysis.unitBytes` and the limits
+derived from it move with it.
 
 ### Evidence (#413)
 
@@ -700,8 +700,7 @@ spec.
    `src/analysis/projection.ts`; `ANALYSIS_REQUEST_TEXT.fixedBytes`; the pinned
    batch IDs, request bytes, and hashes in `src/analysis/contract.test.ts`
    (the batch identity covers the analysis limits, which decision 3 moves);
-   the fixed-byte and derived-value assertions in
-   `src/analysis/projection.test.ts`, `src/analysis/bounds.test.ts`, and
+   the derived-value assertions in `src/analysis/bounds.test.ts` and
    `src/limits.test.ts`; `docs/budget-guide.md`, regenerated with
    `npm run limits:guide`; the register descriptions of
    `packet.excerptCodeUnitsMax` and `packet.facts`, which quote values that
