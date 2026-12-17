@@ -11,6 +11,8 @@ import {
  * Reference Category Revision (#413), decision 1). This check holds that rule to the validator:
  * for every member, source, and side, the category the rule picks from the wire projection alone
  * is one the real validator accepts, and the rule picks none only where the validator accepts none.
+ * In reverse, every category the validator accepts is one of the rule's picks or the source's own
+ * kind, so a validator that widens what it accepts fails here as well as one that narrows it.
  */
 
 type Evidence = Readonly<{ sourceIds: readonly string[] }>;
@@ -131,6 +133,11 @@ test('the prompt category rule picks only categories the validator accepts', asy
             for (const pick of picks)
               if (!passing.includes(pick))
                 disagreements.push(`${label}: rule picks ${pick}, validator accepts ${passing}`);
+            // The other way round: the validator accepts nothing beyond the rule's picks and the
+            // source's own kind, so a validator widened to a finding's kind fails here too.
+            for (const category of passing)
+              if (!picks.includes(category) && category !== source.kind)
+                disagreements.push(`${label}: validator also accepts ${category}`);
             const listed = Object.values(member.evidence).some((entry) =>
               entry.sourceIds.includes(source.id),
             );
