@@ -61,7 +61,9 @@ older comment, and stale-run rejection.
 3. **Supersession.** A newer CI attempt or a moved head waits in the
    concurrency queue while an older owner runs. The older owner stops
    through T1's freshness check, which reads the run's latest attempt and
-   the PR's current head before and after every write.
+   the PR's current head at the pipeline's fixed checkpoints, on a slow
+   watch timer while work is pending (requirement 15), and before and after
+   every write.
 4. **Recovery.** An owner that dies after `pending` leaves its identity
    claimed. As T1 already requires, recovery is a new CI attempt, never a
    rerun of the reviewer job for the same identity.
@@ -209,6 +211,25 @@ older comment, and stale-run rejection.
     unchanged. Stderr and traces keep W2's fixed, redacted forms: no
     response body, error text, URL, credential, or payload.
 
+15. **Supersession watch.** With `read` answered in-process, the
+    pipeline's per-request and timer ownership checks can no longer see a
+    newer run. While evidence or model work is pending, a separate timer
+    runs T1's freshness check every `freshness.watchIntervalMs`, at most
+    `freshness.watchChecks` times per run:
+    - A stale result (a newer attempt of the source run or a moved head)
+      ends the attempt exactly as lost ownership does today: pending work is
+      aborted and the run stops as obsolete without a later write.
+    - A failed, unavailable, or budget-refused watch read changes nothing.
+      The fixed checkpoints and the write gates stay authoritative, so the
+      watch only shortens how long an obsolete run holds the group.
+    - Its reads come from a share of their own,
+      `freshness.watch.maxRequests` (`freshness.watchChecks` ×
+      `limit:freshness.readsPerCheck`) and `freshness.watch.maxTotalBytes`,
+      bounded by the job window, so they can never starve the checkpoints'
+      freshness share.
+    - The in-process `read` on every request and on the
+      `OWNERSHIP_WATCH_MS` timer stays, since it costs nothing.
+
 ## Amendments
 
 Each takes effect only when this spec is approved.
@@ -238,6 +259,10 @@ Each takes effect only when this spec is approved.
 - **W2:**
   - Assumption 4: production claim storage needs no consumer storage,
     credential, or retention setting; `repo-adoption` adds nothing for it.
+  - Requirement 2: the supersession watch is a separate reader with its
+    own share, bounded by the job window (requirement 15).
+  - Requirement 6: pending work is also aborted when the supersession
+    watch finds the run stale.
   - Requirement 2: publication is a separate reader outside the evidence
     envelope, bounded by the job window (requirement 13); the envelope's
     totals are unchanged.
@@ -276,7 +301,7 @@ Each takes effect only when this spec is approved.
   process-local flag or one ownership read cannot establish that property"
   are met the same way. The publisher supplies the bounded comment listing
   under `publication.commentListPages`.
-- **Limit register:** adds the entries of requirements 2, 4, and 13;
+- **Limit register:** adds the entries of requirements 2, 4, 13, and 15;
   recomputes `limit:analysis.publicationReserveMs`,
   `limit:job.timeoutMinMinutes`, and `limit:job.maxEvidenceDeadlineMs`; and
   corrects
@@ -308,6 +333,7 @@ src/review.ts           -> ClaimStore changes; test store updated
 src/handoff.ts          -> in-process body and summary for the publisher
 src/status.ts           -> T2 description suffix and receipt validation
 src/startup.ts          -> wires the publisher; not-wired exit removed
+src/pipeline.ts         -> supersession watch timer and its share
 src/limits.ts           -> publication entries and recomputed reserve
 .github/workflows/dependabot-review.yml -> concurrency and app-slug
 .github/actions/dependabot-review/action.yml -> app-slug input
@@ -354,6 +380,8 @@ the sentinel, body text, response bodies, and URLs.
 | Cancellation signal after pending                  | One always-run failure attempt; none after a confirmed terminal status.                   |
 | Check points                                       | Each row of requirement 7 uses its listed ownership read, plus freshness.                 |
 | App identity read fails or the login mismatches    | Error before any claim read or write.                                                     |
+| Head moves while the model call is pending         | The watch finds it stale and aborts the call; no later write.                             |
+| Watch read fails or its share runs out             | Run continues; checkpoints and write gates still decide.                                  |
 | Publication budget exhausted                       | Fail-closed error before the next write; the freshness share is untouched.                |
 | Digest body                                        | Step summary after the comment, within its limit; trace has length and digest.            |
 | Description lengths                                | Longest suffixed description fits the register's limit.                                   |
@@ -366,8 +394,10 @@ accepting a record from another creator; skipping `confirm` at any check
 point of requirement 7 after pending; writing success before the comment is
 confirmed; a second always-run attempt; sending the App token to a
 collector or another origin; drawing publication reads from the freshness
-share; keying the group by head SHA or run ID instead of PR; removing
-`queue: max` or setting `cancel-in-progress: true`.
+share; letting a failed watch read end the run, or drawing watch reads
+from the checkpoints' freshness share; keying the group by head SHA or run
+ID instead of PR; removing `queue: max` or setting
+`cancel-in-progress: true`.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.
@@ -390,7 +420,7 @@ implementations before execution.
 
 ## Success Criteria
 
-1. Requirements 1 to 14 hold, with the Testing Strategy scenarios and named
+1. Requirements 1 to 15 hold, with the Testing Strategy scenarios and named
    mutations as automated checks.
 2. The amended W1 shape test requires the job-level concurrency settings
    and the `app-slug` input, and nothing else new.
