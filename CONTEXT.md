@@ -13,10 +13,10 @@ no-write rehearsal; [C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md)
 supplies its collectors' trusted roots. Its diagnostic history and separate
 publication/production-claim gates are in the W2 spec.
 
-[M1 transport](docs/specs/SPEC-mistral-transport.md) and
-[M2 batching](docs/specs/SPEC-analysis-batches.md), including M2 timing and
-split-depth diagnostics, are merged. The R1 `render-size` outcome is decided
-and its comment capacity amendment is merged
+[M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
+category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
+including M2 timing and split-depth diagnostics, are merged. The R1
+`render-size` outcome is decided and its comment capacity amendment is merged
 ([#348](https://github.com/andrewpucci/dependency-update-advisor/issues/348)).
 [Evidence coverage](docs/specs/SPEC-evidence-coverage.md) ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
 is merged with its fitted share values applied; still open is its token charge
@@ -26,10 +26,6 @@ status and remaining integration gates.
 
 ## Next action
 
-Plan the approved
-[reference category revision](docs/specs/SPEC-mistral-transport.md#reference-category-revision-413)
-for [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
-whose sanitized `reference` breakdown is recorded on the issue.
 [#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)
 stays open: after the link and finding compaction (#551), the R1 replay's
 required brief is below the #348 baseline but over half the comment cap. The

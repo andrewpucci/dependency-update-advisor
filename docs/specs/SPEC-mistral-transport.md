@@ -76,8 +76,13 @@ derivation is unchanged.
 
 Reference category revision
 ([#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413)):
-[approved](#reference-category-revision-413) by the maintainer, 2026-12-16.
+[approved](#reference-category-revision-413) by the maintainer, 2026-12-16,
+and implemented in
+[PR #559](https://github.com/andrewpucci/dependency-update-advisor/pull/559).
 It states the prompt's category rule precisely and changes no validation rule.
+Its live remeasure passed: `category` failures fell from 21 to 0 and units
+rejected as `reference` from 32 to 8
+([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
 
 ## Implemented Interface and Handoff
 
@@ -618,7 +623,12 @@ formula.
 review recorded on
 [its pull request](https://github.com/andrewpucci/dependency-update-advisor/pull/555#issuecomment-7795481903).
 Approval includes the lower maximum of the configured excerpt setting in
-decision 3. Planning and execution remain separate gates. Scoped to
+decision 3. **Implemented** in
+[PR #559](https://github.com/andrewpucci/dependency-update-advisor/pull/559),
+merged 2026-12-17; the live remeasure passed the criterion under Open
+Questions
+([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
+Scoped to
 [#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413),
 its second acceptance item. It changes the fixed system message (item 10 of
 [Single-Batch Input and Projection](#single-batch-input-and-projection)) and
