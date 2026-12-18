@@ -79,7 +79,7 @@ own rules, under [Workflow input](#workflow-input).
 - Register entry: `limit:packet.excerptCodeUnits`.
 - Default: 500 code units.
 - Minimum: 1.
-- Maximum: `limit:packet.excerptCodeUnitsMax`: 1,260 code units with every other
+- Maximum: `limit:packet.excerptCodeUnitsMax`: 1,259 code units with every other
   setting at its default.
 - Why change it: Raise it when the model needs to see more of how your code uses
   a dependency to judge a change, at the cost of sending more of your source to

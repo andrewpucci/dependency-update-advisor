@@ -471,6 +471,28 @@ test('moved limits that mirror a packet bound are derived from it', () => {
   expect(limit('research.maxFindings')).toBe(packetLimits().findings);
 });
 
+test('the #413 category rule moves the fixed request and the limits derived from it', () => {
+  // SPEC-mistral-transport, Reference Category Revision (#413), decision 3: the rule adds 262 bytes
+  // to the system prompt, and these are every register value that moves with it.
+  expect({
+    fixedRequestBytes: limit('analysis.fixedRequestBytes'),
+    unitBytes: limit('analysis.unitBytes'),
+    contextBytes: limit('packet.contextBytes'),
+    maxSourceContextBytes: limit('context.maxSourceContextBytes'),
+    textBytes: limit('packet.textBytes'),
+    sourceBytes: limit('analysis.sourceBytes'),
+    excerptCodeUnitsMax: limit('packet.excerptCodeUnitsMax'),
+  }).toEqual({
+    fixedRequestBytes: 3_964,
+    unitBytes: 120_895,
+    contextBytes: 120_895,
+    maxSourceContextBytes: 120_895,
+    textBytes: 3_777,
+    sourceBytes: 3_777,
+    excerptCodeUnitsMax: 1_259,
+  });
+});
+
 test('derived packet bounds keep their formulas and the values the analysis caps give', () => {
   const cases: [LimitId, LimitId[], number, number][] = [
     ['packet.relationships', ['packet.changes'], 2 * limit('packet.changes'), 256],
@@ -478,9 +500,9 @@ test('derived packet bounds keep their formulas and the values the analysis caps
       'packet.textBytes',
       ['analysis.unitBytes', 'packet.listEntries'],
       Math.floor(limit('analysis.unitBytes') / limit('packet.listEntries')),
-      3_782,
+      3_777,
     ],
-    ['packet.contextBytes', ['analysis.unitBytes'], limit('analysis.unitBytes'), 121_026],
+    ['packet.contextBytes', ['analysis.unitBytes'], limit('analysis.unitBytes'), 120_895],
   ];
   for (const [id, inputs, expected, previous] of cases) {
     const { basis } = limitEntry(id);

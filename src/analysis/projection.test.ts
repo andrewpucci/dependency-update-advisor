@@ -348,6 +348,18 @@ test('the fixed request bytes are the skeleton and system prompt the projection 
   );
 });
 
+test('the system prompt states the #413 reference category rule', async () => {
+  const { input } = await analysisScenario();
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  if (result.kind !== 'prepared') throw new Error('preparation');
+  const system = result.batch.request.messages[0].content;
+  // SPEC-mistral-transport, Reference Category Revision (#413), decision 1, word for word.
+  expect(system).toContain(
+    "Category is the member's evidence key whose sourceIds list the source. Only if no key lists it, use the source's top-level kind, and only when a unit finding for that member cites it or it is the sourceId of the cited side (base is from, head is to). Never name a key that does not list the source. Do not cite a source no category fits.",
+  );
+  expect(system).not.toContain("the category may be the source's own kind");
+});
+
 test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoning effort', async () => {
   const { input } = await analysisScenario();
   const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
