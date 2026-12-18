@@ -440,8 +440,8 @@ By convention, specs are value-free: they cite a register entry as
   in `shared-review`, the gate for the R1 live trial. It specifies the
   publisher and a production claim store built on a per-PR Actions
   concurrency group and the `dependabot-review` status record, with no new
-  service, secret, or App permission. It amends W1, W2, T1, and T2 once
-  approved.
+  service, secret, or App permission. It amends A1, W1, W2, T1, and T2
+  once approved.
 - [Advisory complexity review](SPEC-complexity-review.md) — user-requested
   supporting repository tooling contract; implemented and merged into `main`
   in [PR #65](https://github.com/andrewpucci/dependency-update-advisor/pull/65).
