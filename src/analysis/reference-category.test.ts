@@ -1,6 +1,14 @@
 import { expect, test } from 'vite-plus/test';
-import { analysisDocument, preparedAnalysis } from '../../tests/parity/analysis.js';
 import {
+  analysisDocument,
+  analysisScenario,
+  preparedAnalysis,
+} from '../../tests/parity/analysis.js';
+import { validateReviewPacket } from '../schema.js';
+import { formDecisionUnits } from '../units.js';
+import {
+  analysisLimits,
+  prepareAnalysisBatch,
   receiveAnalysisReply,
   validateAnalysisReply,
   type PreparedAnalysisBatch,
@@ -15,6 +23,7 @@ import {
  * kind where a finding or the cited side links it, so a validator that widens what it accepts
  * fails here as well as one that narrows it. A triple is out of scope only when a member, source,
  * or side check fails, read from the wire the same way; the validator must accept nothing there.
+ * The validator must also reject an upper-cased form of every category it accepts.
  */
 
 type Evidence = Readonly<{ sourceIds: readonly string[] }>;
@@ -134,6 +143,66 @@ function candidates(wire: Wire): string[] {
   ].sort();
 }
 
+/**
+ * security-fix, with two of one member's upstream sources also attached to the other member of its
+ * unit: one an evidence key of the first member lists, and one only that member's finding cites.
+ * Neither is linked to the second member, so a rule or validator that ignores "for that member"
+ * names a category there. The real packet schema must accept the result.
+ */
+async function crossMemberBatch(): Promise<PreparedAnalysisBatch> {
+  const { input, scenario } = await analysisScenario({ mode: 'security-fix' });
+  const original = input.inventory.packet;
+  const unit = input.inventory.units.find((entry) => entry.memberIds.length === 2)!;
+  const [other, owner] = unit.memberIds;
+  const change = original.changes.find((entry) => entry.id === owner)!;
+  const listed = new Set(Object.values(change.evidence).flatMap((entry) => entry.sourceIds));
+  const owned = original.sources.filter(
+    (source) =>
+      source.provenance.kind === 'upstream' &&
+      source.memberIds.length === 1 &&
+      source.memberIds[0] === owner,
+  );
+  const keyed = owned.find((source) => listed.has(source.id));
+  const cited = owned.find(
+    (source) =>
+      !listed.has(source.id) &&
+      original.findings.some(
+        (finding) => finding.memberId === owner && finding.references.includes(source.id),
+      ),
+  );
+  if (!keyed || !cited) throw new Error('fixture lacks a source to share');
+  const shared = new Set([keyed.id, cited.id]);
+  const packet = {
+    ...original,
+    sources: original.sources.map((source) => {
+      if (!shared.has(source.id) || source.provenance.kind !== 'upstream') return source;
+      const { subjects } = source.provenance;
+      return {
+        ...source,
+        memberIds: [...source.memberIds, other],
+        provenance: {
+          ...source.provenance,
+          subjects: [
+            ...subjects,
+            ...subjects
+              .filter((subject) => subject.memberId === owner)
+              .map((subject) => ({ ...subject, memberId: other })),
+          ],
+        },
+      };
+    }),
+  };
+  const accepted = validateReviewPacket(packet, scenario.fixture.expected);
+  if (!accepted.ok) throw new Error('cross-member packet rejected');
+  const result = prepareAnalysisBatch({
+    ...input,
+    inventory: formDecisionUnits(accepted.packet),
+    limits: analysisLimits(),
+  });
+  if (result.kind !== 'prepared') throw new Error('cross-member preparation');
+  return result.batch;
+}
+
 const MODES = [
   'clean',
   'malware',
@@ -152,9 +221,18 @@ const MODES = [
 
 test('the prompt category rule picks only categories the validator accepts', async () => {
   const disagreements: string[] = [];
-  const counts = { outOfScope: 0, noCategory: 0, byKey: 0, byCitedSide: 0, byFinding: 0 };
-  for (const mode of MODES) {
-    const { batch } = await preparedAnalysis({ mode });
+  const counts = {
+    outOfScope: 0,
+    noCategory: 0,
+    crossMember: 0,
+    byKey: 0,
+    byCitedSide: 0,
+    byFinding: 0,
+  };
+  const batches: [string, PreparedAnalysisBatch][] = [];
+  for (const mode of MODES) batches.push([mode, (await preparedAnalysis({ mode })).batch]);
+  batches.push(['cross-member', await crossMemberBatch()]);
+  for (const [mode, batch] of batches) {
     const wire = JSON.parse(batch.request.messages[1].content) as Wire;
     const names = candidates(wire);
     for (const unit of wire.units)
@@ -179,6 +257,15 @@ test('the prompt category rule picks only categories the validator accepts', asy
               // Decision 1: "Do not cite a source no category fits."
               counts.noCategory++;
               if (picks.length > 0) disagreements.push(`${label}: rule picks ${picks}, none fit`);
+              // Linked only through another member of the unit, by a key or a finding.
+              if (
+                unit.members.some(
+                  (peer) =>
+                    peer.id !== member.id &&
+                    ruleCategories(wire, unit, peer, source, side).length > 0,
+                )
+              )
+                counts.crossMember++;
               continue;
             }
             if (picks.length === 0) disagreements.push(`${label}: rule picks none of ${passing}`);
@@ -191,6 +278,12 @@ test('the prompt category rule picks only categories the validator accepts', asy
             for (const category of passing)
               if (!picks.includes(category) && !(category === source.kind && link))
                 disagreements.push(`${label}: validator also accepts ${category}`);
+            // Categories are exact names: a validator that ignored case would accept these.
+            for (const category of passing)
+              if (
+                await accepted(batch, unit.id, { ...reference, category: category.toUpperCase() })
+              )
+                disagreements.push(`${label}: validator accepts ${category.toUpperCase()}`);
             const listed = Object.values(member.evidence).some((entry) =>
               entry.sourceIds.includes(source.id),
             );
@@ -202,13 +295,15 @@ test('the prompt category rule picks only categories the validator accepts', asy
   expect(disagreements).toEqual([]);
   // Pinned so the check can't pass by emptying its scope: a validator that rejects every category
   // for a citable triple moves it to noCategory, where the rule must pick none. Each clause of the
-  // rule is reached: an evidence key, the cited side's file, and a unit finding. A fixture change
-  // that moves them needs a look at which triples moved before re-pinning.
+  // rule is reached (an evidence key, the cited side's file, and a unit finding), and so is a source
+  // linked only through another member. A fixture change that moves them needs a look at which
+  // triples moved before re-pinning.
   expect(counts).toEqual({
-    outOfScope: 7_367,
-    noCategory: 286,
-    byKey: 447,
-    byCitedSide: 104,
-    byFinding: 12,
+    outOfScope: 7_937,
+    noCategory: 311,
+    crossMember: 2,
+    byKey: 482,
+    byCitedSide: 112,
+    byFinding: 14,
   });
 }, 60_000);
