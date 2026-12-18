@@ -6,21 +6,33 @@ Status: draft, 2026-12-17. Not approved. Supporting contract
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
 the gate for the R1 live trial
 ([#27](https://github.com/andrewpucci/dependency-update-advisor/issues/27),
-[R1 spec](SPEC-adoption-self.md)). On 2026-12-17 the maintainer chose
-the claim backend (an Actions concurrency group per PR) and the claim record
-(the source run in T2's status description); both are Ask-first under
-[W2's Boundaries](SPEC-review-orchestration.md#boundaries). Effort tier: L,
-because it amends approved A1, W1, W2, T1, and T2 text, the shared
-workflow's shape, and W2's exported `ClaimStore` interface.
+[R1 spec](SPEC-adoption-self.md)). Effort tier: L, because it amends
+approved shared-review, A1, W1, W2, T1, T2, and T3 text, the limit register,
+the shared workflow's shape, and W2's exported interfaces.
+
+The maintainer made these choices on 2026-12-17, each Ask-first under
+[W2's Boundaries](SPEC-review-orchestration.md#boundaries) or an approved
+spec:
+
+1. The claim backend is an Actions concurrency group per PR.
+2. The claim record is the source run in T2's status description.
+3. The publisher reads statuses and comments with the App token.
+4. The always-run `failure` attempt is in-process.
+5. The App's identity comes from the app-token step's `app-slug` output.
+
+A fresh-context review of the first draft found eight blocking gaps; this
+revision addresses them, and its non-blocking findings are recorded on the
+pull request.
 
 The approved [shared-review contract](SPEC-shared-review.md),
 [action package](SPEC-action-package.md) (A1),
 [event verification](SPEC-event-verification.md) (T1),
 [execution status](SPEC-execution-status.md) (T2),
 [managed comments](SPEC-managed-comments.md) (T3),
-[reusable workflow](SPEC-reusable-workflow.md) (W1), and
-[review orchestration](SPEC-review-orchestration.md) (W2) remain
-authoritative except where [Amendments](#amendments) names a change.
+[reusable workflow](SPEC-reusable-workflow.md) (W1),
+[review orchestration](SPEC-review-orchestration.md) (W2), and the
+[limit register](SPEC-limit-register.md) remain authoritative except where
+[Amendments](#amendments) names a change.
 
 ## Objective
 
@@ -28,32 +40,32 @@ W2 ends at a redacted publication handoff, and its startup always exits
 with the not-wired code without writing. This contract adds the publisher:
 for a fresh, owned handoff it writes the advisory `dependabot-review` status
 and the managed comment in the order T2 and T3 already define, rechecking
-freshness and ownership before every write. It also supplies the production
-`ClaimStore` that T1 and W2 require, built from GitHub state the reviewer
-already writes, with no new service, secret, or App permission.
+freshness and ownership before and after every write. It also supplies the
+production `ClaimStore` that T1 and W2 require, built from GitHub state the
+reviewer already writes, with no new service, secret, App permission, or
+consumer caller change.
 
 The users are consumer maintainers, who see one advisory status and one
 managed comment per current PR head, and the R1 live trial, which needs a
 successful current-head review, an invalid-config failure that keeps the
 older comment, and stale-run rejection.
 
-## Decisions
+## Design
 
 1. **Serialization.** The shared workflow's `review` job sets a concurrency
-   group per consumer repository and PR, with `cancel-in-progress` false.
-   GitHub runs at most one job in a group at a time, so the claim's
-   read-then-write runs serialized. This replaces W1's rule that no
-   `concurrency` key exists.
-2. **Claim record.** The `dependabot-review` status on the bound head is the
-   claim record. Its description carries the source CI run ID and attempt;
-   its target URL already names the reviewer run attempt (T2). `pending`
-   means claimed; `success` or `failure` means completed. No other storage
-   exists, so retention is GitHub's status retention and consumers configure
-   nothing.
+   group per consumer repository and PR. GitHub runs at most one job in a
+   group at a time, so no two reviewer runs for one PR overlap, and the
+   claim's read-then-write is serialized.
+2. **Claim record.** The `dependabot-review` statuses on the bound head are
+   the claim records. Each description carries the source CI run ID and
+   attempt; its target URL already names the reviewer run attempt (T2).
+   `pending` means claimed; `success` or `failure` means completed. No
+   other storage exists, so retention is GitHub's status retention and
+   consumers configure nothing.
 3. **Supersession.** A newer CI attempt or a moved head waits in the
-   concurrency queue while an older owner runs. The older owner never sees a
-   newer claim; it stops through T1's freshness check, which already reads
-   the run's latest attempt and the PR's current head before every write.
+   concurrency queue while an older owner runs. The older owner stops
+   through T1's freshness check, which reads the run's latest attempt and
+   the PR's current head before and after every write.
 4. **Recovery.** An owner that dies after `pending` leaves its identity
    claimed. As T1 already requires, recovery is a new CI attempt, never a
    rerun of the reviewer job for the same identity.
@@ -69,114 +81,197 @@ older comment, and stale-run rejection.
    the `workflow_run` event's first PR association, or the source run ID
    when it has none. The key only groups runs: T1 still verifies every
    identity, and it rejects an event with no or several associations before
-   any write. The job sets `cancel-in-progress: false` and `queue: max`,
-   which keeps pending runs up to GitHub's documented maximum, processed
-   first in, first out, instead of the default that replaces a pending run
+   any write. The job sets `cancel-in-progress: false` and `queue: max`, so
+   a later run waits instead of replacing a pending one
    ([Open Question 2](#open-questions)).
 2. **Claim record format.** T2's exact descriptions gain a fixed suffix
    ` (CI run <id>, attempt <n>)` after any stale-comment suffix, where both
    values are positive safe integers from the T1 binding. Nothing else is
-   interpolated. The longest description stays within GitHub's
-   status-description limit, and a test pins that length.
-3. **Replay read.** For a verified binding, read the latest
-   `dependabot-review` status on the bound head with one bounded request
-   (GitHub's combined status for a ref), using `github-token`
-   ([Open Question 3](#open-questions)). Return:
-   - `unseen` when no such status exists, or its recorded identity differs
-     from the binding's;
-   - `claimed` when it is `pending` with this identity;
-   - `completed` when it is `success` or `failure` with this identity;
-   - an error, never `unseen`, when the read fails or is malformed, or a
-     `dependabot-review` description does not parse.
-4. **Trust in the record.** Anyone who can write statuses on the consumer
-   can write a `dependabot-review` status; they are inside the consumer's
-   trust boundary. A record can therefore only deny: an unparseable or
-   unexpected latest record stops the run without a write, and no record
-   ever authorizes a write on its own.
-5. **`ClaimStore` mapping.** Each method of W2's `ClaimStore`:
-   - `replay`: requirement 3.
-   - `claim`: with replay state `unseen` and a fresh T1 binding, the T2
-     `pending` write carrying the claim record. A rejected or uncertain
-     pending write is a T2 status-write error: the job fails, no comment is
-     mutated, and the identity is treated as claimed. `owner` is the
-     reviewer run ID and attempt; `generation` is the source run attempt,
-     and nothing orders claims by it.
+   interpolated. Planning captures GitHub's description limit as a register
+   entry, and a test pins the longest description within it.
+3. **App identity.** The reviewer step receives the app-token step's
+   `app-slug` output as a new action input. Before any claim read, the
+   publisher resolves the App ID and its bot user ID with one public read
+   each at GitHub's fixed API origin, using `github-token`, and validates
+   that the bot login is the slug followed by `[bot]`. A failed, malformed,
+   or mismatched read is an error before any write. These values are T3's
+   `publisher.appId` and `publisher.botUserId`.
+4. **Claim reads.** The claim store reads the head's commit statuses
+   newest first from GitHub's list endpoint, with the App token, at the
+   largest page size, up to `publication.claimReadPages` pages. It
+   considers only `dependabot-review` records whose creator is the App's
+   bot user. For the replay read, it returns:
+   - `claimed` or `completed` from the newest record carrying this
+     identity, `pending` or terminal respectively, as soon as one is found;
+   - `unseen` only when the list ended within the bound and no record
+     carries this identity;
+   - an error, never `unseen`, when the bound is reached first, a read
+     fails or is malformed, or a matching record's description does not
+     parse.
+5. **Trust in the record.** A status from any other creator is ignored, so
+   a consumer CI token with statuses access cannot forge a claim. A record
+   never authorizes a write on its own; every write also needs T1 freshness.
+6. **`ClaimStore`.** Each method of W2's interface:
+   - `replay`: requirement 4.
+   - `claim`: takes the binding, the reviewer run and attempt, and the
+     stale-comment indicator, and is the T2 `pending` write carrying the
+     claim record. `owner` is the reviewer run ID and attempt; `generation`
+     is the source run attempt, and nothing orders claims by it. A rejected
+     or uncertain pending write is a T2 status-write error: the job fails
+     and no comment is mutated. A rerun then reads `claimed` only if the
+     write landed; otherwise it reads `unseen` and may claim.
    - `read`: answered in-process, so the pipeline's per-request and timer
-     ownership checks add no request. It reports `owned` until this process
-     completes or abandons the claim. Under the concurrency group no other
-     reviewer run can claim this PR meanwhile.
-   - `confirm` (new): the remote ownership read of requirement 6, called by
-     the publisher before every write after `pending`.
+     checks add no request. It reports `owned` until this process completes
+     or abandons the claim.
+   - `confirm` (new): the remote ownership read. It passes only when the
+     newest App-created `dependabot-review` record on the bound head
+     carries this identity and this reviewer run's target URL, found within
+     `publication.claimReadPages` pages. Anything else is lost.
    - `complete`: marks the in-process claim completed after the terminal
      status is confirmed; the terminal status is the durable record.
    - `abandon`: marks the in-process claim lost. The durable record stays
-     `pending`, so the identity stays claimed (decision 4).
-6. **Ownership before each write.** Before the comment write and the
-   terminal status write, `confirm` requires that the latest
-   `dependabot-review` status on the bound head carries this identity and
-   this reviewer run's target URL, and T1's freshness check passes.
-   Anything else is lost or obsolete, and the publisher stops without
-   writing.
-7. **Write order.** Follow T3's
+     `pending`, so the identity stays claimed (design 4).
+7. **Ownership at each check point.** T2's and T3's `readOwnership` is
+   backed as follows, and every check point also runs T1's freshness check:
+
+   | Check point                              | Ownership read                          |
+   | ---------------------------------------- | --------------------------------------- |
+   | Before the pending write                 | In-process `read`; no record exists yet |
+   | After the pending write                  | `confirm`                               |
+   | Before and after the comment write       | `confirm`                               |
+   | Before and after the terminal status     | `confirm`                               |
+   | Always-run `failure` attempt (before it) | `confirm`                               |
+   | Pipeline per-request and timer checks    | In-process `read`                       |
+
+   Cross-job exclusion comes from the concurrency group; `confirm` catches
+   a record changed by anything else. If GitHub does not return a
+   just-created status on the next read, the post-pending `confirm` stops
+   the run; Success Criterion 4 checks this before the trial.
+
+8. **Write order.** Follow T3's
    [publication gates and order](SPEC-managed-comments.md#publication-gates-and-order),
-   T2's [state selection](SPEC-execution-status.md#state-selection), and the
-   parent's amended requirement 7: pending, then at most one comment create
-   or update, then `success` only after the comment is confirmed current, or
-   `failure`. A failure-status-only handoff writes no comment. Each status
-   write is attempted once; W2's always-run failure attempt is the only
-   recovery.
-8. **Step summary.** When the handoff's body is the decision digest, write
-   the full review to the job's step summary, bounded by
-   `limit:github.stepSummary.maxBytes`, and only after the comment is
-   recorded. The trace keeps only the summary's byte length and digest
-   (W2 requirement 7, L11 amendment).
-9. **Credentials.** `github-token` performs every read, including the claim
-   reads. Only the publisher receives the App token, and it sends it only to
-   the fixed GitHub API origin for the status and comment writes and T3's
-   comment reads. Collectors, source context, registries, and M1/M2 never
-   receive it (W2 requirement 3).
-10. **Exit and diagnostics.** A recorded publication, `skipped`, or obsolete
-    result exits successfully; every T2/T3 error result fails the job, as
-    T2 already requires. A1's self-check exit is unchanged. Stderr and traces
-    keep W2's fixed, redacted forms: no response body, error text, URL,
-    credential, or payload.
+   T2's [state selection](SPEC-execution-status.md#state-selection), and
+   [shared-review requirement 7](SPEC-shared-review.md#requirements):
+   pending, then at most one comment create or update, then `success` only
+   after the comment is confirmed current, or `failure`. A
+   failure-status-only handoff writes no comment.
+9. **Always-run failure attempt.** After a confirmed pending write, the
+   action's top-level `finally`, and a handler for the runner's
+   cancellation signals, make exactly one `failure` attempt when no terminal
+   status was confirmed and the run is not obsolete, gated by `confirm` and
+   T1 freshness. It is the only status recovery; no other status write is
+   retried. If the runner kills the process before it runs, `pending`
+   remains, which reports no success.
+10. **Publication inputs.** The publisher receives the comment body and,
+    for a digest body, the full step-summary text in-process from the
+    pipeline. Neither reaches a trace, stderr, or any other module; traces
+    keep the existing `body` flag and the summary's byte length and digest.
+11. **Step summary.** For a digest body, write the full review to the job's
+    step summary, bounded by `limit:github.stepSummary.maxBytes`, only
+    after the comment is recorded.
+12. **Credentials.** `github-token` performs every read except the
+    publisher's, as W2 requirement 3 says, and the App identity reads of
+    requirement 3. The publisher alone holds the App token and sends it only
+    to GitHub's fixed API origin for the commit-status list and create, and
+    T3's comment list, read, create, and update. The replay read reaches T1
+    through an App-token transport that can call only the commit-status
+    list. Collectors, source context, registries, and M1/M2 never receive
+    the App token.
+13. **Budget.** Publication is a reader of its own under W2 requirement 2,
+    with request, byte, and time shares that no other reader borrows:
+    - `evidence.allocation.transport.publication.maxRequests` covers
+      the two App identity reads; the replay read and every `confirm` at
+      `publication.claimReadPages` each; T3's comment list at
+      `publication.commentListPages` and its reread; T1 freshness at
+      `limit:freshness.readsPerCheck` for each check point of requirement 7;
+      and the pending, comment, terminal, and always-run writes.
+    - `evidence.allocation.transport.publication.maxTotalBytes`
+      bounds their response bytes.
+    - The pipeline's freshness share keeps covering only the pipeline's own
+      reads.
+    - `limit:analysis.publicationReserveMs` is recomputed from this request
+      count, which W2's D4 note left open until publication is wired.
+
+    Names without `limit:` are new register entries. Planning proposes each
+    value from these counts, and the maintainer approves it under the limit
+    register's rules. Exceeding a share is a
+    fail-closed error before the write it would precede.
+
+14. **Exit and diagnostics.** A recorded publication, `skipped`, or obsolete
+    result exits successfully. Every T2/T3 error result, App identity error,
+    and claim or `confirm` read error fails the job. A1's self-check exit is
+    unchanged. Stderr and traces keep W2's fixed, redacted forms: no
+    response body, error text, URL, credential, or payload.
 
 ## Amendments
 
-Each takes effect only when this spec is approved:
+Each takes effect only when this spec is approved.
 
-- **A1 entry stub:** the not-wired exit is replaced by requirement 10's
-  exits. The self-check exit and its redaction stay.
-- **W1 requirement 10 and the shape rule (requirement 9):** the `review`
-  job gains exactly one `concurrency` key with the group,
-  `cancel-in-progress: false`, and `queue: max` of requirement 1. No
-  `concurrency` at workflow or step level. The workflow's `permissions`
-  gain `statuses: read` for `github-token`. W1's structural test is updated
-  to require both.
-- **W2 Assumption 4:** production claim storage needs no consumer storage,
-  credential, or retention setting; `repo-adoption` adds nothing for it.
-- **W2 requirement 5:** a read-then-write claim is allowed under the
-  concurrency group. An older owner observes lost or obsolete before every
-  write, through requirement 6.
-- **W2 `ClaimStore`:** gains `confirm`, and `read` becomes in-process, as
-  requirement 5 maps. The test store implements both.
-- **W2 requirement 8, Success Criterion 4, and the shipped-bundle no-write
-  guard (M1 amendment item 8, W2 Amendments 6 and 7):** the rehearsal is a
-  test sink and an earlier pinned commit, not a runtime mode. The shipped
-  bundle's startup test replaces its no-write guard with a write-set check:
-  the only writes are the publisher's ordered status and comment writes with
-  the App token, and the only status read is the read-token claim read. Its
-  existing exemptions for the model call, the OSV query, and the tag
-  existence query are kept.
-- **W2 Testing Strategy row "Duplicate, simultaneous, replacement,
-  abandoned claims":** duplicate is a replay skip; simultaneous is prevented
-  by the concurrency group (W1 shape test and Success Criterion 4);
-  replacement is a queued newer attempt that runs after an older owner stops
-  as obsolete; abandoned leaves `pending`, recovered by a new CI attempt.
-- **T1 [Reruns and replay state](SPEC-event-verification.md#reruns-and-replay-state):**
-  replay state comes from the claim record of requirement 3.
-- **T2 descriptions:** the suffix of requirement 2, and receipts validate
-  the full description including it.
+- **Shared-review requirement 7** (and its opening summary): the always-run
+  `failure` attempt is an in-process attempt (requirement 9), not a
+  separate step.
+- **A1:** the entry stub's not-wired exit is replaced by requirement 14's
+  exits; the self-check exit and its redaction stay. The action gains the
+  `app-slug` input of requirement 3.
+- **W1:**
+  - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
+    key with the group, `cancel-in-progress: false`, and `queue: max` of
+    requirement 1, and a sixth reviewer `with` key, `app-slug`. No
+    `concurrency` at workflow or step level.
+  - Requirement 9 (expressions) allows exactly the group key's expressions
+    (`github.repository_id`, the first PR association's number, and the
+    source run ID) and `steps.app-token.outputs.app-slug`. No other
+    `github.event.*` expression is allowed.
+  - Requirement 10 drops "no `concurrency` key"; the limit register's tests
+    that cite "R10 bounds execution without concurrency or ignored failures"
+    are updated to the renamed test.
+  - Requirement 12 (action inputs) adds `app-slug`.
+  - Requirement 3 (permissions) is unchanged.
+  - Open Question 7 and the handoff row "Exclusive durable claim and
+    always-run failure step" are superseded by this spec.
+- **W2:**
+  - Assumption 4: production claim storage needs no consumer storage,
+    credential, or retention setting; `repo-adoption` adds nothing for it.
+  - Requirement 2: publication is a new reader row (requirement 13).
+  - Requirement 3: the publisher reads statuses and comments with the App
+    token (requirement 12).
+  - Requirement 5: a read-then-write claim is allowed under the concurrency
+    group; an older owner stops through `confirm` and T1 freshness.
+  - Requirement 7 and its L11 amendment: the body and step-summary text
+    reach the publisher in-process (requirement 10); the exported handoff
+    types change to carry them to it, and traces stay as they are.
+  - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
+    as requirement 6 maps; the test store implements them.
+  - Requirement 8, Success Criterion 4, and the shipped-bundle no-write
+    guard (M1 amendment item 8, Amendments 6 and 7): the rehearsal is a
+    test sink and an earlier pin, not a runtime mode. The shipped bundle's
+    startup test replaces the guard with a write-set check: the only writes
+    are the publisher's ordered status and comment writes with the App
+    token; the only App-token reads are the commit-status list and T3's
+    comment list and read. Its model, OSV, and tag-existence exemptions
+    stay.
+  - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
+    claims": duplicate is a replay skip; simultaneous is prevented by the
+    concurrency group (W1 shape test and Success Criterion 4); replacement
+    is a queued newer attempt that runs after an older owner stops as
+    obsolete; abandoned leaves `pending`, recovered by a new CI attempt.
+- **T1 [Reruns and replay state](SPEC-event-verification.md#reruns-and-replay-state)**
+  **and its integration table:** replay state comes from requirement 4;
+  W2's exclusive claim is the concurrency group plus `confirm`.
+- **T2:** descriptions gain requirement 2's suffix, and receipts validate
+  the full description. The sentence "a process-local flag or a one-time
+  ownership read is insufficient" and the Integration Gates' "exclusive
+  durable claims" are met by the concurrency group plus `confirm` before
+  and after each write (requirement 7); the always-run step becomes
+  requirement 9's attempt.
+- **T3:** Inputs' "W2 supplies exclusive durable ownership" and "a
+  process-local flag or one ownership read cannot establish that property"
+  are met the same way. The publisher supplies the bounded comment listing
+  under `publication.commentListPages`.
+- **Limit register:** adds the entries of requirements 2, 4, and 13;
+  recomputes `limit:analysis.publicationReserveMs`; and corrects
+  `limit:freshness.entryReads`' rationale, which says the replay read never
+  reaches GitHub.
 
 ## Commands
 
@@ -195,14 +290,17 @@ git diff --check
 ## Project Structure
 
 ```text
-src/claims.ts           -> production ClaimStore over the status record (new)
-src/claims.test.ts      -> replay, claim, confirm, record-parsing tests (new)
-src/publication.ts      -> publisher: handoff to T2/T3 writes, summary (new)
+src/claims.ts           -> production ClaimStore over the status records (new)
+src/claims.test.ts      -> replay, claim, confirm, creator, bound tests (new)
+src/publication.ts      -> publisher, always-run attempt, summary (new)
 src/publication.test.ts -> ordering, freshness, ownership, failure tests (new)
-src/review.ts           -> ClaimStore gains confirm; test store updated
+src/review.ts           -> ClaimStore changes; test store updated
+src/handoff.ts          -> in-process body and summary for the publisher
 src/status.ts           -> T2 description suffix and receipt validation
 src/startup.ts          -> wires the publisher; not-wired exit removed
-.github/workflows/dependabot-review.yml -> concurrency and statuses: read
+src/limits.ts           -> publication entries and recomputed reserve
+.github/workflows/dependabot-review.yml -> concurrency and app-slug
+.github/actions/dependabot-review/action.yml -> app-slug input
 tests/                  -> W1 shape test; shipped-bundle write-set check
 ```
 
@@ -215,8 +313,8 @@ Follow W2: strict TypeScript, injected dependencies, frozen boundary values,
 and tagged results.
 
 ```ts
-const state = await claims.confirm(claim);
-if (state.kind !== 'owned') return { kind: 'obsolete', reason: 'ownership' };
+const owned = await claims.confirm(claim);
+if (owned.kind !== 'owned') return { kind: 'obsolete', reason: 'ownership' };
 const fresh = await reverifyReviewBinding(binding, reads);
 if (fresh.kind !== 'fresh') return { kind: 'obsolete', reason: fresh.kind };
 return publishManagedComment(request, dependencies);
@@ -226,61 +324,74 @@ return publishManagedComment(request, dependencies);
 
 Source-adjacent `vite-plus/test` tests with injected transport, clock, and
 App-token sentinel. Every failure test asserts that stderr and traces omit
-the sentinel, response bodies, and URLs.
+the sentinel, body text, response bodies, and URLs.
 
-| Scenario                                          | Required assertion                                                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------- |
-| Complete, fresh, owned                            | pending, then comment, then success; one write each, in order.            |
-| Invalid config or model unavailable               | pending, then failure; no comment mutation.                               |
-| Same identity redelivered or reviewer rerun       | Replay `claimed` or `completed`; skipped with no write.                   |
-| Newer CI attempt or moved head during the run     | Older owner stops before its next write; no success for the old head.     |
-| Latest status unparseable, unexpected, unreadable | No write; never `unseen`; job outcome per requirement 4 or 10.            |
-| Pending write rejected or uncertain               | Job fails; no comment mutation; identity treated as claimed.              |
-| Comment write fails after pending                 | Failure status attempted once; no success.                                |
-| Success write fails after a recorded comment      | `pending` remains and the job fails (parent requirement 7).               |
-| Pipeline ownership checks                         | `read` makes no request; `confirm` makes exactly one before each write.   |
-| Digest body                                       | Step summary written after the comment, within its limit; trace has hash. |
-| Description lengths                               | Longest suffixed description fits GitHub's limit.                         |
-| Shipped bundle                                    | Writes equal the publisher's ordered write set; nothing else writes.      |
+| Scenario                                          | Required assertion                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Complete, fresh, owned                            | pending, then comment, then success; one write each, in order.                 |
+| Invalid config or model unavailable               | pending, then failure; no comment mutation.                                    |
+| Same identity redelivered or reviewer rerun       | Replay `claimed` or `completed`; skipped with no write.                        |
+| Same identity after another run completed at head | Older record found past the newest; `completed`; skipped.                      |
+| Newest record has a different identity            | `unseen` only after the list ends within the bound.                            |
+| List reaches the page bound first                 | Error, never `unseen`; no write; job fails.                                    |
+| Record from another creator                       | Ignored for replay and `confirm`.                                              |
+| Newer CI attempt or moved head during the run     | Older owner stops before its next write; no success for the old head.          |
+| Pending write rejected or uncertain               | Job fails; no comment mutation.                                                |
+| Crash after pending, then a new CI attempt        | New identity is `unseen` and is reviewed.                                      |
+| Comment write fails after pending                 | One always-run failure attempt, gated by `confirm`; no success.                |
+| Success write fails after a recorded comment      | `pending` remains and the job fails (shared-review requirement 7).             |
+| Cancellation signal after pending                 | One always-run failure attempt; none after a confirmed terminal status.        |
+| Check points                                      | Each row of requirement 7 uses its listed ownership read, plus freshness.      |
+| App identity read fails or the login mismatches   | Error before any claim read or write.                                          |
+| Publication budget exhausted                      | Fail-closed error before the next write; the freshness share is untouched.     |
+| Digest body                                       | Step summary after the comment, within its limit; trace has length and digest. |
+| Description lengths                               | Longest suffixed description fits the register's limit.                        |
+| Shipped bundle                                    | Writes and App-token reads equal the allowed set; nothing else.                |
 
-Named mutations that must fail a test: inferring `unseen` from a failed or
-unparseable read; skipping `confirm` before the comment or terminal write;
-writing success before the comment is confirmed; sending the App token to a
-collector, a read, or another origin; removing the concurrency key, its
-`queue: max`, or setting `cancel-in-progress: true`; a shipped bundle that
-writes a status or comment outside the publisher's order.
+Named mutations that must fail a test: inferring `unseen` from a failed,
+truncated, or bound-exceeded read; considering only the newest record for
+replay; treating any `pending` record as `claimed` regardless of identity;
+accepting a record from another creator; skipping `confirm` at any check
+point of requirement 7 after pending; writing success before the comment is
+confirmed; a second always-run attempt; sending the App token to a
+collector or another origin; drawing publication reads from the freshness
+share; keying the group by head SHA or run ID instead of PR; removing
+`queue: max` or setting `cancel-in-progress: true`.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.
 
 ## Boundaries
 
-- **Always:** recheck freshness and ownership before every write; write only
-  to the bound head; keep `dependabot-review` advisory; keep the App token
-  inside the publisher; record exact verification in the issue or PR.
-- **Ask first:** add a service, secret, or App permission; change the
-  status context, descriptions beyond requirement 2, or managed marker;
-  change the concurrency settings; make the status required; enable a
-  consumer other than R1 before the R1 trial passes.
-- **Never:** infer `unseen` from a failed read or a missing comment; write
-  for a skipped, stale, or unowned result; retry a status write outside W2's
-  always-run failure; expose a credential or payload; present a rehearsal
-  as live.
+- **Always:** recheck freshness and ownership before and after every write;
+  write only to the bound head; keep `dependabot-review` advisory; keep the
+  App token inside the publisher; record exact verification in the issue or
+  PR.
+- **Ask first:** add a service, secret, App permission, or caller
+  permission; change the status context, descriptions beyond requirement
+  2, or managed marker; change the concurrency settings; change a new
+  register value; make the status required; enable a consumer other than
+  R1 before the R1 trial passes.
+- **Never:** infer `unseen` from a failed or truncated read or a missing
+  comment; write for a skipped, stale, or unowned result; retry a status
+  write outside requirement 9; expose a credential, body text, or payload;
+  present a rehearsal as live.
 
 ## Success Criteria
 
-1. Requirements 1 to 10 hold, with the Testing Strategy scenarios and named
+1. Requirements 1 to 14 hold, with the Testing Strategy scenarios and named
    mutations as automated checks.
-2. The amended W1 shape test requires the job-level concurrency settings and
-   `statuses: read`.
+2. The amended W1 shape test requires the job-level concurrency settings
+   and the `app-slug` input, and nothing else new.
 3. The R1 live trial
    ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
    records a successful current-head status and comment, an invalid-config
    failure that keeps the older comment, and stale-run rejection. Its
    evidence lives in the R1 issue and PR.
-4. Before that trial, planning confirms on a controlled run that two
-   reviewer runs in one group never overlap inside the reusable workflow and
-   that `queue: max` keeps both.
+4. Before that trial, a controlled run shows that two reviewer runs in one
+   group never overlap inside the reusable workflow, that `queue: max`
+   keeps both, and that a just-created status is returned by the next list
+   read.
 
 ## Out of Scope (Deferred)
 
@@ -292,26 +403,12 @@ implementations before execution.
 ## Open Questions
 
 1. **Concurrency inside a reusable workflow.** GitHub documents at most one
-   running job per group, the `queue` property, and FIFO processing, but the
-   workflow syntax page does not say how a called workflow's job-level group
-   behaves. Planning verifies it with a controlled run (Success Criterion 4).
+   running job per group and the `queue` property, but not how a called
+   workflow's job-level group behaves. Success Criterion 4 checks it.
 2. **`queue: max`.** Added after the backend choice, once the docs were read
-   verbatim. With the default queue, a newer pending run is replaced by any
-   later one: CI runs for successive Dependabot pushes can finish out of
-   order while a review holds the group, and a manual reviewer rerun can
-   also replace a pending run, so a current head could go unreviewed until
-   CI runs again. `queue: max` keeps pending runs up to GitHub's documented
-   maximum, and older ones stop as obsolete. Recommended; confirm.
-3. **Claim-read credential.** The draft reads the claim record with
-   `github-token`, adding `statuses: read` to the workflow's permissions, so
-   the App token stays out of T1's replay read and W2 requirement 3 is
-   unchanged. The alternative is reading with the App token, which keeps
-   W1's permissions but amends W2 requirement 3. Recommended; confirm.
-4. **Newer run at the same head (pre-existing).** T1's freshness catches a
-   newer attempt of the same CI run and a moved head, but not a different
-   CI run at the same head, which closing and reopening a PR can create.
-   Requirement 3 treats a differing recorded identity as `unseen`, so a
-   delayed older run can overwrite a newer completed record at that head
-   with its own CI conclusion. W2's test store behaves the same way, so this
-   is not a regression. Decide whether this spec closes it (for example by
-   comparing source run IDs) or records it as a known limit.
+   verbatim. With the default queue, a later run replaces a pending one: CI
+   for successive Dependabot pushes can finish out of order while a review
+   holds the group, and a manual reviewer rerun can also replace a pending
+   run, leaving a current head unreviewed until CI runs again. `queue: max`
+   keeps waiting runs up to GitHub's documented maximum, beyond which GitHub
+   cancels new runs without a status. Recommended; confirm.
