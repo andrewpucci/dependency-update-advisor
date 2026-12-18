@@ -20,10 +20,6 @@ spec:
 4. The always-run `failure` attempt is in-process.
 5. The App's identity comes from the app-token step's `app-slug` output.
 
-A fresh-context review of the first draft found eight blocking gaps; this
-revision addresses them, and its non-blocking findings are recorded on the
-pull request.
-
 The approved [shared-review contract](SPEC-shared-review.md),
 [action package](SPEC-action-package.md) (A1),
 [event verification](SPEC-event-verification.md) (T1),
@@ -95,7 +91,10 @@ older comment, and stale-run rejection.
    each at GitHub's fixed API origin, using `github-token`, and validates
    that the bot login is the slug followed by `[bot]`. A failed, malformed,
    or mismatched read is an error before any write. These values are T3's
-   `publisher.appId` and `publisher.botUserId`.
+   `publisher.appId` and `publisher.botUserId`. GitHub documents the
+   `app-slug` output at the pinned app-token version, but not whether the
+   App read works for a private App with `github-token`
+   ([Open Question 3](#open-questions)).
 4. **Claim reads.** The claim store reads the head's commit statuses
    newest first from GitHub's list endpoint, with the App token, at the
    largest page size, up to `publication.claimReadPages` pages. It
@@ -177,25 +176,32 @@ older comment, and stale-run rejection.
     through an App-token transport that can call only the commit-status
     list. Collectors, source context, registries, and M1/M2 never receive
     the App token.
-13. **Budget.** Publication is a reader of its own under W2 requirement 2,
-    with request, byte, and time shares that no other reader borrows:
-    - `evidence.allocation.transport.publication.maxRequests` covers
-      the two App identity reads; the replay read and every `confirm` at
-      `publication.claimReadPages` each; T3's comment list at
-      `publication.commentListPages` and its reread; T1 freshness at
-      `limit:freshness.readsPerCheck` for each check point of requirement 7;
-      and the pending, comment, terminal, and always-run writes.
-    - `evidence.allocation.transport.publication.maxTotalBytes`
-      bounds their response bytes.
-    - The pipeline's freshness share keeps covering only the pipeline's own
-      reads.
+13. **Budget.** Publication is a reader of its own, outside the evidence
+    envelope, with request and byte shares that no other reader borrows:
+    - `publication.maxRequests` covers the two App identity reads; the
+      replay read and every `confirm` at `publication.claimReadPages` each;
+      T3's comment list at `publication.commentListPages` and its reread;
+      T1 freshness at `limit:freshness.readsPerCheck` for each check point
+      of requirement 7; and the pending, comment, terminal, and always-run
+      writes.
+    - `publication.maxTotalBytes` bounds their response bytes.
+    - Like freshness reads, publication reads are bounded by the job window,
+      not by `limit:evidence.envelope.totalTimeoutMs`, which has passed by
+      the time publication runs, and they do not count toward the evidence
+      envelope's totals. The pipeline's freshness share keeps covering only
+      the pipeline's own reads.
     - `limit:analysis.publicationReserveMs` is recomputed from this request
-      count, which W2's D4 note left open until publication is wired.
+      count, which W2's D4 note left open until publication is wired. Its
+      derived entries `limit:job.timeoutMinMinutes` and
+      `limit:job.maxEvidenceDeadlineMs` are recomputed with it. Planning
+      shows the new minimum stays within the workflow's default
+      `job_timeout_minutes` and R1's caller; if not, changing either is
+      Ask first.
 
     Names without `limit:` are new register entries. Planning proposes each
     value from these counts, and the maintainer approves it under the limit
-    register's rules. Exceeding a share is a
-    fail-closed error before the write it would precede.
+    register's rules. Exceeding a share is a fail-closed error before the
+    write it would precede.
 
 14. **Exit and diagnostics.** A recorded publication, `skipped`, or obsolete
     result exits successfully. Every T2/T3 error result, App identity error,
@@ -232,7 +238,9 @@ Each takes effect only when this spec is approved.
 - **W2:**
   - Assumption 4: production claim storage needs no consumer storage,
     credential, or retention setting; `repo-adoption` adds nothing for it.
-  - Requirement 2: publication is a new reader row (requirement 13).
+  - Requirement 2: publication is a separate reader outside the evidence
+    envelope, bounded by the job window (requirement 13); the envelope's
+    totals are unchanged.
   - Requirement 3: the publisher reads statuses and comments with the App
     token (requirement 12).
   - Requirement 5: a read-then-write claim is allowed under the concurrency
@@ -269,7 +277,9 @@ Each takes effect only when this spec is approved.
   are met the same way. The publisher supplies the bounded comment listing
   under `publication.commentListPages`.
 - **Limit register:** adds the entries of requirements 2, 4, and 13;
-  recomputes `limit:analysis.publicationReserveMs`; and corrects
+  recomputes `limit:analysis.publicationReserveMs`,
+  `limit:job.timeoutMinMinutes`, and `limit:job.maxEvidenceDeadlineMs`; and
+  corrects
   `limit:freshness.entryReads`' rationale, which says the replay read never
   reaches GitHub.
 
@@ -326,27 +336,28 @@ Source-adjacent `vite-plus/test` tests with injected transport, clock, and
 App-token sentinel. Every failure test asserts that stderr and traces omit
 the sentinel, body text, response bodies, and URLs.
 
-| Scenario                                          | Required assertion                                                             |
-| ------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Complete, fresh, owned                            | pending, then comment, then success; one write each, in order.                 |
-| Invalid config or model unavailable               | pending, then failure; no comment mutation.                                    |
-| Same identity redelivered or reviewer rerun       | Replay `claimed` or `completed`; skipped with no write.                        |
-| Same identity after another run completed at head | Older record found past the newest; `completed`; skipped.                      |
-| Newest record has a different identity            | `unseen` only after the list ends within the bound.                            |
-| List reaches the page bound first                 | Error, never `unseen`; no write; job fails.                                    |
-| Record from another creator                       | Ignored for replay and `confirm`.                                              |
-| Newer CI attempt or moved head during the run     | Older owner stops before its next write; no success for the old head.          |
-| Pending write rejected or uncertain               | Job fails; no comment mutation.                                                |
-| Crash after pending, then a new CI attempt        | New identity is `unseen` and is reviewed.                                      |
-| Comment write fails after pending                 | One always-run failure attempt, gated by `confirm`; no success.                |
-| Success write fails after a recorded comment      | `pending` remains and the job fails (shared-review requirement 7).             |
-| Cancellation signal after pending                 | One always-run failure attempt; none after a confirmed terminal status.        |
-| Check points                                      | Each row of requirement 7 uses its listed ownership read, plus freshness.      |
-| App identity read fails or the login mismatches   | Error before any claim read or write.                                          |
-| Publication budget exhausted                      | Fail-closed error before the next write; the freshness share is untouched.     |
-| Digest body                                       | Step summary after the comment, within its limit; trace has length and digest. |
-| Description lengths                               | Longest suffixed description fits the register's limit.                        |
-| Shipped bundle                                    | Writes and App-token reads equal the allowed set; nothing else.                |
+| Scenario                                           | Required assertion                                                                        |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Complete, fresh, owned                             | pending, then comment, then success; one write each, in order.                            |
+| Invalid config or model unavailable                | pending, then failure; no comment mutation.                                               |
+| Same identity redelivered or reviewer rerun        | Replay `claimed` or `completed`; skipped with no write.                                   |
+| Same identity after another run completed at head  | Older record found past the newest; `completed`; skipped.                                 |
+| Newest record has a different identity             | `unseen` only after the list ends within the bound.                                       |
+| List reaches the page bound first                  | Error, never `unseen`; no write; job fails.                                               |
+| Record from another creator                        | Ignored for replay and `confirm`.                                                         |
+| Newer attempt queued behind an older one, or first | Whichever runs second for the older attempt stops as obsolete; the newer one is reviewed. |
+| Newer CI attempt or moved head during the run      | Older owner stops before its next write; no success for the old head.                     |
+| Pending write rejected or uncertain                | Job fails; no comment mutation.                                                           |
+| Crash after pending, then a new CI attempt         | New identity is `unseen` and is reviewed.                                                 |
+| Comment write fails after pending                  | One always-run failure attempt, gated by `confirm`; no success.                           |
+| Success write fails after a recorded comment       | `pending` remains and the job fails (shared-review requirement 7).                        |
+| Cancellation signal after pending                  | One always-run failure attempt; none after a confirmed terminal status.                   |
+| Check points                                       | Each row of requirement 7 uses its listed ownership read, plus freshness.                 |
+| App identity read fails or the login mismatches    | Error before any claim read or write.                                                     |
+| Publication budget exhausted                       | Fail-closed error before the next write; the freshness share is untouched.                |
+| Digest body                                        | Step summary after the comment, within its limit; trace has length and digest.            |
+| Description lengths                                | Longest suffixed description fits the register's limit.                                   |
+| Shipped bundle                                     | Writes and App-token reads equal the allowed set; nothing else.                           |
 
 Named mutations that must fail a test: inferring `unseen` from a failed,
 truncated, or bound-exceeded read; considering only the newest record for
@@ -390,8 +401,9 @@ implementations before execution.
    evidence lives in the R1 issue and PR.
 4. Before that trial, a controlled run shows that two reviewer runs in one
    group never overlap inside the reusable workflow, that `queue: max`
-   keeps both, and that a just-created status is returned by the next list
-   read.
+   keeps both, that a just-created status is returned by the next list
+   read, and that requirement 3's App and bot-user reads succeed for R1's
+   App with `github-token`.
 
 ## Out of Scope (Deferred)
 
@@ -412,3 +424,8 @@ implementations before execution.
    run, leaving a current head unreviewed until CI runs again. `queue: max`
    keeps waiting runs up to GitHub's documented maximum, beyond which GitHub
    cancels new runs without a status. Recommended; confirm.
+3. **App read for a private App.** GitHub's "Get an app" page states no
+   authentication rule and lists 403 and 404 without conditions. If R1's
+   App is private and `github-token` cannot read it, requirement 3 fails
+   every run; Success Criterion 4 checks this, and the fallback (a public
+   App, or the bot user's ID alone if T3 can drop `appId`) is decided then.
