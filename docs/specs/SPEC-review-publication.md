@@ -31,9 +31,10 @@ spec:
    could replace its `pending` (2026-12-19). Choice 8 therefore covers a
    retargeted PR or a moved merge base, and only before a terminal status
    is confirmed.
-10. The default `job_timeout_minutes` rises from 18 to 21 minutes, so the
-    publication reserve leaves the slowest case at least one model call of
-    analysis time (2026-12-19).
+10. The default of `limit:workflow.dependabotReview.review.timeoutMinutes` rises
+    to the smallest whole number of minutes at which the publication reserve
+    leaves the slowest case at least one model call of analysis time; the
+    register entry records the value (2026-12-19).
 
 The approved [shared-review contract](SPEC-shared-review.md),
 [action package](SPEC-action-package.md) (A1),
@@ -244,8 +245,10 @@ older comment, and stale-run rejection.
    time remains. The first signal does not abort an in-flight write. The attempt
    first makes its own deciding `confirm`, before it calls T2; that read is not
    a check point and runs no freshness read, since T2's gate checks freshness
-   right before the write. When that read reports this run's newest record as
-   owned with a terminal state, that terminal write landed, so the attempt does
+   right before the write. When the pending write was in flight at the signal,
+   the deciding read gets requirement 6's one lag re-read, as the post-pending
+   read would have. When that read reports this run's newest record as owned
+   with a terminal state, that terminal write landed, so the attempt does
    nothing; when it reports `pending`, the attempt calls T2's `failure` write,
    whose gate runs freshness and `confirm` before and after as at every check
    point, where `owned` in any state counts as ownership; when it reports `lost`
@@ -283,26 +286,28 @@ older comment, and stale-run rejection.
     envelope, with request and byte shares that no other reader borrows:
     - `publication.maxRequests` covers every publication request at its page
       bound. As a formula, it is the sum of: 2 App identity reads;
-      `publication.claimReadPages` times 10 status-list reads (the replay
-      read, the post-pending lag re-read, and 8 `confirm` reads: after
-      pending, before and after the comment, before and after the terminal
-      status, the always-run attempt's deciding read, and before and after
-      its write); `publication.commentListPages` times 2 (the stale-comment
-      discovery and T3's list); 1 comment reread;
-      `limit:freshness.readsPerCheck` times 8 (requirement 7's check points,
-      the pre-pending one included); and 4 writes (pending, comment,
-      terminal, and always-run).
+      `publication.claimReadPages` times 10 status-list reads (the replay read,
+      the post-pending lag re-read, and 8 `confirm` reads: after pending, before
+      and after the comment, before and after the terminal status, the
+      always-run attempt's deciding read, and before and after its write);
+      `publication.commentListPages` times 2 (the stale-comment discovery and
+      T3's list); 1 comment reread; `limit:freshness.readsPerCheck` times 8
+      (requirement 7's check points, the pre-pending one included); and 4 writes
+      (pending, comment, terminal, and always-run). The check after the terminal
+      status and the always-run attempt cannot both run, and neither can the
+      post-pending lag re-read and the deciding read's, so the formula
+      over-reserves by one check point, which is safe.
     - `publication.maxTotalBytes` bounds their response bytes. Each response
       is also bounded by `limit:github.maxResponseBytes`. The status list
       uses `limit:github.pageSize`; the comment list uses
       `publication.commentPageSize`, chosen in planning so a page of
       maximum-length comments from any author stays under that bound. A
       response over it is a read error, never a truncated list.
-    - Like freshness reads, publication reads are bounded by the job window,
-      not by `limit:evidence.envelope.totalTimeoutMs`, which bounds evidence
-      reads only, and they do not count toward the evidence envelope's
-      totals. The pipeline's freshness share keeps covering only the
-      pipeline's own reads.
+    - Like freshness reads, publication reads, except the always-run attempt's
+      (requirement 9), are bounded by the job window, not by
+      `limit:evidence.envelope.totalTimeoutMs`, which bounds evidence reads
+      only, and they do not count toward the evidence envelope's totals. The
+      pipeline's freshness share keeps covering only the pipeline's own reads.
 
     Time is reserved where each request runs, each read counted at one page:
     - **Before the config is parsed:** the App identity reads, the replay read,
@@ -339,14 +344,15 @@ older comment, and stale-run rejection.
       `limit:workflow.dependabotReview.review.timeoutMinutes` that choice 10
       sets and within R1's caller, and the default evidence deadline within
       its new maximum; if not, changing a default is Ask first.
-    - Planning shows the model-call headroom left at
-      `limit:packet.changesMax` on the register's slow-runner assumption,
-      using the rationale of `limit:packet.changesTimeMax`. Choice 10
-      restores at least one `limit:analysis.requestTimeoutMs` of headroom,
-      with a margin smaller than one `limit:github.requestTimeoutMs`, so
-      planning first makes W2 Amendment 3 item 8's hosted pre-startup
-      measurement and then recomputes. If the headroom falls below one model
-      call, any further change to a default or the reserve is Ask first.
+    - Planning shows the model-call headroom left at `limit:packet.changesMax`
+      on the register's slow-runner assumption, using the rationale of
+      `limit:packet.changesTimeMax`. Choice 10 restores at least one
+      `limit:analysis.requestTimeoutMs` of headroom, with a margin smaller than
+      one `limit:github.requestTimeoutMs`, so planning first makes W2 Amendment
+      3 item 8's hosted pre-startup measurement and then recomputes. The margin
+      tolerates a hosted `limit:runner.startupMs` up to about twice today's
+      local measurement. If the headroom falls below one model call, any further
+      change to a default or the reserve is Ask first.
     - Planning likewise shows that the defaults of the entries derived from
       `limit:runner.offHeapBytes`, `limit:runner.maxEvidenceRetainedBytes`,
       and `limit:packet.bytes` still fit after the watch terms, among them
@@ -391,10 +397,10 @@ older comment, and stale-run rejection.
     | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success` record)                                         | Succeeds                                            |
     | `skipped: duplicate` of a `completed` `failure` record                                                                   | Fails, no write; fixed new-CI-attempt diagnostic    |
     | Obsolete before pending                                                                                                  | Succeeds                                            |
-    | Stopped as `lost` (another writer outside the group)                                                                     | Fails, no write; fixed exclusion diagnostic         |
+    | Stopped as `lost` (another writer outside the group), at any point, even after a confirmed terminal status               | Fails, no write; fixed exclusion diagnostic         |
     | Obsolete after pending: closed or merged, head moved, or newer source attempt                                            | Succeeds, no write                                  |
     | Obsolete after pending, before a confirmed terminal status: retargeted or merge base moved                               | Fails, no write; fixed new-CI-attempt diagnostic    |
-    | Obsolete after a confirmed terminal status, for any cause                                                                | Exits as that status does                           |
+    | Obsolete after a confirmed terminal status, for any T1 cause                                                             | Exits as that status does                           |
     | Recorded `success` status                                                                                                | Succeeds                                            |
     | Recorded `failure` status (any non-complete outcome)                                                                     | Fails                                               |
     | Recorded terminal status, then T2's check after that write returns an error (not obsolete)                               | Fails; the status stands; own exit code             |
@@ -418,27 +424,34 @@ older comment, and stale-run rejection.
     the PR retargeted before its own pending write, it also passes, and the
     older `pending` stays until a new CI attempt. A PR closed while `pending`
     (choice 9) and later reopened keeps that `pending` unless the consumer's CI
-    runs on `reopened`. Each failing row has its own fixed exit code that A1
-    documents in place of the not-wired code, never 1, which A1's startup test
-    reserves for an unexpected crash. With the group serializing runs, `lost`
-    means a writer outside the group, such as an overlap the group should
-    prevent, so it fails visibly instead of hiding the breach. T1's duplicate
-    result does not say which replay state caused it, so the claim store keeps
-    its replay answer in-process and the exit mapping reads it there; T1's
-    result type is unchanged. `lost` reaches the exit mapping as the cause on
-    T2's and T3's `obsolete` results, as their amendments say. Rows are matched
-    in this order: when the main path records a terminal status, a
+    runs on `reopened`. Each new failing row has its own fixed exit code that A1
+    documents, never 1, which A1's startup test reserves for an unexpected
+    crash. The invalid runtime, event, and workflow-resolution rows keep the
+    existing code that is today called not wired, which A1 documents as a setup
+    failure instead; the self-check and heap codes stay. With the group
+    serializing runs, `lost` means a writer outside the group, such as an
+    overlap the group should prevent, so it fails visibly instead of hiding the
+    breach. T1's duplicate result does not say which replay state caused it, so
+    the claim store keeps its replay answer in-process, including a completed
+    record's `success` or `failure` state, and the exit mapping reads it there;
+    T1's result type is unchanged. `lost` reaches the exit mapping as the cause
+    on T2's and T3's `obsolete` results, as their amendments say. Rows are
+    matched in this order: when the main path records a terminal status, a
     recorded-status row applies (the post-write-error row when T2's check after
     that write returns an error, and the confirmed-terminal obsolete row when it
-    returns `obsolete`), and a failing comment or summary stage appears on its
-    line; an after-pending error row applies only when the main path recorded no
-    terminal status; any error before the pending write is attempted, including
-    a T2 gate error with the write not attempted, uses the before-pending row
-    and writes nothing. A failed stale-comment discovery read only omits the
-    indicator, as T2 says, and is not an error. Stderr and traces keep W2's
-    fixed, redacted forms: no response body, error text, URL, credential, or
-    payload. The numeric comment IDs that T3 requires W2 to write to the job log
-    for duplicate managed comments are allowed.
+    returns `obsolete` with a T1 cause), and a failing comment or summary stage
+    appears on its line; `lost` always uses the `lost` row, so a breach is never
+    hidden behind a recorded `success`; once an error result has occurred after
+    pending, the job fails by the after-pending error row even if a later check
+    finds a passing obsolete cause, as T3's "Comment errors require job failure"
+    requires; an after-pending error row applies only when the main path
+    recorded no terminal status; any error before the pending write is
+    attempted, including a T2 gate error with the write not attempted, uses the
+    before-pending row and writes nothing. A failed stale-comment discovery read
+    only omits the indicator, as T2 says, and is not an error. Stderr and traces
+    keep W2's fixed, redacted forms: no response body, error text, URL,
+    credential, or payload. The numeric comment IDs that T3 requires W2 to write
+    to the job log for duplicate managed comments are allowed.
 
     **Live stderr.** Each run prints one outcome line, plus at most one line
     listing the numeric IDs of duplicate managed comments that T3 requires in
@@ -545,8 +558,14 @@ Each takes effect only when this spec is approved.
   edited; and the derived entries are recomputed.
   `limit:startup.maxReportedDurationMs` follows automatically, but
   `src/startup.test.ts`'s timing case pins its clamp as literals, so that test
-  derives it from the limit instead. R1's caller sets no value, so it takes the
-  new default.
+  derives it from the limit instead. The tests that hard-code values derived
+  from the default or the reserve are updated to the recomputed values:
+  `src/budget.test.ts`'s job budget and window, `src/limits.test.ts`'s job
+  budget, evidence-deadline maximum, and analysis-time maximum,
+  `tests/reusable-workflow.test.ts`'s job budget, and `src/startup.test.ts`'s
+  final-read end and analysis deadline. W2 Diagnostic Amendment 3's stated
+  final-read end and analysis deadline ("841,805 ms … 865,083 ms") are
+  recomputed with them. R1's caller sets no value, so it takes the new default.
 - **W1:**
   - The handoff row "use `github-token` for reads, `app-token` only for
     publication" becomes "use `github-token` for every read except the
@@ -828,6 +847,8 @@ the sentinel, body text, response bodies, and URLs.
 | Retargeted at T2's check right after the pending write                                           | `ClaimResult` `obsolete`, `confirmed`, cause retargeted; no further write; the job fails with the new-CI-attempt diagnostic.                   |
 | Head moved at T2's check right after the pending write                                           | `ClaimResult` `obsolete`, `confirmed`, cause head moved; the job succeeds.                                                                     |
 | `confirm` returns `lost` at T2's check right after the pending write                             | `ClaimResult` `obsolete`, `confirmed`, `lost`; no further write; the job fails with the exclusion diagnostic.                                  |
+| `confirm` returns `lost` at T2's check after a confirmed `success`                               | The `success` stands; the job fails with the exclusion diagnostic.                                                                             |
+| Comment write times out, then T2's gate before `failure` finds the PR merged                     | No further write; the job fails by the after-pending error row.                                                                                |
 | Each row of the live stderr table                                                                | Exactly that line, with only fixed literals.                                                                                                   |
 | Obsolete seen by T2's check after a confirmed `success`                                          | The job succeeds.                                                                                                                              |
 | T2's check after a confirmed `success` times out                                                 | The `success` stands; the job fails with the post-write-check exit code.                                                                       |
@@ -836,6 +857,7 @@ the sentinel, body text, response bodies, and URLs.
 | Cancellation signal after pending                                                                | One always-run failure attempt; none after a confirmed terminal status.                                                                        |
 | Signal while `success` is in flight                                                              | The attempt waits; the write is confirmed; no `failure` follows.                                                                               |
 | Signal before the comment write                                                                  | No comment or `success` write starts; one `failure` attempt.                                                                                   |
+| Signal during T1 verification, before the pending write                                          | No pending write and no always-run attempt; the job fails as cancelled.                                                                        |
 | Signal while `pending` is in flight and it lands                                                 | The attempt waits, `confirm` finds the record, and one `failure` is written.                                                                   |
 | Job timeout signal with the clock past `limit:job.window`                                        | The attempt's reads and write are sent, not refused by the window.                                                                             |
 | Watch response over its cap during evidence reads                                                | The read stops at the cap and counts as failed; nothing changes.                                                                               |
@@ -852,33 +874,34 @@ the sentinel, body text, response bodies, and URLs.
 | Description lengths                                                                              | Longest suffixed description fits the register's limit.                                                                                        |
 | Shipped bundle                                                                                   | Writes and App-token reads equal the allowed set; nothing else.                                                                                |
 
-Named mutations that must fail a test: exiting successfully after a confirmed
-`success` whose post-write check returned an error; mapping a `confirmed`
-`ClaimResult` `obsolete` to the before-pending row; a live line missing W2's
-internal-failure stage or detail; taking the scan cutoff from the reviewer run's
-start instead of the source attempt's; overlapping watch reads; inferring
-`unseen` from a failed, truncated, or bound-exceeded read; considering only the
-newest record for replay; treating any `pending` record as `claimed` regardless
-of identity; accepting a record from another creator; skipping `confirm` at any
-check point of requirement 7 after pending; writing success before the comment
-is confirmed; a second always-run attempt; obsolete after pending on an open PR
-with an unchanged head, no newer attempt, and no confirmed terminal status
-exiting successfully; a merged or closed PR, or an obsolete result after a
-confirmed terminal `success`, failing the job; reporting retargeted or merge
-base moved while a passing cause also holds; merging the pipeline's final
-freshness check with T3's gate; the always-run attempt writing after `confirm`
-reports a terminal state; `confirm` returning `lost` without locating this run's
-own record; `confirm` treating any record of this run as owned while ignoring
-newer records, or dropping the target-URL comparison; a `claimed` duplicate
-exiting successfully; the attempt deciding before an in-flight write settles, or
-a main-path write starting after it; bounding the attempt by the job window;
-watch responses without their cap; sending the App token to a collector or
-another origin; drawing publication reads from the freshness share; mapping a
-failed, malformed, or bound-exceeded `confirm` read to `lost`; skipping the
-always-run attempt after an unconfirmed pending write; allowing a job timeout
-past the token lifetime; writing the reviewer run instead of the source run in
-the description suffix (fixtures use distinct reviewer and source IDs); dropping
-the `dependabot-review` context filter in replay or `confirm`; a second signal
+Named mutations that must fail a test: exiting successfully on `lost` after a
+confirmed `success`; exiting successfully after a confirmed `success` whose
+post-write check returned an error; mapping a `confirmed` `ClaimResult`
+`obsolete` to the before-pending row; a live line missing W2's internal-failure
+stage or detail; taking the scan cutoff from the reviewer run's start instead of
+the source attempt's; overlapping watch reads; inferring `unseen` from a failed,
+truncated, or bound-exceeded read; considering only the newest record for
+replay; treating any `pending` record as `claimed` regardless of identity;
+accepting a record from another creator; skipping `confirm` at any check point
+of requirement 7 after pending; writing success before the comment is confirmed;
+a second always-run attempt; obsolete after pending on an open PR with an
+unchanged head, no newer attempt, and no confirmed terminal status exiting
+successfully; a merged or closed PR, or an obsolete result after a confirmed
+terminal `success`, failing the job; reporting retargeted or merge base moved
+while a passing cause also holds; merging the pipeline's final freshness check
+with T3's gate; the always-run attempt writing after `confirm` reports a
+terminal state; `confirm` returning `lost` without locating this run's own
+record; `confirm` treating any record of this run as owned while ignoring newer
+records, or dropping the target-URL comparison; a `claimed` duplicate exiting
+successfully; the attempt deciding before an in-flight write settles, or a
+main-path write starting after it; bounding the attempt by the job window; watch
+responses without their cap; sending the App token to a collector or another
+origin; drawing publication reads from the freshness share; mapping a failed,
+malformed, or bound-exceeded `confirm` read to `lost`; skipping the always-run
+attempt after an unconfirmed pending write; allowing a job timeout past the
+token lifetime; writing the reviewer run instead of the source run in the
+description suffix (fixtures use distinct reviewer and source IDs); dropping the
+`dependabot-review` context filter in replay or `confirm`; a second signal
 starting a second attempt; treating a null creator as the App's; letting a
 failed watch read end the run, or drawing watch reads from the checkpoints'
 freshness share; keying the group by head SHA or run ID instead of PR; removing
@@ -916,7 +939,8 @@ implementations before execution.
    records a successful current-head status and comment, an invalid-config
    failure that keeps the older comment, and stale-run rejection, produced by
    moving the trial PR's head (for example a Dependabot rebase) while an earlier
-   reviewer run is queued or running. Its evidence lives in the R1 issue and PR.
+   reviewer run is queued, so that run is rejected without writing, as R1
+   requires. Its evidence lives in the R1 issue and PR.
 4. Before that trial, a controlled run shows that two reviewer runs in one group
    never overlap inside the reusable workflow, that a job-level `concurrency`
    key with `queue: max` is accepted inside a called workflow and keeps both,
@@ -930,8 +954,10 @@ implementations before execution.
    and reread comment bodies are byte-identical, as T3 requires. It also shows
    that the relaunched child dies when the runner kills the entry process's
    tree, and whether the runner signals the whole process group (a second SIGINT
-   the handler then ignores). If it shows overlapping jobs in one group, the
-   design returns to review before the trial.
+   the handler then ignores). If it shows overlapping jobs in one group, queue
+   time counting toward `timeout-minutes`, a job timeout without the
+   cancellation signals, or a queued job starting during an always-run attempt,
+   the design returns to review before the trial.
 
 ## Out of Scope (Deferred)
 
