@@ -176,9 +176,10 @@ older comment, and stale-run rejection.
      whatever lies above) is an ownership error, never `lost` and never `owned`.
      Only for the first read of the records after a pending write that may have
      landed (the post-pending `confirm`, or requirement 9's deciding read when
-     no post-pending read completed), a read that finds no record of this run is
-     repeated once after `publication.confirmLagMs` before it becomes that
-     error, so one slow list read does not fail a healthy run.
+     the post-pending check, its read and any lag re-read, did not complete), a
+     read that finds no record of this run is repeated once after
+     `publication.confirmLagMs` before it becomes that error, so one slow list
+     read does not fail a healthy run.
    - `complete`: marks the in-process claim completed after the terminal
      status is confirmed; the terminal status is the durable record.
    - `abandon`: marks the in-process claim lost. The durable record stays
@@ -250,15 +251,16 @@ older comment, and stale-run rejection.
    right before the write. When the deciding read is the first read of the
    records after a pending write that may have landed (the write was in flight
    at the signal, its outcome was uncertain, or the signal came before the
-   post-pending read completed), it gets requirement 6's one lag re-read; after
-   a completed post-pending read it gets none. When that read reports this run's
-   newest record as owned with a terminal state, that terminal write landed, so
-   the attempt does nothing; when it reports `pending`, the attempt calls T2's
-   `failure` write, whose gate runs freshness and `confirm` before and after as
-   at every check point, where `owned` in any state counts as ownership; when it
-   reports `lost` or fails, the attempt writes nothing, as T2's gate would
-   refuse; an unconfirmed terminal write that never appears leaves the attempt
-   to write `failure`, which never claims success.
+   post-pending check, its read and any lag re-read, completed), it gets
+   requirement 6's one lag re-read; after a completed post-pending check it gets
+   none. When that read reports this run's newest record as owned with a
+   terminal state, that terminal write landed, so the attempt does nothing; when
+   it reports `pending`, the attempt calls T2's `failure` write, whose gate runs
+   freshness and `confirm` before and after as at every check point, where
+   `owned` in any state counts as ownership; when it reports `lost` or fails,
+   the attempt writes nothing, as T2's gate would refuse; an unconfirmed
+   terminal write that never appears leaves the attempt to write `failure`,
+   which never claims success.
 
 10. **Publication inputs.** The publisher receives the comment body and,
     for a digest body, the full step-summary text in-process from the
@@ -398,24 +400,24 @@ older comment, and stale-run rejection.
     always reported over retargeted or merge base moved. So the job fails only
     when retargeting or a moved merge base is the sole change:
 
-    | Result                                                                                                                   | Job                                                                                                                        |
-    | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success` record)                                         | Succeeds                                                                                                                   |
-    | `skipped: duplicate` of a `completed` `failure` record                                                                   | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
-    | Obsolete before pending                                                                                                  | Succeeds                                                                                                                   |
-    | Stopped as `lost` (another writer outside the group), at any point, even after a confirmed terminal status               | Fails, no write; fixed exclusion diagnostic                                                                                |
-    | Obsolete after pending: closed or merged, head moved, or newer source attempt                                            | Succeeds, no write                                                                                                         |
-    | Obsolete after pending, before a confirmed terminal status: retargeted or merge base moved                               | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
-    | Obsolete after a confirmed terminal status, for any T1 cause                                                             | Exits as that status does                                                                                                  |
-    | Recorded `success` status                                                                                                | Succeeds                                                                                                                   |
-    | Recorded `failure` status (any non-complete outcome)                                                                     | Fails                                                                                                                      |
-    | Recorded terminal status, then T2's check after that write returns an error (not obsolete)                               | Fails; the status stands; own exit code                                                                                    |
-    | `skipped: duplicate` whose replay state was `claimed`                                                                    | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
-    | `not-eligible: verification`, App identity error, or an ownership or T2 gate error before the pending write is attempted | Fails, no write                                                                                                            |
-    | Invalid runtime, event, or workflow resolution before T1                                                                 | Fails, no write                                                                                                            |
-    | Cancelled or timed out (a signal arrived)                                                                                | Fails, with a nonzero exit; GitHub may show a user cancellation as cancelled; after requirement 9 if pending was attempted |
-    | Handoff `failed`, T2/T3 error, claim, `confirm`, or any ownership error after pending                                    | Fails, after requirement 9 if pending was attempted                                                                        |
-    | Startup self-check or heap failure                                                                                       | A1's existing exits                                                                                                        |
+    | Result                                                                                                                                                              | Job                                                                                                                        |
+    | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success` record)                                                                                    | Succeeds                                                                                                                   |
+    | `skipped: duplicate` of a `completed` `failure` record                                                                                                              | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
+    | Obsolete before pending                                                                                                                                             | Succeeds                                                                                                                   |
+    | Stopped as `lost` (another writer outside the group), at any point, even after a confirmed terminal status                                                          | Fails, no write; fixed exclusion diagnostic                                                                                |
+    | Obsolete after pending: closed or merged, head moved, or newer source attempt                                                                                       | Succeeds, no write                                                                                                         |
+    | Obsolete after pending, before a confirmed terminal status: retargeted or merge base moved                                                                          | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
+    | Obsolete after a confirmed terminal status, for any T1 cause                                                                                                        | Exits as that status does                                                                                                  |
+    | Recorded `success` status                                                                                                                                           | Succeeds                                                                                                                   |
+    | Recorded `failure` status (any non-complete outcome)                                                                                                                | Fails                                                                                                                      |
+    | Recorded terminal status, then T2's check after that write returns an error (not obsolete)                                                                          | Fails; the status stands; own exit code                                                                                    |
+    | `skipped: duplicate` whose replay state was `claimed`                                                                                                               | Fails, no write; fixed new-CI-attempt diagnostic                                                                           |
+    | `not-eligible: verification`, App identity error, or an ownership or T2 gate error before the pending write is attempted                                            | Fails, no write                                                                                                            |
+    | Invalid runtime, event, or workflow resolution before T1                                                                                                            | Fails, no write                                                                                                            |
+    | Cancelled or timed out (a signal arrived)                                                                                                                           | Fails, with a nonzero exit; GitHub may show a user cancellation as cancelled; after requirement 9 if pending was attempted |
+    | Handoff `failed`, T2/T3 error, claim, `confirm`, or any ownership error, causeless-stale error, or escaping throw after pending, before a confirmed terminal status | Fails, after requirement 9 if pending was attempted                                                                        |
+    | Startup self-check or heap failure                                                                                                                                  | A1's existing exits                                                                                                        |
 
     The job's conclusion matches the recorded status, so the Actions run and the
     PR agree, except in these accepted cases: a T2 check that fails after a
@@ -461,18 +463,24 @@ older comment, and stale-run rejection.
     before-pending row and writes nothing. An error result here is one that
     matches the after-pending error row: a T2 or T3 error result, a claim,
     `confirm`, or ownership error, handoff `failed`, the D1 and final-check
-    disagreement, the final check's own error after a D1 stale outcome, or an
-    unexpected throw; a recorded `failure` outcome is not one, and neither is a
-    `stale` outcome, including W2's `stale` that replaces a freshness internal
-    failure, which records no status and maps by cause. Both D1 errors print the
+    disagreement, the final check's own error after a causeless stale outcome,
+    or an unexpected throw that escapes the pipeline's own handling; a recorded
+    `failure` outcome is not one, and neither is a `stale` outcome, including
+    W2's `stale` that replaces a freshness internal failure, which records no
+    status and maps by cause. Both causeless-stale errors print the
     after-pending line with stage `freshness`, W2's stage for a freshness
-    failure. An unexpected throw uses the before-pending row with reason
-    `unclassified` before the pending write is attempted, and the after-pending
-    error row with stage `unclassified` after it. A failed stale-comment
-    discovery read only omits the indicator, as T2 says, and is not an error.
-    Stderr and traces keep W2's fixed, redacted forms: no response body, error
-    text, URL, credential, or payload. The numeric comment IDs that T3 requires
-    W2 to write to the job log for duplicate managed comments are allowed.
+    failure, as does a freshness read that fails inside a T2 or T3 gate. A throw
+    inside evaluation is already W2's recorded `internal-failure at
+    unclassified`, a recorded `failure`. A throw that escapes the pipeline's own
+    handling, such as in the publisher or the claim store, uses the
+    before-pending row with reason `unclassified` before the pending write is
+    attempted, the after-pending error row with stage `unclassified` after it
+    and before a confirmed terminal status, and the post-write-error row after a
+    confirmed terminal status. A failed stale-comment discovery read only omits
+    the indicator, as T2 says, and is not an error. Stderr and traces keep W2's
+    fixed, redacted forms: no response body, error text, URL, credential, or
+    payload. The numeric comment IDs that T3 requires W2 to write to the job log
+    for duplicate managed comments are allowed.
 
     **Live stderr.** Each run prints one outcome line, plus at most one line
     listing the numeric IDs of duplicate managed comments that T3 requires in
@@ -484,22 +492,22 @@ older comment, and stale-run rejection.
     `unclassified`, `comment`, `summary`, and `terminal`; and R1's analysis
     timing. Each exit row has one line:
 
-    | Exit row                                                                                        | Line                                                                                                                                                                                                                                                                                                                                                                       |
-    | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-    | Recorded `success`                                                                              | `dependabot-review: published <outcome>[; <analysis timing>]; status success.`                                                                                                                                                                                                                                                                                             |
-    | Recorded `failure`                                                                              | `dependabot-review: published <outcome>[ (<reason>)][ at <stage>[ (<detail>)]][; <analysis timing>]; status failure.`                                                                                                                                                                                                                                                      |
-    | Recorded status, then T2's post-write check fails                                               | The recorded-status line, ending `; recheck failed at terminal.`                                                                                                                                                                                                                                                                                                           |
-    | Recorded status, then obsolete with a T1 cause                                                  | The recorded-status line, ending `; run obsolete (<cause>) afterward.`                                                                                                                                                                                                                                                                                                     |
-    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success`)                       | `dependabot-review: event skipped (<reason>); nothing was published.`                                                                                                                                                                                                                                                                                                      |
-    | Duplicate of a `claimed` record                                                                 | `dependabot-review: review claimed by an earlier attempt; start a new CI attempt.`                                                                                                                                                                                                                                                                                         |
-    | Duplicate of a `completed` `failure` record                                                     | `dependabot-review: review already recorded failure; start a new CI attempt.`                                                                                                                                                                                                                                                                                              |
-    | Obsolete before pending, or after pending with a passing cause                                  | `dependabot-review: run obsolete (<cause>); nothing more was published.`                                                                                                                                                                                                                                                                                                   |
-    | Obsolete after pending, retargeted or merge base moved                                          | `dependabot-review: run obsolete (<cause>); start a new CI attempt.`                                                                                                                                                                                                                                                                                                       |
-    | `lost`                                                                                          | `dependabot-review: another writer changed this review's status; nothing more was published.`                                                                                                                                                                                                                                                                              |
-    | `not-eligible`, App identity, ownership, or T2 gate error before the pending write is attempted | `dependabot-review: no publishable handoff (<reason>); nothing was published.`                                                                                                                                                                                                                                                                                             |
-    | Error after pending, including handoff `failed`                                                 | `dependabot-review: publication failed at <stage>; failure status <recorded or not recorded>.`                                                                                                                                                                                                                                                                             |
-    | Invalid runtime, event, or workflow resolution; startup self-check or heap failure              | A1's existing fixed lines.                                                                                                                                                                                                                                                                                                                                                 |
-    | Cancelled or timed out                                                                          | `dependabot-review: job cancelled at <stage>; status <success, failure, or not recorded>.`, with stage `verification` before the pending write is dispatched, `pending` from dispatch until the post-pending check and its lag re-read settle, `analysis` until the comment path starts, and the publication stage after; each stage is a separate case of the stderr test |
+    | Exit row                                                                                        | Line                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+    | Recorded `success`                                                                              | `dependabot-review: published <outcome>[; <analysis timing>]; status success.`                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | Recorded `failure`                                                                              | `dependabot-review: published <outcome>[ (<reason>)][ at <stage>[ (<detail>)]][; <analysis timing>]; status failure.`                                                                                                                                                                                                                                                                                                                                                             |
+    | Recorded status, then T2's post-write check fails or a throw escapes                            | The recorded-status line, ending `; recheck failed at terminal.`                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | Recorded status, then obsolete with a T1 cause                                                  | The recorded-status line, ending `; run obsolete (<cause>) afterward.`                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success`)                       | `dependabot-review: event skipped (<reason>); nothing was published.`                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | Duplicate of a `claimed` record                                                                 | `dependabot-review: review claimed by an earlier attempt; start a new CI attempt.`                                                                                                                                                                                                                                                                                                                                                                                                |
+    | Duplicate of a `completed` `failure` record                                                     | `dependabot-review: review already recorded failure; start a new CI attempt.`                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | Obsolete before pending, or after pending with a passing cause                                  | `dependabot-review: run obsolete (<cause>); nothing more was published.`                                                                                                                                                                                                                                                                                                                                                                                                          |
+    | Obsolete after pending, retargeted or merge base moved                                          | `dependabot-review: run obsolete (<cause>); start a new CI attempt.`                                                                                                                                                                                                                                                                                                                                                                                                              |
+    | `lost`                                                                                          | `dependabot-review: another writer changed this review's status; nothing more was published.`                                                                                                                                                                                                                                                                                                                                                                                     |
+    | `not-eligible`, App identity, ownership, or T2 gate error before the pending write is attempted | `dependabot-review: no publishable handoff (<reason>); nothing was published.`                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | Error after pending, including handoff `failed`                                                 | `dependabot-review: publication failed at <stage>; failure status <recorded or not recorded>.`                                                                                                                                                                                                                                                                                                                                                                                    |
+    | Invalid runtime, event, or workflow resolution; startup self-check or heap failure              | A1's existing fixed lines.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | Cancelled or timed out                                                                          | `dependabot-review: job cancelled at <stage>; status <success, failure, or not recorded>.`, with stage `verification` before the pending write is dispatched, `pending` from dispatch until the post-pending check and its lag re-read settle, `analysis` until the comment or terminal path starts (the pipeline's final freshness check and the stale-comment discovery count as `analysis`), and the publication stage after; each stage is a separate case of the stderr test |
 
     The rehearsal sink stays a test dependency; production has no separate
     trace, and the trace fields R1 reads appear on these lines.
@@ -678,10 +686,11 @@ Each takes effect only when this spec is approved.
   - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
     remain the test sink's; a live run prints requirement 14's lines, which
     carry the same fixed literals, including R1's analysis timing.
-  - `PipelineResult` and the pipeline's stale outcome carry the obsolete
-    cause, so the exit mapping can apply requirement 14. A stale outcome
-    from D1, which carries no cause, no longer skips the final freshness
-    check (requirement 14); D1 itself is unchanged.
+  - `PipelineResult` and the pipeline's stale outcome carry the obsolete cause,
+    so the exit mapping can apply requirement 14. A causeless stale outcome,
+    such as D1's, no longer skips the final freshness check (requirement 14); D1
+    itself is unchanged. The supersession watch's stale outcome carries its T1
+    cause, so it needs no final check.
   - `ClaimResult` gains an `obsolete` kind and the T2 status-write error kinds,
     beside `owned` and `duplicate`. Like T2's result, `obsolete` carries its
     write outcome (`not-attempted` before the pending write, or `confirmed` when
@@ -750,16 +759,16 @@ Each takes effect only when this spec is approved.
   requirement 14. **`CommentResult`:** its `obsolete` kind carries the cause as
   `StatusResult` does.
 - **Limit register:** adds the entries of requirements 2, 4, 6, 9, 13, 15, and
-  16; changes `limit:github.requestTimeoutMs`' rationale ("a stalled connection
-  cannot hold the job past its window") to except the always-run attempt, which
-  runs past the window on purpose; changes `limit:job.window`'s effect ("A
-  freshness read started at or after the window is refused") to except the
-  always-run attempt's reads (requirement 9); recomputes the heap terms of
-  requirement 15 and updates `limit:evidence.readsInFlight`' rationale, which
-  says no evidence-phase read overlaps another, and `src/pipeline.test.ts`'s
-  check that a full run has at most that many evidence responses in flight,
-  which counts evidence reads apart from the one watch read; recomputes
-  `limit:job.timeoutFloorMinutes` (J3) and its test,
+  16; changes `limit:github.requestTimeoutMs`' `protects` field ("a stalled
+  connection cannot hold the job past its window") to except the always-run
+  attempt, which runs past the window on purpose; changes `limit:job.window`'s
+  effect ("A freshness read started at or after the window is refused") to
+  except the always-run attempt's reads (requirement 9); recomputes the heap
+  terms of requirement 15 and updates `limit:evidence.readsInFlight`' rationale,
+  which says no evidence-phase read overlaps another, and
+  `src/pipeline.test.ts`'s check that a full run has at most that many evidence
+  responses in flight, which counts evidence reads apart from the one watch
+  read; recomputes `limit:job.timeoutFloorMinutes` (J3) and its test,
   `limit:analysis.publicationReserveMs`, `limit:job.timeoutMinMinutes`,
   `limit:job.maxEvidenceDeadlineMs`, `limit:job.maxAnalysisTimeMs`, and
   `limit:analysis.maxAnalysisMs`, and `limit:packet.changesMax` and
@@ -907,10 +916,13 @@ the sentinel, body text, response bodies, and URLs.
 | Signal while `success` is in flight                                                              | The attempt waits; the write is confirmed; no `failure` follows.                                                                                                         |
 | Signal before the comment write                                                                  | No comment or `success` write starts; one `failure` attempt.                                                                                                             |
 | Signal during T1 verification, before the pending write                                          | No pending write and no always-run attempt; the job fails as cancelled.                                                                                                  |
-| Unexpected throw before the pending write is attempted                                           | Before-pending row, reason `unclassified`; no write.                                                                                                                     |
-| Unexpected throw after the pending write                                                         | After-pending error row, stage `unclassified`; one always-run attempt; the job fails.                                                                                    |
+| Throw escaping the pipeline before the pending write is attempted                                | Before-pending row, reason `unclassified`; no write.                                                                                                                     |
+| Throw escaping the pipeline after the pending write, before a terminal status                    | After-pending error row, stage `unclassified`; one always-run attempt; the job fails.                                                                                    |
+| Throw escaping the publisher after a confirmed `success`                                         | Post-write-error row; the `success` stands; no always-run attempt; the job fails.                                                                                        |
+| D1 reports obsolete and the final freshness check errors                                         | After-pending line at `freshness`; one always-run attempt; the job fails.                                                                                                |
 | Signal while `pending` is in flight and it lands                                                 | The attempt waits, `confirm` finds the record, and one `failure` is written.                                                                                             |
 | Signal while `pending` is in flight; it lands, and the first list read lags                      | The deciding read repeats once after the lag delay, finds the record, and one `failure` is written.                                                                      |
+| Signal during the post-pending lag re-read                                                       | The re-read is cut off; the deciding read gets its own one re-read; it writes `failure` only if it finds this run's `pending`.                                           |
 | Job timeout signal with the clock past `limit:job.window`                                        | The attempt's reads and write are sent, not refused by the window.                                                                                                       |
 | Watch response over its cap during evidence reads                                                | The read stops at the cap and counts as failed; nothing changes.                                                                                                         |
 | Watch read slower than the interval                                                              | No second watch read starts until the first settles.                                                                                                                     |
@@ -926,8 +938,9 @@ the sentinel, body text, response bodies, and URLs.
 | Description lengths                                                                              | Longest suffixed description fits the register's limit.                                                                                                                  |
 | Shipped bundle                                                                                   | Writes and App-token reads equal the allowed set; nothing else.                                                                                                          |
 
-Named mutations that must fail a test: an unexpected throw after pending exiting
-without the always-run attempt; exiting successfully on `lost` after a confirmed
+Named mutations that must fail a test: keeping a D1 `stale` outcome when the
+final freshness check errors; an unexpected throw after pending exiting without
+the always-run attempt; exiting successfully on `lost` after a confirmed
 `success`; exiting successfully after a confirmed `success` whose post-write
 check returned an error; mapping a `confirmed` `ClaimResult` `obsolete` to the
 before-pending row; a live line missing W2's internal-failure stage or detail;
