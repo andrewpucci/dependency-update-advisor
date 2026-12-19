@@ -348,11 +348,16 @@ older comment, and stale-run rejection.
     by a newer source attempt; if the PR then closes before that attempt's
     reviewer runs, its `pending` stays on a closed PR, which choice 9 accepts.
     The cause travels from T1's freshness result through T2's and T3's results
-    and the pipeline's result to the exit mapping. When several causes hold, T1
-    may report any of them in the order of its own reads, except that a passing
-    cause (closed or merged, head moved, or newer source attempt) is always
-    reported over retargeted or merge base moved. So the job fails only when
-    retargeting or a moved merge base is the sole change:
+    and the pipeline's result to the exit mapping. A stale outcome whose source
+    names no cause, such as D1's session open or file discovery, runs the
+    pipeline's final T1 freshness check, which a stale outcome skips today, to
+    name it: an `obsolete` result supplies the cause; `fresh` means D1 and T1
+    disagree and is an error; an error stays an error. Both errors fail the job
+    after requirement 9. When several causes hold, T1 may report any of them in
+    the order of its own reads, except that a passing cause (closed or merged,
+    head moved, or newer source attempt) is always reported over retargeted or
+    merge base moved. So the job fails only when retargeting or a moved merge
+    base is the sole change:
 
     | Result                                                                                     | Job                                                 |
     | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
@@ -386,6 +391,25 @@ older comment, and stale-run rejection.
     body, error text, URL, credential, or payload. The numeric comment IDs that
     T3 requires W2 to write to the job log for duplicate managed comments are
     allowed.
+
+    **Live stderr.** Each run prints exactly one line, built only from fixed
+    strings and the fixed literals W2's rehearsal lines already use (the
+    outcome, a model-unavailable reason, an internal-failure stage and
+    detail, the obsolete cause, and the analysis timing that R1's trial
+    records). It replaces the rehearsal line for every row of the exit table:
+
+    | Row                      | Line                                                                                                     |
+    | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+    | Recorded status          | `dependabot-review: published <outcome>[ (<reason>)][; <analysis timing>]; status <success or failure>.` |
+    | `skipped`                | `dependabot-review: event skipped (<reason>); nothing was published.`                                    |
+    | Obsolete, job succeeds   | `dependabot-review: run obsolete (<cause>); nothing more was published.`                                 |
+    | Choice 7 or 8, job fails | `dependabot-review: <claimed by an earlier attempt or run obsolete (<cause>)>; start a new CI attempt.`  |
+    | `lost`                   | `dependabot-review: another writer changed this review's status; nothing more was published.`            |
+    | Error before pending     | `dependabot-review: no publishable handoff (<reason>); nothing was published.`                           |
+    | Error after pending      | `dependabot-review: publication failed at <stage>; failure status <recorded or not recorded>.`           |
+
+    The rehearsal sink stays a test dependency; production has no separate
+    trace, and the trace fields R1 reads appear on this line.
 
 15. **Supersession watch.** With `read` answered in-process, the pipeline's
     per-request and timer ownership checks can no longer see a newer run. While
@@ -449,7 +473,9 @@ Each takes effect only when this spec is approved.
   `failure` attempt is an in-process attempt (requirement 9), not a
   separate step.
 - **A1:** the entry stub's not-wired exit is replaced by requirement 14's
-  exits; the self-check exit and its redaction stay. The action gains the
+  exits; the self-check exit and its redaction stay. The startup test that
+  pins the rehearsal stderr text and exit code 78 pins requirement 14's live
+  lines and exit codes instead. The action gains the
   `app-slug` input of requirement 3.
 - **W1:**
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
@@ -512,8 +538,13 @@ Each takes effect only when this spec is approved.
     becomes: the pipeline calls the claim store, whose replay read and
     `claim` make the App-token status list and the T2 pending write; every
     other T2/T3 write is the publisher's.
+  - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
+    remain the test sink's; a live run prints requirement 14's lines, which
+    carry the same fixed literals, including R1's analysis timing.
   - `PipelineResult` and the pipeline's stale outcome carry the obsolete
-    cause, so the exit mapping can apply requirement 14.
+    cause, so the exit mapping can apply requirement 14. A stale outcome
+    from D1, which carries no cause, no longer skips the final freshness
+    check (requirement 14); D1 itself is unchanged.
   - `ClaimResult` gains an `obsolete` kind (T2's gate before pending) and
     the T2 status-write error kinds, beside `owned` and `duplicate`.
   - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
@@ -701,6 +732,10 @@ the sentinel, body text, response bodies, and URLs.
 | Obsolete after pending, before a terminal status: retargeted or merge base moved, head unchanged | No write; the job fails with the fixed new-CI-attempt diagnostic.                                                      |
 | PR merged between the comment write and the terminal status                                      | T2 returns `obsolete` with cause closed or merged; no write; the job succeeds.                                         |
 | Retargeted and head moved at once                                                                | Cause head moved is reported; the job succeeds.                                                                        |
+| D1 session finds the PR obsolete after pending, head moved                                       | The final freshness check names head moved; the job succeeds.                                                          |
+| D1 session finds the PR obsolete after pending, retargeted                                       | The final freshness check names retargeted; the job fails with the new-CI-attempt diagnostic.                          |
+| D1 reports obsolete but the final freshness check is `fresh`                                     | Error; one always-run attempt; the job fails.                                                                          |
+| Each row of the live stderr table                                                                | Exactly that line, with only fixed literals.                                                                           |
 | Obsolete seen by T2's check after a confirmed `success`                                          | The job succeeds.                                                                                                      |
 | Terminal write timed out but landed, then a signal                                               | `confirm` reports owned with a terminal state; the attempt sends nothing.                                              |
 | This run's record not yet listed and another identity's record newest                            | `confirm` is an ownership error, never `lost`; the job fails.                                                          |
