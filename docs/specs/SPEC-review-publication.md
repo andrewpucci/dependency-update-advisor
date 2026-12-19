@@ -87,14 +87,18 @@ older comment, and stale-run rejection.
 2. **Claim record format.** T2's exact descriptions gain a fixed suffix
    ` (CI run <id>, attempt <n>)` after any stale-comment suffix, where both
    values are positive safe integers from the T1 binding. Nothing else is
-   interpolated. Planning captures GitHub's description limit as a register
-   entry, and a test pins the longest description within it.
+   interpolated. GitHub documents no description maximum, so planning
+   measures one with a controlled status write and records it as a
+   `measured` register entry; a test pins the longest description within
+   it.
 3. **App identity.** The reviewer step receives the app-token step's
-   `app-slug` output as a new action input. Before any claim read, the
-   publisher resolves the App ID and its bot user ID with one public read
-   each at GitHub's fixed API origin, using `github-token`, and validates
+   `app-slug` output as a new action input. The first time the claim store
+   is read, which is T1's replay read after its event, workflow, run, and
+   PR checks have passed, it resolves the App ID and its bot user ID with
+   one public read each at GitHub's fixed API origin, using `github-token`,
+   so an ineligible run makes neither read. It validates
    that the bot login is the slug followed by `[bot]`. A failed, malformed,
-   or mismatched read is an error before any write. These values are T3's
+   or mismatched read is a replay error, so no write follows. These values are T3's
    `publisher.appId` and `publisher.botUserId`. GitHub documents the
    `app-slug` output at the pinned app-token version, but not whether the
    App read works for a private App with `github-token`
@@ -102,15 +106,21 @@ older comment, and stale-run rejection.
 4. **Claim reads.** The claim store reads the head's commit statuses
    newest first from GitHub's list endpoint, with the App token, at the
    largest page size, up to `publication.claimReadPages` pages. It
-   considers only `dependabot-review` records whose creator is the App's
-   bot user. For the replay read, it returns:
+   considers only `dependabot-review` records whose `creator.id` is the
+   App's bot user ID; a record with a null or other creator is not the
+   App's. An App-created record whose description does not parse carries no
+   identity. For the replay read, it returns:
    - `claimed` or `completed` from the newest record carrying this
      identity, `pending` or terminal respectively, as soon as one is found;
    - `unseen` only when the list ended within the bound and no record
      carries this identity;
-   - an error, never `unseen`, when the bound is reached first, a read
-     fails or is malformed, or a matching record's description does not
-     parse.
+   - an error, never `unseen`, when the bound is reached first or a read
+     fails or is malformed.
+
+   For `confirm`, a newest App-created record that does not parse is an
+   ownership error for this run only; the next CI attempt's own pending
+   record supersedes it, so a head is never wedged.
+
 5. **Trust in the record.** A status from any other creator is ignored, so
    a consumer CI token with statuses access cannot forge a claim. A record
    never authorizes a write on its own; every write also needs T1 freshness.
@@ -169,7 +179,11 @@ older comment, and stale-run rejection.
    [shared-review requirement 7](SPEC-shared-review.md#requirements) says.
    It is gated by `confirm` and T1 freshness, so when the pending write
    never landed, `confirm` finds no record of this run and nothing is
-   written. It is the only status recovery; no other status write is
+   written. The first cancellation signal starts it; a later signal neither
+   starts a second attempt nor exits before the attempt ends. GitHub sends
+   SIGINT, then SIGTERM, then kills the process within a short fixed
+   window, so the attempt can be cut off; that leaves `pending`. It is the
+   only status recovery; no other status write is
    retried. If the runner kills the process before it runs, or it fails,
    `pending` remains, which reports no success.
 10. **Publication inputs.** The publisher receives the comment body and,
@@ -177,15 +191,20 @@ older comment, and stale-run rejection.
     pipeline. Neither reaches a trace, stderr, or any other module; traces
     keep the existing `body` flag and the summary's byte length and digest.
 11. **Step summary.** For a digest body, write the full review to the job's
-    step summary, bounded by `limit:github.stepSummary.maxBytes`, only
-    after the comment is recorded.
+    step summary, bounded by `limit:github.stepSummary.maxBytes`, after the
+    comment is recorded and before the terminal status. A failed summary
+    write is treated as a comment-publication failure under T2's state
+    selection: the terminal status is `failure`, never `success`, so a
+    digest never points at a summary that does not exist.
 12. **Credentials.** `github-token` performs every read except the
     publisher's, as W2 requirement 3 says, and the App identity reads of
-    requirement 3. The publisher alone holds the App token and sends it only
-    to GitHub's fixed API origin for the commit-status list and create, and
-    T3's comment list, read, create, and update. The replay read reaches T1
-    through an App-token transport that can call only the commit-status
-    list. Collectors, source context, registries, and M1/M2 never receive
+    requirement 3. Only the publisher and the claim store hold the App
+    token, and they send it only to GitHub's fixed API origin: the claim
+    store for the commit-status list, and the publisher for status creates
+    and T3's comment list, read, create, and update. The replay read reaches
+    T1 as a closure over the claim store that can call only the
+    commit-status list. Collectors, source context, registries, and M1/M2
+    never receive
     the App token.
 13. **Budget.** Publication is a reader of its own, outside the evidence
     envelope, with request and byte shares that no other reader borrows:
@@ -229,10 +248,22 @@ older comment, and stale-run rejection.
     register's rules. Exceeding a share is a fail-closed error before the
     write it would precede.
 
-14. **Exit and diagnostics.** A recorded publication, `skipped`, or obsolete
-    result exits successfully. Every T2/T3 error result, App identity error,
-    and claim or `confirm` read error fails the job. A1's self-check exit is
-    unchanged. Stderr and traces keep W2's fixed, redacted forms: no
+14. **Exit and diagnostics.** Each result maps to one job conclusion:
+
+    | Result                                                                      | Job                                                 |
+    | --------------------------------------------------------------------------- | --------------------------------------------------- |
+    | `skipped` (ineligible, obsolete, duplicate), or stopped as obsolete or lost | Succeeds                                            |
+    | Recorded `success` status                                                   | Succeeds                                            |
+    | Recorded `failure` status (any non-complete outcome)                        | Fails                                               |
+    | `not-eligible: verification`, or an ownership error                         | Fails, no write                                     |
+    | Invalid runtime, event, or workflow resolution before T1                    | Fails, no write                                     |
+    | Handoff `failed`, T2/T3 error, App identity, claim, or `confirm` error      | Fails, after requirement 9 if pending was attempted |
+    | Startup self-check or heap failure                                          | A1's existing exits                                 |
+
+    The job's conclusion matches the recorded status, so the Actions run
+    and the PR agree. Each failing row uses a fixed exit code that A1
+    documents in place of the not-wired code. Stderr and traces keep W2's
+    fixed, redacted forms: no
     response body, error text, URL, credential, or payload.
 
 15. **Supersession watch.** With `read` answered in-process, the
@@ -250,7 +281,13 @@ older comment, and stale-run rejection.
       `freshness.watch.maxRequests` (`freshness.watchChecks` ×
       `limit:freshness.readsPerCheck`) and `freshness.watch.maxTotalBytes`,
       bounded by the job window, so they can never starve the checkpoints'
-      freshness share.
+      freshness share. Like publication's, they sit outside the evidence
+      envelope and do not count toward its totals.
+    - Watch reads use `github-token`, whose hourly quota research and
+      other reviews share. Planning sizes `freshness.watchIntervalMs` and
+      `freshness.watchChecks` against it, and
+      `limit:research.githubQuota.reserve` grows to keep quota for the watch
+      and for publication's `github-token` reads.
     - The in-process `read` on every request and on the
       `OWNERSHIP_WATCH_MS` timer stays, since it costs nothing.
 
@@ -305,13 +342,12 @@ Each takes effect only when this spec is approved.
     at publication.
   - Assumption 4: production claim storage needs no consumer storage,
     credential, or retention setting; `repo-adoption` adds nothing for it.
-  - Requirement 2: the supersession watch is a separate reader with its
-    own share, bounded by the job window (requirement 15).
+  - Requirement 2: publication (requirement 13) and the supersession watch
+    (requirement 15) are separate readers with their own shares, outside
+    the evidence envelope and bounded by the job window; the envelope's
+    totals are unchanged.
   - Requirement 6: pending work is also aborted when the supersession
     watch finds the run stale.
-  - Requirement 2: publication is a separate reader outside the evidence
-    envelope, bounded by the job window (requirement 13); the envelope's
-    totals are unchanged.
   - Requirement 3: the publisher reads statuses and comments with the App
     token (requirement 12).
   - Requirement 5: a read-then-write claim is allowed under the concurrency
@@ -358,7 +394,8 @@ Each takes effect only when this spec is approved.
   16; recomputes `limit:job.timeoutFloorMinutes` (J3) and its test,
   `limit:analysis.publicationReserveMs`, `limit:job.timeoutMinMinutes`,
   `limit:job.maxEvidenceDeadlineMs`, `limit:job.maxAnalysisTimeMs`, and
-  `analysis.maxAnalysisMs`, whose rationales quote today's values; changes
+  `analysis.maxAnalysisMs`, whose rationales quote today's values, and
+  `limit:research.githubQuota.reserve` (requirement 15); changes
   J2's hard maximum for `workflow.dependabotReview.review.timeoutMinutes`
   (requirement 16); and corrects
   `limit:freshness.entryReads`' rationale, which says the replay read never
@@ -434,6 +471,10 @@ the sentinel, body text, response bodies, and URLs.
 | Comment write fails after pending                        | One always-run failure attempt, gated by `confirm`; no success.                                           |
 | Success write fails after a recorded comment             | One always-run failure attempt, gated by `confirm`; if it fails too, `pending` remains and the job fails. |
 | Pending write times out but landed                       | One always-run failure attempt, gated by `confirm`; never a silent green job.                             |
+| SIGINT then SIGTERM during the always-run attempt        | One attempt; the second signal neither starts another nor exits early.                                    |
+| Ineligible run                                           | No App identity read, no claim read, no write.                                                            |
+| Step-summary write fails                                 | Terminal status is `failure`; never `success`.                                                            |
+| Newest App-created record does not parse                 | Replay skips it; `confirm` is an ownership error.                                                         |
 | Pending write times out and did not land                 | `confirm` finds no record; nothing is written; the job fails.                                             |
 | `confirm` read fails, is malformed, or reaches its bound | Ownership error; the job fails; never treated as `lost`.                                                  |
 | `job_timeout_minutes` above the token lifetime           | Rejected as above its hard maximum.                                                                       |
@@ -456,7 +497,11 @@ confirmed; a second always-run attempt; sending the App token to a
 collector or another origin; drawing publication reads from the freshness
 share; mapping a failed, malformed, or bound-exceeded `confirm` read to
 `lost`; skipping the always-run attempt after an unconfirmed pending write;
-allowing a job timeout past the token lifetime; letting a failed watch
+allowing a job timeout past the token lifetime; writing the reviewer run
+instead of the source run in the description suffix (fixtures use distinct
+reviewer and source IDs); dropping the `dependabot-review` context filter
+in replay or `confirm`; a second signal starting a second attempt; treating
+a null creator as the App's; letting a failed watch
 read end the run, or drawing watch reads from the checkpoints' freshness
 share; keying the group by head SHA or run ID instead of PR; removing
 `queue: max` or setting `cancel-in-progress: true`.
@@ -494,8 +539,10 @@ implementations before execution.
 4. Before that trial, a controlled run shows that two reviewer runs in one
    group never overlap inside the reusable workflow, that `queue: max`
    keeps both, that a just-created status is returned by the next list
-   read, and that requirement 3's App and bot-user reads succeed for R1's
-   App with `github-token`.
+   read, that the created status's `creator.id` is the App's bot user ID,
+   that requirement 3's App and bot-user reads succeed for R1's App with
+   `github-token`, and whether a job timeout sends the same signals as a
+   cancellation.
 
 ## Out of Scope (Deferred)
 
