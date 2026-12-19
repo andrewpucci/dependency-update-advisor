@@ -26,6 +26,11 @@ spec:
 8. A run that becomes obsolete after its pending write, while its head is
    still the PR head and no newer source attempt exists, fails with the
    same diagnostic instead of passing (2026-12-19).
+9. Choice 8 excludes merged and closed PRs: a run that finds its PR merged
+   or closed after pending passes with no write, since no new CI attempt
+   could replace its `pending` (2026-12-19). Choice 8 therefore covers a
+   retargeted PR or a moved merge base, and only before a terminal status
+   is confirmed.
 
 The approved [shared-review contract](SPEC-shared-review.md),
 [action package](SPEC-action-package.md) (A1),
@@ -151,8 +156,9 @@ older comment, and stale-run rejection.
    - `read`: answered in-process, so the pipeline's per-request and timer
      checks add no request. It reports `owned` until this process completes
      or abandons the claim.
-   - `confirm` (new): the remote ownership read. It returns `owned` when
-     the newest App-created `dependabot-review` record on the bound head
+   - `confirm` (new): the remote ownership read. It returns `owned`, with
+     that record's state (`pending`, `success`, or `failure`), when the
+     newest App-created `dependabot-review` record on the bound head
      carries this identity and this reviewer run's target URL. It returns
      `lost` only after finding this run's own record in the list, when an
      App-created record above it in the newest-first order carries a
@@ -226,10 +232,11 @@ older comment, and stale-run rejection.
    kills the process (`runner.cancelGraceMs`, from GitHub's documented
    cancellation sequence); without a signal, they must start before
    `limit:job.budget` has elapsed since startup. The first signal does not
-   abort an in-flight write. When the newest App-created record is this
-   run's own terminal record, `confirm` reports it as owned and the attempt
-   does nothing; an unconfirmed terminal write that never appears leaves the
-   attempt to write `failure`, which never claims success.
+   abort an in-flight write. When `confirm` reports this run's newest
+   record as owned with a terminal state, that terminal write landed, so
+   the attempt does nothing; an unconfirmed terminal write that never
+   appears leaves the attempt to write `failure`, which never claims
+   success.
 
 10. **Publication inputs.** The publisher receives the comment body and,
     for a digest body, the full step-summary text in-process from the
@@ -290,7 +297,9 @@ older comment, and stale-run rejection.
       its list, reread, and write) and the terminal path (T2's checks before
       and after, and its write), each read at one page.
       `limit:analysis.publicationReserveMs` is recomputed from this count,
-      which W2's D4 note left open until publication is wired.
+      which W2's D4 note left open until publication is wired. The
+      pipeline's final freshness check is not in it: the derived maximums
+      already reserve it separately, at `limit:freshness.readsPerCheck`.
     - **Not reserved:** the always-run attempt after a failed terminal write,
       and any read past its first page, run in whatever job time is left,
       with the attempt bounded as requirement 9 says; if the job ends first,
@@ -306,38 +315,48 @@ older comment, and stale-run rejection.
       using the rationale of `limit:packet.changesTimeMax`, and states that
       the pre-config publication reads, measured from startup, also count
       against the evidence deadline.
-    - The pipeline's final freshness check and the publisher's check before
-      the comment write are one check point, since nothing runs between
-      them, so the after-analysis count includes it once.
+    - The pipeline's final freshness check stays, as W2 Diagnostic
+      Amendment 2 item 7 requires ("The final freshness check still gates
+      every handoff"), and is paid from the pipeline's freshness share. T3's
+      gate before the comment write is a separate check point, paid from
+      publication's share, because T3 lists and rereads comments between
+      the two. The after-analysis count includes both.
 
     Names without `limit:` are new register entries. Planning proposes each
     value from these counts, and the maintainer approves it under the limit
     register's rules. Exceeding a share is a fail-closed error before the
     write it would precede.
 
-14. **Exit and diagnostics.** Each result maps to one job conclusion. T2
-    forbids any write once freshness reports obsolete, so a run that becomes
-    obsolete after pending cannot replace its own `pending`. When nothing
-    will replace it (the head is still the PR head and no newer source
-    attempt exists), the job fails with choice 8's diagnostic, so a stuck
-    `pending` never sits beside a green job. T1's freshness result gains
-    the obsolete cause that this needs:
+14. **Exit and diagnostics.** Each result maps to one job conclusion. T2 forbids
+    any write once freshness reports obsolete, so a run that becomes obsolete
+    after pending cannot replace its own `pending`. When a new CI attempt would
+    replace it (the PR is open, its head is unchanged, no newer source attempt
+    exists, and no terminal status is confirmed yet), the job fails with choice
+    8's diagnostic, so a stuck `pending` never sits beside a green job on an
+    open PR. A merged or closed PR passes (choice 9). The cause travels from
+    T1's freshness result through T2's and T3's results and the pipeline's
+    result to the exit mapping. When several causes hold, T1 may report any of
+    them in the order of its own reads, except that a passing cause (closed or
+    merged, head moved, or newer source attempt) is always reported over
+    retargeted or merge base moved. So the job fails only when retargeting or a
+    moved merge base is the sole change:
 
-    | Result                                                                                 | Job                                                 |
-    | -------------------------------------------------------------------------------------- | --------------------------------------------------- |
-    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success` record)       | Succeeds                                            |
-    | `skipped: duplicate` of a `completed` `failure` record                                 | Fails, no write; fixed new-CI-attempt diagnostic    |
-    | Obsolete before pending                                                                | Succeeds                                            |
-    | Stopped as `lost` (another writer outside the group)                                   | Fails, no write; fixed exclusion diagnostic         |
-    | Obsolete after pending because the head moved or a newer source attempt exists         | Succeeds, no write                                  |
-    | Obsolete after pending for any other cause (closed, retargeted, merge base moved)      | Fails, no write; fixed new-CI-attempt diagnostic    |
-    | Recorded `success` status                                                              | Succeeds                                            |
-    | Recorded `failure` status (any non-complete outcome)                                   | Fails                                               |
-    | `skipped: duplicate` whose replay state was `claimed`                                  | Fails, no write; fixed new-CI-attempt diagnostic    |
-    | `not-eligible: verification`, App identity error, or an ownership error before pending | Fails, no write                                     |
-    | Invalid runtime, event, or workflow resolution before T1                               | Fails, no write                                     |
-    | Handoff `failed`, T2/T3 error, claim, `confirm`, or any ownership error after pending  | Fails, after requirement 9 if pending was attempted |
-    | Startup self-check or heap failure                                                     | A1's existing exits                                 |
+    | Result                                                                                     | Job                                                 |
+    | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success` record)           | Succeeds                                            |
+    | `skipped: duplicate` of a `completed` `failure` record                                     | Fails, no write; fixed new-CI-attempt diagnostic    |
+    | Obsolete before pending                                                                    | Succeeds                                            |
+    | Stopped as `lost` (another writer outside the group)                                       | Fails, no write; fixed exclusion diagnostic         |
+    | Obsolete after pending: closed or merged, head moved, or newer source attempt              | Succeeds, no write                                  |
+    | Obsolete after pending, before a confirmed terminal status: retargeted or merge base moved | Fails, no write; fixed new-CI-attempt diagnostic    |
+    | Obsolete after a confirmed terminal status, for any cause                                  | Exits as that status does                           |
+    | Recorded `success` status                                                                  | Succeeds                                            |
+    | Recorded `failure` status (any non-complete outcome)                                       | Fails                                               |
+    | `skipped: duplicate` whose replay state was `claimed`                                      | Fails, no write; fixed new-CI-attempt diagnostic    |
+    | `not-eligible: verification`, App identity error, or an ownership error before pending     | Fails, no write                                     |
+    | Invalid runtime, event, or workflow resolution before T1                                   | Fails, no write                                     |
+    | Handoff `failed`, T2/T3 error, claim, `confirm`, or any ownership error after pending      | Fails, after requirement 9 if pending was attempted |
+    | Startup self-check or heap failure                                                         | A1's existing exits                                 |
 
     The job's conclusion matches the recorded status, so the Actions run and the
     PR agree, with two exceptions: a T2 check that fails after a confirmed
@@ -476,6 +495,8 @@ Each takes effect only when this spec is approved.
     becomes: the pipeline calls the claim store, whose replay read and
     `claim` make the App-token status list and the T2 pending write; every
     other T2/T3 write is the publisher's.
+  - `PipelineResult` and the pipeline's stale outcome carry the obsolete
+    cause, so the exit mapping can apply requirement 14.
   - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
     as requirement 6 maps; the test store implements them.
   - Requirement 8, Success Criterion 4, and the shipped-bundle no-write
@@ -497,9 +518,10 @@ Each takes effect only when this spec is approved.
 - **T1 [Reruns and replay state](SPEC-event-verification.md#reruns-and-replay-state)**
   **and its integration table:** replay state comes from requirement 4;
   W2's exclusive claim is the concurrency group plus `confirm`. **Freshness
-  result:** `obsolete` gains a fixed cause (head moved, newer source
-  attempt, closed, retargeted, or merge base moved) from the reads T1
-  already makes; its write rules are unchanged. **Run read:** T1 also
+  result:** `obsolete` gains a fixed cause (closed or merged, head moved,
+  newer source attempt, retargeted, or merge base moved) from the reads T1
+  already makes, with requirement 14's precedence; its write rules are
+  unchanged. **Run read:** T1 also
   parses the source attempt's start time, which requirement 4's scan
   cutoff uses. **Tech
   Stack:** "neither the validator nor its freshness check receives a write
@@ -520,12 +542,23 @@ Each takes effect only when this spec is approved.
   ownership read is insufficient" and the Integration Gates' "exclusive
   durable claims" are met by the concurrency group plus `confirm` before
   and after each write (requirement 7); the always-run step becomes
-  requirement 9's attempt. A claim confirmed lost still makes the result
-  obsolete with zero writes; requirement 14 sets the job's conclusion.
+  requirement 9's attempt. **Job conclusion:** "An `obsolete` result stops
+  publication without failing the job" (Review Decision), the result
+  table's "stop publishing without job failure", the interface's
+  "`obsolete` stops publication without job failure", and "A claim
+  confirmed as lost is obsolete" keep their zero-write rule, but the job's
+  conclusion becomes requirement 14's: `lost` and choice 8's causes fail
+  the job. **`StatusResult`:** its `obsolete` kind carries T1's cause, or
+  `lost` for a claim confirmed lost.
 - **T3:** Inputs' "W2 supplies exclusive durable ownership" and "a
   process-local flag or one ownership read cannot establish that property"
   are met the same way. The publisher supplies the bounded comment listing
-  under `publication.commentListPages`.
+  under `publication.commentListPages`. **Job conclusion:** the result
+  table's "Stop without job failure", "an obsolete result stops without job
+  failure", and step 5's "obsolete results stop publication" keep their
+  zero-write rule, with the job's conclusion set by requirement 14.
+  **`CommentResult`:** its `obsolete` kind carries the cause as
+  `StatusResult` does.
 - **Limit register:** adds the entries of requirements 2, 4, 13, 15, and
   16; recomputes the heap terms of requirement 15 and updates
   `limit:evidence.readsInFlight`' rationale, which says no evidence-phase
@@ -536,7 +569,9 @@ Each takes effect only when this spec is approved.
   `analysis.maxAnalysisMs`, and `limit:packet.changesMax` and
   `limit:packet.changesTimeMax`, the other dependents of the reserve, whose
   rationales quote today's values and model-call headroom; and
-  `limit:research.githubQuota.reserve` (requirement 15); changes
+  `limit:research.githubQuota.reserve` and `limit:github.token.requestCapMax`
+  (requirement 15), since publication and the watch add `github-token`
+  reads to every run; changes
   J2's hard maximum for `workflow.dependabotReview.review.timeoutMinutes`
   to `job.timeoutMaxMinutes` (requirement 16), with J3's `parseRuntime`
   bound ("above `limit:github.hostedJobMaxMinutes`"), the
@@ -605,82 +640,91 @@ Source-adjacent `vite-plus/test` tests with injected transport, clock, and
 App-token sentinel. Every failure test asserts that stderr and traces omit
 the sentinel, body text, response bodies, and URLs.
 
-| Scenario                                                                        | Required assertion                                                                                                     |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Complete, fresh, owned                                                          | pending, then comment, then success; one write each, in order.                                                         |
-| Invalid config or model unavailable                                             | pending, then failure; no comment mutation.                                                                            |
-| Same identity redelivered or rerun, replay `completed`                          | Skipped with no write; the job succeeds.                                                                               |
-| Same identity redelivered or rerun, replay `claimed`                            | Skipped with no write; the job fails with the fixed new-CI-attempt diagnostic.                                         |
-| Same identity after another run completed at head                               | Older record found past the newest; `completed`; skipped.                                                              |
-| Newest record is a `pending` one with a different identity                      | `unseen` only after the list ends within the bound; never `claimed`.                                                   |
-| List reaches the page bound first                                               | Error, never `unseen`; no write; job fails.                                                                            |
-| Record from another creator                                                     | Ignored for replay and `confirm`.                                                                                      |
-| Newer attempt queued behind an older one, or first                              | Whichever runs second for the older attempt stops as obsolete; the newer one is reviewed.                              |
-| Newer CI attempt or moved head during the run                                   | Older owner stops before its next write; no success for the old head.                                                  |
-| Pending write rejected or uncertain                                             | Job fails; no comment mutation.                                                                                        |
-| Crash after pending, then a new CI attempt                                      | New identity is `unseen` and is reviewed.                                                                              |
-| Comment write fails after pending                                               | The main path writes one `failure`; no always-run attempt follows unless that write fails; no success.                 |
-| Success write fails after a recorded comment                                    | One always-run failure attempt, gated by `confirm`; if it fails too, `pending` remains and the job fails.              |
-| Pending write times out but landed                                              | One always-run failure attempt, gated by `confirm`; never a silent green job.                                          |
-| SIGINT then SIGTERM during the always-run attempt                               | One attempt; the second signal neither starts another nor exits early.                                                 |
-| Ineligible run                                                                  | No App identity read, no claim read, no write.                                                                         |
-| No signal, terminal write fails after `limit:job.budget` has elapsed            | The always-run attempt sends nothing.                                                                                  |
-| App read's `slug` differs from the input, or the bot user's `type` is not `Bot` | Replay error before any write; the job fails.                                                                          |
-| Description with both the stale-comment suffix and the claim suffix             | Parses to the identity.                                                                                                |
-| Busy head: statuses from other contexts fill pages before the cutoff            | The scan stops at a record older than the source attempt; `unseen` if none matched.                                    |
-| Rerun after a completed `failure`                                               | Skipped with no write; the job fails with the new-CI-attempt diagnostic.                                               |
-| `confirm` returns `lost`                                                        | No write; the job fails with the exclusion diagnostic.                                                                 |
-| `job_timeout_minutes` at `job.timeoutMaxMinutes`, and one minute above          | Accepted, and rejected.                                                                                                |
-| Each row of requirement 14's exit table                                         | The job's conclusion and the row's fixed exit code.                                                                    |
-| Watch reaches `freshness.watchChecks`                                           | No further watch read is sent.                                                                                         |
-| SIGINT then SIGTERM through the relaunched entry process                        | The child runs one attempt; the entry process only forwards.                                                           |
-| Step-summary write fails                                                        | Terminal status is `failure`; never `success`.                                                                         |
-| Newest App-created record does not parse                                        | Replay skips it; `confirm` is an ownership error.                                                                      |
-| Pending write times out and did not land                                        | `confirm` finds no record; nothing is written; the job fails.                                                          |
-| `confirm` read fails, is malformed, or reaches its bound                        | Ownership error, never `lost`; one always-run attempt, gated by `confirm`; the job fails.                              |
-| Newer App record with a different identity before a write                       | `confirm` returns `lost`; no write; the job fails with the exclusion diagnostic.                                       |
-| Newer App record with this identity but another target URL                      | `confirm` returns `lost`; no write; the job fails with the exclusion diagnostic.                                       |
-| `job_timeout_minutes` above the token lifetime                                  | Rejected as above its hard maximum.                                                                                    |
-| Obsolete after pending: head moved, or newer source attempt                     | No write; the job succeeds.                                                                                            |
-| Obsolete after pending: closed, retargeted, or merge base moved, head unchanged | No write; the job fails with the fixed new-CI-attempt diagnostic.                                                      |
-| This run's record not yet listed and another identity's record newest           | `confirm` is an ownership error, never `lost`; the job fails.                                                          |
-| Cancellation signal after pending                                               | One always-run failure attempt; none after a confirmed terminal status.                                                |
-| Signal while `success` is in flight                                             | The attempt waits; the write is confirmed; no `failure` follows.                                                       |
-| Signal before the comment write                                                 | No comment or `success` write starts; one `failure` attempt.                                                           |
-| Signal while `pending` is in flight and it lands                                | The attempt waits, `confirm` finds the record, and one `failure` is written.                                           |
-| Job timeout signal with the clock past `limit:job.window`                       | The attempt's reads and write are sent, not refused by the window.                                                     |
-| Watch response over its cap during evidence reads                               | Failed watch read; nothing changes; no heap term is exceeded.                                                          |
-| Check points                                                                    | Each row of requirement 7 uses its listed ownership read, plus freshness; pipeline per-request checks send no request. |
-| App identity read fails or the login mismatches                                 | Error before any claim read or write.                                                                                  |
-| Head moves while the model call is pending                                      | The watch finds it stale and aborts the call; no later write.                                                          |
-| Watch read fails or its share runs out                                          | Run continues; checkpoints and write gates still decide.                                                               |
-| Publication budget exhausted                                                    | Fail-closed error before the next write; the freshness share is untouched.                                             |
-| Digest body                                                                     | Step summary after the comment, within its limit; trace has length and digest.                                         |
-| Description lengths                                                             | Longest suffixed description fits the register's limit.                                                                |
-| Shipped bundle                                                                  | Writes and App-token reads equal the allowed set; nothing else.                                                        |
+| Scenario                                                                                         | Required assertion                                                                                                     |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Complete, fresh, owned                                                                           | pending, then comment, then success; one write each, in order.                                                         |
+| Invalid config or model unavailable                                                              | pending, then failure; no comment mutation.                                                                            |
+| Same identity redelivered or rerun, replay `completed`                                           | Skipped with no write; the job succeeds.                                                                               |
+| Same identity redelivered or rerun, replay `claimed`                                             | Skipped with no write; the job fails with the fixed new-CI-attempt diagnostic.                                         |
+| Same identity after another run completed at head                                                | Older record found past the newest; `completed`; skipped.                                                              |
+| Newest record is a `pending` one with a different identity                                       | `unseen` only after the list ends within the bound; never `claimed`.                                                   |
+| List reaches the page bound first                                                                | Error, never `unseen`; no write; job fails.                                                                            |
+| Record from another creator                                                                      | Ignored for replay and `confirm`.                                                                                      |
+| Newer attempt queued behind an older one, or first                                               | Whichever runs second for the older attempt stops as obsolete; the newer one is reviewed.                              |
+| Newer CI attempt or moved head during the run                                                    | Older owner stops before its next write; no success for the old head.                                                  |
+| Pending write rejected or uncertain                                                              | Job fails; no comment mutation.                                                                                        |
+| Crash after pending, then a new CI attempt                                                       | New identity is `unseen` and is reviewed.                                                                              |
+| Comment write fails after pending                                                                | The main path writes one `failure`; no always-run attempt follows unless that write fails; no success.                 |
+| Success write fails after a recorded comment                                                     | One always-run failure attempt, gated by `confirm`; if it fails too, `pending` remains and the job fails.              |
+| Pending write times out but landed                                                               | One always-run failure attempt, gated by `confirm`; never a silent green job.                                          |
+| SIGINT then SIGTERM during the always-run attempt                                                | One attempt; the second signal neither starts another nor exits early.                                                 |
+| Ineligible run                                                                                   | No App identity read, no claim read, no write.                                                                         |
+| No signal, terminal write fails after `limit:job.budget` has elapsed                             | The always-run attempt sends nothing.                                                                                  |
+| App read's `slug` differs from the input, or the bot user's `type` is not `Bot`                  | Replay error before any write; the job fails.                                                                          |
+| Description with both the stale-comment suffix and the claim suffix                              | Parses to the identity.                                                                                                |
+| Busy head: statuses from other contexts fill pages before the cutoff                             | The scan stops at a record older than the source attempt; `unseen` if none matched.                                    |
+| Rerun after a completed `failure`                                                                | Skipped with no write; the job fails with the new-CI-attempt diagnostic.                                               |
+| `confirm` returns `lost`                                                                         | No write; the job fails with the exclusion diagnostic.                                                                 |
+| `job_timeout_minutes` at `job.timeoutMaxMinutes`, and one minute above                           | Accepted, and rejected.                                                                                                |
+| Each row of requirement 14's exit table                                                          | The job's conclusion and the row's fixed exit code.                                                                    |
+| Watch reaches `freshness.watchChecks`                                                            | No further watch read is sent.                                                                                         |
+| SIGINT then SIGTERM through the relaunched entry process                                         | The child runs one attempt; the entry process only forwards.                                                           |
+| Step-summary write fails                                                                         | Terminal status is `failure`; never `success`.                                                                         |
+| Newest App-created record does not parse                                                         | Replay skips it; `confirm` is an ownership error.                                                                      |
+| Pending write times out and did not land                                                         | `confirm` finds no record; nothing is written; the job fails.                                                          |
+| `confirm` read fails, is malformed, or reaches its bound                                         | Ownership error, never `lost`; one always-run attempt, gated by `confirm`; the job fails.                              |
+| Newer App record with a different identity before a write                                        | `confirm` returns `lost`; no write; the job fails with the exclusion diagnostic.                                       |
+| Newer App record with this identity but another target URL                                       | `confirm` returns `lost`; no write; the job fails with the exclusion diagnostic.                                       |
+| `job_timeout_minutes` above the token lifetime                                                   | Rejected as above its hard maximum.                                                                                    |
+| Obsolete after pending: closed or merged, head moved, or newer source attempt                    | No write; the job succeeds.                                                                                            |
+| Obsolete after pending, before a terminal status: retargeted or merge base moved, head unchanged | No write; the job fails with the fixed new-CI-attempt diagnostic.                                                      |
+| PR merged between the comment write and the terminal status                                      | T2 returns `obsolete` with cause closed or merged; no write; the job succeeds.                                         |
+| Retargeted and head moved at once                                                                | Cause head moved is reported; the job succeeds.                                                                        |
+| Obsolete seen by T2's check after a confirmed `success`                                          | The job succeeds.                                                                                                      |
+| Terminal write timed out but landed, then a signal                                               | `confirm` reports owned with a terminal state; the attempt sends nothing.                                              |
+| This run's record not yet listed and another identity's record newest                            | `confirm` is an ownership error, never `lost`; the job fails.                                                          |
+| Cancellation signal after pending                                                                | One always-run failure attempt; none after a confirmed terminal status.                                                |
+| Signal while `success` is in flight                                                              | The attempt waits; the write is confirmed; no `failure` follows.                                                       |
+| Signal before the comment write                                                                  | No comment or `success` write starts; one `failure` attempt.                                                           |
+| Signal while `pending` is in flight and it lands                                                 | The attempt waits, `confirm` finds the record, and one `failure` is written.                                           |
+| Job timeout signal with the clock past `limit:job.window`                                        | The attempt's reads and write are sent, not refused by the window.                                                     |
+| Watch response over its cap during evidence reads                                                | Failed watch read; nothing changes; no heap term is exceeded.                                                          |
+| Check points                                                                                     | Each row of requirement 7 uses its listed ownership read, plus freshness; pipeline per-request checks send no request. |
+| App identity read fails or the login mismatches                                                  | Error before any claim read or write.                                                                                  |
+| Head moves while the model call is pending                                                       | The watch finds it stale and aborts the call; no later write.                                                          |
+| Watch read fails or its share runs out                                                           | Run continues; checkpoints and write gates still decide.                                                               |
+| Publication budget exhausted                                                                     | Fail-closed error before the next write; the freshness share is untouched.                                             |
+| Digest body                                                                                      | Step summary after the comment, within its limit; trace has length and digest.                                         |
+| Description lengths                                                                              | Longest suffixed description fits the register's limit.                                                                |
+| Shipped bundle                                                                                   | Writes and App-token reads equal the allowed set; nothing else.                                                        |
 
 Named mutations that must fail a test: inferring `unseen` from a failed,
 truncated, or bound-exceeded read; considering only the newest record for
 replay; treating any `pending` record as `claimed` regardless of identity;
 accepting a record from another creator; skipping `confirm` at any check point
 of requirement 7 after pending; writing success before the comment is confirmed;
-a second always-run attempt; obsolete after pending with an unchanged head and
-no newer attempt exiting successfully; `confirm` returning `lost` without
-locating this run's own record; `confirm` treating any record of this run as
-owned while ignoring newer records, or dropping the target-URL comparison; a
-`claimed` duplicate exiting successfully; the attempt deciding before an
-in-flight write settles, or a main-path write starting after it; bounding the
-attempt by the job window; watch responses without their cap; sending the App
-token to a collector or another origin; drawing publication reads from the
-freshness share; mapping a failed, malformed, or bound-exceeded `confirm` read
-to `lost`; skipping the always-run attempt after an unconfirmed pending write;
-allowing a job timeout past the token lifetime; writing the reviewer run instead
-of the source run in the description suffix (fixtures use distinct reviewer and
-source IDs); dropping the `dependabot-review` context filter in replay or
-`confirm`; a second signal starting a second attempt; treating a null creator as
-the App's; letting a failed watch read end the run, or drawing watch reads from
-the checkpoints' freshness share; keying the group by head SHA or run ID instead
-of PR; removing `queue: max` or setting `cancel-in-progress: true`.
+a second always-run attempt; obsolete after pending on an open PR with an
+unchanged head, no newer attempt, and no confirmed terminal status exiting
+successfully; a merged or closed PR, or an obsolete result after a confirmed
+terminal status, failing the job; reporting retargeted or merge base moved while
+a passing cause also holds; merging the pipeline's final freshness check with
+T3's gate; the always-run attempt writing after `confirm` reports a terminal
+state; `confirm` returning `lost` without locating this run's own record;
+`confirm` treating any record of this run as owned while ignoring newer records,
+or dropping the target-URL comparison; a `claimed` duplicate exiting
+successfully; the attempt deciding before an in-flight write settles, or a
+main-path write starting after it; bounding the attempt by the job window; watch
+responses without their cap; sending the App token to a collector or another
+origin; drawing publication reads from the freshness share; mapping a failed,
+malformed, or bound-exceeded `confirm` read to `lost`; skipping the always-run
+attempt after an unconfirmed pending write; allowing a job timeout past the
+token lifetime; writing the reviewer run instead of the source run in the
+description suffix (fixtures use distinct reviewer and source IDs); dropping the
+`dependabot-review` context filter in replay or `confirm`; a second signal
+starting a second attempt; treating a null creator as the App's; letting a
+failed watch read end the run, or drawing watch reads from the checkpoints'
+freshness share; keying the group by head SHA or run ID instead of PR; removing
+`queue: max` or setting `cancel-in-progress: true`.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.
