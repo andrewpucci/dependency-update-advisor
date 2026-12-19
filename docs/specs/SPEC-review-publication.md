@@ -94,15 +94,16 @@ older comment, and stale-run rejection.
    values are positive safe integers from the T1 binding. Nothing else is
    interpolated. GitHub documents no description maximum, so planning
    measures one with a controlled status write and records it as a
-   `measured` register entry; a test pins the longest description within
-   it.
+   `measured` register entry, `github.status.descriptionMaxChars`; a test
+   pins the longest description within it.
 3. **App identity.** The reviewer step receives the app-token step's
    `app-slug` output as a new action input. The first time the claim store
    is read, which is T1's replay read after its event, workflow, run, and
    PR checks have passed, it resolves the App ID and its bot user ID with
    one public read each at GitHub's fixed API origin, using `github-token`,
-   so an ineligible run makes neither read. It validates
-   that the bot login is the slug followed by `[bot]`. A failed, malformed,
+   so an ineligible run makes neither read. It validates that the App
+   read's `slug` equals the input, that the bot user's `type` is `Bot`, and
+   that its login is the slug followed by `[bot]`. A failed, malformed,
    or mismatched read is a replay error, so no write follows. These values are T3's
    `publisher.appId` and `publisher.botUserId`. GitHub documents the
    `app-slug` output at the pinned app-token version, but not whether the
@@ -110,7 +111,9 @@ older comment, and stale-run rejection.
    ([Open Question 3](#open-questions)).
 4. **Claim reads.** The claim store reads the head's commit statuses
    newest first from GitHub's list endpoint, with the App token, at the
-   largest page size, up to `publication.claimReadPages` pages. It
+   largest page size, up to `publication.claimReadPages` pages. The list
+   has ended when a response carries no `next` relation in its `Link`
+   header. It
    considers only `dependabot-review` records whose `creator.id` is the
    App's bot user ID; a record with a null or other creator is not the
    App's. An App-created record whose description does not parse carries no
@@ -158,13 +161,13 @@ older comment, and stale-run rejection.
    backed as follows, and every check point in this table also runs T1's
    freshness check:
 
-   | Check point                              | Ownership read                          |
-   | ---------------------------------------- | --------------------------------------- |
-   | Before the pending write                 | In-process `read`; no record exists yet |
-   | After the pending write                  | `confirm`                               |
-   | Before and after the comment write       | `confirm`                               |
-   | Before and after the terminal status     | `confirm`                               |
-   | Always-run `failure` attempt (before it) | `confirm`                               |
+   | Check point                                        | Ownership read                          |
+   | -------------------------------------------------- | --------------------------------------- |
+   | Before the pending write                           | In-process `read`; no record exists yet |
+   | After the pending write                            | `confirm`                               |
+   | Before and after the comment write                 | `confirm`                               |
+   | Before and after the terminal status               | `confirm`                               |
+   | Always-run `failure` attempt (before and after it) | `confirm`                               |
 
    The pipeline's per-request and `OWNERSHIP_WATCH_MS` timer checks are not
    check points: they use the in-process `read` alone, with no freshness
@@ -199,7 +202,10 @@ older comment, and stale-run rejection.
    retried. If the runner kills the process before it runs, or it fails,
    `pending` remains, which reports no success.
 
-   On the first signal, the action aborts the pipeline's work and lets the
+   The handler lives in the relaunched child process that runs the
+   pipeline; the entry process only forwards signals to it, as
+   `src/relaunch.ts` does today. On the first signal, the action aborts the
+   pipeline's work and lets the
    main path start no further write. If a pending, comment, or terminal
    write is in flight, the attempt waits for it to settle before deciding:
    after a confirmed terminal status it does nothing, as T2's Integration
@@ -220,18 +226,20 @@ older comment, and stale-run rejection.
     step summary, bounded by `limit:github.stepSummary.maxBytes`, after the
     comment is recorded and before the terminal status. A failed summary
     write is treated as a comment-publication failure under T2's state
-    selection: the terminal status is `failure`, never `success`, so a
-    digest never points at a summary that does not exist.
-12. **Credentials.** `github-token` performs every read except the
-    publisher's, as W2 requirement 3 says, and the App identity reads of
-    requirement 3. Only the publisher and the claim store hold the App
-    token, and they send it only to GitHub's fixed API origin: the claim
-    store for the commit-status list, and the publisher for status creates
-    and T3's comment list, read, create, and update. The replay read reaches
-    T1 as a closure over the claim store that can call only the
-    commit-status list. Collectors, source context, registries, and M1/M2
-    never receive
-    the App token.
+    selection: the terminal status is `failure`, never `success`. The
+    action can observe only its write to the summary file; the runner
+    uploads the summary after the step ends, and a failed upload is outside
+    this contract.
+12. **Credentials.** `github-token` performs every read that does not use the
+    App token, as W2 requirement 3 says, including requirement 3's two App
+    identity reads, which the claim store makes before its first commit-status
+    list. Only the publisher and the claim store hold the App token, and they
+    send it only to GitHub's fixed API origin: the claim store for the
+    commit-status list, and the publisher for status creates and T3's comment
+    list, read, create, and update. The replay read reaches T1 as a closure over
+    the claim store; with the App token, that closure can call only the
+    commit-status list. Collectors, source context, registries, and M1/M2 never
+    receive the App token.
 13. **Budget.** Publication is a reader of its own, outside the evidence
     envelope, with request and byte shares that no other reader borrows:
     - `publication.maxRequests` covers every publication request at its
@@ -241,7 +249,19 @@ older comment, and stale-run rejection.
       `publication.commentListPages`, and its reread; T1 freshness at
       `limit:freshness.readsPerCheck` for each check point of requirement 7;
       and the pending, comment, terminal, and always-run writes.
-    - `publication.maxTotalBytes` bounds their response bytes.
+    - Counted as a formula: 2 App identity reads, plus
+      `publication.claimReadPages` × (1 replay read + 7 `confirm` reads:
+      after pending, before and after the comment, before and after the
+      terminal status, and before and after the always-run attempt), plus
+      `publication.commentListPages` × 2 (discovery and T3's list), plus 1
+      comment reread, plus `limit:freshness.readsPerCheck` × 8 (the table's
+      check points, the pre-pending one included), plus 4 writes (pending,
+      comment, terminal, and always-run).
+    - `publication.maxTotalBytes` bounds their response bytes. Each
+      response is also bounded by `limit:github.maxResponseBytes`, and the
+      comment list uses a page size of `publication.commentPageSize`, chosen
+      in planning so a page of long bot comments stays under that bound. A
+      response over it is a read error, never a truncated list.
     - Like freshness reads, publication reads are bounded by the job window,
       not by `limit:evidence.envelope.totalTimeoutMs`, which has passed by
       the time publication runs, and they do not count toward the evidence
@@ -288,13 +308,14 @@ older comment, and stale-run rejection.
     | Handoff `failed`, T2/T3 error, App identity, claim, `confirm`, or any ownership error after pending | Fails, after requirement 9 if pending was attempted |
     | Startup self-check or heap failure                                                                  | A1's existing exits                                 |
 
-    The job's conclusion matches the recorded status, so the Actions run
-    and the PR agree. Each failing row uses a fixed exit code that A1
-    documents in place of the not-wired code. T1's duplicate result does
-    not say which replay state caused it, so the claim store keeps its own
-    replay answer in-process and the exit mapping reads it there; T1's
-    result type is unchanged. Stderr and traces keep W2's
-    fixed, redacted forms: no
+    The job's conclusion matches the recorded status, so the Actions run and the
+    PR agree, with two exceptions: a T2 check that fails after a confirmed
+    `success` fails the job with `success` shown, and a cancelled or timed-out
+    job fails whatever its attempt recorded. Each failing row uses a fixed exit
+    code that A1 documents in place of the not-wired code. T1's duplicate result
+    does not say which replay state caused it, so the claim store keeps its own
+    replay answer in-process and the exit mapping reads it there; T1's result
+    type is unchanged. Stderr and traces keep W2's fixed, redacted forms: no
     response body, error text, URL, credential, or payload.
 
 15. **Supersession watch.** With `read` answered in-process, the
@@ -305,7 +326,8 @@ older comment, and stale-run rejection.
     - A stale result (a newer attempt of the source run or a moved head)
       ends the attempt exactly as lost ownership does today: pending work is
       aborted and the run stops as obsolete without a later write.
-    - A failed, unavailable, or budget-refused watch read changes nothing.
+    - A failed, unavailable, budget-refused, or over-cap watch read, and a
+      watch result of `error: mismatch`, change nothing.
       The fixed checkpoints and the write gates stay authoritative, so the
       watch only shortens how long an obsolete run holds the group.
     - Its reads come from a share of their own,
@@ -336,8 +358,12 @@ older comment, and stale-run rejection.
     after the app-token step mints it, and the publisher needs it until the
     job ends. A new `external` register entry, `github.appTokenLifetimeMs`,
     records GitHub's documented lifetime. The `job_timeout_minutes` input's
-    hard maximum becomes the lesser of `limit:github.hostedJobMaxMinutes`
-    and that lifetime in whole minutes, so no job outlives its token. The
+    hard maximum becomes a new derived entry, `job.timeoutMaxMinutes`: the
+    lesser of `limit:github.hostedJobMaxMinutes` and the token lifetime less
+    a new `external` entry for the runner's cancellation window,
+    `runner.cancelGraceMs`, rounded down to whole minutes. The token is
+    minted after the job starts, and the job ends at most that window after
+    its timeout, so no job outlives its token. The
     default is unchanged. The maintainer chose this on 2026-12-18.
 
 ## Amendments
@@ -421,6 +447,15 @@ Each takes effect only when this spec is approved.
   token" still holds for the validator's code: its replay read is a closure
   that can only list commit statuses, though that closure uses the App
   token.
+- **W2 Amendment 3 item 8:** planning measures this action's pre-startup
+  time with `npm run probe:runtime-baseline` on a hosted runner, compares
+  it with `limit:job.preStartupAllowance`, and records the result here;
+  raising the allowance is Ask first.
+- **T2 and W2 requirement 5, owner order:** "older owners publishing over
+  newer owners" and "a later eligible attempt … supersedes the earlier
+  owner" mean claim order within the PR's group. A run of an older CI run
+  on the same head that claims after a newer one's review is the newer
+  owner; both bind the same head SHA, so its publication is accurate.
 - **T2:** descriptions gain requirement 2's suffix, and receipts validate
   the full description. The sentence "a process-local flag or a one-time
   ownership read is insufficient" and the Integration Gates' "exclusive
@@ -438,7 +473,9 @@ Each takes effect only when this spec is approved.
   and its test,
   `limit:analysis.publicationReserveMs`, `limit:job.timeoutMinMinutes`,
   `limit:job.maxEvidenceDeadlineMs`, `limit:job.maxAnalysisTimeMs`, and
-  `analysis.maxAnalysisMs`, whose rationales quote today's values, and
+  `analysis.maxAnalysisMs`, and `limit:packet.changesMax` and
+  `limit:packet.changesTimeMax`, the other dependents of the reserve, whose
+  rationales quote today's values and model-call headroom; and
   `limit:research.githubQuota.reserve` (requirement 15); changes
   J2's hard maximum for `workflow.dependabotReview.review.timeoutMinutes`
   (requirement 16); and corrects
@@ -487,9 +524,11 @@ and tagged results.
 
 ```ts
 const owned = await claims.confirm(claim);
-if (owned.kind !== 'owned') return { kind: 'obsolete', reason: 'ownership' };
+if (owned.kind === 'lost') return { kind: 'obsolete', reason: 'ownership' };
+if (owned.kind !== 'owned') return { kind: 'error', code: 'ownership' };
 const fresh = await reverifyReviewBinding(binding, reads);
-if (fresh.kind !== 'fresh') return { kind: 'obsolete', reason: fresh.kind };
+if (fresh.kind === 'obsolete') return { kind: 'obsolete', reason: 'freshness' };
+if (fresh.kind !== 'fresh') return { kind: 'error', code: 'verification' };
 return publishManagedComment(request, dependencies);
 ```
 
@@ -506,7 +545,7 @@ the sentinel, body text, response bodies, and URLs.
 | Same identity redelivered or rerun, replay `completed`     | Skipped with no write; the job succeeds.                                                                               |
 | Same identity redelivered or rerun, replay `claimed`       | Skipped with no write; the job fails with the fixed new-CI-attempt diagnostic.                                         |
 | Same identity after another run completed at head          | Older record found past the newest; `completed`; skipped.                                                              |
-| Newest record has a different identity                     | `unseen` only after the list ends within the bound.                                                                    |
+| Newest record is a `pending` one with a different identity | `unseen` only after the list ends within the bound; never `claimed`.                                                   |
 | List reaches the page bound first                          | Error, never `unseen`; no write; job fails.                                                                            |
 | Record from another creator                                | Ignored for replay and `confirm`.                                                                                      |
 | Newer attempt queued behind an older one, or first         | Whichever runs second for the older attempt stops as obsolete; the newer one is reviewed.                              |
@@ -518,6 +557,9 @@ the sentinel, body text, response bodies, and URLs.
 | Pending write times out but landed                         | One always-run failure attempt, gated by `confirm`; never a silent green job.                                          |
 | SIGINT then SIGTERM during the always-run attempt          | One attempt; the second signal neither starts another nor exits early.                                                 |
 | Ineligible run                                             | No App identity read, no claim read, no write.                                                                         |
+| Each row of requirement 14's exit table                    | The job's conclusion and the row's fixed exit code.                                                                    |
+| Watch reaches `freshness.watchChecks`                      | No further watch read is sent.                                                                                         |
+| SIGINT then SIGTERM through the relaunched entry process   | The child runs one attempt; the entry process only forwards.                                                           |
 | Step-summary write fails                                   | Terminal status is `failure`; never `success`.                                                                         |
 | Newest App-created record does not parse                   | Replay skips it; `confirm` is an ownership error.                                                                      |
 | Pending write times out and did not land                   | `confirm` finds no record; nothing is written; the job fails.                                                          |
@@ -568,7 +610,8 @@ implementations before execution.
 
 - **Always:** recheck freshness and ownership before and after every write;
   write only to the bound head; keep `dependabot-review` advisory; keep the
-  App token inside the publisher; record exact verification in the issue or
+  App token inside the publisher and the claim store (requirement 12);
+  record exact verification in the issue or
   PR.
 - **Ask first:** add a service, secret, App permission, or caller
   permission; change the status context, descriptions beyond requirement
@@ -596,8 +639,11 @@ implementations before execution.
    keeps both, that a just-created status is returned by the next list
    read, that the created status's `creator.id` is the App's bot user ID,
    that requirement 3's App and bot-user reads succeed for R1's App with
-   `github-token`, and whether a job timeout sends the same signals as a
-   cancellation.
+   `github-token`, whether a job timeout sends the same signals as a
+   cancellation, that the next queued job does not start while a cancelled
+   or timed-out job's always-run attempt is still running, and, from a
+   recorded or live response, that created, updated, and reread comment
+   bodies are byte-identical, as T3 requires.
 
 ## Out of Scope (Deferred)
 
