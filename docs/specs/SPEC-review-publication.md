@@ -449,21 +449,21 @@ older comment, and stale-run rejection.
     `ownership`, `comment`, `summary`, and `terminal`; and R1's analysis timing.
     Each exit row has one line:
 
-    | Exit row                                                                           | Line                                                                                                                  |
-    | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-    | Recorded `success`                                                                 | `dependabot-review: published <outcome>[; <analysis timing>]; status success.`                                        |
-    | Recorded `failure`                                                                 | `dependabot-review: published <outcome>[ (<reason>)][ at <stage>[ (<detail>)]][; <analysis timing>]; status failure.` |
-    | Recorded status, then T2's post-write check fails                                  | The recorded-status line, ending `; recheck failed at terminal.`                                                      |
-    | Recorded status, then obsolete                                                     | The recorded-status line, ending `; run obsolete (<cause>) afterward.`                                                |
-    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success`)          | `dependabot-review: event skipped (<reason>); nothing was published.`                                                 |
-    | Duplicate of a `claimed` record                                                    | `dependabot-review: review claimed by an earlier attempt; start a new CI attempt.`                                    |
-    | Duplicate of a `completed` `failure` record                                        | `dependabot-review: review already recorded failure; start a new CI attempt.`                                         |
-    | Obsolete before pending, or after pending with a passing cause                     | `dependabot-review: run obsolete (<cause>); nothing more was published.`                                              |
-    | Obsolete after pending, retargeted or merge base moved                             | `dependabot-review: run obsolete (<cause>); start a new CI attempt.`                                                  |
-    | `lost`                                                                             | `dependabot-review: another writer changed this review's status; nothing more was published.`                         |
-    | `not-eligible`, App identity, or ownership error before pending                    | `dependabot-review: no publishable handoff (<reason>); nothing was published.`                                        |
-    | Error after pending, including handoff `failed`                                    | `dependabot-review: publication failed at <stage>; failure status <recorded or not recorded>.`                        |
-    | Invalid runtime, event, or workflow resolution; startup self-check or heap failure | A1's existing fixed lines.                                                                                            |
+    | Exit row                                                                                        | Line                                                                                                                  |
+    | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+    | Recorded `success`                                                                              | `dependabot-review: published <outcome>[; <analysis timing>]; status success.`                                        |
+    | Recorded `failure`                                                                              | `dependabot-review: published <outcome>[ (<reason>)][ at <stage>[ (<detail>)]][; <analysis timing>]; status failure.` |
+    | Recorded status, then T2's post-write check fails                                               | The recorded-status line, ending `; recheck failed at terminal.`                                                      |
+    | Recorded status, then obsolete                                                                  | The recorded-status line, ending `; run obsolete (<cause>) afterward.`                                                |
+    | `skipped` (ineligible, obsolete, or duplicate of a `completed` `success`)                       | `dependabot-review: event skipped (<reason>); nothing was published.`                                                 |
+    | Duplicate of a `claimed` record                                                                 | `dependabot-review: review claimed by an earlier attempt; start a new CI attempt.`                                    |
+    | Duplicate of a `completed` `failure` record                                                     | `dependabot-review: review already recorded failure; start a new CI attempt.`                                         |
+    | Obsolete before pending, or after pending with a passing cause                                  | `dependabot-review: run obsolete (<cause>); nothing more was published.`                                              |
+    | Obsolete after pending, retargeted or merge base moved                                          | `dependabot-review: run obsolete (<cause>); start a new CI attempt.`                                                  |
+    | `lost`                                                                                          | `dependabot-review: another writer changed this review's status; nothing more was published.`                         |
+    | `not-eligible`, App identity, ownership, or T2 gate error before the pending write is attempted | `dependabot-review: no publishable handoff (<reason>); nothing was published.`                                        |
+    | Error after pending, including handoff `failed`                                                 | `dependabot-review: publication failed at <stage>; failure status <recorded or not recorded>.`                        |
+    | Invalid runtime, event, or workflow resolution; startup self-check or heap failure              | A1's existing fixed lines.                                                                                            |
 
     The rehearsal sink stays a test dependency; production has no separate
     trace, and the trace fields R1 reads appear on these lines.
@@ -549,9 +549,9 @@ Each takes effect only when this spec is approved.
   new default.
 - **W1:**
   - The handoff row "use `github-token` for reads, `app-token` only for
-    publication" becomes "use `github-token` for reads other than the claim
-    store's and the publisher's, and `app-token` only for the claim store and
-    the publisher, as requirement 12 says".
+    publication" becomes "use `github-token` for every read except the
+    commit-status list and T3's comment list and read, and `app-token` only for
+    those reads and the status and comment writes, as requirement 12 says".
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
     key with the group, `cancel-in-progress: false`, and `queue: max` of
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
@@ -578,10 +578,10 @@ Each takes effect only when this spec is approved.
     `confirm`, the group is the exclusion and the status record is the
     ownership.
 - **W2:**
-  - Assumption 1 and the handoff row that reads the declared inputs: the
-    inputs are the current ones plus `app-slug`, and the App token is used
-    by the publisher and the replay read's status-list transport, not only
-    at publication.
+  - Assumption 1 and the handoff row that reads the declared inputs: the inputs
+    are the current ones plus `app-slug`, and the App token is used by the claim
+    store (its status-list reads and `claim`'s pending write) and the publisher,
+    not only at publication.
   - Assumption 4: "W2 receives an injected atomic `ClaimStore`" becomes "an
     injected `ClaimStore` whose exclusion comes from the PR's concurrency
     group (requirement 1)"; production claim storage needs no consumer
@@ -627,13 +627,13 @@ Each takes effect only when this spec is approved.
     through requirement 14's after-pending rows, never the before-pending row.
   - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
     as requirement 6 maps; the test store implements them.
-  - Requirement 8, Success Criterion 4, and the shipped-bundle no-write
-    guard (M1 amendment item 8, Amendments 6 and 7): the rehearsal is a
-    test sink and an earlier pin, not a runtime mode. The shipped bundle's
-    startup test replaces the guard with a write-set check: the only writes
-    are the publisher's ordered status and comment writes with the App
-    token; the only App-token reads are the commit-status list and T3's
-    comment list and read. Its model, OSV, and tag-existence exemptions
+  - Requirement 8, Success Criterion 4, and the shipped-bundle no-write guard
+    (M1 amendment item 8, Amendments 6 and 7): the rehearsal is a test sink and
+    an earlier pin, not a runtime mode. The shipped bundle's startup test
+    replaces the guard with a write-set check: the only writes are `claim`'s
+    pending write and the publisher's ordered status and comment writes, all
+    with the App token; the only App-token reads are the commit-status list and
+    T3's comment list and read. Its model, OSV, and tag-existence exemptions
     stay.
   - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
     claims": duplicate is a replay skip; simultaneous is prevented by the
@@ -762,15 +762,14 @@ Follow W2: strict TypeScript, injected dependencies, frozen boundary values,
 and tagged results.
 
 ```ts
-// T2's and T3's gates call this adapter with the identity they check.
-const readOwnership = async (identity: ReviewIdentity) => {
-  const read = await claims.confirm(claim);
-  if (read.kind === 'owned') return { identity, state: 'owned' as const };
-  if (read.kind === 'lost') return { identity, state: 'lost' as const };
+// T2's and T3's gates call this adapter. Before the pending write is
+// dispatched it answers in-process; afterward it reads the records.
+const readOwnership = async (_identity: ReviewIdentity) => {
+  const read = dispatched ? await claims.confirm(claim) : claims.read(claim);
+  if (read.kind === 'owned') return { identity: claim.identity, state: 'owned' as const };
+  if (read.kind === 'lost') return { identity: claim.identity, state: 'lost' as const };
   throw new OwnershipReadError(); // the gate reports an ownership error
 };
-const comment = await publishManagedComment(request, { ...deps, readOwnership });
-if (comment.kind === 'obsolete') return exitRowFor(comment.cause, comment.publication);
 ```
 
 ## Testing Strategy
