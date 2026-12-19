@@ -31,6 +31,9 @@ spec:
    could replace its `pending` (2026-12-19). Choice 8 therefore covers a
    retargeted PR or a moved merge base, and only before a terminal status
    is confirmed.
+10. The default `job_timeout_minutes` rises from 18 to 21 minutes, so the
+    publication reserve leaves the slowest case at least one model call of
+    analysis time (2026-12-19).
 
 The approved [shared-review contract](SPEC-shared-review.md),
 [action package](SPEC-action-package.md) (A1),
@@ -311,16 +314,19 @@ older comment, and stale-run rejection.
       `pending` remains, as shared-review requirement 7 accepts.
     - The derived entries `limit:job.timeoutMinMinutes`,
       `limit:job.maxEvidenceDeadlineMs`, `limit:job.maxAnalysisTimeMs`, and
-      `limit:analysis.maxAnalysisMs` are recomputed with them. Planning shows the
-      new minimum stays within the workflow's default `job_timeout_minutes`
-      and R1's caller, and the default evidence deadline within its new
-      maximum; if not, changing a default is Ask first.
+      `limit:analysis.maxAnalysisMs` are recomputed with them. Planning shows
+      the new minimum stays within the workflow's new default
+      `job_timeout_minutes` (choice 10) and R1's caller, and the default
+      evidence deadline within its new maximum; if not, changing a default is
+      Ask first.
     - Planning also shows the model-call headroom left at
       `limit:packet.changesMax` on the register's slow-runner assumption, using
       the rationale of `limit:packet.changesTimeMax`, and states that the
       pre-config publication reads, measured from startup, also count against
-      the evidence deadline. If that headroom is below one
-      `limit:analysis.requestTimeoutMs`, changing a default or the reserve is
+      the evidence deadline. At the current default that headroom is below one
+      `limit:analysis.requestTimeoutMs`, so the default `job_timeout_minutes`
+      rises by choice 10; planning shows the headroom at the new default is at
+      least one model call, and any other change to a default or the reserve is
       Ask first. Planning likewise shows that the defaults of the entries
       derived from `limit:runner.offHeapBytes` and `limit:packet.bytes` (such as
       `limit:analysis.maxConcurrentCallsMax`,
@@ -477,6 +483,13 @@ Each takes effect only when this spec is approved.
   pins the rehearsal stderr text and exit code 78 pins requirement 14's live
   lines and exit codes instead. The action gains the
   `app-slug` input of requirement 3.
+- **Job timeout default (choice 10):** the reusable workflow's
+  `job_timeout_minutes` default, which
+  `limit:workflow.dependabotReview.review.timeoutMinutes` reads, rises to
+  21; `tests/reusable-workflow.test.ts`'s pinned default and
+  `docs/budget-guide.md`'s stated default change with it, and the register
+  entries derived from the default are recomputed. R1's caller sets no
+  value, so it takes the new default.
 - **W1:**
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
     key with the group, `cancel-in-progress: false`, and `queue: max` of
