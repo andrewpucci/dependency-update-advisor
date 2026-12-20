@@ -4694,6 +4694,81 @@ const DEFINITIONS = [
 		test: "tests/probe-comment-limit/core.test.ts > an unclassified 422 keeps GitHub validation messages, capped, without links"
 	},
 	{
+		id: "probe.publication.writeIntervalMs",
+		value: 1e3,
+		unit: "milliseconds",
+		protects: "Keeps the probe's status and comment writes under GitHub's secondary rate limits, so a run is not cut short or flagged as abuse.",
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#pause-between-mutative-requests",
+			checked: "2026-12-19",
+			platformValue: 1e3,
+			margin: "none: GitHub's guidance is to wait at least one second between POST, PATCH, PUT, or DELETE requests, and the probe waits exactly that"
+		},
+		effect: "The probe waits this long before every status write and every comment create, update, or delete after its first, and sends them one at a time.",
+		test: "tests/probe-publication/run.test.ts > writes wait for the full pause and never overlap"
+	},
+	{
+		id: "probe.publication.descriptionCeilingChars",
+		value: 1024,
+		unit: "code units",
+		protects: "Starts the probe's description search above GitHub's status description limit, so the search has an upper bound.",
+		basis: {
+			kind: "safety",
+			reason: "GitHub's status docs state no description maximum. T2's longest description, 'Review unavailable or incomplete. Previous comment is stale' with the claim suffix at a 20-digit run ID and a 10-digit attempt, is under 120 code units, and all of it is ASCII, so an ASCII search measures the unit T2 writes. 1,024 is more than eight times that; if GitHub stores it whole, the result is inconclusive, never wrong."
+		},
+		effect: "The first description write sends this many ASCII code units; if GitHub stores it whole, the search stops inconclusive.",
+		test: "tests/probe-publication/core.test.ts > a ceiling stored whole makes the search inconclusive"
+	},
+	{
+		id: "probe.publication.lagSamples",
+		value: 10,
+		unit: "count",
+		protects: "Gives publication.confirmLagMs a measured corpus and statistic (the largest sample) instead of one observation.",
+		basis: {
+			kind: "safety",
+			reason: "Ten status creates, each followed by list reads until it appears, give a maximum over ten samples within the write cap; the register margin is applied to that maximum when the value is proposed."
+		},
+		effect: "The probe creates this many lag statuses and reports each one and their maximum.",
+		test: "tests/probe-publication/run.test.ts > the lag phase takes every sample and reports the largest"
+	},
+	{
+		id: "probe.publication.lagPollIntervalMs",
+		value: 500,
+		unit: "milliseconds",
+		protects: "Bounds the probe's list reads while it waits for a created status to appear, so a slow sample cannot spend the App installation's hourly request quota.",
+		basis: {
+			kind: "safety",
+			reason: "At most probe.publication.lagMaxWaitMs / 500 = 180 reads per sample and 1,800 per run, under two fifths of the 5,000 requests an hour an installation token gets. A sample is reported as the time of the first read that shows it, so the interval only rounds the lag up."
+		},
+		effect: "After a status create the probe reads the status list at once, then waits this long between reads until the status appears.",
+		test: "tests/probe-publication/run.test.ts > the lag phase reads at once, then waits the poll interval between reads"
+	},
+	{
+		id: "probe.publication.lagMaxWaitMs",
+		value: 9e4,
+		unit: "milliseconds",
+		protects: "Ends a lag sample whose status never appears, so the probe always finishes.",
+		basis: {
+			kind: "safety",
+			reason: "Above the 53,516 ms at which the plan's J3 floor (limit:job.timeoutFloorMinutes) would have to rise from 9 to 10 minutes, so a sample at or near that bound is still measured; a sample not seen by then is reported unseen."
+		},
+		effect: "A status not in the list this long after its create is reported unseen, and the probe goes on to the next sample.",
+		test: "tests/probe-publication/run.test.ts > a status never listed is reported unseen after the wait bound"
+	},
+	{
+		id: "probe.publication.maxWrites",
+		value: 32,
+		unit: "count",
+		protects: "Bounds the statuses and comment writes one probe run makes in the user's sandbox repository, far below GitHub's content-creation limits.",
+		basis: {
+			kind: "safety",
+			reason: "The longest run is 11 description writes (the ceiling, then a halving search from 1,024 to one code unit), 10 lag statuses (probe.publication.lagSamples), and 3 comment writes (create, update, delete): 24. 32 covers it."
+		},
+		effect: "At the cap the next write is not sent; that phase is inconclusive, and the comment is still deleted.",
+		test: "tests/probe-publication/run.test.ts > the register write cap covers the longest run"
+	},
+	{
 		id: "probe.batching.maxRequests",
 		value: 1500,
 		unit: "count",
