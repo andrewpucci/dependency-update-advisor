@@ -16,6 +16,12 @@ A1 #24 is closed, so the committed bundle and
 W2; the user approved declaring them here (Requirement 12), which is the
 "add action inputs" ask-first case in A1's boundaries.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **W1**
+and **Job timeout default (choice 10)** amendments, approved on 2026-12-19,
+change this spec; that text applies where the two differ.
+
 ## Objective
 
 Publish `.github/workflows/dependabot-review.yml`, a `workflow_call` workflow

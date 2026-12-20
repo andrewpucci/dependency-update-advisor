@@ -12,6 +12,12 @@ The approved [shared-review contract](SPEC-shared-review.md),
 [CI enforcement](SPEC-ci-enforcement.md) remain authoritative; this draft
 amends none of them.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **A1**
+amendment, approved on 2026-12-19, changes this spec; that text applies where the
+two differ.
+
 ## Objective
 
 Package the strict TypeScript reviewer source as one committed JavaScript

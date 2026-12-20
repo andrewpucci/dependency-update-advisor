@@ -435,7 +435,10 @@ By convention, specs are value-free: they cite a register entry as
   is approved for execution, 2026-11-26, with the C9 tag existence pre-pass
   in PR #454.
 - [Review publication](SPEC-review-publication.md) — approved for planning,
-  2026-12-19; supporting contract `review-publication` for
+  2026-12-19; plan approved and execution started the same day
+  ([#562](https://github.com/andrewpucci/dependency-update-advisor/issues/562)
+  to [#576](https://github.com/andrewpucci/dependency-update-advisor/issues/576));
+  supporting contract `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the
   publisher and a production claim store built on a per-PR Actions

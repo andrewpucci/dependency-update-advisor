@@ -1,0 +1,18 @@
+name: G1 hold probe
+description: >-
+  Holds a job the way the reviewer will (a node24 action that relaunches itself) and logs each
+  signal the parent, the relaunched child, and an unforwarded sentinel receive. Used only by the
+  sandbox probes for docs/specs/SPEC-review-publication.md Success Criterion 4.
+inputs:
+  hold-ms:
+    description: Milliseconds the child holds when no signal arrives.
+    required: true
+  handler-ms:
+    description: Milliseconds the child keeps running after its first signal.
+    required: true
+  beat-ms:
+    description: Milliseconds between heartbeat lines.
+    required: true
+runs:
+  using: node24
+  main: main.mjs

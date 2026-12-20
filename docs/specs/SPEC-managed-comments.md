@@ -14,6 +14,12 @@ The approved [shared workflow contract](SPEC-shared-review.md),
 [T1 publication handoff](SPEC-event-verification.md#publication-handoff), and
 [T2 execution-status contract](SPEC-execution-status.md) remain authoritative.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **T3**
+amendment, approved on 2026-12-19, changes this spec; that text applies where the
+two differ.
+
 Implementation: [comment discovery and publication](../../src/comments.ts)
 and [tests](../../src/comments.test.ts) are implemented on
 `ndjamena/as-spec-issue-10`, pending merge. [Verification issue #75](https://github.com/andrewpucci/dependency-update-advisor/issues/75)

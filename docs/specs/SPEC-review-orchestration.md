@@ -12,6 +12,13 @@ and [reusable workflow](SPEC-reusable-workflow.md), together with
 and [packet validation](SPEC-review-packet.md), remain authoritative. This
 draft does not select a production claim backend or authorize live publication.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **W2**,
+**W2 Amendment 3 item 8**, and **T2 and W2 requirement 5, owner order**
+amendments, approved on 2026-12-19, change this spec; that text applies where
+the two differ.
+
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
 the user approved this spec's change on 2026-11-26. It cites register

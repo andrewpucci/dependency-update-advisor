@@ -13,6 +13,12 @@ The approved [shared workflow contract](SPEC-shared-review.md) and
 [T1 publication handoff](SPEC-event-verification.md#publication-handoff)
 remain authoritative.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **T2**
+and **T2 and W2 requirement 5, owner order** amendments, approved on 2026-12-19,
+change this spec; that text applies where the two differ.
+
 Implementation: the [status boundary](../../src/status.ts) and
 [tests](../../src/status.test.ts) are implemented and merged into `main`.
 [Verification issue #69](https://github.com/andrewpucci/dependency-update-advisor/issues/69)

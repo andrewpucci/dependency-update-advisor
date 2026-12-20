@@ -8,6 +8,12 @@ Revised the same day to match the intent the user confirmed in an interview
 (see Resolved). A cross-cutting supporting contract for
 `shared-review` in [the capability map](README.md).
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **Limit
+register** and **Job timeout default (choice 10)** amendments, approved on
+2026-12-19, change this spec; that text applies where the two differ.
+
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
 the user approved this spec's change on 2026-11-26. It cites register
@@ -257,7 +263,9 @@ bears them and no outside constraint bounds them:
 
 Each one stays a named constant beside the code that reads it, with a
 lint exception that gives its reason and a test that pins its invariant.
-Revisit the ownership watch interval when the claim store has a backend.
+The claim store now has a backend: the [review-publication
+spec](SPEC-review-publication.md#requirements)'s requirement 15 adds the
+supersession watch and its register entries.
 
 Small values such as 1, 2, and 15 also appear in specs with unrelated
 meanings. The plan measures how many spec lines the check matches before

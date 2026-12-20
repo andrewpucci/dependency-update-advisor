@@ -1,7 +1,12 @@
 # Spec: G1 Review Publication and Production Claim Backend
 
 Status: approved for planning, 2026-12-19; the user approved this spec as of
-commit 0850fda, after fourteen fresh-context reviews. Supporting contract
+commit 0850fda, after fourteen fresh-context reviews. After Task 2's probe,
+[#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+the user changed requirement 3's App read to the App token
+([Open Question 3](#open-questions)) and approved the amended spec as of
+commit 8e5d5f4 on 2026-12-19, after seven fresh-context reviews of the
+amendment. Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
@@ -10,6 +15,14 @@ the gate for the R1 live trial
 [R1 spec](SPEC-adoption-self.md)). Effort tier: L, because it amends
 approved shared-review, A1, W1, W2, T1, T2, and T3 text, the limit register,
 the shared workflow's shape, and W2's exported interfaces.
+
+Execution approval: the user approved the 15-task plan on 2026-12-19, tracked
+as [#562](https://github.com/andrewpucci/dependency-update-advisor/issues/562) to
+[#576](https://github.com/andrewpucci/dependency-update-advisor/issues/576), and
+invoked `as-build auto` the same day, asking for as few PRs as possible. That
+authorizes implementation, per-task commits, and PRs. It doesn't authorize the
+live writes in the platform probes and register measurements, posting to #282,
+or merging the switch to live; each needs its own yes.
 
 The maintainer made these choices on 2026-12-17, each Ask-first under
 [W2's Boundaries](SPEC-review-orchestration.md#boundaries) or an approved
@@ -112,15 +125,16 @@ older comment, and stale-run rejection.
 3. **App identity.** The reviewer step receives the app-token step's `app-slug`
    output as a new action input. The first time the claim store is read, which
    is T1's replay read after its event, workflow, run, and PR checks have
-   passed, it resolves the App ID and its bot user ID with one public read each
-   at GitHub's fixed API origin, using `github-token`; because this happens only
-   at the replay read, an ineligible run makes neither read. It validates that
+   passed, it resolves the App ID and its bot user ID with one read each at
+   GitHub's fixed API origin: the App read with the App token, and the bot-user
+   read, a public read, with `github-token`. Because this happens only at the
+   replay read, an ineligible run makes neither read. It validates that
    the App read's `slug` equals the input, that the bot user's `type` is `Bot`,
    and that its login is the slug followed by `[bot]`. A failed, malformed, or
    mismatched read is a replay error, so no write follows. These values are T3's
-   `publisher.appId` and `publisher.botUserId`. GitHub documents the `app-slug`
-   output at the pinned app-token version, but not whether the App read works
-   for a private App with `github-token` ([Open Question 3](#open-questions)).
+   `publisher.appId` and `publisher.botUserId`. The App read uses the App token
+   because `github-token` cannot read a private App
+   ([Open Question 3](#open-questions)).
 4. **Claim reads.** The claim store reads the head's commit statuses newest
    first from GitHub's list endpoint, with the App token, at
    `limit:github.pageSize`, up to `publication.claimReadPages` pages. That
@@ -279,16 +293,16 @@ older comment, and stale-run rejection.
     uploads the summary after the step ends, and a failed upload is outside
     this contract.
 12. **Credentials.** `github-token` performs every read that does not use the
-    App token, as W2 requirement 3 says, including requirement 3's two App
-    identity reads, which the claim store makes before its first commit-status
-    list. Only the publisher and the claim store hold the App token, and they
-    send it only to GitHub's fixed API origin: the claim store for the
-    commit-status list and the pending write that `claim` makes, and the
-    publisher for the later status creates and T3's comment list, read, create,
-    and update. The replay read reaches T1 as a closure over the claim store;
-    with the App token, that closure can call only the commit-status list.
-    Collectors, source context, registries, and M1/M2 never receive the App
-    token.
+    App token, as W2 requirement 3 says, including requirement 3's bot-user
+    read, which the claim store makes before its first commit-status list.
+    Only the publisher and the claim store hold the App token, and they send it
+    only to GitHub's fixed API origin: the claim store for requirement 3's App
+    read, the commit-status list, and the pending write that `claim` makes, and
+    the publisher for the later status creates and T3's comment list, read,
+    create, and update. The replay read reaches T1 as a closure over the claim
+    store; with the App token, that closure can call only requirement 3's App
+    read and the commit-status list. Collectors, source context, registries,
+    and M1/M2 never receive the App token.
 13. **Budget.** Publication is a reader of its own, outside the evidence
     envelope, with request and byte shares that no other reader borrows:
     - `publication.maxRequests` covers every publication request at its page
@@ -358,10 +372,11 @@ older comment, and stale-run rejection.
       `limit:analysis.requestTimeoutMs` of headroom. At today's
       `limit:packet.changesMax` the margin above that is smaller than one
       `limit:github.requestTimeoutMs`, so planning first makes W2 Amendment 3
-      item 8's hosted pre-startup measurement and then recomputes. The margin
-      tolerates a hosted `limit:runner.startupMs` up to about twice today's
-      local measurement. If the headroom falls below one model call, any further
-      change to a default or the reserve is Ask first.
+      item 8's hosted pre-startup measurement and then compares the hosted
+      `startupMs` with this margin, which tolerates up to about twice today's
+      local measurement; the register keeps the local value (item 8). If the
+      headroom falls below one model call, any further change to a default or
+      the reserve is Ask first.
     - Planning likewise shows that the defaults of the entries derived from
       `limit:runner.offHeapBytes`, `limit:runner.maxEvidenceRetainedBytes`,
       and `limit:packet.bytes` still fit after the watch terms, among them
@@ -570,7 +585,12 @@ older comment, and stale-run rejection.
 
 ## Amendments
 
-Each takes effect only when this spec is approved.
+Each takes effect only when this spec is approved. In running text below, a
+bare "requirement N" means this spec's requirement N, also written "G1
+requirement N" inside text that lands in another spec. A nested bullet that
+starts with "Requirement N" names the amended spec's own requirement, and any
+other reference to another spec's requirement names that spec, as in "W2
+requirement 2".
 
 - **Shared-review requirement 7** (and its opening summary): the always-run
   `failure` attempt is an in-process attempt (requirement 9), not a
@@ -605,12 +625,19 @@ Each takes effect only when this spec is approved.
   no value, so it takes the new default.
 - **W1:**
   - The handoff row "use `github-token` for reads, `app-token` only for
-    publication" becomes "use `github-token` for every read except the
-    commit-status list and T3's comment lists (its stale-comment discovery and
-    its list) and read, and `app-token` only for those reads and the status and
-    comment writes, as requirement 12 says".
+    publication" becomes "use `github-token` for every read except G1
+    requirement 3's App read, the commit-status list, and T3's comment lists
+    (its stale-comment discovery and its list) and read, and `app-token` only
+    for those reads and the status and comment writes, as G1 requirement 12
+    says".
+  - The handoff row "Derive the numeric App ID and bot user ID … use the
+    action's `app-slug` output and the public API; unverified" becomes: derive
+    them from the `app-slug` output with G1 requirement 3's App read, made
+    with the App token, and its bot-user read, a public read made with
+    `github-token`; Task 2 verified both on 2026-12-19, in
+    [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563).
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
-    key with the group, `cancel-in-progress: false`, and `queue: max` of
+    key with the group, `cancel-in-progress: false`, and `queue: max` of G1
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
     `concurrency` at workflow or step level.
   - Requirement 9 (expressions) allows exactly the group key's expressions
@@ -622,7 +649,7 @@ Each takes effect only when this spec is approved.
     are updated to the renamed test.
   - Requirement 9's count of allowed expressions ("so it holds nine")
     grows by the new ones.
-  - Requirement 12 (action inputs) and Requirement 13's L13 amendment
+  - Requirement 12 (action inputs) and W1 requirement 13's L13 amendment
     ("`action.yml` declares exactly five inputs") add `app-slug`, making
     six; A1's action-package test of the exact inputs changes with them.
   - The mutation rows that "add a sixth input" (R12) and "add
@@ -635,19 +662,22 @@ Each takes effect only when this spec is approved.
     `confirm`, the group is the exclusion and the status record is the
     ownership.
 - **W2:**
+  - Code Style's sentence "a future T2/T3 publisher gets the App token"
+    becomes "the claim store and the publisher get the App token, as G1
+    requirement 12 says".
   - Assumption 1 and the handoff row that reads the declared inputs: the inputs
     are the current ones plus `app-slug`, and the App token is used by the claim
-    store (its status-list reads and `claim`'s pending write) and the publisher,
-    not only at publication.
+    store (G1 requirement 3's App read, its status-list reads, and `claim`'s
+    pending write) and the publisher, not only at publication.
   - Assumption 4: "W2 receives an injected atomic `ClaimStore`" becomes "an
     injected `ClaimStore` whose exclusion comes from the PR's concurrency
-    group (requirement 1)"; production claim storage needs no consumer
+    group (G1 requirement 1)"; production claim storage needs no consumer
     storage, credential, or retention setting, and `repo-adoption` adds
     nothing for it.
   - The job-window rules apply to every freshness read except the always-run
-    attempt's: requirement 2's "freshness reads are bounded by the job window"
-    and its "time bound is the job window"; Diagnostic Amendment 2 item 1's
-    bound at "the end of the job window" and its request timer; Diagnostic
+    attempt's: W2 requirement 2's "freshness reads are bounded by the job
+    window" and its "time bound is the job window"; Diagnostic Amendment 2 item
+    1's bound at "the end of the job window" and its request timer; Diagnostic
     Amendment 2 item 8's test that a read "made near the job end times out at
     the time left"; Diagnostic Amendment 3 item 3 ("Both readers use the
     window"); Diagnostic Amendment 3 item 5's refusal of a read started at or
@@ -656,19 +686,22 @@ Each takes effect only when this spec is approved.
     test that a read made at `jobWindowMs` is refused with `budget` and its
     timer clause (the smaller of the request timeout and the time left in
     `jobWindowMs`). The always-run attempt's reads, including its T2 gate's T1
-    freshness reads, are bounded instead by requirement 9: each under the lesser
-    of `limit:github.requestTimeoutMs` and the cancel grace left, and sent even
-    after the window has passed. Those tests gain this exception.
+    freshness reads, are bounded instead by G1 requirement 9: each under the
+    lesser of `limit:github.requestTimeoutMs` and the cancel grace left, and
+    sent even after the window has passed. Those tests gain this exception.
   - Requirement 2: publication (requirement 13) and the supersession watch
     (requirement 15) are separate readers with their own shares, outside the
     evidence envelope and bounded by the job window, except the always-run
     attempt's requests; the envelope's totals are unchanged.
   - Requirement 6: pending work is also aborted when the supersession
     watch finds the run stale.
-  - Requirement 3: "`app-token` is reserved for later publication" becomes
-    "`app-token` is used only by the claim store and the publisher, as
-    requirement 12 says", which covers the replay read and the pending
-    write made before the pipeline, as well as the publisher's reads.
+  - Requirement 3: "`github-token` performs GitHub reads" becomes
+    "`github-token` performs every GitHub read that does not use the App
+    token", and "`app-token` is reserved for later publication" becomes
+    "`app-token` is used only by the claim store and the publisher, as G1
+    requirement 12 says", which covers G1 requirement 3's App read, the
+    replay read, and the pending write made before the pipeline, as well as
+    the publisher's reads.
   - Requirement 5: "Atomically claim … with owner nonce, state, and
     monotonic generation" becomes "claim the complete T1 identity with a
     pending status under the PR's concurrency group, read-then-write";
@@ -682,8 +715,8 @@ Each takes effect only when this spec is approved.
     types change to carry them to it, and traces stay as they are. "This
     contract calls neither T2/T3 writer nor a real App-token request"
     becomes: the pipeline calls the claim store, whose replay read and
-    `claim` make the App-token status list and the T2 pending write; every
-    other T2/T3 write is the publisher's.
+    `claim` make the App-token App read (G1 requirement 3), status list, and
+    T2 pending write; every other T2/T3 write is the publisher's.
   - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
     remain the test sink's; a live run prints requirement 14's lines, which
     carry the same fixed literals, including R1's analysis timing.
@@ -699,22 +732,23 @@ Each takes effect only when this spec is approved.
     cause, or `lost` when `confirm` finds another writer. A `confirmed` one maps
     through requirement 14's after-pending rows, never the before-pending row.
   - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
-    as requirement 6 maps; the test store implements them.
+    as G1 requirement 6 maps; the test store implements them.
   - Requirement 8, Success Criterion 4, and the shipped-bundle no-write guard
     (M1 amendment item 8, Amendments 6 and 7): the rehearsal is a test sink and
     an earlier pin, not a runtime mode. The shipped bundle's startup test
     replaces the guard with a write-set check: the only writes are `claim`'s
     pending write and the publisher's ordered status and comment writes, all
-    with the App token; the only App-token reads are the commit-status list and
-    T3's comment lists (stale-comment discovery and its list) and read. Its
-    model, OSV, and tag-existence exemptions stay.
+    with the App token; the only App-token reads are G1 requirement 3's App
+    read, the commit-status list, and T3's comment lists (stale-comment
+    discovery and its list) and read. Its model, OSV, and tag-existence
+    exemptions stay.
   - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
     claims": duplicate is a replay skip; simultaneous is prevented by the
-    concurrency group (W1 shape test and Success Criterion 4); replacement
+    concurrency group (W1 shape test and G1 Success Criterion 4); replacement
     is a queued newer attempt that runs after an older owner stops as
     obsolete; abandoned leaves `pending`, recovered by a new CI attempt.
   - Testing Strategy's required rejection of "a mutation that omits
-    ownership rechecks" applies to `confirm` at each check point of
+    ownership rechecks" applies to `confirm` at each check point of G1
     requirement 7, since the in-process `read` cannot detect anything.
 - **T1 [Reruns and replay
   state](SPEC-event-verification.md#reruns-and-replay-state)** **and its
@@ -726,12 +760,27 @@ Each takes effect only when this spec is approved.
   T1 also parses the source attempt's start time, which requirement 4's scan
   cutoff uses, and passes it as `readReplay`'s new argument. **Tech Stack:**
   "neither the validator nor its freshness check receives a write token" still
-  holds for the validator's code: its replay read is a closure that can only
-  list commit statuses, though that closure uses the App token.
+  holds for the validator's code: its replay read is a closure that, with the
+  App token, can only make G1 requirement 3's App read and list commit
+  statuses; its bot-user read uses `github-token`.
 - **W2 Amendment 3 item 8:** planning measures this action's pre-startup
   time with `npm run probe:runtime-baseline` on a hosted runner, compares
   it with `limit:job.preStartupAllowance`, and records the result here;
-  raising the allowance is Ask first.
+  raising the allowance is Ask first. Result (2026-12-19, Task 2,
+  [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563)):
+  one invocation of 5 runs on the standard `ubuntu-latest` hosted runner
+  (`ubuntu-26.04`, Node 24.24.0), after `npm run build`, measured a slowest
+  `startupMs` of 486.01 ms. That is within the allowance, and below the
+  hosted value that requirement 13's margin tolerates (about twice the local
+  measurement). It is the check that D3(a) calls for, not a new measured
+  basis: `limit:runner.startupMs`, the allowance derived from it, and every
+  register rationale that quotes them or the model-call headroom keep the
+  local measurement. Task 3's headroom check,
+  [#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
+  uses the hosted value only to recompute planning's headroom figure. This
+  supersedes W2 Amendment 3's "It keeps its value until a hosted-runner run …
+  gives a basis; that run has not been made": the run has been made, and the
+  value stays.
 - **T2 and W2 requirement 5, owner order:** "older owners publishing over
   newer owners" and "a later eligible attempt … supersedes the earlier
   owner" mean claim order within the PR's group. A run of an older CI run
@@ -972,7 +1021,14 @@ the `dependabot-review` context filter in replay or `confirm`; a second signal
 starting a second attempt; treating a null creator as the App's; letting a
 failed watch read end the run, or drawing watch reads from the checkpoints'
 freshness share; keying the group by head SHA or run ID instead of PR; removing
-`queue: max` or setting `cancel-in-progress: true`.
+`queue: max` or setting `cancel-in-progress: true`; sending requirement 3's App
+read with `github-token`; sending its bot-user read with the App token. Fakes of
+GitHub answer the App read with 403 when it carries `github-token`, as GitHub
+did for a private App in Task 2,
+[#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+so the first of those fails a test. Fixtures use distinct `github-token` and
+App-token values, and a test asserts the token each identity read carries, so
+the second fails too.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.
@@ -1013,18 +1069,18 @@ implementations before execution.
    key with `queue: max` is accepted inside a called workflow and keeps both,
    whether time spent waiting in the queue counts toward `timeout-minutes`, that
    a just-created status is returned by the next list read, that the created
-   status's `creator.id` is the App's bot user ID, that requirement 3's App and
-   bot-user reads succeed for R1's App with `github-token`, whether a job
-   timeout sends the same signals as a cancellation, that the next queued job
-   does not start while a cancelled or timed-out job's always-run attempt is
-   still running, and, from a recorded or live response, that created, updated,
-   and reread comment bodies are byte-identical, as T3 requires. It also shows
-   that the relaunched child dies when the runner kills the entry process's
-   tree, and whether the runner signals the whole process group (a second SIGINT
-   the handler then ignores). If it shows overlapping jobs in one group, queue
-   time counting toward `timeout-minutes`, a job timeout without the
-   cancellation signals, or a queued job starting during an always-run attempt,
-   the design returns to review before the trial.
+   status's `creator.id` is the App's bot user ID, that requirement 3's App read
+   with the App token and bot-user read with `github-token` succeed for R1's
+   App, whether a job timeout sends the same signals as a cancellation, that the
+   next queued job does not start while a cancelled or timed-out job's
+   always-run attempt is still running, and, from a recorded or live response,
+   that created, updated, and reread comment bodies are byte-identical, as T3
+   requires. It also shows that the relaunched child dies when the runner kills
+   the entry process's tree, and whether the runner signals the whole process
+   group (a second SIGINT the handler then ignores). If it shows overlapping
+   jobs in one group, queue time counting toward `timeout-minutes`, a job
+   timeout without the cancellation signals, or a queued job starting during an
+   always-run attempt, the design returns to review before the trial.
 
 ## Out of Scope (Deferred)
 
@@ -1047,10 +1103,15 @@ implementations before execution.
    group, and a manual reviewer rerun can also replace a pending run, leaving a
    current head unreviewed until CI runs again. `queue: max` keeps waiting runs
    up to GitHub's documented maximum, beyond which GitHub cancels new runs
-   without a status. Recommended; approving this spec confirms it, and approval
-   records that here.
+   without a status. Confirmed: the user approved this spec on 2026-12-19,
+   which approves `queue: max`.
 3. **App read for a private App.** GitHub's "Get an app" page states no
-   authentication rule and lists 403 and 404 without conditions. If R1's
-   App is private and `github-token` cannot read it, requirement 3 fails
-   every run; Success Criterion 4 checks this, and the fallback (a public
-   App, or the bot user's ID alone if T3 can drop `appId`) is decided then.
+   authentication rule and lists 403 and 404 without conditions. Task 2's
+   controlled run on 2026-12-19,
+   [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+   found that a job's `github-token` reads a public App but gets 403 for a
+   private one, while the private App's own installation token reads it.
+   Confirmed: the user chose on 2026-12-19 to make requirement 3's App read
+   with the App token, keeping the App private and `appId` in T3. The bot-user
+   read stays on `github-token`, which read it in the same run. The user
+   approved the amended spec as of commit 8e5d5f4 the same day.
