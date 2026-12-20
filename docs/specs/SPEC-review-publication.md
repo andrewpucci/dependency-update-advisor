@@ -664,7 +664,7 @@ Each takes effect only when this spec is approved.
     pending write) and the publisher, not only at publication.
   - Assumption 4: "W2 receives an injected atomic `ClaimStore`" becomes "an
     injected `ClaimStore` whose exclusion comes from the PR's concurrency
-    group (requirement 1)"; production claim storage needs no consumer
+    group (G1 requirement 1)"; production claim storage needs no consumer
     storage, credential, or retention setting, and `repo-adoption` adds
     nothing for it.
   - The job-window rules apply to every freshness read except the always-run
@@ -708,8 +708,8 @@ Each takes effect only when this spec is approved.
     types change to carry them to it, and traces stay as they are. "This
     contract calls neither T2/T3 writer nor a real App-token request"
     becomes: the pipeline calls the claim store, whose replay read and
-    `claim` make the App-token App read (requirement 3), status list, and T2
-    pending write; every other T2/T3 write is the publisher's.
+    `claim` make the App-token App read (G1 requirement 3), status list, and
+    T2 pending write; every other T2/T3 write is the publisher's.
   - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
     remain the test sink's; a live run prints requirement 14's lines, which
     carry the same fixed literals, including R1's analysis timing.
@@ -731,9 +731,10 @@ Each takes effect only when this spec is approved.
     an earlier pin, not a runtime mode. The shipped bundle's startup test
     replaces the guard with a write-set check: the only writes are `claim`'s
     pending write and the publisher's ordered status and comment writes, all
-    with the App token; the only App-token reads are requirement 3's App read,
-    the commit-status list, and T3's comment lists (stale-comment discovery
-    and its list) and read. Its model, OSV, and tag-existence exemptions stay.
+    with the App token; the only App-token reads are G1 requirement 3's App
+    read, the commit-status list, and T3's comment lists (stale-comment
+    discovery and its list) and read. Its model, OSV, and tag-existence
+    exemptions stay.
   - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
     claims": duplicate is a replay skip; simultaneous is prevented by the
     concurrency group (W1 shape test and Success Criterion 4); replacement
@@ -753,8 +754,8 @@ Each takes effect only when this spec is approved.
   cutoff uses, and passes it as `readReplay`'s new argument. **Tech Stack:**
   "neither the validator nor its freshness check receives a write token" still
   holds for the validator's code: its replay read is a closure that, with the
-  App token, can only make requirement 3's App read and list commit statuses;
-  its bot-user read uses `github-token`.
+  App token, can only make G1 requirement 3's App read and list commit
+  statuses; its bot-user read uses `github-token`.
 - **W2 Amendment 3 item 8:** planning measures this action's pre-startup
   time with `npm run probe:runtime-baseline` on a hosted runner, compares
   it with `limit:job.preStartupAllowance`, and records the result here;
