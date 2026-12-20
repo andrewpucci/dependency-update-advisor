@@ -120,15 +120,16 @@ older comment, and stale-run rejection.
 3. **App identity.** The reviewer step receives the app-token step's `app-slug`
    output as a new action input. The first time the claim store is read, which
    is T1's replay read after its event, workflow, run, and PR checks have
-   passed, it resolves the App ID and its bot user ID with one public read each
-   at GitHub's fixed API origin, using `github-token`; because this happens only
-   at the replay read, an ineligible run makes neither read. It validates that
+   passed, it resolves the App ID and its bot user ID with one read each at
+   GitHub's fixed API origin: the App read with the App token, and the bot-user
+   read, a public read, with `github-token`. Because this happens only at the
+   replay read, an ineligible run makes neither read. It validates that
    the App read's `slug` equals the input, that the bot user's `type` is `Bot`,
    and that its login is the slug followed by `[bot]`. A failed, malformed, or
    mismatched read is a replay error, so no write follows. These values are T3's
-   `publisher.appId` and `publisher.botUserId`. GitHub documents the `app-slug`
-   output at the pinned app-token version, but not whether the App read works
-   for a private App with `github-token` ([Open Question 3](#open-questions)).
+   `publisher.appId` and `publisher.botUserId`. The App read uses the App token
+   because `github-token` cannot read a private App
+   ([Open Question 3](#open-questions)).
 4. **Claim reads.** The claim store reads the head's commit statuses newest
    first from GitHub's list endpoint, with the App token, at
    `limit:github.pageSize`, up to `publication.claimReadPages` pages. That
@@ -287,14 +288,15 @@ older comment, and stale-run rejection.
     uploads the summary after the step ends, and a failed upload is outside
     this contract.
 12. **Credentials.** `github-token` performs every read that does not use the
-    App token, as W2 requirement 3 says, including requirement 3's two App
-    identity reads, which the claim store makes before its first commit-status
-    list. Only the publisher and the claim store hold the App token, and they
-    send it only to GitHub's fixed API origin: the claim store for the
-    commit-status list and the pending write that `claim` makes, and the
-    publisher for the later status creates and T3's comment list, read, create,
-    and update. The replay read reaches T1 as a closure over the claim store;
-    with the App token, that closure can call only the commit-status list.
+    App token, as W2 requirement 3 says, including requirement 3's bot-user
+    read, which the claim store makes before its first commit-status list.
+    Only the publisher and the claim store hold the App token, and they send it
+    only to GitHub's fixed API origin: the claim store for requirement 3's App
+    read, the commit-status list, and the pending write that `claim` makes, and
+    the publisher for the later status creates and T3's comment list, read,
+    create, and update. The replay read reaches T1 as a closure over the claim store;
+    with the App token, that closure can call only requirement 3's App read and
+    the commit-status list.
     Collectors, source context, registries, and M1/M2 never receive the App
     token.
 13. **Budget.** Publication is a reader of its own, outside the evidence
@@ -713,9 +715,9 @@ Each takes effect only when this spec is approved.
     an earlier pin, not a runtime mode. The shipped bundle's startup test
     replaces the guard with a write-set check: the only writes are `claim`'s
     pending write and the publisher's ordered status and comment writes, all
-    with the App token; the only App-token reads are the commit-status list and
-    T3's comment lists (stale-comment discovery and its list) and read. Its
-    model, OSV, and tag-existence exemptions stay.
+    with the App token; the only App-token reads are requirement 3's App read,
+    the commit-status list, and T3's comment lists (stale-comment discovery
+    and its list) and read. Its model, OSV, and tag-existence exemptions stay.
   - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
     claims": duplicate is a replay skip; simultaneous is prevented by the
     concurrency group (W1 shape test and Success Criterion 4); replacement
@@ -735,11 +737,15 @@ Each takes effect only when this spec is approved.
   cutoff uses, and passes it as `readReplay`'s new argument. **Tech Stack:**
   "neither the validator nor its freshness check receives a write token" still
   holds for the validator's code: its replay read is a closure that can only
-  list commit statuses, though that closure uses the App token.
+  make requirement 3's App read and list commit statuses, though that closure
+  uses the App token.
 - **W2 Amendment 3 item 8:** planning measures this action's pre-startup
   time with `npm run probe:runtime-baseline` on a hosted runner, compares
   it with `limit:job.preStartupAllowance`, and records the result here;
-  raising the allowance is Ask first.
+  raising the allowance is Ask first. Result (2026-12-19, Task 2): a hosted
+  `ubuntu-26.04` runner measured 486.01 ms on Node 24.24.0. That is within the
+  allowance and within requirement 13's margin of about twice the local
+  measurement, so the allowance stays.
 - **T2 and W2 requirement 5, owner order:** "older owners publishing over
   newer owners" and "a later eligible attempt … supersedes the earlier
   owner" mean claim order within the PR's group. A run of an older CI run
@@ -1021,18 +1027,18 @@ implementations before execution.
    key with `queue: max` is accepted inside a called workflow and keeps both,
    whether time spent waiting in the queue counts toward `timeout-minutes`, that
    a just-created status is returned by the next list read, that the created
-   status's `creator.id` is the App's bot user ID, that requirement 3's App and
-   bot-user reads succeed for R1's App with `github-token`, whether a job
-   timeout sends the same signals as a cancellation, that the next queued job
-   does not start while a cancelled or timed-out job's always-run attempt is
-   still running, and, from a recorded or live response, that created, updated,
-   and reread comment bodies are byte-identical, as T3 requires. It also shows
-   that the relaunched child dies when the runner kills the entry process's
-   tree, and whether the runner signals the whole process group (a second SIGINT
-   the handler then ignores). If it shows overlapping jobs in one group, queue
-   time counting toward `timeout-minutes`, a job timeout without the
-   cancellation signals, or a queued job starting during an always-run attempt,
-   the design returns to review before the trial.
+   status's `creator.id` is the App's bot user ID, that requirement 3's App read
+   with the App token and bot-user read with `github-token` succeed for R1's
+   App, whether a job timeout sends the same signals as a cancellation, that the
+   next queued job does not start while a cancelled or timed-out job's
+   always-run attempt is still running, and, from a recorded or live response,
+   that created, updated, and reread comment bodies are byte-identical, as T3
+   requires. It also shows that the relaunched child dies when the runner kills
+   the entry process's tree, and whether the runner signals the whole process
+   group (a second SIGINT the handler then ignores). If it shows overlapping
+   jobs in one group, queue time counting toward `timeout-minutes`, a job
+   timeout without the cancellation signals, or a queued job starting during an
+   always-run attempt, the design returns to review before the trial.
 
 ## Out of Scope (Deferred)
 
@@ -1058,7 +1064,9 @@ implementations before execution.
    without a status. Confirmed: the user approved this spec on 2026-12-19,
    which approves `queue: max`.
 3. **App read for a private App.** GitHub's "Get an app" page states no
-   authentication rule and lists 403 and 404 without conditions. If R1's
-   App is private and `github-token` cannot read it, requirement 3 fails
-   every run; Success Criterion 4 checks this, and the fallback (a public
-   App, or the bot user's ID alone if T3 can drop `appId`) is decided then.
+   authentication rule and lists 403 and 404 without conditions. Task 2's
+   controlled run (2026-12-19) found that a job's `github-token` reads a public
+   App but gets 403 for a private one, while the private App's own installation
+   token reads it. Confirmed: the user chose on 2026-12-19 to make requirement
+   3's App read with the App token, keeping the App private and `appId` in T3.
+   The bot-user read stays on `github-token`, which read it in the same run.
