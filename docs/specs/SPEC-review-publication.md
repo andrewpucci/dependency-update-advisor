@@ -4,7 +4,9 @@ Status: approved for planning, 2026-12-19; the user approved this spec as of
 commit 0850fda, after fourteen fresh-context reviews. After Task 2's probe,
 [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
 the user changed requirement 3's App read to the App token
-([Open Question 3](#open-questions)). Supporting contract
+([Open Question 3](#open-questions)) and approved the amended spec as of
+commit 8e5d5f4 on 2026-12-19, after seven fresh-context reviews of the
+amendment. Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
@@ -1109,6 +1111,7 @@ implementations before execution.
    [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
    found that a job's `github-token` reads a public App but gets 403 for a
    private one, while the private App's own installation token reads it.
-   Confirmed: the user chose on 2026-12-19 to make requirement
-   3's App read with the App token, keeping the App private and `appId` in T3.
-   The bot-user read stays on `github-token`, which read it in the same run.
+   Confirmed: the user chose on 2026-12-19 to make requirement 3's App read
+   with the App token, keeping the App private and `appId` in T3. The bot-user
+   read stays on `github-token`, which read it in the same run. The user
+   approved the amended spec as of commit 8e5d5f4 the same day.
