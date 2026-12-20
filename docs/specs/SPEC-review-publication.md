@@ -615,10 +615,10 @@ Each takes effect only when this spec is approved.
   no value, so it takes the new default.
 - **W1:**
   - The handoff row "use `github-token` for reads, `app-token` only for
-    publication" becomes "use `github-token` for every read except the
-    commit-status list and T3's comment lists (its stale-comment discovery and
-    its list) and read, and `app-token` only for those reads and the status and
-    comment writes, as requirement 12 says".
+    publication" becomes "use `github-token` for every read except requirement
+    3's App read, the commit-status list, and T3's comment lists (its
+    stale-comment discovery and its list) and read, and `app-token` only for
+    those reads and the status and comment writes, as requirement 12 says".
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
     key with the group, `cancel-in-progress: false`, and `queue: max` of
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
@@ -647,8 +647,8 @@ Each takes effect only when this spec is approved.
 - **W2:**
   - Assumption 1 and the handoff row that reads the declared inputs: the inputs
     are the current ones plus `app-slug`, and the App token is used by the claim
-    store (its status-list reads and `claim`'s pending write) and the publisher,
-    not only at publication.
+    store (requirement 3's App read, its status-list reads, and `claim`'s
+    pending write) and the publisher, not only at publication.
   - Assumption 4: "W2 receives an injected atomic `ClaimStore`" becomes "an
     injected `ClaimStore` whose exclusion comes from the PR's concurrency
     group (requirement 1)"; production claim storage needs no consumer
@@ -692,8 +692,8 @@ Each takes effect only when this spec is approved.
     types change to carry them to it, and traces stay as they are. "This
     contract calls neither T2/T3 writer nor a real App-token request"
     becomes: the pipeline calls the claim store, whose replay read and
-    `claim` make the App-token status list and the T2 pending write; every
-    other T2/T3 write is the publisher's.
+    `claim` make the App-token App read (requirement 3), status list, and T2
+    pending write; every other T2/T3 write is the publisher's.
   - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
     remain the test sink's; a live run prints requirement 14's lines, which
     carry the same fixed literals, including R1's analysis timing.
