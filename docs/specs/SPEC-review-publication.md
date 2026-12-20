@@ -11,6 +11,14 @@ the gate for the R1 live trial
 approved shared-review, A1, W1, W2, T1, T2, and T3 text, the limit register,
 the shared workflow's shape, and W2's exported interfaces.
 
+Execution approval: the user approved the 15-task plan on 2026-12-19, tracked
+as [#562](https://github.com/andrewpucci/dependency-update-advisor/issues/562) to
+[#576](https://github.com/andrewpucci/dependency-update-advisor/issues/576), and
+invoked `as-build auto` the same day, asking for as few PRs as possible. That
+authorizes implementation, per-task commits, and PRs. It doesn't authorize the
+live writes in the platform probes and register measurements, posting to #282,
+or merging the switch to live; each needs its own yes.
+
 The maintainer made these choices on 2026-12-17, each Ask-first under
 [W2's Boundaries](SPEC-review-orchestration.md#boundaries) or an approved
 spec:
@@ -1047,8 +1055,8 @@ implementations before execution.
    group, and a manual reviewer rerun can also replace a pending run, leaving a
    current head unreviewed until CI runs again. `queue: max` keeps waiting runs
    up to GitHub's documented maximum, beyond which GitHub cancels new runs
-   without a status. Recommended; approving this spec confirms it, and approval
-   records that here.
+   without a status. Confirmed: the user approved this spec on 2026-12-19,
+   which approves `queue: max`.
 3. **App read for a private App.** GitHub's "Get an app" page states no
    authentication rule and lists 403 and 404 without conditions. If R1's
    App is private and `github-token` cannot read it, requirement 3 fails

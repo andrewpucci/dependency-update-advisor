@@ -15,6 +15,12 @@ The [base-identity decision](#base-identity-amendment) is implemented by
 [#107](https://github.com/andrewpucci/dependency-update-advisor/issues/107),
 as part of the user-authorized D1 execution on 2026-10-24.
 
+G1 amendment
+([#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)):
+the [review-publication spec](SPEC-review-publication.md#amendments)'s **T1**
+amendment, approved on 2026-12-19, changes this spec; that text applies where the
+two differ.
+
 ## Execution Scope
 
 Implement T1's event verifier and freshness interface, including the
