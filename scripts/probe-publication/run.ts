@@ -224,6 +224,59 @@ async function commentPhase(args: Args, session: Writer) {
   return result;
 }
 
+/** Reads the target and refuses this repository and the default-branch head. */
+async function checkTarget(
+  args: Args,
+  deps: ProbeDeps,
+): Promise<{ data: Record<string, unknown> } | { refusal: string }> {
+  const repository = await deps.jobHttp('GET', `/repos/${args.repo}`);
+  const data = core.isRecord(repository.data) ? repository.data : {};
+  if (repository.status !== HTTP_STATUS.ok || typeof data.full_name !== 'string')
+    return { refusal: `could not read the repository (${repository.status})` };
+  if (data.full_name.toLowerCase() === THIS_REPOSITORY)
+    return { refusal: 'refuses to write to this repository' };
+  const head = await deps.jobHttp(
+    'GET',
+    `/repos/${args.repo}/commits/${encodeURIComponent(String(data.default_branch))}`,
+  );
+  const headSha = core.isRecord(head.data) ? String(head.data.sha).toLowerCase() : '';
+  if (head.status !== HTTP_STATUS.ok || headSha === '')
+    return { refusal: `could not read the default branch head (${head.status})` };
+  if (headSha === args.sha)
+    return { refusal: 'refuses to write statuses to the default branch head' };
+  return { data };
+}
+
+/** A 200 answer's body, when it is an object. */
+const okRecord = (answer: Awaited<ReturnType<typeof answerOf>>) =>
+  'data' in answer && answer.status === HTTP_STATUS.ok && core.isRecord(answer.data)
+    ? answer.data
+    : undefined;
+
+/**
+ * Requirement 3's reads, as the claim store will make them: the App read with the App token,
+ * which can read a private App, and the bot-user read with the job token.
+ */
+async function identityReads(slug: string, deps: ProbeDeps) {
+  const app = await answerOf(() => deps.appHttp('GET', `/apps/${encodeURIComponent(slug)}`));
+  const bot = await answerOf(() =>
+    deps.jobHttp('GET', `/users/${encodeURIComponent(`${slug}[bot]`)}`),
+  );
+  const appData = okRecord(app);
+  const botData = okRecord(bot);
+  return {
+    appRead: {
+      status: 'status' in app ? app.status : null,
+      slugMatches: appData ? appData.slug === slug : null,
+    },
+    botRead: {
+      status: 'status' in bot ? bot.status : null,
+      isBot: botData ? botData.type === 'Bot' : null,
+    },
+    botId: typeof botData?.id === 'number' ? botData.id : undefined,
+  };
+}
+
 export async function probe(
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
@@ -235,44 +288,9 @@ export async function probe(
   if (!env.GITHUB_TOKEN || !env.APP_TOKEN || slug === '')
     return { exitCode: 1, output: 'probe:publication needs GITHUB_TOKEN, APP_TOKEN, and APP_SLUG' };
 
-  const repository = await deps.jobHttp('GET', `/repos/${args.repo}`);
-  const data = core.isRecord(repository.data) ? repository.data : {};
-  if (repository.status !== HTTP_STATUS.ok || typeof data.full_name !== 'string')
-    return {
-      exitCode: 1,
-      output: `probe:publication could not read the repository (${repository.status})`,
-    };
-  if (data.full_name.toLowerCase() === THIS_REPOSITORY)
-    return { exitCode: 1, output: 'probe:publication refuses to write to this repository' };
-  const head = await deps.jobHttp(
-    'GET',
-    `/repos/${args.repo}/commits/${encodeURIComponent(String(data.default_branch))}`,
-  );
-  const headSha = core.isRecord(head.data) ? String(head.data.sha).toLowerCase() : '';
-  if (head.status !== HTTP_STATUS.ok || headSha === '')
-    return {
-      exitCode: 1,
-      output: `probe:publication could not read the default branch head (${head.status})`,
-    };
-  if (headSha === args.sha)
-    return {
-      exitCode: 1,
-      output: 'probe:publication refuses to write statuses to the default branch head',
-    };
-
-  // Requirement 3's reads, as the claim store will make them: the App read with the App token,
-  // which can read a private App, and the bot-user read with the job token.
-  const app = await answerOf(() => deps.appHttp('GET', `/apps/${encodeURIComponent(slug)}`));
-  const bot = await answerOf(() =>
-    deps.jobHttp('GET', `/users/${encodeURIComponent(`${slug}[bot]`)}`),
-  );
-  const botId =
-    'data' in bot &&
-    bot.status === HTTP_STATUS.ok &&
-    core.isRecord(bot.data) &&
-    typeof bot.data.id === 'number'
-      ? bot.data.id
-      : undefined;
+  const target = await checkTarget(args, deps);
+  if ('refusal' in target) return { exitCode: 1, output: `probe:publication ${target.refusal}` };
+  const identity = await identityReads(slug, deps);
 
   const session = writer(deps);
   const creators: number[] = [];
@@ -293,25 +311,13 @@ export async function probe(
 
   const result = {
     date: deps.today(),
-    repositoryType: repositoryType(data),
-    appRead: {
-      status: 'status' in app ? app.status : null,
-      slugMatches:
-        'data' in app && app.status === HTTP_STATUS.ok && core.isRecord(app.data)
-          ? app.data.slug === slug
-          : null,
-    },
-    botRead: {
-      status: 'status' in bot ? bot.status : null,
-      isBot:
-        'data' in bot && bot.status === HTTP_STATUS.ok && core.isRecord(bot.data)
-          ? bot.data.type === 'Bot'
-          : null,
-    },
+    repositoryType: repositoryType(target.data),
+    appRead: identity.appRead,
+    botRead: identity.botRead,
     creatorMatchesBot:
-      botId === undefined || creators.length === 0
+      identity.botId === undefined || creators.length === 0
         ? null
-        : creators.every((creator) => creator === botId),
+        : creators.every((creator) => creator === identity.botId),
     creatorsChecked: creators.length,
     description,
     lag,
