@@ -647,7 +647,7 @@ requirement 2".
     are updated to the renamed test.
   - Requirement 9's count of allowed expressions ("so it holds nine")
     grows by the new ones.
-  - Requirement 12 (action inputs) and Requirement 13's L13 amendment
+  - Requirement 12 (action inputs) and W1 requirement 13's L13 amendment
     ("`action.yml` declares exactly five inputs") add `app-slug`, making
     six; A1's action-package test of the exact inputs changes with them.
   - The mutation rows that "add a sixth input" (R12) and "add
@@ -742,7 +742,7 @@ requirement 2".
     exemptions stay.
   - Testing Strategy row "Duplicate, simultaneous, replacement, abandoned
     claims": duplicate is a replay skip; simultaneous is prevented by the
-    concurrency group (W1 shape test and Success Criterion 4); replacement
+    concurrency group (W1 shape test and G1 Success Criterion 4); replacement
     is a queued newer attempt that runs after an older owner stops as
     obsolete; abandoned leaves `pending`, recovered by a new CI attempt.
   - Testing Strategy's required rejection of "a mutation that omits
