@@ -334,24 +334,34 @@ older comment, and stale-run rejection.
       their own, `publication.commentList.maxResponseBytes`, set in planning
       from the largest measured page of one comment at
       `limit:github.comment.maxBodyBytes` in the character class that GitHub's
-      JSON escapes most, so one maximum-length comment from any author never
-      fails the list. Pages start at `publication.commentPageSize` and follow
-      the release list's ladder in upstream evidence's
+      JSON escapes most, so a page holding one maximum-length comment from any
+      author fits the bound.
+    - Comment pages use a page-size ladder. Its sizes form a divisor chain
+      from `publication.commentPageSize` down to one comment: each size is the
+      one above divided by its smallest prime factor (100, 50, 25, 5, 1 from
+      100), so every size divides every larger one. A `200` page over the
+      bound is resent at the same offset at the next smaller size. After each
+      page that claims a next page, the next page asks for the largest size in
+      the chain that divides the number of comments read so far, so after a
+      heavy comment the listing climbs back to full pages, as the grow-back of
+      upstream evidence's
       [Compare Page-Size Ladder Amendment](SPEC-upstream-evidence.md#compare-page-size-ladder-amendment)
-      (item 2, without item 3's grow-back): a `200` page over the bound is
-      resent at the same position at the next smaller size in the divisor
-      chain, and the rest of the listing keeps the size that fit. Each
-      request, resends included, counts toward the listing's
-      `publication.commentListPages` and the publication shares, and a
-      refused body stays charged to `publication.maxTotalBytes`. A
-      one-comment page over the bound, an error body over it, and a listing
-      that needs more requests are read errors, never a truncated list.
-    - A PR therefore lists completely, whatever its comments' size or author,
-      when it has at most `publication.commentListPages` comments less one
-      for each smaller size in the chain; ordinary comments list
-      `publication.commentPageSize` to a page. More maximum-length comments
-      than that fail the list closed, since no fixed request bound lists any
-      number of comments.
+      (item 3) does. Every page follows this rule, the first included; the
+      compare read's other retry rules do not apply. Each request, resends
+      included, counts toward the listing's `publication.commentListPages`
+      and the publication shares, and a refused body stays charged to
+      `publication.maxTotalBytes`. A one-comment page over the bound, an error
+      body over it, and a listing that needs more requests are read errors,
+      never a truncated list.
+    - So one maximum-length comment among ordinary ones costs at most the
+      resends down the chain and the pages back up, and ordinary comments list
+      `publication.commentPageSize` to a page. Planning derives, and the
+      register entry for `publication.commentListPages` records, how many
+      comments of any size and author always list within that bound; its
+      worst case is every comment at maximum length, where any page of two or
+      more is over the bound. Enough large comments can still use up the
+      requests and fail the list closed, since no fixed request bound lists
+      any number of comments.
     - Like freshness reads, publication reads, except the always-run attempt's
       (requirement 9), are bounded by the job window, not by
       `limit:evidence.envelope.totalTimeoutMs`, which bounds evidence reads
@@ -1016,7 +1026,7 @@ the sentinel, body text, response bodies, and URLs.
 | Watch read fails or its share runs out                                                           | Run continues; checkpoints and write gates still decide.                                                                                                                 |
 | Publication budget exhausted                                                                     | Fail-closed error before the next write; the freshness share is untouched.                                                                                               |
 | One maximum-length comment of control characters among ordinary comments                         | Listed in one page under the comment-list bound.                                                                                                                         |
-| Comment page over its bound                                                                      | Resent smaller at the same position; the rest of the listing keeps that size and is complete.                                                                            |
+| Comment page over its bound                                                                      | Resent at the next smaller size at the same offset; later pages climb back to full size; the list is complete.                                                           |
 | One-comment page over the bound, or a listing past `publication.commentListPages`                | Discovery error, never a truncated list; no comment write.                                                                                                               |
 | Comment-page resend refused by a publication share                                               | Not sent; fail-closed error before the next write.                                                                                                                       |
 | Digest body                                                                                      | Step summary after the comment, within its limit; trace has length and digest.                                                                                           |
