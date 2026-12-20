@@ -1,6 +1,7 @@
 # Spec: G1 Review Publication and Production Claim Backend
 
-Status: draft, 2026-12-17. Not approved. Supporting contract
+Status: approved for planning, 2026-12-19; the user approved this spec as of
+commit 0850fda, after fourteen fresh-context reviews. Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
