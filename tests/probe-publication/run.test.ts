@@ -73,10 +73,14 @@ function fakeGitHub(options: FakeOptions = {}) {
       };
     if (path === '/repos/tester/scratch/commits/main')
       return { status: 200, data: { sha: options.headSha ?? HEAD } };
-    if (path === `/apps/${SLUG}`)
+    // A private App, as Task 2 found on GitHub: the job token gets 403, its own token reads it.
+    if (path === `/apps/${SLUG}`) {
+      if (client === 'job')
+        return { status: 403, data: { message: 'Resource not accessible by integration' } };
       return options.appStatus === undefined
         ? { status: 200, data: { id: APP_ID, slug: SLUG } }
         : { status: options.appStatus, data: { message: 'Not Found' } };
+    }
     if (path === `/users/${encodeURIComponent(`${SLUG}[bot]`)}`)
       return { status: 200, data: { id: BOT_ID, login: `${SLUG}[bot]`, type: 'Bot' } };
     if (method === 'POST' && path === `/repos/tester/scratch/statuses/${TARGET}`) {
@@ -211,7 +215,7 @@ test('refuses to write to this repository or to the default branch head', async 
   expect(writesOf(head.calls)).toEqual([]);
 });
 
-test('a full run reports each check, and the App reads use the job token', async () => {
+test('a full run reports each check; the App read uses the App token, the bot-user read the job token', async () => {
   const { exitCode, output, calls, comments } = await run({ lag: (i) => i * 700 });
   expect(exitCode).toBe(0);
   const result = parsed(output);
@@ -221,13 +225,14 @@ test('a full run reports each check, and the App reads use the job token', async
   expect(result.description).toMatchObject({ maxChars: 140, overLimit: 'rejected' });
   expect(result.comment).toEqual({ created: true, updated: true, reread: true, deleted: true });
   expect(comments.size).toBe(0);
-  // Requirement 3's reads go out with the job token; every status and comment request with the
-  // App token.
+  // Requirement 3's App read goes out with the App token and its bot-user read with the job
+  // token; every status and comment request with the App token.
   const appPaths = calls.filter((call) => call.client === 'app').map((call) => call.path);
   expect(
     calls.filter((call) => call.client === 'job').map((call) => call.path.split('/')[1]),
-  ).toEqual(['repos', 'repos', 'apps', 'users']);
-  expect(appPaths.every((path) => /\/(statuses|issues)/.test(path))).toBe(true);
+  ).toEqual(['repos', 'repos', 'users']);
+  expect(appPaths[0]).toBe(`/apps/${SLUG}`);
+  expect(appPaths.slice(1).every((path) => /\/(statuses|issues)/.test(path))).toBe(true);
 });
 
 test('the output names no repository, slug, ID, or token', async () => {
@@ -246,7 +251,7 @@ test('the output names no repository, slug, ID, or token', async () => {
     expect(output).not.toContain(secret);
 });
 
-test('a private App the job token cannot read is reported as its status, and the run goes on', async () => {
+test('an App read the App token cannot make is reported as its status, and the run goes on', async () => {
   const result = parsed((await run({ appStatus: 404 })).output);
   expect(result.appRead).toEqual({ status: 404, slugMatches: null });
   expect(result.description.maxChars).toBe(140);

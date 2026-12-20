@@ -6,11 +6,11 @@
  *   GITHUB_TOKEN=<job token> APP_TOKEN=<app token> APP_SLUG=<app-slug output> \
  *     npm run probe:publication -- --repo <owner/name> --sha <commit> --issue <number>
  *
- * With the job token it reads the App and its bot user (requirement 3). With the App token it
- * searches for the status description limit, measures how long a created status takes to appear
- * in the status list the claim store reads, checks each created status's creator against the
- * bot user, and checks that a comment's body comes back byte for byte after create, update, and
- * reread. Statuses go to the given commit under `g1-probe/` contexts, never `dependabot-review`;
+ * It reads the App with the App token and its bot user with the job token, as requirement 3
+ * makes them. With the App token it also searches for the status description limit, measures
+ * how long a created status takes to appear in the status list the claim store reads, checks
+ * each created status's creator against the bot user, and checks that a comment's body comes
+ * back byte for byte after create, update, and reread. Statuses go to the given commit under `g1-probe/` contexts, never `dependabot-review`;
  * GitHub cannot delete them, so the commit must not be the default branch head. The comment is
  * deleted. It prints one JSON result with statuses, counts, and booleans only: no repository
  * name, App slug, ID, token, or response text.
@@ -260,8 +260,9 @@ export async function probe(
       output: 'probe:publication refuses to write statuses to the default branch head',
     };
 
-  // Requirement 3's reads, with the job token as the claim store will make them.
-  const app = await answerOf(() => deps.jobHttp('GET', `/apps/${encodeURIComponent(slug)}`));
+  // Requirement 3's reads, as the claim store will make them: the App read with the App token,
+  // which can read a private App, and the bot-user read with the job token.
+  const app = await answerOf(() => deps.appHttp('GET', `/apps/${encodeURIComponent(slug)}`));
   const bot = await answerOf(() =>
     deps.jobHttp('GET', `/users/${encodeURIComponent(`${slug}[bot]`)}`),
   );
