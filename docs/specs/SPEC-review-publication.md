@@ -1,7 +1,9 @@
 # Spec: G1 Review Publication and Production Claim Backend
 
 Status: approved for planning, 2026-12-19; the user approved this spec as of
-commit 0850fda, after fourteen fresh-context reviews. Supporting contract
+commit 0850fda, after fourteen fresh-context reviews. Task 2's probe then
+changed requirement 3's App read to the App token
+([Open Question 3](#open-questions)). Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
@@ -679,10 +681,13 @@ Each takes effect only when this spec is approved.
     attempt's requests; the envelope's totals are unchanged.
   - Requirement 6: pending work is also aborted when the supersession
     watch finds the run stale.
-  - Requirement 3: "`app-token` is reserved for later publication" becomes
+  - Requirement 3: "`github-token` performs GitHub reads" becomes
+    "`github-token` performs every GitHub read that does not use the App
+    token", and "`app-token` is reserved for later publication" becomes
     "`app-token` is used only by the claim store and the publisher, as
-    requirement 12 says", which covers the replay read and the pending
-    write made before the pipeline, as well as the publisher's reads.
+    requirement 12 says", which covers requirement 3's App read, the replay
+    read, and the pending write made before the pipeline, as well as the
+    publisher's reads.
   - Requirement 5: "Atomically claim … with owner nonce, state, and
     monotonic generation" becomes "claim the complete T1 identity with a
     pending status under the PR's concurrency group, read-then-write";
@@ -748,11 +753,16 @@ Each takes effect only when this spec is approved.
   it with `limit:job.preStartupAllowance`, and records the result here;
   raising the allowance is Ask first. Result (2026-12-19, Task 2): one
   invocation of 5 runs on the standard `ubuntu-latest` hosted runner
-  (`ubuntu-26.04`, Node 24.24.0) measured a slowest `startupMs` of 486.01 ms.
-  That is within the allowance and within requirement 13's margin of about
-  twice the local measurement. `limit:runner.startupMs` and the allowance
-  derived from it keep the local measurement; the hosted value is used only
-  for requirement 13's headroom recompute, which Task 3 makes.
+  (`ubuntu-26.04`, Node 24.24.0), after `npm run build`, measured a slowest
+  `startupMs` of 486.01 ms. That is within the allowance and within
+  requirement 13's margin of about twice the local measurement. It is the
+  check that D3(a) calls for, not a new measured basis: `limit:runner.startupMs`,
+  the allowance derived from it, and every register rationale that quotes
+  them or the model-call headroom keep the local measurement. Only Task 3's
+  headroom check compares the hosted value with requirement 13's margin. This
+  supersedes W2 Amendment 3's "It keeps its value until a hosted-runner run …
+  gives a basis; that run has not been made": the run has been made, and the
+  value stays.
 - **T2 and W2 requirement 5, owner order:** "older owners publishing over
   newer owners" and "a later eligible attempt … supersedes the earlier
   owner" mean claim order within the PR's group. A run of an older CI run
@@ -993,7 +1003,10 @@ the `dependabot-review` context filter in replay or `confirm`; a second signal
 starting a second attempt; treating a null creator as the App's; letting a
 failed watch read end the run, or drawing watch reads from the checkpoints'
 freshness share; keying the group by head SHA or run ID instead of PR; removing
-`queue: max` or setting `cancel-in-progress: true`.
+`queue: max` or setting `cancel-in-progress: true`; sending requirement 3's App
+read with `github-token`; sending its bot-user read with the App token. Fakes of
+GitHub answer the App read with 403 when it carries `github-token`, as GitHub
+did for a private App in Task 2, so the first of those fails a test.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.

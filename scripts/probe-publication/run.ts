@@ -6,14 +6,14 @@
  *   GITHUB_TOKEN=<job token> APP_TOKEN=<app token> APP_SLUG=<app-slug output> \
  *     npm run probe:publication -- --repo <owner/name> --sha <commit> --issue <number>
  *
- * It reads the App with the App token and its bot user with the job token, as requirement 3
- * makes them. With the App token it also searches for the status description limit, measures
- * how long a created status takes to appear in the status list the claim store reads, checks
- * each created status's creator against the bot user, and checks that a comment's body comes
- * back byte for byte after create, update, and reread. Statuses go to the given commit under `g1-probe/` contexts, never `dependabot-review`;
- * GitHub cannot delete them, so the commit must not be the default branch head. The comment is
- * deleted. It prints one JSON result with statuses, counts, and booleans only: no repository
- * name, App slug, ID, token, or response text.
+ * It reads the App with the App token and its bot user with the job token, as requirement 3 makes
+ * them. With the App token it also searches for the status description limit, measures how long a
+ * created status takes to appear in the status list the claim store reads, checks each created
+ * status's creator against the bot user, and checks that a comment's body comes back byte for byte
+ * after create, update, and reread. Statuses go to the given commit under `g1-probe/` contexts,
+ * never `dependabot-review`; GitHub cannot delete them, so the commit must not be the default
+ * branch head. The comment is deleted. It prints one JSON result with statuses, counts, and
+ * booleans only: no repository name, App slug, ID, token, or response text.
  */
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
