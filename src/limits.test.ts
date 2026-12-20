@@ -1621,9 +1621,10 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
       ),
     );
   // At the job timeout input's minimum (SPEC-limit-register, Job Timeout Input Amendment J4) the
-  // minutes round up: at G1's 17-minute minimum (#282) the analysis time is 293,516 ms, more than
-  // one model call, so a change default at the maximum also fits there and no problem is expected.
-  // Before G1 the minimum left exactly one call and this setting was refused there.
+  // minutes round up: at G1's 17-minute minimum (#282) the analysis time is 293,516 ms, and the
+  // fitted CPU of a change default at the maximum (289,448 ms on the slower runner) fits it, so no
+  // problem is expected. At the 14-minute minimum before G1 the analysis time was 288,101 ms, under
+  // that CPU, and this setting was refused there.
   expect(settingProblems(withDefault(maximum))).toEqual([]);
   expect(settingProblems(withDefault(maximum + 1))).toEqual(
     expect.arrayContaining([

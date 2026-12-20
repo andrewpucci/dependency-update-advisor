@@ -4554,13 +4554,13 @@ const DEFINITIONS = [
 		id: "github.hostedJobMaxMinutes",
 		value: 360,
 		unit: "minutes",
-		protects: "Records GitHub's job length on a hosted runner, so the adopter's job budget can never be set past the point where GitHub terminates the job.",
+		protects: "Records GitHub's job length on a hosted runner, one of the two figures limit:job.timeoutMaxMinutes takes the lesser of, so the adopter's job budget can never be set past the point where GitHub terminates the job.",
 		basis: {
 			kind: "external",
 			url: "https://docs.github.com/en/actions/reference/limits#existing-system-limits",
 			checked: "2026-11-22",
 			platformValue: 360,
-			margin: "none: the job timeout input is the job's timeout itself, and GitHub ends the job at this figure either way; the pipeline's own window ends earlier, by the app-token step's timeout and limit:job.preStartupAllowance (approved by the user on 2026-11-30, SPEC-limit-register, Job Timeout Input Amendment J2, #385)."
+			margin: "none: GitHub ends the job at this figure either way, and the pipeline's own window ends earlier, by the app-token step's timeout and limit:job.preStartupAllowance (approved by the user on 2026-11-30, SPEC-limit-register, Job Timeout Input Amendment J2, #385). Since G1 requirement 16 (#282) the input's hard maximum is limit:job.timeoutMaxMinutes, which the App token's lifetime holds below this figure."
 		},
 		effect: "Not enforced: limit:job.timeoutMaxMinutes, the job timeout input's hard maximum, takes the lesser of this and the App token's lifetime, which is the smaller (G1 requirement 16, #282). Before G1 this was the input's hard maximum (L13, #385).",
 		test: "src/limits.test.ts > the job timeout maximum is the token lifetime less the cancel grace, under the hosted-job limit"

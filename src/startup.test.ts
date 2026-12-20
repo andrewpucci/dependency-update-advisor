@@ -748,6 +748,15 @@ test('sends the read token only to api.github.com, never to a registry or any ot
   expect(JSON.stringify(github.headers)).not.toContain(sentinel);
 });
 
+// The clamp is limit:startup.maxReportedDurationMs at the fixture's explicit job timeout, not the
+// register default's (G1 choice 10, #282): the largest number with as many digits as that run's job
+// budget.
+const FIXTURE_JOB_BUDGET_MS =
+  (Number(environment.INPUT_JOB_TIMEOUT_MINUTES) -
+    limit('workflow.dependabotReview.review.steps.0.timeoutMinutes')) *
+  60_000;
+const FIXTURE_DURATION_CAP_MS = 10 ** String(FIXTURE_JOB_BUDGET_MS).length - 1;
+
 test.each([
   [
     'two calls',
@@ -758,10 +767,14 @@ test.each([
     '32 calls with a clamped duration',
     {
       callsDispatched: 32,
-      callDurationsMs: [999_999, 1_000_000, ...Array.from({ length: 30 }, () => 7)],
+      callDurationsMs: [
+        FIXTURE_DURATION_CAP_MS,
+        FIXTURE_DURATION_CAP_MS + 1,
+        ...Array.from({ length: 30 }, () => 7),
+      ],
       maxSplitDepth: 3,
     },
-    `analysis 32 calls (999999, 999999${', 7'.repeat(30)} ms), max split depth 3`,
+    `analysis 32 calls (${FIXTURE_DURATION_CAP_MS}, ${FIXTURE_DURATION_CAP_MS}${', 7'.repeat(30)} ms), max split depth 3`,
   ],
 ] as const)('prints bounded timing for %s', async (_name, analysisTiming, timing) => {
   vi.mocked(pipelineModule.runReview).mockResolvedValueOnce({
