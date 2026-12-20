@@ -294,11 +294,10 @@ older comment, and stale-run rejection.
     only to GitHub's fixed API origin: the claim store for requirement 3's App
     read, the commit-status list, and the pending write that `claim` makes, and
     the publisher for the later status creates and T3's comment list, read,
-    create, and update. The replay read reaches T1 as a closure over the claim store;
-    with the App token, that closure can call only requirement 3's App read and
-    the commit-status list.
-    Collectors, source context, registries, and M1/M2 never receive the App
-    token.
+    create, and update. The replay read reaches T1 as a closure over the claim
+    store; with the App token, that closure can call only requirement 3's App
+    read and the commit-status list. Collectors, source context, registries,
+    and M1/M2 never receive the App token.
 13. **Budget.** Publication is a reader of its own, outside the evidence
     envelope, with request and byte shares that no other reader borrows:
     - `publication.maxRequests` covers every publication request at its page
@@ -619,6 +618,11 @@ Each takes effect only when this spec is approved.
     3's App read, the commit-status list, and T3's comment lists (its
     stale-comment discovery and its list) and read, and `app-token` only for
     those reads and the status and comment writes, as requirement 12 says".
+  - The handoff row "Derive the numeric App ID and bot user ID … use the
+    action's `app-slug` output and the public API; unverified" becomes: derive
+    them from the `app-slug` output with requirement 3's App read, made with
+    the App token, and its bot-user read, a public read made with
+    `github-token`; Task 2 verified both on 2026-12-19.
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
     key with the group, `cancel-in-progress: false`, and `queue: max` of
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
@@ -736,16 +740,19 @@ Each takes effect only when this spec is approved.
   T1 also parses the source attempt's start time, which requirement 4's scan
   cutoff uses, and passes it as `readReplay`'s new argument. **Tech Stack:**
   "neither the validator nor its freshness check receives a write token" still
-  holds for the validator's code: its replay read is a closure that can only
-  make requirement 3's App read and list commit statuses, though that closure
-  uses the App token.
+  holds for the validator's code: its replay read is a closure that, with the
+  App token, can only make requirement 3's App read and list commit statuses;
+  its bot-user read uses `github-token`.
 - **W2 Amendment 3 item 8:** planning measures this action's pre-startup
   time with `npm run probe:runtime-baseline` on a hosted runner, compares
   it with `limit:job.preStartupAllowance`, and records the result here;
-  raising the allowance is Ask first. Result (2026-12-19, Task 2): a hosted
-  `ubuntu-26.04` runner measured 486.01 ms on Node 24.24.0. That is within the
-  allowance and within requirement 13's margin of about twice the local
-  measurement, so the allowance stays.
+  raising the allowance is Ask first. Result (2026-12-19, Task 2): one
+  invocation of 5 runs on the standard `ubuntu-latest` hosted runner
+  (`ubuntu-26.04`, Node 24.24.0) measured a slowest `startupMs` of 486.01 ms.
+  That is within the allowance and within requirement 13's margin of about
+  twice the local measurement. `limit:runner.startupMs` and the allowance
+  derived from it keep the local measurement; the hosted value is used only
+  for requirement 13's headroom recompute, which Task 3 makes.
 - **T2 and W2 requirement 5, owner order:** "older owners publishing over
   newer owners" and "a later eligible attempt … supersedes the earlier
   owner" mean claim order within the PR's group. A run of an older CI run
