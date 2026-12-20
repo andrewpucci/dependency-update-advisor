@@ -10,8 +10,9 @@ amendment. After Task 3's captures,
 [#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
 the user chose on 2026-12-20 to give the comment list a response bound of its
 own and a page-size ladder in requirement 13
-([Open Question 4](#open-questions)); that amendment is a draft awaiting
-approval. Supporting contract
+([Open Question 4](#open-questions)) and approved the amended spec as of
+commit 3a57d26 on 2026-12-20, after two fresh-context reviews of the
+amendment. Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
@@ -1215,5 +1216,5 @@ implementations before execution.
    one comment from anyone would fail the list closed. Confirmed: the user
    chose on 2026-12-20 to give the comment list a response bound of its own
    and a page-size ladder (requirement 13), so one such comment never fails
-   the list; a count bound remains. Draft: the amended spec awaits the user's
-   approval.
+   the list; a count bound remains. The user approved the amended spec as of
+   commit 3a57d26 the same day.
