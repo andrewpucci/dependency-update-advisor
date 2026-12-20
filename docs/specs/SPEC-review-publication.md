@@ -618,14 +618,15 @@ Each takes effect only when this spec is approved.
   no value, so it takes the new default.
 - **W1:**
   - The handoff row "use `github-token` for reads, `app-token` only for
-    publication" becomes "use `github-token` for every read except requirement
-    3's App read, the commit-status list, and T3's comment lists (its
-    stale-comment discovery and its list) and read, and `app-token` only for
-    those reads and the status and comment writes, as requirement 12 says".
+    publication" becomes "use `github-token` for every read except G1
+    requirement 3's App read, the commit-status list, and T3's comment lists
+    (its stale-comment discovery and its list) and read, and `app-token` only
+    for those reads and the status and comment writes, as G1 requirement 12
+    says".
   - The handoff row "Derive the numeric App ID and bot user ID … use the
     action's `app-slug` output and the public API; unverified" becomes: derive
-    them from the `app-slug` output with requirement 3's App read, made with
-    the App token, and its bot-user read, a public read made with
+    them from the `app-slug` output with G1 requirement 3's App read, made
+    with the App token, and its bot-user read, a public read made with
     `github-token`; Task 2 verified both on 2026-12-19, in
     [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563).
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
@@ -655,11 +656,11 @@ Each takes effect only when this spec is approved.
     ownership.
 - **W2:**
   - Code Style's sentence "a future T2/T3 publisher gets the App token"
-    becomes "the claim store and the publisher get the App token, as this
-    spec's requirement 12 says".
+    becomes "the claim store and the publisher get the App token, as G1
+    requirement 12 says".
   - Assumption 1 and the handoff row that reads the declared inputs: the inputs
     are the current ones plus `app-slug`, and the App token is used by the claim
-    store (requirement 3's App read, its status-list reads, and `claim`'s
+    store (G1 requirement 3's App read, its status-list reads, and `claim`'s
     pending write) and the publisher, not only at publication.
   - Assumption 4: "W2 receives an injected atomic `ClaimStore`" becomes "an
     injected `ClaimStore` whose exclusion comes from the PR's concurrency
@@ -690,10 +691,10 @@ Each takes effect only when this spec is approved.
   - Requirement 3: "`github-token` performs GitHub reads" becomes
     "`github-token` performs every GitHub read that does not use the App
     token", and "`app-token` is reserved for later publication" becomes
-    "`app-token` is used only by the claim store and the publisher, as
-    requirement 12 says", which covers this spec's requirement 3 App read, the replay
-    read, and the pending write made before the pipeline, as well as the
-    publisher's reads.
+    "`app-token` is used only by the claim store and the publisher, as G1
+    requirement 12 says", which covers G1 requirement 3's App read, the
+    replay read, and the pending write made before the pipeline, as well as
+    the publisher's reads.
   - Requirement 5: "Atomically claim … with owner nonce, state, and
     monotonic generation" becomes "claim the complete T1 identity with a
     pending status under the PR's concurrency group, read-then-write";
@@ -761,14 +762,14 @@ Each takes effect only when this spec is approved.
   [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563)):
   one invocation of 5 runs on the standard `ubuntu-latest` hosted runner
   (`ubuntu-26.04`, Node 24.24.0), after `npm run build`, measured a slowest
-  `startupMs` of 486.01 ms. That is within the allowance and within
-  requirement 13's margin of about twice the local measurement. It is the
-  check that D3(a) calls for, not a new measured basis: `limit:runner.startupMs`,
-  the allowance derived from it, and every register rationale that quotes
-  them or the model-call headroom keep the local measurement. Only Task 3's
-  headroom check,
+  `startupMs` of 486.01 ms. That is within the allowance, and below the
+  hosted value that requirement 13's margin tolerates (about twice the local
+  measurement). It is the check that D3(a) calls for, not a new measured
+  basis: `limit:runner.startupMs`, the allowance derived from it, and every
+  register rationale that quotes them or the model-call headroom keep the
+  local measurement. Task 3's headroom check,
   [#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
-  compares the hosted value with requirement 13's margin. This
+  uses the hosted value only to recompute planning's headroom figure. This
   supersedes W2 Amendment 3's "It keeps its value until a hosted-runner run …
   gives a basis; that run has not been made": the run has been made, and the
   value stays.
