@@ -38,6 +38,12 @@ export type Runtime = Readonly<{
   /** The job's timeout-minutes, from the job-timeout-minutes input (L13, #385). */
   jobTimeoutMinutes: number;
 }>;
+/**
+ * The live path's runtime (G1 Task 8): this reviewer run's ID and attempt, for T2's target URL, and
+ * the app-token step's `app-slug` output, for G1 requirement 3's App identity reads.
+ */
+export type LiveRuntime = Runtime &
+  Readonly<{ reviewerRunId: number; reviewerRunAttempt: number; appSlug: string }>;
 export type GithubRead =
   | Readonly<{ kind: 'available'; value: unknown }>
   | Readonly<{ kind: 'unavailable'; reason: EvidenceReason }>;
@@ -158,7 +164,30 @@ export function parseRuntime(value: RuntimeEnvironment): Runtime | null {
   });
 }
 
-function route(...segments: string[]): string {
+/** A GitHub App slug: lowercase letters, digits, and inner hyphens. */
+export function appSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u.test(value);
+}
+
+/** A positive safe integer written as plain decimal digits, or null. */
+function decimalId(value: string | undefined): number | null {
+  if (value === undefined || !/^[1-9]\d*$/u.test(value)) return null;
+  const id = Number(value);
+  return positiveId(id) ? id : null;
+}
+
+/** `parseRuntime` plus the live inputs; only the live path calls it, so today's runs are unchanged. */
+export function parseLiveRuntime(value: RuntimeEnvironment): LiveRuntime | null {
+  const runtime = parseRuntime(value);
+  const reviewerRunId = decimalId(value.GITHUB_RUN_ID);
+  const reviewerRunAttempt = decimalId(value.GITHUB_RUN_ATTEMPT);
+  const slug = value['INPUT_APP-SLUG'] ?? value.INPUT_APP_SLUG;
+  if (!runtime || reviewerRunId === null || reviewerRunAttempt === null || !appSlug(slug))
+    return null;
+  return Object.freeze({ ...runtime, reviewerRunId, reviewerRunAttempt, appSlug: slug });
+}
+
+export function route(...segments: string[]): string {
   return (
     'https://api.github.com/' + segments.map((segment) => encodeURIComponent(segment)).join('/')
   );
@@ -167,7 +196,7 @@ function route(...segments: string[]): string {
 class BodyAborted extends Error {}
 
 /** Reads at most `limit` bytes; `body` is null as soon as the response would exceed it. */
-async function boundedBody(
+export async function boundedBody(
   response: Response,
   limit: number,
   signal: AbortSignal,
@@ -197,7 +226,7 @@ async function boundedBody(
   }
 }
 
-function json(body: Uint8Array): unknown {
+export function json(body: Uint8Array): unknown {
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
   } catch {

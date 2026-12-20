@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vite-plus/test';
 import { jobWindowMs } from './budget.js';
 import {
   createGithubTransport,
+  parseLiveRuntime,
   parseRuntime,
   resolveWorkflow,
   w2GithubLimits,
@@ -118,6 +119,55 @@ test.each([
   expect(parseRuntime({ ...env, [JOB_TIMEOUT_INPUT]: String(minutes) })).toMatchObject({
     jobTimeoutMinutes: minutes,
   });
+});
+
+// G1 Task 8: the live path also needs this reviewer run's ID and attempt, for T2's target URL, and
+// the app-token step's app-slug output, for G1 requirement 3's App identity reads.
+const live = {
+  ...env,
+  GITHUB_RUN_ID: '501',
+  GITHUB_RUN_ATTEMPT: '2',
+  INPUT_APP_SLUG: 'example-reviewer',
+};
+
+test('the live runtime adds the reviewer run and the App slug to the runtime', () => {
+  expect(parseLiveRuntime(live)).toEqual({
+    ...parseRuntime(env),
+    reviewerRunId: 501,
+    reviewerRunAttempt: 2,
+    appSlug: 'example-reviewer',
+  });
+  // GitHub passes an input with hyphens as written.
+  const { INPUT_APP_SLUG: _slug, ...rest } = live;
+  expect(parseLiveRuntime({ ...rest, 'INPUT_APP-SLUG': 'example-reviewer' })).toMatchObject({
+    appSlug: 'example-reviewer',
+  });
+});
+
+test("today's runtime ignores the live inputs and does not need them", () => {
+  expect(parseRuntime(live)).toEqual(parseRuntime(env));
+  expect(parseRuntime(env)).not.toBeNull();
+  expect(parseLiveRuntime(env)).toBeNull();
+});
+
+test.each([
+  ['GITHUB_RUN_ID', undefined],
+  ['GITHUB_RUN_ID', '0'],
+  ['GITHUB_RUN_ID', '0501'],
+  ['GITHUB_RUN_ID', '5.1'],
+  ['GITHUB_RUN_ID', '9007199254740992'],
+  ['GITHUB_RUN_ATTEMPT', undefined],
+  ['GITHUB_RUN_ATTEMPT', '0'],
+  ['GITHUB_RUN_ATTEMPT', '+2'],
+  ['INPUT_APP_SLUG', undefined],
+  ['INPUT_APP_SLUG', ''],
+  ['INPUT_APP_SLUG', 'Upgrade-Advisor'],
+  ['INPUT_APP_SLUG', 'upgrade/advisor'],
+  ['INPUT_APP_SLUG', '-advisor'],
+  ['INPUT_APP_SLUG', 'advisor\n'],
+  ['INPUT_JOB_TIMEOUT_MINUTES', '60'],
+])('the live runtime rejects %s set to %j', (key, value) => {
+  expect(parseLiveRuntime({ ...live, [key]: value })).toBeNull();
 });
 
 test.each([

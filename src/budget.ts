@@ -43,6 +43,24 @@ export const preStartupAllowanceMs = (): number => limit('job.preStartupAllowanc
  * reserve their own time inside it.
  */
 export const jobWindowMs = (): number => limit('job.window');
+
+/**
+ * Publication's share (G1 requirement 13): a reader of its own, outside the evidence envelope, whose
+ * requests and bytes no other reader borrows. Comment-list pages have their own response bound;
+ * every other response is bounded by the GitHub response cap.
+ */
+export const publicationLimits = perRun(() =>
+  Object.freeze({
+    maxRequests: limit('publication.maxRequests'),
+    maxTotalBytes: limit('publication.maxTotalBytes'),
+    maxResponseBytes: limit('github.maxResponseBytes'),
+    requestTimeoutMs: limit('github.requestTimeoutMs'),
+    statusPageSize: limit('github.pageSize'),
+    commentPageSize: limit('publication.commentPageSize'),
+    commentListPages: limit('publication.commentListPages'),
+    commentListMaxResponseBytes: limit('publication.commentList.maxResponseBytes'),
+  }),
+);
 /**
  * Reserved at the end of the job window for the final freshness re-verification: three sequential
  * reads (run, pull request, comparison) at the request timeout. Analysis must end before it.

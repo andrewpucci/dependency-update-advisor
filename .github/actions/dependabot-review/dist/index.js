@@ -2522,6 +2522,81 @@ const DEFINITIONS = [
 		test: "src/runtime.test.ts > refuses a freshness read after the job window without a request"
 	}),
 	{
+		id: "publication.claimReadPages",
+		value: 1,
+		unit: "count",
+		protects: "Bounds how many pages of a head's commit statuses the claim store reads for one replay or confirm read, so a head crowded with other statuses ends in an error, never an unbounded scan.",
+		basis: {
+			kind: "measured",
+			command: "gh api repos/<owner>/<repo>/commits/<sha>/statuses, run by hand on each head",
+			corpus: "the heads of 9 Dependabot PRs of this repository (#554, #527, #526, #525, #524, #437, #427, #387, #172) and the last head of #577, on 2026-12-20 (#554, #527 and #526 first on 2026-12-19)",
+			statistic: "no commit statuses on any head: CI and the newer check apps report through check runs, which the status list does not return",
+			headroom: "one page of limit:github.pageSize (100) holds the reviewer's own records, at most 3 an attempt (pending, terminal, always-run), for 33 attempts after the source attempt. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)",
+			measured: "2026-12-20"
+		},
+		effect: "The claim store reads at most this many status-list pages for one replay or confirm read; reaching it is a replay or ownership error (G1 requirement 4). It sizes limit:publication.maxRequests.",
+		test: "none: the claim store that reads it is wired in a later G1 task (#570), whose test pins the page bound; until then it sizes limit:publication.maxRequests, pinned by src/publication-transport.test.ts > refuses the publication request past its share without sending it"
+	},
+	{
+		id: "publication.commentPageSize",
+		value: 100,
+		unit: "count",
+		protects: "Sets where the comment page-size ladder starts, so ordinary comments list a full page at a time and a heavy comment is resent at smaller sizes instead of failing the list (response size and memory).",
+		basis: {
+			kind: "safety",
+			reason: "The ladder's start: limit:github.pageSize, GitHub's per_page maximum for listing issue comments (https://docs.github.com/en/rest/issues/comments#list-issue-comments, \"max 100\"), as the compare ladder starts. Its divisor chain is 100, 50, 25, 5, 1, each size the one above divided by its smallest prime factor, so every size divides every larger one. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)"
+		},
+		effect: "The first comment page asks for this many; a page over limit:publication.commentList.maxResponseBytes is resent at the same offset at the next smaller size of the chain, and after each page that claims a next page the listing asks for the largest chain size dividing the comments read (G1 requirement 13).",
+		test: "src/publication-transport.test.ts > lists past heavy comments down the chain and back up, asking for each page by its offset"
+	},
+	{
+		id: "publication.commentListPages",
+		value: 10,
+		unit: "count",
+		protects: "Bounds the requests one comment listing makes, resends included, so comments too large to share a page fail the list closed instead of spending publication's requests, bytes and time without end.",
+		basis: {
+			kind: "safety",
+			reason: "A trade-off of comments of any size against requests, time and heap. At 10, any 6 comments list completely whatever their size or author, and up to 1,000 ordinary comments do. The worst case is every comment at maximum length (limit:github.comment.maxBodyBytes of control characters): the first page walks the chain to size 1 (5 requests), offsets 1 to 4 read one each, and offset 5 grows back to 5 and holds the sixth alone, so 10 requests; 7 comments can need 12. A check of every mix of maximum-length, quote-heavy and ordinary comments up to 8 comments found none costlier than all maximum-length. This repository's Dependabot PRs have at most 4 comments. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)"
+		},
+		effect: "A listing that needs more requests is a discovery error, never a truncated list (G1 requirement 13). It sizes limit:publication.maxRequests and limit:publication.maxTotalBytes.",
+		test: "src/publication-transport.test.ts > lists the recorded number of maximum-length comments within the page bound, and one more is an error"
+	},
+	{
+		id: "publication.commentList.maxResponseBytes",
+		value: 2097152,
+		unit: "bytes",
+		protects: "Bounds one comment-list response, so a page holding one comment at limit:github.comment.maxBodyBytes from any author fits, and a larger page is resent smaller instead of being read whole (response size and memory).",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:response-size, run by hand in a test repository (committed with G1 Task 10, #571)",
+			corpus: "one comment a page (per_page=1) listed with an App token, after one comment of limit:github.comment.maxBodyBytes (262,144 bytes) was created in each of 7 character classes (ASCII, <, a double quote, a backslash, a control character, U+2028, an astral emoji), in a private test repository on github.com, on 2026-12-20; the comments were then deleted, and the repository and run links stay out of this repository",
+			statistic: "the largest page: one comment of control characters, 1,576,149 bytes",
+			headroom: "1.25 × 1,576,149 = 1,970,187, rounded up to 2 MiB. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)",
+			measured: "2026-12-20"
+		},
+		effect: "A comment page over it is resent at the next smaller size; a page of size one over it, or an error body over it, is a discovery error (G1 requirement 13).",
+		test: "src/publication-transport.test.ts > lists one maximum-length comment of control characters on one page, over the GitHub response cap"
+	},
+	derived("publication.maxRequests", "count", [
+		"publication.claimReadPages",
+		"publication.commentListPages",
+		"freshness.readsPerCheck"
+	], (claimPages, listPages, readsPerCheck) => 2 + claimPages * 10 + listPages * 2 + 1 + readsPerCheck * 8 + 4, "Every publication request at its page bound (G1 requirement 13): 2 App identity reads; limit:publication.claimReadPages × 10 status-list reads (the replay read, the post-pending lag re-read and 8 confirm reads); limit:publication.commentListPages × 2 (the stale-comment discovery and T3's list); 1 comment reread; limit:freshness.readsPerCheck × 8 check-point reads; and 4 writes (pending, comment, terminal and always-run). 2 + 10 + 20 + 1 + 24 + 4 = 61 at the defaults. The check after the terminal status and the always-run attempt cannot both run, so it over-reserves one check point, which is safe. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
+		protects: "Bounds the requests publication makes from a share no other reader borrows, so a looping or slow publisher cannot spend the pipeline's freshness reads.",
+		effect: "The publication transport refuses a request past it without sending it (src/publication-transport.ts).",
+		test: "src/publication-transport.test.ts > refuses the publication request past its share without sending it"
+	}),
+	derived("publication.maxTotalBytes", "bytes", [
+		"publication.maxRequests",
+		"publication.commentListPages",
+		"github.maxResponseBytes",
+		"publication.commentList.maxResponseBytes"
+	], (requests, listPages, responseBytes, listBytes) => (requests - 2 * listPages) * responseBytes + 2 * listPages * 2 * listBytes, "The response bytes of every publication request at its own response bound (G1 requirement 13): (61 − 20) × limit:github.maxResponseBytes for the responses that bound covers, plus 2 × 20 × limit:publication.commentList.maxResponseBytes for the comment-list requests, each counted at twice its bound, since a refused body is charged the bytes read up to the cut and can pass the bound by the chunk that crossed it, and with grow-back any of a listing's requests can be refused: 42,991,616 + 83,886,080 = 126,877,696 at the defaults. It is a byte counter, not a heap term. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
+		protects: "Bounds the response bytes publication reads, so large comments cannot spend the bytes later publication reads need.",
+		effect: "The publication transport reads a response only within the bytes left; a body past them is refused, and the bytes read up to the cut stay charged.",
+		test: "src/publication-transport.test.ts > charges a refused comment page and its resend to the publication byte share"
+	}),
+	{
 		id: "github.status.descriptionMaxChars",
 		value: 140,
 		unit: "code units",
@@ -30430,6 +30505,21 @@ function runAtJobTimeout(minutes, definitions = runLimits().definitions) {
 * reserve their own time inside it.
 */
 const jobWindowMs = () => limit("job.window");
+/**
+* Publication's share (G1 requirement 13): a reader of its own, outside the evidence envelope, whose
+* requests and bytes no other reader borrows. Comment-list pages have their own response bound;
+* every other response is bounded by the GitHub response cap.
+*/
+const publicationLimits = perRun(() => Object.freeze({
+	maxRequests: limit("publication.maxRequests"),
+	maxTotalBytes: limit("publication.maxTotalBytes"),
+	maxResponseBytes: limit("github.maxResponseBytes"),
+	requestTimeoutMs: limit("github.requestTimeoutMs"),
+	statusPageSize: limit("github.pageSize"),
+	commentPageSize: limit("publication.commentPageSize"),
+	commentListPages: limit("publication.commentListPages"),
+	commentListMaxResponseBytes: limit("publication.commentList.maxResponseBytes")
+}));
 /**
 * Reserved at the end of the job window for the final freshness re-verification: three sequential
 * reads (run, pull request, comparison) at the request timeout. Analysis must end before it.
