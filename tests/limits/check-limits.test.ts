@@ -294,7 +294,7 @@ function inputRegister(
         configurable: {
           setting: 'inputs.job_timeout_minutes',
           default: value,
-          maximum: 'github.hostedJobMaxMinutes',
+          maximum: 'job.timeoutMaxMinutes',
           minimum: 'job.timeoutMinMinutes',
         },
       });

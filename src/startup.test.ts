@@ -84,7 +84,7 @@ test('rejects malformed action configuration without echoing input values', asyn
 
 test.each([
   ['malformed', '20.5'],
-  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['above the hard maximum', String(limit('job.timeoutMaxMinutes') + 1)],
   ['below the floor', String(limit('job.timeoutFloorMinutes') - 1)],
 ])('names a job-timeout-minutes input that is %s, without echoing it', async (_name, value) => {
   // Code review of #494: the generic message did not point at the new input.

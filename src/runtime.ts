@@ -116,15 +116,15 @@ function workflow(value: string | undefined): Readonly<{ path: string; file: str
 
 /**
  * The job-timeout-minutes input as a whole number of minutes, or null when it is not a plain
- * decimal one or lies outside its config-independent bounds: above limit:github.hostedJobMaxMinutes
- * or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout Input Amendment J3,
- * #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
+ * decimal one or lies outside its config-independent bounds: above limit:job.timeoutMaxMinutes (G1
+ * requirement 16, #282) or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout
+ * Input Amendment J3, #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
  * run's settings are known. Nothing is clamped.
  */
 function jobTimeoutMinutes(value: string | undefined): number | null {
   if (value === undefined || !/^[1-9]\d*$/u.test(value)) return null;
   const minutes = Number(value);
-  if (minutes > limit('github.hostedJobMaxMinutes') || minutes < limit('job.timeoutFloorMinutes'))
+  if (minutes > limit('job.timeoutMaxMinutes') || minutes < limit('job.timeoutFloorMinutes'))
     return null;
   return minutes;
 }

@@ -86,11 +86,18 @@ test('accepts the hyphenated input names the GitHub runner supplies', () => {
 });
 
 // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): a malformed value, one above the
-// hosted-job limit, or one below the floor fails closed before any read; nothing is clamped.
+// hard maximum, or one below the floor fails closed before any read; nothing is clamped.
 const JOB_TIMEOUT_INPUT = 'INPUT_JOB_TIMEOUT_MINUTES';
 
+// G1 requirement 16 (#282): the hard maximum is the App token's one-hour lifetime less the runner's
+// 10-second cancel grace, in whole minutes: ⌊(3,600,000 − 10,000) ÷ 60,000⌋ = 59, hand-computed
+// from the approved values so a rounding or grace bug in the derivation fails here.
+const JOB_TIMEOUT_MAX_MINUTES = 59;
+
 test.each([
-  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['one minute above the hard maximum', String(JOB_TIMEOUT_MAX_MINUTES + 1)],
+  ['above the token lifetime', '61'],
+  ['at the hosted-job limit, past the token lifetime', '360'],
   ['zero', '0'],
   ['negative', '-18'],
   ['a fraction', '18.5'],
@@ -106,7 +113,7 @@ test.each([
 
 test.each([
   ['the floor', limit('job.timeoutFloorMinutes')],
-  ['the hosted-job limit', limit('github.hostedJobMaxMinutes')],
+  ['the hard maximum', JOB_TIMEOUT_MAX_MINUTES],
 ])('accepts a job timeout input at %s', (_name, minutes) => {
   expect(parseRuntime({ ...env, [JOB_TIMEOUT_INPUT]: String(minutes) })).toMatchObject({
     jobTimeoutMinutes: minutes,

@@ -372,6 +372,30 @@ function formulaAt(id: string, inputs: Readonly<Record<string, number>>): number
   return definition.basis.formula(...definition.basis.inputs.map((input) => inputs[input]));
 }
 
+test('the job timeout maximum is the token lifetime less the cancel grace, under the hosted-job limit', () => {
+  // G1 requirement 16 (#282): ⌊(3,600,000 − 10,000) ÷ 60,000⌋ = 59, by hand from the approved values.
+  expect(limit('github.appTokenLifetimeMs')).toBe(3_600_000);
+  expect(limit('runner.cancelGraceMs')).toBe(10_000);
+  expect(limit('job.timeoutMaxMinutes')).toBe(59);
+  expect(limitEntry('workflow.dependabotReview.review.timeoutMinutes').configurable).toMatchObject({
+    maximum: 'job.timeoutMaxMinutes',
+  });
+  const at = (inputs: Record<string, number>) => formulaAt('job.timeoutMaxMinutes', inputs);
+  const base = {
+    'github.hostedJobMaxMinutes': 360,
+    'github.appTokenLifetimeMs': 3_600_000,
+    'runner.cancelGraceMs': 10_000,
+  };
+  // The grace is subtracted before rounding down: a grace of zero gives the full hour.
+  expect(at({ ...base, 'runner.cancelGraceMs': 0 })).toBe(60);
+  // One millisecond short of a whole minute rounds down.
+  expect(at({ ...base, 'runner.cancelGraceMs': 1 })).toBe(59);
+  // The hosted-job limit binds when it is the smaller.
+  expect(at({ ...base, 'github.hostedJobMaxMinutes': 30 })).toBe(30);
+  expect(limit('job.timeoutMaxMinutes')).toBeLessThan(limit('github.hostedJobMaxMinutes'));
+  expect(limit('job.timeoutMaxMinutes')).toBeGreaterThanOrEqual(limit('job.timeoutMinMinutes'));
+});
+
 test('the job timeout floor counts every term once, each on its own digit', () => {
   // At the defaults the rounding can hide a dropped term, so each term is a whole number of
   // minutes on its own decimal digit.

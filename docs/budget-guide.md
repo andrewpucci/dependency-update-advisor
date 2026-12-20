@@ -585,8 +585,8 @@ own rules, under [Workflow input](#workflow-input).
 - Floor: `limit:job.timeoutFloorMinutes`, which is 9 minutes at the defaults; it
   holds at any settings.
 - Minimum: `limit:job.timeoutMinMinutes`, which is 17 minutes at the defaults.
-- Maximum: `limit:github.hostedJobMaxMinutes`: 360 minutes with every other
-  setting at its default.
+- Maximum: `limit:job.timeoutMaxMinutes`: 59 minutes with every other setting at
+  its default.
 - Settings whose bounds derive from it: `limits.coverage.packetChanges`,
   `limits.evidence.deadlineMs`, `limits.analysis.requestTimeoutMs`.
 - Fields its minimum derives from: `limits.evidence.deadlineMs`,

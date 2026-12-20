@@ -201,7 +201,7 @@ test('R10 bounds execution without concurrency or ignored failures', () => {
     setting: 'inputs.job_timeout_minutes',
     default: 21,
     tradeoff: expect.any(String),
-    maximum: 'github.hostedJobMaxMinutes',
+    maximum: 'job.timeoutMaxMinutes',
     minimum: 'job.timeoutMinMinutes',
   });
   expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(limit(JOB_TIMEOUT));

@@ -2439,7 +2439,7 @@ const DEFINITIONS = [
 	configured("workflow.dependabotReview.review.timeoutMinutes", 21, "minutes", {
 		setting: "inputs.job_timeout_minutes",
 		tradeoff: "Raise it when reviews hit the job timeout before evidence or analysis finish, at the cost of more Actions minutes and a longer wait for a slow review. Lower it to cap the Actions minutes a slow review can spend; evidence and analysis then get less time. Raising limits.evidence.deadlineMs or limits.analysis.requestTimeoutMs can raise its minimum.",
-		maximum: "github.hostedJobMaxMinutes",
+		maximum: "job.timeoutMaxMinutes",
 		minimum: "job.timeoutMinMinutes"
 	}, "The adopter: a longer job spends more of their Actions minutes and leaves a PR waiting longer for its review, and a shorter one leaves less time for evidence and analysis. The reusable workflow's job_timeout_minutes input sets the job's timeout-minutes, and the review step's copies it; workflow expressions have no arithmetic, so the review's budget is this less the app-token step's timeout (limit:job.budget). The job setup (the action download) and the app-token post step's one revocation request are bounded by no register value; they run in the app-token step's minutes that step does not spend, and if they pass them the job timeout ends the review early, which fails closed. The runner still runs the post step after a job timeout, inside its cancel deadline (#487).", {
 		protects: "The runner kills the job at its timeout-minutes, timed from the job's start, so the pipeline's deadlines must finish inside that wall-clock limit less the time before the review step.",
@@ -4562,9 +4562,48 @@ const DEFINITIONS = [
 			platformValue: 360,
 			margin: "none: the job timeout input is the job's timeout itself, and GitHub ends the job at this figure either way; the pipeline's own window ends earlier, by the app-token step's timeout and limit:job.preStartupAllowance (approved by the user on 2026-11-30, SPEC-limit-register, Job Timeout Input Amendment J2, #385)."
 		},
-		effect: "The hard maximum of the job timeout input: parseRuntime rejects a job-timeout-minutes input above it and the run fails closed (L13, #385).",
-		test: "src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup"
+		effect: "Not enforced: limit:job.timeoutMaxMinutes, the job timeout input's hard maximum, takes the lesser of this and the App token's lifetime, which is the smaller (G1 requirement 16, #282). Before G1 this was the input's hard maximum (L13, #385).",
+		test: "src/limits.test.ts > the job timeout maximum is the token lifetime less the cancel grace, under the hosted-job limit"
 	},
+	{
+		id: "github.appTokenLifetimeMs",
+		value: 36e5,
+		unit: "milliseconds",
+		protects: "Records how long the App installation token the app-token step mints stays valid, so no publisher request runs after it has expired.",
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app",
+			checked: "2026-12-20",
+			platformValue: 36e5,
+			margin: "none: the platform figure. The token is minted after the job starts, so its expiry is never earlier than the job start plus this; approved by the maintainer on 2026-12-20 (G1 requirement 16, Task 3 values, #282)"
+		},
+		effect: "Not enforced: limit:job.timeoutMaxMinutes is derived from it.",
+		test: "src/limits.test.ts > the job timeout maximum is the token lifetime less the cancel grace, under the hosted-job limit"
+	},
+	{
+		id: "runner.cancelGraceMs",
+		value: 1e4,
+		unit: "milliseconds",
+		protects: "Records how long the runner lets a step's process run after it signals a timeout or cancel, before it kills it, which bounds how late a publisher request can run after the job timeout.",
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation",
+			checked: "2026-12-20",
+			platformValue: 1e4,
+			margin: "none, with a recorded gap: the page's step 4 sends SIGINT, SIGTERM 7,500 ms later and the kill 2,500 ms after that, but Task 2 measured 15.0 to 15.7 s from SIGINT to the kill on a timeout as well as a cancel (#563). limit:job.timeoutMaxMinutes is 59 at 10 s and at 15.7 s. Step 5's five-minute server-side timeout is left out: it ends jobs whose runner stopped responding, after the runner has killed the step's processes. Approved by the maintainer on 2026-12-20 (G1 requirement 16, Task 3 values, #282)"
+		},
+		effect: "Not enforced: limit:job.timeoutMaxMinutes subtracts it.",
+		test: "src/limits.test.ts > the job timeout maximum is the token lifetime less the cancel grace, under the hosted-job limit"
+	},
+	derived("job.timeoutMaxMinutes", "minutes", [
+		"github.hostedJobMaxMinutes",
+		"github.appTokenLifetimeMs",
+		"runner.cancelGraceMs"
+	], (hosted, lifetime, grace) => Math.min(hosted, Math.floor((lifetime - grace) / 6e4)), "The hard maximum of the job timeout input: the lesser of limit:github.hostedJobMaxMinutes and the App token's lifetime, limit:github.appTokenLifetimeMs, less the runner's cancel grace, limit:runner.cancelGraceMs, rounded down to whole minutes: min(360, ⌊(3,600,000 − 10,000) ÷ 60,000⌋) = 59. The token is minted after the job starts and no publisher request runs later than the grace after the job timeout, so none outlives the token. Post steps, such as the token revoke, run inside the runner's own cancel deadline and are outside this bound. Approved by the maintainer on 2026-12-18 (G1 requirement 16, #282).", {
+		protects: "Keeps the job timeout input short enough that the App installation token outlives every publisher request.",
+		effect: "parseRuntime rejects a job-timeout-minutes input above it and the run fails closed (G1 requirement 16, #282; L13, #385).",
+		test: "src/runtime.test.ts > rejects a job timeout input %s"
+	}),
 	derived("upstream.releasePageSize", "count", ["github.pageSize"], copy, "The release ladder starts at GitHub's per_page maximum for listing releases, limit:github.pageSize (https://docs.github.com/en/rest/releases/releases#list-releases, \"max 100\"), as the compare ladder does (#471), so releases that fit read in the fewest pages. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "The start size of the release page-size ladder is bounded, so a release page that does not fit the response cap is halved and retried instead of failing outright (response size and memory).",
 		effect: "A page that does not fit halves and is retried at the same offset; a single release over the cap fails with reason budget.",
@@ -39416,15 +39455,15 @@ function workflow(value) {
 }
 /**
 * The job-timeout-minutes input as a whole number of minutes, or null when it is not a plain
-* decimal one or lies outside its config-independent bounds: above limit:github.hostedJobMaxMinutes
-* or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout Input Amendment J3,
-* #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
+* decimal one or lies outside its config-independent bounds: above limit:job.timeoutMaxMinutes (G1
+* requirement 16, #282) or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout
+* Input Amendment J3, #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
 * run's settings are known. Nothing is clamped.
 */
 function jobTimeoutMinutes(value) {
 	if (value === void 0 || !/^[1-9]\d*$/u.test(value)) return null;
 	const minutes = Number(value);
-	if (minutes > limit("github.hostedJobMaxMinutes") || minutes < limit("job.timeoutFloorMinutes")) return null;
+	if (minutes > limit("job.timeoutMaxMinutes") || minutes < limit("job.timeoutFloorMinutes")) return null;
 	return minutes;
 }
 function parseRuntime(value) {
