@@ -1,8 +1,9 @@
 # Spec: G1 Review Publication and Production Claim Backend
 
 Status: approved for planning, 2026-12-19; the user approved this spec as of
-commit 0850fda, after fourteen fresh-context reviews. Task 2's probe then
-changed requirement 3's App read to the App token
+commit 0850fda, after fourteen fresh-context reviews. After Task 2's probe,
+[#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+the user changed requirement 3's App read to the App token
 ([Open Question 3](#open-questions)). Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
@@ -369,10 +370,11 @@ older comment, and stale-run rejection.
       `limit:analysis.requestTimeoutMs` of headroom. At today's
       `limit:packet.changesMax` the margin above that is smaller than one
       `limit:github.requestTimeoutMs`, so planning first makes W2 Amendment 3
-      item 8's hosted pre-startup measurement and then recomputes. The margin
-      tolerates a hosted `limit:runner.startupMs` up to about twice today's
-      local measurement. If the headroom falls below one model call, any further
-      change to a default or the reserve is Ask first.
+      item 8's hosted pre-startup measurement and then compares the hosted
+      `startupMs` with this margin, which tolerates up to about twice today's
+      local measurement; the register keeps the local value (item 8). If the
+      headroom falls below one model call, any further change to a default or
+      the reserve is Ask first.
     - Planning likewise shows that the defaults of the entries derived from
       `limit:runner.offHeapBytes`, `limit:runner.maxEvidenceRetainedBytes`,
       and `limit:packet.bytes` still fit after the watch terms, among them
@@ -624,7 +626,8 @@ Each takes effect only when this spec is approved.
     action's `app-slug` output and the public API; unverified" becomes: derive
     them from the `app-slug` output with requirement 3's App read, made with
     the App token, and its bot-user read, a public read made with
-    `github-token`; Task 2 verified both on 2026-12-19.
+    `github-token`; Task 2 verified both on 2026-12-19, in
+    [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563).
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
     key with the group, `cancel-in-progress: false`, and `queue: max` of
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
@@ -651,6 +654,9 @@ Each takes effect only when this spec is approved.
     `confirm`, the group is the exclusion and the status record is the
     ownership.
 - **W2:**
+  - Code Style's sentence "a future T2/T3 publisher gets the App token"
+    becomes "the claim store and the publisher get the App token, as this
+    spec's requirement 12 says".
   - Assumption 1 and the handoff row that reads the declared inputs: the inputs
     are the current ones plus `app-slug`, and the App token is used by the claim
     store (requirement 3's App read, its status-list reads, and `claim`'s
@@ -685,7 +691,7 @@ Each takes effect only when this spec is approved.
     "`github-token` performs every GitHub read that does not use the App
     token", and "`app-token` is reserved for later publication" becomes
     "`app-token` is used only by the claim store and the publisher, as
-    requirement 12 says", which covers requirement 3's App read, the replay
+    requirement 12 says", which covers this spec's requirement 3 App read, the replay
     read, and the pending write made before the pipeline, as well as the
     publisher's reads.
   - Requirement 5: "Atomically claim … with owner nonce, state, and
@@ -751,15 +757,18 @@ Each takes effect only when this spec is approved.
 - **W2 Amendment 3 item 8:** planning measures this action's pre-startup
   time with `npm run probe:runtime-baseline` on a hosted runner, compares
   it with `limit:job.preStartupAllowance`, and records the result here;
-  raising the allowance is Ask first. Result (2026-12-19, Task 2): one
-  invocation of 5 runs on the standard `ubuntu-latest` hosted runner
+  raising the allowance is Ask first. Result (2026-12-19, Task 2,
+  [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563)):
+  one invocation of 5 runs on the standard `ubuntu-latest` hosted runner
   (`ubuntu-26.04`, Node 24.24.0), after `npm run build`, measured a slowest
   `startupMs` of 486.01 ms. That is within the allowance and within
   requirement 13's margin of about twice the local measurement. It is the
   check that D3(a) calls for, not a new measured basis: `limit:runner.startupMs`,
   the allowance derived from it, and every register rationale that quotes
   them or the model-call headroom keep the local measurement. Only Task 3's
-  headroom check compares the hosted value with requirement 13's margin. This
+  headroom check,
+  [#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
+  compares the hosted value with requirement 13's margin. This
   supersedes W2 Amendment 3's "It keeps its value until a hosted-runner run …
   gives a basis; that run has not been made": the run has been made, and the
   value stays.
@@ -1006,7 +1015,11 @@ freshness share; keying the group by head SHA or run ID instead of PR; removing
 `queue: max` or setting `cancel-in-progress: true`; sending requirement 3's App
 read with `github-token`; sending its bot-user read with the App token. Fakes of
 GitHub answer the App read with 403 when it carries `github-token`, as GitHub
-did for a private App in Task 2, so the first of those fails a test.
+did for a private App in Task 2,
+[#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+so the first of those fails a test. Fixtures use distinct `github-token` and
+App-token values, and a test asserts the token each identity read carries, so
+the second fails too.
 
 A fresh-context reviewer confirms that these checks reject plausible wrong
 implementations before execution.
@@ -1085,8 +1098,10 @@ implementations before execution.
    which approves `queue: max`.
 3. **App read for a private App.** GitHub's "Get an app" page states no
    authentication rule and lists 403 and 404 without conditions. Task 2's
-   controlled run (2026-12-19) found that a job's `github-token` reads a public
-   App but gets 403 for a private one, while the private App's own installation
-   token reads it. Confirmed: the user chose on 2026-12-19 to make requirement
+   controlled run on 2026-12-19,
+   [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563),
+   found that a job's `github-token` reads a public App but gets 403 for a
+   private one, while the private App's own installation token reads it.
+   Confirmed: the user chose on 2026-12-19 to make requirement
    3's App read with the App token, keeping the App private and `appId` in T3.
    The bot-user read stays on `github-token`, which read it in the same run.
