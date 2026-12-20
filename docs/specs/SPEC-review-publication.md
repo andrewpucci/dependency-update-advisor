@@ -583,7 +583,12 @@ older comment, and stale-run rejection.
 
 ## Amendments
 
-Each takes effect only when this spec is approved.
+Each takes effect only when this spec is approved. In running text below, a
+bare "requirement N" means this spec's requirement N, also written "G1
+requirement N" inside text that lands in another spec. A nested bullet that
+starts with "Requirement N" names the amended spec's own requirement, and any
+other reference to another spec's requirement names that spec, as in "W2
+requirement 2".
 
 - **Shared-review requirement 7** (and its opening summary): the always-run
   `failure` attempt is an in-process attempt (requirement 9), not a
@@ -630,7 +635,7 @@ Each takes effect only when this spec is approved.
     `github-token`; Task 2 verified both on 2026-12-19, in
     [#563](https://github.com/andrewpucci/dependency-update-advisor/issues/563).
   - Requirement 5 (exact shape) allows exactly one job-level `concurrency`
-    key with the group, `cancel-in-progress: false`, and `queue: max` of
+    key with the group, `cancel-in-progress: false`, and `queue: max` of G1
     requirement 1, and a sixth reviewer `with` key, `app-slug`. No
     `concurrency` at workflow or step level.
   - Requirement 9 (expressions) allows exactly the group key's expressions
@@ -668,9 +673,9 @@ Each takes effect only when this spec is approved.
     storage, credential, or retention setting, and `repo-adoption` adds
     nothing for it.
   - The job-window rules apply to every freshness read except the always-run
-    attempt's: requirement 2's "freshness reads are bounded by the job window"
-    and its "time bound is the job window"; Diagnostic Amendment 2 item 1's
-    bound at "the end of the job window" and its request timer; Diagnostic
+    attempt's: W2 requirement 2's "freshness reads are bounded by the job
+    window" and its "time bound is the job window"; Diagnostic Amendment 2 item
+    1's bound at "the end of the job window" and its request timer; Diagnostic
     Amendment 2 item 8's test that a read "made near the job end times out at
     the time left"; Diagnostic Amendment 3 item 3 ("Both readers use the
     window"); Diagnostic Amendment 3 item 5's refusal of a read started at or
@@ -679,9 +684,9 @@ Each takes effect only when this spec is approved.
     test that a read made at `jobWindowMs` is refused with `budget` and its
     timer clause (the smaller of the request timeout and the time left in
     `jobWindowMs`). The always-run attempt's reads, including its T2 gate's T1
-    freshness reads, are bounded instead by requirement 9: each under the lesser
-    of `limit:github.requestTimeoutMs` and the cancel grace left, and sent even
-    after the window has passed. Those tests gain this exception.
+    freshness reads, are bounded instead by G1 requirement 9: each under the
+    lesser of `limit:github.requestTimeoutMs` and the cancel grace left, and
+    sent even after the window has passed. Those tests gain this exception.
   - Requirement 2: publication (requirement 13) and the supersession watch
     (requirement 15) are separate readers with their own shares, outside the
     evidence envelope and bounded by the job window, except the always-run
@@ -725,7 +730,7 @@ Each takes effect only when this spec is approved.
     cause, or `lost` when `confirm` finds another writer. A `confirmed` one maps
     through requirement 14's after-pending rows, never the before-pending row.
   - `ClaimStore`: `claim`'s new arguments, `confirm`, and in-process `read`,
-    as requirement 6 maps; the test store implements them.
+    as G1 requirement 6 maps; the test store implements them.
   - Requirement 8, Success Criterion 4, and the shipped-bundle no-write guard
     (M1 amendment item 8, Amendments 6 and 7): the rehearsal is a test sink and
     an earlier pin, not a runtime mode. The shipped bundle's startup test
@@ -741,7 +746,7 @@ Each takes effect only when this spec is approved.
     is a queued newer attempt that runs after an older owner stops as
     obsolete; abandoned leaves `pending`, recovered by a new CI attempt.
   - Testing Strategy's required rejection of "a mutation that omits
-    ownership rechecks" applies to `confirm` at each check point of
+    ownership rechecks" applies to `confirm` at each check point of G1
     requirement 7, since the in-process `read` cannot detect anything.
 - **T1 [Reruns and replay
   state](SPEC-event-verification.md#reruns-and-replay-state)** **and its
