@@ -6,7 +6,12 @@ commit 0850fda, after fourteen fresh-context reviews. After Task 2's probe,
 the user changed requirement 3's App read to the App token
 ([Open Question 3](#open-questions)) and approved the amended spec as of
 commit 8e5d5f4 on 2026-12-19, after seven fresh-context reviews of the
-amendment. Supporting contract
+amendment. After Task 3's captures,
+[#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
+the user chose on 2026-12-20 to give the comment list a response bound of its
+own and a page-size ladder in requirement 13
+([Open Question 4](#open-questions)); that amendment is a draft awaiting
+approval. Supporting contract
 `review-publication` in the
 [W2 supporting-contract map](SPEC-review-orchestration.md), scoped to
 [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282),
@@ -320,11 +325,33 @@ older comment, and stale-run rejection.
       re-read; two run only when a signal cuts off the post-pending re-read, a
       path that skips the comment and terminal checks, so the total still fits.
     - `publication.maxTotalBytes` bounds their response bytes. Each response
-      is also bounded by `limit:github.maxResponseBytes`. The status list
-      uses `limit:github.pageSize`; the comment list uses
-      `publication.commentPageSize`, chosen in planning so a page of
-      maximum-length comments from any author stays under that bound. A
-      response over it is a read error, never a truncated list.
+      except the comment list's is also bounded by
+      `limit:github.maxResponseBytes`, and the status list uses
+      `limit:github.pageSize`. A status-list response over its bound is a
+      read error, never a truncated list.
+    - The comment list is read with `accept: application/vnd.github+json`, so
+      each comment carries only its raw `body`. Its responses have a bound of
+      their own, `publication.commentList.maxResponseBytes`, set in planning
+      from the largest measured page of one comment at
+      `limit:github.comment.maxBodyBytes` in the character class that GitHub's
+      JSON escapes most, so one maximum-length comment from any author never
+      fails the list. Pages start at `publication.commentPageSize` and follow
+      the release list's ladder in upstream evidence's
+      [Compare Page-Size Ladder Amendment](SPEC-upstream-evidence.md#compare-page-size-ladder-amendment)
+      (item 2, without item 3's grow-back): a `200` page over the bound is
+      resent at the same position at the next smaller size in the divisor
+      chain, and the rest of the listing keeps the size that fit. Each
+      request, resends included, counts toward the listing's
+      `publication.commentListPages` and the publication shares, and a
+      refused body stays charged to `publication.maxTotalBytes`. A
+      one-comment page over the bound, an error body over it, and a listing
+      that needs more requests are read errors, never a truncated list.
+    - A PR therefore lists completely, whatever its comments' size or author,
+      when it has at most `publication.commentListPages` comments less one
+      for each smaller size in the chain; ordinary comments list
+      `publication.commentPageSize` to a page. More maximum-length comments
+      than that fail the list closed, since no fixed request bound lists any
+      number of comments.
     - Like freshness reads, publication reads, except the always-run attempt's
       (requirement 9), are bounded by the job window, not by
       `limit:evidence.envelope.totalTimeoutMs`, which bounds evidence reads
@@ -356,9 +383,9 @@ older comment, and stale-run rejection.
       because T3 lists and rereads comments between the two, and only T3's
       gate is in the publication count.
     - **Not reserved:** the always-run attempt, and any read past its first
-      page, run in whatever job time is left, with the attempt bounded as
-      requirement 9 says; if the job ends first, `pending` remains, as
-      shared-review requirement 7 accepts.
+      page, comment-list resends included, run in whatever job time is left,
+      with the attempt bounded as requirement 9 says; if the job ends first,
+      `pending` remains, as shared-review requirement 7 accepts.
     - The derived entries `limit:job.timeoutMinMinutes`,
       `limit:job.maxEvidenceDeadlineMs`, `limit:job.maxAnalysisTimeMs`, and
       `limit:analysis.maxAnalysisMs` are recomputed with them. Planning shows
@@ -385,10 +412,12 @@ older comment, and stale-run rejection.
       `limit:analysis.completionTokensMax`, and
       `limit:runner.relaunchHeapBytes`. It also shows that publication's own
       heap fits within the analysis-phase term: the body, the step summary up
-      to `limit:github.stepSummary.maxBytes`, and one list response at
-      `limit:github.maxResponseBytes` times
-      `limit:runner.heapBytesPerEvidenceByte`. If it does not fit, planning
-      adds a term.
+      to `limit:github.stepSummary.maxBytes`, and one comment-list response
+      at `publication.commentList.maxResponseBytes` times
+      `limit:runner.heapBytesPerEvidenceByte`, the largest response
+      publication holds. It shows the same response fits when the
+      stale-comment discovery runs, before the config is parsed. If either
+      does not fit, planning adds a term.
 
     Names without `limit:` are new register entries. Planning proposes each
     value from these counts, and the maintainer approves it under the limit
@@ -802,7 +831,9 @@ requirement 2".
 - **T3:** the Inputs rule that W2 "supplies exclusive durable ownership" and the
   Publication gates' "A process-local flag or one ownership read cannot
   establish that property" are met the same way. The publisher supplies the
-  bounded comment listing under `publication.commentListPages`. **Job
+  bounded comment listing under `publication.commentListPages`, with
+  requirement 13's comment-list bound and page-size ladder; a listing it
+  cannot complete is a discovery error, as T3 requires. **Job
   conclusion:** the result table's "Stop without job failure", "an obsolete
   result stops without job failure", and step 5's "obsolete results stop
   publication" keep their zero-write rule, with the job's conclusion set by
@@ -984,6 +1015,10 @@ the sentinel, body text, response bodies, and URLs.
 | Head moves while the model call is pending                                                       | The watch finds it stale and aborts the call; no later write.                                                                                                            |
 | Watch read fails or its share runs out                                                           | Run continues; checkpoints and write gates still decide.                                                                                                                 |
 | Publication budget exhausted                                                                     | Fail-closed error before the next write; the freshness share is untouched.                                                                                               |
+| One maximum-length comment of control characters among ordinary comments                         | Listed in one page under the comment-list bound.                                                                                                                         |
+| Comment page over its bound                                                                      | Resent smaller at the same position; the rest of the listing keeps that size and is complete.                                                                            |
+| One-comment page over the bound, or a listing past `publication.commentListPages`                | Discovery error, never a truncated list; no comment write.                                                                                                               |
+| Comment-page resend refused by a publication share                                               | Not sent; fail-closed error before the next write.                                                                                                                       |
 | Digest body                                                                                      | Step summary after the comment, within its limit; trace has length and digest.                                                                                           |
 | Description lengths                                                                              | Longest suffixed description fits the register's limit.                                                                                                                  |
 | Shipped bundle                                                                                   | Writes and App-token reads equal the allowed set; nothing else.                                                                                                          |
@@ -1011,9 +1046,14 @@ own record; `confirm` treating any record of this run as owned while ignoring
 newer records, or dropping the target-URL comparison; a `claimed` duplicate
 exiting successfully; the attempt deciding before an in-flight write settles, or
 a main-path write starting after it; bounding the attempt by the job window;
-watch responses without their cap; sending the App token to a collector or
-another origin; drawing publication reads from the freshness share; mapping a
-failed, malformed, or bound-exceeded `confirm` read to `lost`; skipping the
+watch responses without their cap; capping comment-list responses at
+`limit:github.maxResponseBytes` instead of
+`publication.commentList.maxResponseBytes`; treating a comment page over its
+bound as the end of the list; resending it at the same size or another
+position; not counting resends toward `publication.commentListPages`; sending
+the App token to a collector or another origin; drawing publication reads from
+the freshness share; mapping a failed, malformed, or bound-exceeded `confirm`
+read to `lost`; skipping the
 always-run attempt after an unconfirmed pending write; allowing a job timeout
 past the token lifetime; writing the reviewer run instead of the source run in
 the description suffix (fixtures use distinct reviewer and source IDs); dropping
@@ -1115,3 +1155,15 @@ implementations before execution.
    with the App token, keeping the App private and `appId` in T3. The bot-user
    read stays on `github-token`, which read it in the same run. The user
    approved the amended spec as of commit 8e5d5f4 the same day.
+4. **Comment list size.** Task 3's captures on 2026-12-20,
+   [#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564),
+   found that GitHub accepts comments up to
+   `limit:github.comment.maxBodyBytes` (262,144 bytes) and that a page of one
+   such comment of control characters, which GitHub's JSON escapes to six
+   bytes each, is 1,576,149 bytes. That is over
+   `limit:github.maxResponseBytes` at any page size, so in a public repository
+   one comment from anyone would fail the list closed. Confirmed: the user
+   chose on 2026-12-20 to give the comment list a response bound of its own
+   and a page-size ladder (requirement 13), so one such comment never fails
+   the list; a count bound remains. Draft: the amended spec awaits the user's
+   approval.
