@@ -3466,7 +3466,7 @@ export const DEFINITIONS = [
     'count',
     [],
     () => 4,
-    'Event verification reads the workflow, the run, the pull request and the base-to-head comparison once each (verifyCiEvent, src/event.ts); its replay read goes to the claim store, not GitHub. Approved by the maintainer on 2026-11-27 (L11, #383).',
+    "Event verification reads the workflow, the run, the pull request and the base-to-head comparison once each with github-token (verifyCiEvent, src/event.ts). Its replay read goes to the claim store, which lists the head's commit statuses on GitHub with the App token (G1 requirement 4, #282); that read is publication's, counted in limit:publication.preConfigRequests, not the freshness share's. Approved by the maintainer on 2026-11-27 (L11, #383).",
     {
       protects:
         'Counts the GitHub reads of event verification, so the freshness share reserves them.',

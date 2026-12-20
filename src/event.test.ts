@@ -13,6 +13,9 @@ import { limit } from './limits.js';
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
 const NEXT_HEAD = 'c'.repeat(40);
+const MOVED_MERGE_BASE = 'd'.repeat(40);
+/** The source attempt's start, which G1 requirement 4's scan cutoff uses. */
+const STARTED_AT = '2026-12-20T10:00:00Z';
 
 function fixture() {
   const repository = { id: 101, full_name: 'example/consumer' };
@@ -30,6 +33,7 @@ function fixture() {
     status: 'completed',
     conclusion: 'success',
     head_sha: HEAD,
+    run_started_at: STARTED_AT,
     actor: structuredClone(actor),
     repository: structuredClone(repository),
     head_repository: structuredClone(repository),
@@ -100,7 +104,38 @@ test('binds one completed source attempt to the current open Dependabot PR', asy
   expect(f.readWorkflow).toHaveBeenCalledWith(f.input.expected.repository, 301);
   expect(f.readRun).toHaveBeenCalledWith(f.input.expected.repository, 401);
   expect(f.readPullRequest).toHaveBeenCalledWith(f.input.expected.repository, 42);
-  expect(f.readReplay).toHaveBeenCalledWith([101, 301, 401, 1, 42, HEAD]);
+  expect(f.readReplay).toHaveBeenCalledWith([101, 301, 401, 1, 42, HEAD], Date.parse(STARTED_AT));
+});
+
+test("passes the source attempt's start time from the run read to the replay read", async () => {
+  // G1 requirement 4: the claim store's scan stops at a record created before this attempt started.
+  // The API run read is the source; the event payload's copy is not used.
+  const f = fixture();
+  f.run.run_started_at = '2026-12-20T10:00:01.250Z';
+  f.input.payload.workflow_run.run_started_at = '2001-01-01T00:00:00Z';
+  expect(await verifyCiEvent(f.input, f.reads)).toMatchObject({ kind: 'verified' });
+  expect(f.readReplay).toHaveBeenCalledWith(
+    [101, 301, 401, 1, 42, HEAD],
+    Date.parse('2026-12-20T10:00:01.250Z'),
+  );
+});
+
+test.each([
+  ['a date without a time', '2026-12-20'],
+  ['a time without a zone', '2026-12-20T10:00:00'],
+  ['an offset zone', '2026-12-20T10:00:00+01:00'],
+  ['an impossible date', '2026-02-30T10:00:00Z'],
+  ['a number', 1_766_224_800_000],
+  ['an empty string', ''],
+])('rejects a source attempt start time that is %s', async (_name, value) => {
+  const f = fixture();
+  (f.run as Record<string, unknown>).run_started_at = value;
+  expect(await verifyCiEvent(f.input, f.reads)).toEqual({
+    kind: 'error',
+    category: 'input',
+    field: 'run',
+  });
+  expect(f.readReplay).not.toHaveBeenCalled();
 });
 
 test('entry verification makes exactly freshness.entryReads GitHub reads', async () => {
@@ -110,7 +145,8 @@ test('entry verification makes exactly freshness.entryReads GitHub reads', async
     (total, read) => total + read.mock.calls.length,
     0,
   );
-  // The replay read goes to the claim store, not GitHub.
+  // The replay read goes to the claim store, which reads GitHub's commit statuses with the App token
+  // (G1 requirement 4); that read is publication's, so it is not one of freshness.entryReads.
   expect(f.readReplay).toHaveBeenCalledTimes(1);
   expect(githubReads).toBe(limit('freshness.entryReads'));
 });
@@ -303,14 +339,20 @@ test('reverifies the same binding without demanding unseen replay state', async 
 test('freshness detects a newer running attempt without a terminal conclusion', async () => {
   const f = await boundFixture();
   Object.assign(f.run, { run_attempt: 2, status: 'queued', conclusion: null, pull_requests: [] });
-  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete' });
+  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({
+    kind: 'obsolete',
+    cause: 'newer-attempt',
+  });
 });
 
 test('freshness reads the bound PR when closure empties run associations', async () => {
   const f = await boundFixture();
   f.run.pull_requests = [];
   f.pullRequest.state = 'closed';
-  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete' });
+  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({
+    kind: 'obsolete',
+    cause: 'closed',
+  });
   expect(f.readPullRequest).toHaveBeenLastCalledWith(f.binding.repository, 42);
 });
 
@@ -318,7 +360,75 @@ test('freshness detects a changed head even when its run association also advanc
   const f = await boundFixture();
   f.pullRequest.head.sha = NEXT_HEAD;
   f.run.pull_requests[0]!.head.sha = NEXT_HEAD;
-  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete' });
+  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({
+    kind: 'obsolete',
+    cause: 'head-moved',
+  });
+});
+
+type BoundFixture = Awaited<ReturnType<typeof boundFixture>>;
+// G1 requirement 14: each change that makes a bound attempt obsolete, as the freshness fixture
+// sees it.
+const obsoleteChanges = {
+  closed: (f: BoundFixture) => {
+    f.run.pull_requests = [];
+    f.pullRequest.state = 'closed';
+  },
+  merged: (f: BoundFixture) => {
+    f.run.pull_requests = [];
+    Object.assign(f.pullRequest, { state: 'closed', merged: true });
+  },
+  'head-moved': (f: BoundFixture) => {
+    f.pullRequest.head.sha = NEXT_HEAD;
+    f.run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  },
+  'newer-attempt': (f: BoundFixture) => {
+    Object.assign(f.run, { run_attempt: 2, status: 'queued', conclusion: null, pull_requests: [] });
+  },
+  retargeted: (f: BoundFixture) => {
+    f.pullRequest.base.ref = 'release';
+  },
+  'merge-base-moved': (f: BoundFixture) => {
+    f.pullRequest.base.sha = NEXT_HEAD;
+    f.comparison.base_commit.sha = NEXT_HEAD;
+    f.comparison.merge_base_commit.sha = MOVED_MERGE_BASE;
+  },
+} as const;
+
+test.each([
+  ['closed', 'closed'],
+  ['merged', 'closed'],
+  ['head-moved', 'head-moved'],
+  ['newer-attempt', 'newer-attempt'],
+  ['retargeted', 'retargeted'],
+  ['merge-base-moved', 'merge-base-moved'],
+] as const)(
+  'freshness names the cause when the attempt is obsolete by %s alone',
+  async (change, cause) => {
+    const f = await boundFixture();
+    obsoleteChanges[change](f);
+    expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete', cause });
+  },
+);
+
+// G1 requirement 14: a passing cause is always reported over retargeted or merge base moved, so
+// the job fails only when one of those is the sole change. Each pair holds both changes at once.
+test.each(
+  (['retargeted', 'merge-base-moved'] as const).flatMap((failing) =>
+    (
+      [
+        ['closed', 'closed'],
+        ['merged', 'closed'],
+        ['head-moved', 'head-moved'],
+        ['newer-attempt', 'newer-attempt'],
+      ] as const
+    ).map(([passing, cause]) => [failing, passing, cause] as const),
+  ),
+)('freshness reports %s with %s as the passing cause', async (failing, passing, cause) => {
+  const f = await boundFixture();
+  obsoleteChanges[failing](f);
+  obsoleteChanges[passing](f);
+  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete', cause });
 });
 
 test('freshness rejects an unrelated associated PR even if the bound PR closes', async () => {
@@ -445,6 +555,7 @@ const requiredFields = [
   ),
   ...runFields.map((path) => [`input.payload.workflow_run.${path}`, 'event']),
   ...runFields.map((path) => [`run.${path}`, 'run']),
+  ['run.run_started_at', 'run'],
   ...prFields.map((path) => [`pullRequest.${path}`, 'pullRequest']),
   ['workflow.id', 'workflow'],
   ['workflow.path', 'workflow'],
@@ -789,7 +900,10 @@ test.each(['closed', 'merged'])('initial and freshness checks detect a %s PR', a
   if (state === 'closed') f.pullRequest.state = 'closed';
   else f.pullRequest.merged = true;
   expect(await verifyCiEvent(f.input, f.reads)).toEqual({ kind: 'skip', reason: 'obsolete' });
-  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete' });
+  expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({
+    kind: 'obsolete',
+    cause: 'closed',
+  });
 });
 
 test.each(['workflow', 'run', 'pullRequest', 'replay'])(
@@ -1095,13 +1209,29 @@ test.each(['baseRef', 'baseSha', 'mergeBaseSha'])('binding parser requires %s', 
 });
 
 test.each([
-  ['unchanged', 'main', BASE, BASE, 'current', 'fresh', 0],
-  ['retarget', 'Main', BASE, BASE, 'obsolete', 'obsolete', 0],
-  ['forward base', 'main', NEXT_HEAD, BASE, 'current', 'fresh', 1],
-  ['changed merge base', 'main', NEXT_HEAD, NEXT_HEAD, 'obsolete', 'obsolete', 1],
+  ['unchanged', 'main', BASE, BASE, { kind: 'current' }, { kind: 'fresh' }, 0],
+  [
+    'retarget',
+    'Main',
+    BASE,
+    BASE,
+    { kind: 'obsolete', cause: 'retargeted' },
+    { kind: 'obsolete', cause: 'retargeted' },
+    0,
+  ],
+  ['forward base', 'main', NEXT_HEAD, BASE, { kind: 'current' }, { kind: 'fresh' }, 1],
+  [
+    'changed merge base',
+    'main',
+    NEXT_HEAD,
+    NEXT_HEAD,
+    { kind: 'obsolete', cause: 'merge-base-moved' },
+    { kind: 'obsolete', cause: 'merge-base-moved' },
+    1,
+  ],
 ] as const)(
   'classifies %s through the pure helper and freshness',
-  async (_, ref, base, merge, helperKind, kind, calls) => {
+  async (_, ref, base, merge, helperResult, result, calls) => {
     const f = await boundFixture();
     f.readComparison.mockClear();
     f.pullRequest.base.ref = ref;
@@ -1112,10 +1242,8 @@ test.each([
     if (base !== BASE && ref === 'main')
       expect(initial).toMatchObject({ kind: 'compare', baseSha: base });
     const checked = initial.kind === 'compare' ? initial.complete(f.comparison) : initial;
-    expect(checked).toEqual({
-      kind: helperKind,
-    });
-    expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind });
+    expect(checked).toEqual(helperResult);
+    expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual(result);
     expect(f.readComparison).toHaveBeenCalledTimes(calls);
   },
 );
@@ -1127,10 +1255,9 @@ test.each(['head', 'closed', 'merged'])(
     if (change === 'head') f.pullRequest.head.sha = NEXT_HEAD;
     if (change === 'closed') f.pullRequest.state = 'closed';
     if (change === 'merged') f.pullRequest.merged = true;
-    expect(createPullRequestClassifier(f.binding)!.classify(f.pullRequest)).toEqual({
-      kind: 'obsolete',
-    });
-    expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual({ kind: 'obsolete' });
+    const result = { kind: 'obsolete', cause: change === 'head' ? 'head-moved' : 'closed' };
+    expect(createPullRequestClassifier(f.binding)!.classify(f.pullRequest)).toEqual(result);
+    expect(await reverifyReviewBinding(f.binding, f.reads)).toEqual(result);
   },
 );
 
@@ -1234,9 +1361,9 @@ test.each([BASE, NEXT_HEAD])(
       f.pullRequest.head.sha = BASE;
       return f.comparison;
     });
-    expect(await reverifyReviewBinding(input, f.reads)).toEqual({
-      kind: mergeBase === BASE ? 'fresh' : 'obsolete',
-    });
+    expect(await reverifyReviewBinding(input, f.reads)).toEqual(
+      mergeBase === BASE ? { kind: 'fresh' } : { kind: 'obsolete', cause: 'merge-base-moved' },
+    );
     expect(f.readComparison).toHaveBeenLastCalledWith(f.binding.repository, NEXT_HEAD, HEAD);
   },
 );

@@ -248,7 +248,8 @@ async function publicationGate(
   deps: CommentDependencies,
 ): Promise<{ kind: 'fresh' } | { kind: 'obsolete' } | GateError> {
   const freshness = await reverifyReviewBinding(binding, deps.reads);
-  if (freshness.kind === 'obsolete') return freshness;
+  // The cause reaches T2's and T3's results with G1 Task 7 (#568); until then it stops here.
+  if (freshness.kind === 'obsolete') return { kind: 'obsolete' };
   if (freshness.kind === 'error')
     return { kind: 'error', category: 'verification', field: freshness.field };
   try {

@@ -21,7 +21,8 @@ export function createEventReads(transport: GithubTransport, claims: ClaimStore)
       value(transport.readPullRequest(repository, pullNumber)),
     readComparison: (repository, base, head) =>
       value(transport.readComparison(repository, base, head)),
-    readReplay: (identity) => claims.replay(identity),
+    readReplay: (identity, sourceAttemptStartedAtMs) =>
+      claims.replay(identity, sourceAttemptStartedAtMs),
   };
 }
 

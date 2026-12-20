@@ -105,7 +105,8 @@ function parseInput(value: unknown): Input | null {
 
 async function checkGate(value: unknown, deps: StatusDependencies): Promise<Gate> {
   const freshness = await reverifyReviewBinding(value, deps.reads);
-  if (freshness.kind === 'obsolete') return freshness;
+  // The cause reaches T2's and T3's results with G1 Task 7 (#568); until then it stops here.
+  if (freshness.kind === 'obsolete') return { kind: 'obsolete' };
   if (freshness.kind === 'error')
     return {
       kind: 'error',

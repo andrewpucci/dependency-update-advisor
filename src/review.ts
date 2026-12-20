@@ -137,8 +137,11 @@ export type ReplayState = Readonly<{
   state: 'unseen' | 'claimed' | 'completed';
 }>;
 export type ClaimStore = Readonly<{
-  /** Reports whether this exact attempt was already seen, without claiming it. */
-  replay: (identity: ReviewIdentity) => Promise<ReplayState>;
+  /**
+   * Reports whether this exact attempt was already seen, without claiming it. The source attempt's
+   * start is the cutoff of G1 requirement 4's status scan, which the store keeps for `confirm`.
+   */
+  replay: (identity: ReviewIdentity, sourceAttemptStartedAtMs: number) => Promise<ReplayState>;
   claim: (identity: ReviewIdentity) => Promise<ClaimResult>;
   read: (claim: OwnedClaim) => Promise<ClaimState>;
   abandon: (claim: OwnedClaim) => Promise<void>;
@@ -203,7 +206,8 @@ export function createTestClaimStore(): ClaimStore {
   };
 
   return Object.freeze({
-    replay: async (value) => {
+    // The in-memory store keeps every record, so it needs no scan cutoff.
+    replay: async (value, _sourceAttemptStartedAtMs) => {
       const identity = copyIdentity(value);
       const record = records.get(identityKey(identity));
       return {

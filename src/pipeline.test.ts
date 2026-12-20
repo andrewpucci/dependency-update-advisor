@@ -77,6 +77,7 @@ function t1() {
     status: 'completed',
     conclusion: 'success',
     head_sha: HEAD,
+    run_started_at: '2026-12-20T10:00:00Z',
     actor,
     repository: full,
     head_repository: full,
@@ -259,7 +260,8 @@ async function setup(overrides: Overrides = {}) {
       base_commit: { sha: BASE },
       merge_base_commit: { sha: BASE },
     }),
-    readReplay: (identity: ReviewIdentity) => claims.replay(identity),
+    readReplay: (identity: ReviewIdentity, startedAtMs: number) =>
+      claims.replay(identity, startedAtMs),
   };
   const reads =
     overrides.snapshotReads ?? snapshot(overrides.config, overrides.visibility, overrides.source);
@@ -377,7 +379,7 @@ test('offers no handoff when identity cannot be verified, and claims nothing', a
   const result = await runReview(input);
   expect(result).toEqual({ kind: 'not-eligible', reason: 'verification' });
   expect(sink.traces()).toEqual([]);
-  await expect(claims.replay([101, 301, 401, 1, 42, HEAD])).resolves.toMatchObject({
+  await expect(claims.replay([101, 301, 401, 1, 42, HEAD], 0)).resolves.toMatchObject({
     state: 'unseen',
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
@@ -424,7 +426,10 @@ test('offers nothing when a later attempt replaces this owner before the handoff
       ...replacing.input.eventReads,
       readRun: async (repo, id) => {
         const value = await baseRun(repo, id);
-        if (!replaced && (await claims.replay([101, 301, 401, 1, 42, HEAD])).state === 'claimed') {
+        if (
+          !replaced &&
+          (await claims.replay([101, 301, 401, 1, 42, HEAD], 0)).state === 'claimed'
+        ) {
           replaced = true;
           await claims.claim([101, 301, 402, 1, 42, NEXT]);
         }

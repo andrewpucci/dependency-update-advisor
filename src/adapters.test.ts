@@ -51,9 +51,24 @@ test('reports replay state from the claim store', async () => {
     claims,
   );
   const identity = [101, 301, 401, 1, 42, 'a'.repeat(40)] as const;
-  await expect(reads.readReplay(identity)).resolves.toMatchObject({ state: 'unseen' });
+  const startedAt = Date.parse('2026-12-20T10:00:00Z');
+  await expect(reads.readReplay(identity, startedAt)).resolves.toMatchObject({ state: 'unseen' });
   await claims.claim(identity);
-  await expect(reads.readReplay(identity)).resolves.toMatchObject({ state: 'claimed' });
+  await expect(reads.readReplay(identity, startedAt)).resolves.toMatchObject({ state: 'claimed' });
+});
+
+test("passes the source attempt's start time on to the claim store", async () => {
+  // G1 requirement 4: the claim store keeps it as its status scan's cutoff.
+  const store = createTestClaimStore();
+  const replay = vi.fn(store.replay);
+  const claims = { ...store, replay };
+  const reads = createEventReads(
+    transportFor(() => new Response('{}')),
+    claims,
+  );
+  const identity = [101, 301, 401, 1, 42, 'a'.repeat(40)] as const;
+  await reads.readReplay(identity, 1_766_224_800_250);
+  expect(replay).toHaveBeenCalledWith(identity, 1_766_224_800_250);
 });
 
 test('adds the read token only to the GitHub API origin and refuses every other URL', async () => {

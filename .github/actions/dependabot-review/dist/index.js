@@ -2586,7 +2586,7 @@ const DEFINITIONS = [
 		effect: "Not enforced: it sizes limit:evidence.allocation.transport.freshness.maxRequests.",
 		test: "src/runtime.test.ts > startup resolves its workflow with exactly freshness.startupReads freshness reads"
 	}),
-	derived("freshness.entryReads", "count", [], () => 4, "Event verification reads the workflow, the run, the pull request and the base-to-head comparison once each (verifyCiEvent, src/event.ts); its replay read goes to the claim store, not GitHub. Approved by the maintainer on 2026-11-27 (L11, #383).", {
+	derived("freshness.entryReads", "count", [], () => 4, "Event verification reads the workflow, the run, the pull request and the base-to-head comparison once each with github-token (verifyCiEvent, src/event.ts). Its replay read goes to the claim store, which lists the head's commit statuses on GitHub with the App token (G1 requirement 4, #282); that read is publication's, counted in limit:publication.preConfigRequests, not the freshness share's. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Counts the GitHub reads of event verification, so the freshness share reserves them.",
 		effect: "Not enforced: it sizes limit:evidence.allocation.transport.freshness.maxRequests.",
 		test: "src/event.test.ts > entry verification makes exactly freshness.entryReads GitHub reads"
@@ -14033,6 +14033,17 @@ var ReadFailure = class extends Error {
 		this.reason = reason;
 	}
 };
+/** The length of `YYYY-MM-DDTHH:MM:SS`, the part of a timestamp before its fraction and zone. */
+const TIMESTAMP_SECONDS_LENGTH = 19;
+const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+/** An ISO 8601 UTC timestamp as GitHub writes it, in epoch milliseconds; null otherwise. */
+function utcTimestamp$1(value) {
+	if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return null;
+	const ms = Date.parse(value);
+	const seconds = (text) => text.slice(0, TIMESTAMP_SECONDS_LENGTH);
+	if (!Number.isFinite(ms) || seconds(new Date(ms).toISOString()) !== seconds(value)) return null;
+	return ms;
+}
 function failure$6(field, category = "input") {
 	return {
 		kind: "error",
@@ -14152,6 +14163,7 @@ function run(value) {
 		status: value.status,
 		conclusion: value.conclusion,
 		headSha,
+		startedAtMs: utcTimestamp$1(value.run_started_at),
 		actor: runActor,
 		repository: repo,
 		headRepository: headRepo,
@@ -14344,6 +14356,8 @@ async function verifyCiEvent(input, reads) {
 		if (!currentRun) return failure$6("run");
 		const checkedRun = verifyCurrentRun(currentRun, event);
 		if (checkedRun.kind !== "current") return checkedRun;
+		const startedAtMs = currentRun.startedAtMs;
+		if (startedAtMs === null) return failure$6("run");
 		const currentAssociation = checkedRun.association;
 		const prRead = await read$1("pullRequest", () => reads.readPullRequest(expectedRepo, eventAssociation.number));
 		if (!prRead.ok) return prRead.error;
@@ -14351,7 +14365,7 @@ async function verifyCiEvent(input, reads) {
 		if (checkedPr.kind !== "current") return checkedPr;
 		const { pr } = checkedPr;
 		const reviewIdentity = identity$2(expectedRepo.id, expectedWorkflow.id, eventRun.id, eventRun.attempt, pr.number, pr.headSha);
-		const replayRead = await read$1("replay", () => reads.readReplay(reviewIdentity));
+		const replayRead = await read$1("replay", () => reads.readReplay(reviewIdentity, startedAtMs));
 		if (!replayRead.ok) return replayRead.error;
 		const replayError = verifyReplay(replayRead.value, reviewIdentity);
 		if (replayError) return replayError;
@@ -14429,7 +14443,10 @@ function parseReviewBinding(value) {
 }
 function verifyBoundRun(current, original) {
 	if (current.id !== original.runId || current.workflowId !== original.workflow.id || !sameRepository(current.repository, original.repository) || !sameRepository(current.headRepository, original.headRepository) || current.headSha !== original.headSha || current.event !== "pull_request" || !isDependabot(current.actor) || current.actor.id !== original.actorId) return failure$6("run", "mismatch");
-	if (current.attempt > original.runAttempt) return { kind: "obsolete" };
+	if (current.attempt > original.runAttempt) return {
+		kind: "obsolete",
+		cause: "newer-attempt"
+	};
 	if (current.attempt !== original.runAttempt || current.status !== "completed") return failure$6("run", "mismatch");
 	if (current.conclusion === null) return failure$6("run");
 	if (current.conclusion !== original.conclusion) return failure$6("run", "mismatch");
@@ -14448,7 +14465,10 @@ function completeComparison(value, baseSha, originalMergeBaseSha) {
 	try {
 		const mergeBaseSha = comparisonMergeBase(value, baseSha);
 		if (!mergeBaseSha) return failure$6("comparison");
-		return { kind: mergeBaseSha === originalMergeBaseSha ? "current" : "obsolete" };
+		return mergeBaseSha === originalMergeBaseSha ? { kind: "current" } : {
+			kind: "obsolete",
+			cause: "merge-base-moved"
+		};
 	} catch {
 		return failure$6("comparison");
 	}
@@ -14458,7 +14478,18 @@ function classifyBoundPullRequest(original, value) {
 		const pr = pullRequest(value);
 		if (!pr) return failure$6("pullRequest");
 		if (!pullRequestMatchesBinding(pr, original)) return failure$6("pullRequest", "mismatch");
-		if (pr.closed || pr.headSha !== original.headSha || pr.baseRef !== original.baseRef) return { kind: "obsolete" };
+		if (pr.closed) return {
+			kind: "obsolete",
+			cause: "closed"
+		};
+		if (pr.headSha !== original.headSha) return {
+			kind: "obsolete",
+			cause: "head-moved"
+		};
+		if (pr.baseRef !== original.baseRef) return {
+			kind: "obsolete",
+			cause: "retargeted"
+		};
 		if (pr.baseSha === original.baseSha) return { kind: "current" };
 		const baseSha = pr.baseSha, mergeBaseSha = original.mergeBaseSha;
 		return Object.freeze({
@@ -26705,7 +26736,7 @@ function createEventReads(transport, claims) {
 		readRun: (repository, runId) => value(transport.readRun(repository, runId)),
 		readPullRequest: (repository, pullNumber) => value(transport.readPullRequest(repository, pullNumber)),
 		readComparison: (repository, base, head) => value(transport.readComparison(repository, base, head)),
-		readReplay: (identity) => claims.replay(identity)
+		readReplay: (identity, sourceAttemptStartedAtMs) => claims.replay(identity, sourceAttemptStartedAtMs)
 	};
 }
 function httpsUrl(url) {
@@ -26942,7 +26973,7 @@ function createTestClaimStore() {
 		};
 	};
 	return Object.freeze({
-		replay: async (value) => {
+		replay: async (value, _sourceAttemptStartedAtMs) => {
 			const identity = copyIdentity(value);
 			const record = records.get(identityKey(identity));
 			return {

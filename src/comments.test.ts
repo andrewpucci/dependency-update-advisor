@@ -198,6 +198,7 @@ function publicationFixture(comments: unknown[] = []) {
     status: 'completed',
     conclusion: 'success',
     head_sha: HEAD,
+    run_started_at: '2026-12-20T10:00:00Z',
     actor,
     repository: repo,
     head_repository: repo,
