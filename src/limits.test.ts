@@ -328,9 +328,10 @@ test('the job budget is derived from the job timeout less the app-token step', (
     expect.arrayContaining(['job.budget', 'job.timeoutMinMinutes', 'job.timeoutFloorMinutes']),
   );
   expect(REGISTER.has('job.reviewStepMaxMinutes')).toBe(false);
-  expect(limit('job.budget')).toBe(900_000);
-  expect(limit('workflow.dependabotReview.review.timeoutMinutes')).toBe(18);
-  expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(18);
+  // G1 choice 10 raised the default from 18 to 21 minutes (#282).
+  expect(limit('job.budget')).toBe(1_080_000);
+  expect(limit('workflow.dependabotReview.review.timeoutMinutes')).toBe(21);
+  expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(21);
 });
 
 const MINUTE_MS = 60_000;
@@ -338,16 +339,30 @@ const MINUTE_MS = 60_000;
 test('the job timeout floor holds every read before the config and the time before startup', () => {
   // SPEC-limit-register, Job Timeout Input Amendment J3: the freshness reads at startup and entry,
   // the entry recheck and the snapshot reads up to the config blob, each at the request timeout.
+  // G1 planning duty 1 adds the 13 pre-config publication requests and the lag re-read's delay.
   const reads =
     limit('freshness.startupReads') +
     limit('freshness.entryReads') +
     limit('freshness.readsPerCheck') +
-    limit('snapshot.preConfigReads');
-  const milliseconds = reads * limit('github.requestTimeoutMs') + limit('job.preStartupAllowance');
+    limit('snapshot.preConfigReads') +
+    limit('publication.preConfigRequests');
+  const milliseconds =
+    reads * limit('github.requestTimeoutMs') +
+    limit('publication.confirmLagMs') +
+    limit('job.preStartupAllowance');
   expect(limit('job.timeoutFloorMinutes')).toBe(
     Math.ceil(milliseconds / MINUTE_MS) +
       limit('workflow.dependabotReview.review.steps.0.timeoutMinutes'),
   );
+  // Hand-computed from the approved values: ⌈(26 × 11,639 + 2,000 + 3,870) ÷ 60,000⌉ + 3.
+  expect(limit('publication.preConfigRequests')).toBe(13);
+  expect(limit('job.timeoutFloorMinutes')).toBe(9);
+});
+
+test('the publication reserve holds the comment and terminal paths after analysis', () => {
+  // G1 requirement 13: 11 requests for T3 and 9 for T2, each read at one page.
+  expect(limit('analysis.publicationReserveMs')).toBe(20 * limit('github.requestTimeoutMs'));
+  expect(limit('analysis.publicationReserveMs')).toBe(232_780);
 });
 
 /** Evaluates a derived entry's formula at the given inputs, by input id. */
@@ -366,11 +381,16 @@ test('the job timeout floor counts every term once, each on its own digit', () =
       'freshness.entryReads': 10,
       'freshness.readsPerCheck': 100,
       'snapshot.preConfigReads': 1_000,
+      'publication.preConfigRequests': 10_000,
       'github.requestTimeoutMs': MINUTE_MS,
-      'job.preStartupAllowance': 10_000 * MINUTE_MS,
-      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 100_000,
+      'publication.confirmLagMs': 100_000 * MINUTE_MS,
+      'job.preStartupAllowance': 1_000_000 * MINUTE_MS,
+      'workflow.dependabotReview.review.steps.0.timeoutMinutes': 10_000_000,
     }),
-  ).toBe(111_111);
+  ).toBe(11_111_111);
+  // The count's own terms, with limit:freshness.readsPerCheck on a digit of its own: the two
+  // check points carry it, and the fixed requests sum to 7.
+  expect(formulaAt('publication.preConfigRequests', { 'freshness.readsPerCheck': 100 })).toBe(207);
 });
 
 test('the job timeout minimum counts every term once, each on its own digit', () => {
@@ -1089,10 +1109,11 @@ test('the evidence deadline is an adopter setting whose hard maximum leaves one 
   expect(limit('job.freshnessAllowance')).toBe(
     limit('freshness.readsPerCheck') * limit('github.requestTimeoutMs'),
   );
-  expect(limit('analysis.publicationReserveMs')).toBe(5 * limit('github.requestTimeoutMs'));
-  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), and 524,569 before
-  // limit:runner.startupMs was re-measured (2026-11-30).
-  expect(limit('job.maxEvidenceDeadlineMs')).toBe(528_101);
+  expect(limit('analysis.publicationReserveMs')).toBe(20 * limit('github.requestTimeoutMs'));
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), 524,569 before
+  // limit:runner.startupMs was re-measured (2026-11-30), and 528,101 before G1's 21-minute default
+  // and 232,780 ms publication reserve (#282).
+  expect(limit('job.maxEvidenceDeadlineMs')).toBe(533_516);
   // The window-derived research ceilings follow the setting (L11, Q1(a)).
   const definitions = [...REGISTER.values()].map(({ value, ...entry }): LimitDefinition =>
     entry.basis.kind === 'derived' ? entry : { ...entry, value },
@@ -1305,21 +1326,23 @@ test('the analysis time maximum recomputes from the recorded timings', () => {
   const maximum = limit('packet.changesTimeMax');
   expect(maximum).toBe(binding.maximum);
   // The curve reaches past the largest count timed, so the cap binds: nothing is extrapolated.
-  // 774 before limit:runner.startupMs was re-measured on 2026-11-30.
-  expect(binding.curve).toBe(777);
+  // 774 before limit:runner.startupMs was re-measured on 2026-11-30, and 777 before G1's 21-minute
+  // default and publication reserve (#282).
+  expect(binding.curve).toBe(782);
   expect(maximum).toBe(limit('runner.analysisCountChanges'));
   // Every shape's fitted time at the maximum fits the analysis time on the slower runner.
   const at = (fit: (typeof fits)[number], n: number) =>
     HARM_SLOWER_RUNNER * fit.msPerUnit * fit.count * (n / fit.count) ** fit.exponent;
   for (const fit of fits)
     expect(at(fit, maximum), fit.shape).toBeLessThanOrEqual(limit('analysis.maxAnalysisMs'));
-  // At the setting maximum the fitted CPU takes about 55% of the analysis time (no share is
-  // reserved for model calls, as approved); 56% before the runtime baseline was re-measured
-  // (2026-11-30) and lowered the change maximum, and 52% before the publish-time share left the
-  // retained state (#480) and raised it.
+  // At the setting maximum the fitted CPU takes about 54% of the analysis time (no share is
+  // reserved for model calls, as approved); 55% before G1's 21-minute default and publication
+  // reserve (#282), 56% before the runtime baseline was re-measured (2026-11-30) and lowered the
+  // change maximum, and 52% before the publish-time share left the retained state (#480) and
+  // raised it.
   expect(
     Math.round((100 * at(binding, limit('packet.changesMax'))) / limit('analysis.maxAnalysisMs')),
-  ).toBe(55);
+  ).toBe(54);
   expect(limit('packet.changesMax')).toBeLessThanOrEqual(maximum);
   for (const id of ['runner.analysisMsPerChange', 'runner.analysisCountChanges'] as const)
     expect(limitEntry(id).basis).toMatchObject({
@@ -1452,9 +1475,10 @@ test('the analysis settings are bounded by the change limit, the calls it needs 
       limit('analysis.publicationReserveMs') -
       limit('job.freshnessAllowance'),
   );
-  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), and 524,569 before
-  // limit:runner.startupMs was re-measured (2026-11-30).
-  expect(limit('job.maxAnalysisTimeMs')).toBe(528_101);
+  // 471,971 at the earlier 60,000 ms pre-startup allowance (L11 exit D3(a)), 524,569 before
+  // limit:runner.startupMs was re-measured (2026-11-30), and 528,101 before G1's 21-minute default
+  // and publication reserve (#282).
+  expect(limit('job.maxAnalysisTimeMs')).toBe(533_516);
   // The analysis time cap copies it (L11, 2026-11-28), so it follows the evidence deadline down to
   // the one model call that limit:job.maxEvidenceDeadlineMs leaves.
   expect(limit('analysis.maxAnalysisMs')).toBe(limit('job.maxAnalysisTimeMs'));
@@ -1573,13 +1597,10 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
       ),
     );
   // At the job timeout input's minimum (SPEC-limit-register, Job Timeout Input Amendment J4) the
-  // analysis time is one model call, so the time maximum falls below a change default at the
-  // maximum: an adopter must leave the job longer to raise changes that far. The register's own
-  // default is checked there by check:limits; this test checks the change maximum at the defaults.
-  // Exactly that one problem is expected there; any other at the job minimum still fails here.
-  const expected =
-    'packet.changes: above its hard maximum with workflow.dependabotReview.review.timeoutMinutes at its hard minimum';
-  expect(settingProblems(withDefault(maximum))).toEqual([expected]);
+  // minutes round up: at G1's 17-minute minimum (#282) the analysis time is 293,516 ms, more than
+  // one model call, so a change default at the maximum also fits there and no problem is expected.
+  // Before G1 the minimum left exactly one call and this setting was refused there.
+  expect(settingProblems(withDefault(maximum))).toEqual([]);
   expect(settingProblems(withDefault(maximum + 1))).toEqual(
     expect.arrayContaining([
       expect.stringMatching(/^packet\.(changes|bytes): .* at the defaults$/),
@@ -1924,7 +1945,8 @@ test('the publish-time reader stays within the work cap CPU on every probed shap
   // (publishTimeStop throws past them), and its CPU, plus r for each other read, is at most the
   // work cap's count of work units at c.
   const longest = longestDeadline();
-  expect(longest.get('research.maxWork')!.value).toBe(6_831_994);
+  // 6,831,994 before G1's 21-minute default and publication reserve (#282).
+  expect(longest.get('research.maxWork')!.value).toBe(6_895_073);
   for (const register of [REGISTER, longest]) {
     const bound = register.get('research.maxWork')!.value * PUBLISH_TIME_UNIT_MS;
     const shapes = publishTimeCpu(register);
@@ -1937,17 +1959,18 @@ test('the publish-time reader stays within the work cap CPU on every probed shap
       );
     }
   }
-  // By hand (H6): the bound is 2,280.4 ms at the defaults and 4,640.6 ms at the longest deadline;
-  // the costliest shape is surrogate pairs in small chunks, 1,748.8 ms on one read at the defaults
-  // and 3,638.0 ms on the most reads at the longest deadline.
+  // By hand (H6): the bound is 2,280.4 ms at the defaults and 4,683.5 ms at the longest deadline
+  // (4,640.6 before G1's 21-minute default and publication reserve, #282); the costliest shape is
+  // surrogate pairs in small chunks, 1,748.8 ms on one read at the defaults and 3,679.9 ms on the
+  // most reads at the longest deadline (3,638.0 before G1).
   expect(limit('research.maxWork') * PUBLISH_TIME_UNIT_MS).toBeCloseTo(2280.4, 1);
-  expect(6_831_994 * PUBLISH_TIME_UNIT_MS).toBeCloseTo(4640.6, 1);
+  expect(6_895_073 * PUBLISH_TIME_UNIT_MS).toBeCloseTo(4683.5, 1);
   const small = (register: ReadonlyMap<string, { value: number }>) =>
     publishTimeCpu(register).find(({ key }) => key === 'surrogate pairs|1024')!;
   expect(small(REGISTER).one).toMatchObject({ stop: 'share', bytes: 44_697_205 });
   expect(small(REGISTER).one.cpuMs).toBeCloseTo(1748.8, 1);
   expect(small(longest).most.stop).toBe('work');
-  expect(small(longest).most.cpuMs).toBeCloseTo(3638.0, 0);
+  expect(small(longest).most.cpuMs).toBeCloseTo(3679.9, 0);
 });
 
 test('the publish-time reader at the work cap takes at most a quarter of the evidence deadline on a slower runner', () => {
@@ -2039,11 +2062,12 @@ test('the publish-time byte share is what the work cap lets the reader charge at
   // 15,851,038 bytes and under the work cap then, it fits the share.
   expect(PACKUMENT_FIXTURE.points).toContainEqual({ bytes: 15_993_077, tokens: 3_011_092 });
   expect(15_993_077).toBeLessThanOrEqual(maximum);
-  // At the longest evidence deadline the share is 90,958,682 bytes, inside the largest size timed
-  // (H9), so the cap there does not bind.
+  // At the longest evidence deadline the share is 91,798,493 bytes (90,958,682 before G1's 21-minute
+  // default and publication reserve, #282), inside the largest size timed (H9), so the cap there
+  // does not bind.
   const longest = longestDeadline();
-  expect(longest.get('signals.publishTimes.maxTotalBytesMax')!.value).toBe(90_958_682);
-  expect(longest.get(id)!.value).toBe(90_958_682);
+  expect(longest.get('signals.publishTimes.maxTotalBytesMax')!.value).toBe(91_798_493);
+  expect(longest.get(id)!.value).toBe(91_798_493);
   // The reader keeps no packument, so the share is neither retained state nor cache.
   expect(Q10_RETAINED_INPUTS).not.toContain(id);
   const cache = limitEntry('research.cache.maxTotalBytes').basis;

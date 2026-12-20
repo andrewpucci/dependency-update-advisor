@@ -490,10 +490,15 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   expect(late.finalReadEnds.length).toBeGreaterThan(0);
   // The call runs from the files read at FILES_READ_AT to the analysis deadline (job start at the
   // pre-startup allowance + window − freshness allowance) less the publication reserve, ending 1 ms
-  // before it.
+  // before it. The window is the fixture's explicit job timeout's, not the register default's.
+  const fixtureWindowMs =
+    (Number(environment.INPUT_JOB_TIMEOUT_MINUTES) -
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes')) *
+      60_000 -
+    limit('job.preStartupAllowance');
   const callMs =
     limit('job.preStartupAllowance') +
-    limit('job.window') -
+    fixtureWindowMs -
     limit('job.freshnessAllowance') -
     limit('analysis.publicationReserveMs') -
     FILES_READ_AT -
@@ -503,8 +508,9 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   expect(late.stderr).toEqual([
     `dependabot-review: no-write rehearsal recorded complete; analysis 1 call (${callMs} ms), max split depth 0; nothing was published.`,
   ]);
-  // 900,000 ms runner timeout less the 58,195 ms publication reserve, as a literal.
-  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(841_805);
+  // The fixture's 900,000 ms runner budget (18 minutes less the app-token step) less the
+  // 232,780 ms publication reserve, as a literal.
+  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(667_220);
 });
 
 test('hands analysis a deadline inside the job window, not the full job budget', async () => {

@@ -51,7 +51,7 @@ function reading(files: Record<string, string>): (path: string) => string | null
 const CLEAN_WORKFLOWS = [
   {
     file: '.github/workflows/dependabot-review.yml',
-    text: 'jobs:\n  review:\n    timeout-minutes: 18\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 18\n',
+    text: 'jobs:\n  review:\n    timeout-minutes: 21\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 21\n',
   },
   { file: '.github/workflows/ci.yml', text: 'jobs:\n  quality:\n    timeout-minutes: 10\n' },
   {
@@ -68,7 +68,7 @@ test('a workflow job timeout that differs from its register entry is a problem',
   const workflows = [
     {
       file: '.github/workflows/dependabot-review.yml',
-      text: 'jobs:\n  review:\n    timeout-minutes: 17\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 18\n',
+      text: 'jobs:\n  review:\n    timeout-minutes: 20\n    steps:\n      - id: app-token\n        timeout-minutes: 3\n      - uses: review\n        timeout-minutes: 21\n',
     },
     CLEAN_WORKFLOWS[1],
     CLEAN_WORKFLOWS[2],
@@ -523,7 +523,7 @@ test.each([
   ],
   ['Evidence reads end after 240 seconds.', 'evidence.envelope.totalTimeoutMs'],
   ['Evidence reads end after 4 minutes.', 'evidence.envelope.totalTimeoutMs'],
-  ['The job has 15 minutes.', 'job.budget'],
+  ['The job has 18 minutes.', 'job.budget'],
 ])('a value written with a unit is a stated value: %s', (line, id) => {
   const problems = specProblems(REGISTER, FLOOR, [{ file: SPEC, text: `${line}\n` }], []);
   expect(problems).toEqual([expect.stringContaining(String(entryOf(id).value))]);

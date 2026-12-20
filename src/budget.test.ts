@@ -29,10 +29,10 @@ import { leaves, registered, registerShareParameters } from '../tests/parity/sha
 const MiB = 1024 * 1024;
 
 test('records the job window as the budget less the pre-startup allowance', () => {
-  expect(jobBudgetMs()).toBe(900_000);
+  expect(jobBudgetMs()).toBe(1_080_000);
   // ⌈10 × the measured in-step startup⌉ (L11 exit D3(a)); 60,000 before.
   expect(preStartupAllowanceMs()).toBe(3_870);
-  expect(jobWindowMs()).toBe(896_130);
+  expect(jobWindowMs()).toBe(1_076_130);
 });
 
 test('reads the job budget and window per run, at the job timeout input', () => {
@@ -45,7 +45,7 @@ test('reads the job budget and window per run, at the job timeout input', () => 
   expect(withRunLimits(run, jobWindowMs)).toBe(
     (minutes - appToken) * 60_000 - preStartupAllowanceMs(),
   );
-  expect(jobBudgetMs()).toBe(900_000);
+  expect(jobBudgetMs()).toBe(1_080_000);
 });
 
 test('a job timeout input equal to an old default keeps it after the default changes', () => {

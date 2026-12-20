@@ -180,6 +180,24 @@
     "reason": "HTTP status code: a 5xx status in the http-server mapping test, not a register value"
   },
   {
+    "file": "docs/specs/SPEC-review-publication.md",
+    "line": "one above divided by its smallest prime factor (100, 50, 25, 5, 1 from",
+    "values": [100],
+    "reason": "illustration: the divisor chain from a start of 100 comments (GitHub's per_page maximum), which shows how sizes divide; the start itself is publication.commentPageSize, approved on #282 (2026-12-20)"
+  },
+  {
+    "file": "docs/specs/SPEC-review-publication.md",
+    "line": "100), so every size divides every larger one. A `200` page over the",
+    "values": [100, 200],
+    "reason": "illustration and protocol: 100 ends the example divisor chain; 200 is the HTTP status of a page that is resent, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-review-publication.md",
+    "line": "`limit:github.comment.maxBodyBytes` (262,144 bytes) and that a page of one",
+    "values": [262144],
+    "reason": "measurement record: Open Question 4 restates limit:github.comment.maxBodyBytes beside its name in Task 3's dated finding (#564)"
+  },
+  {
     "file": "docs/specs/SPEC-upstream-evidence.md",
     "line": "of 1,000 points per hour per repository",
     "values": [1000],
@@ -356,8 +374,20 @@
   {
     "file": "docs/specs/SPEC-limit-register.md",
     "line": "44,697,205 bytes (H10). On stubs (a work cap of 2,000 units, weights of 0.3",
-    "values": [44697205],
-    "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
+    "values": [44697205, 2000],
+    "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen; 2,000 units is the stub work cap of that fixture, not limit:publication.confirmLagMs"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "min(⌊2,000 ÷ 0.075⌋, 18,000) = min(26,666, 18,000) = 18,000. Mutations:",
+    "values": [2000],
+    "reason": "amendment arithmetic: the stub work cap of 2,000 units in the Publish-Time Token Charge Amendment's hand formula (#523), not limit:publication.confirmLagMs"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "one unit a token (⌊2,000 ÷ 0.15⌋ = 13,333) fails, and so does leaving out",
+    "values": [2000],
+    "reason": "amendment arithmetic: the stub work cap of 2,000 units in the Publish-Time Token Charge Amendment's hand formula (#523), not limit:publication.confirmLagMs"
   },
   {
     "file": "docs/specs/SPEC-review-packet.md",

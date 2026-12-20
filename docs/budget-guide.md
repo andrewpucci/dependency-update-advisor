@@ -202,7 +202,7 @@ own rules, under [Workflow input](#workflow-input).
 - Register entry: `limit:evidence.envelope.totalTimeoutMs`.
 - Default: 240,000 milliseconds (4 minutes).
 - Minimum: 1.
-- Maximum: `limit:job.maxEvidenceDeadlineMs`, which is 528,101 milliseconds at
+- Maximum: `limit:job.maxEvidenceDeadlineMs`, which is 533,516 milliseconds at
   the defaults. Another bound, a joint maximum or the packet floor, is reached
   first: 425,751 milliseconds with every other setting at its default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
@@ -517,7 +517,7 @@ own rules, under [Workflow input](#workflow-input).
 - Register entry: `limit:analysis.requestTimeoutMs`.
 - Default: 240,000 milliseconds (4 minutes).
 - Minimum: 1.
-- Maximum: `limit:job.maxAnalysisTimeMs`: 528,101 milliseconds with every other
+- Maximum: `limit:job.maxAnalysisTimeMs`: 533,516 milliseconds with every other
   setting at its default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
   and `job_timeout_minutes`'s minimum derives from it.
@@ -581,10 +581,10 @@ own rules, under [Workflow input](#workflow-input).
 ### `job_timeout_minutes`
 
 - Register entry: `limit:workflow.dependabotReview.review.timeoutMinutes`.
-- Default: 18 minutes.
-- Floor: `limit:job.timeoutFloorMinutes`, which is 6 minutes at the defaults; it
+- Default: 21 minutes.
+- Floor: `limit:job.timeoutFloorMinutes`, which is 9 minutes at the defaults; it
   holds at any settings.
-- Minimum: `limit:job.timeoutMinMinutes`, which is 14 minutes at the defaults.
+- Minimum: `limit:job.timeoutMinMinutes`, which is 17 minutes at the defaults.
 - Maximum: `limit:github.hostedJobMaxMinutes`: 360 minutes with every other
   setting at its default.
 - Settings whose bounds derive from it: `limits.coverage.packetChanges`,

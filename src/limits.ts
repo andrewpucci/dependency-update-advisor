@@ -1409,7 +1409,13 @@ export const spellingRequests = (separators: number, room: number): number => {
  * Sequential publication requests the publication reserve allows (src/comments.ts:329-365): the
  * comment selection, its re-read, the publication gate, the write and the gate after it.
  */
-const PUBLICATION_REQUESTS = 5;
+/** G1 requirement 13's post-analysis publication requests: a check point is the freshness reads
+ * and one status-list read; the comment path adds T3's list, reread and write, the terminal path
+ * T2's write. */
+function publicationReserveRequests(recheck: number): number {
+  const checkPoint = recheck + 1;
+  return 2 * checkPoint + 3 + (2 * checkPoint + 1);
+}
 
 const copy = (value: number): number => value;
 
@@ -2497,7 +2503,7 @@ export const DEFINITIONS = [
       'runner.analysisExponentChanges',
     ],
     analysisTimeMaximum,
-    `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (528,101 ÷ 10 ÷ 30,476.16)^(1/1.83) = 777, so the cap binds at 576. No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 561 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (561 ÷ 576)^1.83 = 290,395 ms, about 55% of limit:analysis.maxAnalysisMs, which leaves about 238 s for model calls (565 changes, 56% and 230 s before limit:runner.baselineBytes was re-measured on 2026-11-30; 543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`,
+    `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (533,516 ÷ 10 ÷ 30,476.16)^(1/1.83) = 782, so the cap binds at 576 (777 before G1's 21-minute default and publication reserve, #282). No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 560 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (560 ÷ 576)^1.83 = 289,448 ms, about 54% of limit:analysis.maxAnalysisMs (533,516 ms at the defaults), which leaves about 244 s for model calls (55% and 239 s at 528,101 ms, before G1's 21-minute default and publication reserve, #282; 565 changes, 56% and 230 s before limit:runner.baselineBytes was re-measured on 2026-11-30; 543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`,
     {
       protects:
         'Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.',
@@ -3163,7 +3169,7 @@ export const DEFINITIONS = [
   // Workflow timeouts, copied from the YAML `timeout-minutes` of each job and step.
   configured(
     'workflow.dependabotReview.review.timeoutMinutes',
-    18,
+    21,
     'minutes',
     {
       setting: 'inputs.job_timeout_minutes',
@@ -3180,7 +3186,7 @@ export const DEFINITIONS = [
         'The runner cancels the job when the timeout passes; the pipeline derives its job budget from this value less the app-token step, so its deadlines are set to end before it.',
       test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
     },
-    "approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), which made the reusable-workflow input the user admitted as configuration on 2026-11-17 (section 5, Resolved) the job's timeout",
+    "approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), which made the reusable-workflow input the user admitted as configuration on 2026-11-17 (section 5, Resolved) the job's timeout; the default rose from 18 to 21 on 2026-12-19, the smallest whole number of minutes at which the publication reserve leaves the slowest case one model call of analysis time (G1 choice 10, #282)",
   ),
   derived(
     'workflow.dependabotReview.review.steps.1.timeoutMinutes',
@@ -3312,6 +3318,40 @@ export const DEFINITIONS = [
       test: 'src/runtime.test.ts > refuses a freshness read after the job window without a request',
     },
   ),
+  {
+    id: 'publication.confirmLagMs',
+    value: 2_000,
+    unit: 'milliseconds',
+    protects:
+      'Gives a status record that GitHub has stored but not yet listed time to appear before the claim store reads the list again, so a lagging list does not end an owned run with an ownership error.',
+    basis: {
+      kind: 'measured',
+      command: 'npm run probe:publication',
+      corpus:
+        'limit:probe.publication.lagSamples (10) commit statuses created by a private test App in a private test repository on github.com and listed until each appeared, on 2026-12-19 (G1 Task 2, #563); the repository and run links stay out of this repository',
+      statistic:
+        'the largest create-to-list lag of the samples, 280 ms (183 to 280 ms, every sample seen)',
+      headroom:
+        'about 7 times the largest sample, rounded to 2,000 ms: the delay is paid only when the first read misses the record, so a larger value costs nothing on a healthy run, and limit:job.timeoutFloorMinutes stays 9 up to 53,516 ms. It stays small because the always-run attempt can pay it inside limit:runner.cancelGraceMs. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)',
+      measured: '2026-12-19',
+    },
+    effect:
+      'The claim store waits this long before its one lag re-read of the status list (G1 requirement 6); it also sizes limit:job.timeoutFloorMinutes.',
+    test: 'none: the claim store that waits it is wired in a later G1 task (#570), whose test pins the delay; until then it sizes limit:job.timeoutFloorMinutes, pinned by src/limits.test.ts > the job timeout floor holds every read before the config and the time before startup',
+  },
+  derived(
+    'publication.preConfigRequests',
+    'count',
+    ['freshness.readsPerCheck'],
+    (recheck) => 2 + 1 + recheck + 1 + (recheck + 1) + 1 + 1,
+    'The publication requests G1 requirement 13 makes before the config is parsed, each read counted at one page: 2 App identity reads, the replay read, the pre-pending check point (limit:freshness.readsPerCheck reads), the pending write, the post-pending check point (limit:freshness.readsPerCheck reads and one status-list read), the post-pending lag re-read, and the stale-comment discovery: 2 + 1 + 3 + 1 + 4 + 1 + 1 = 13. Approved by the maintainer on 2026-12-19 (G1 planning duty 1, #282).',
+    {
+      protects:
+        'Counts the publication requests made before the config is parsed, so the job timeout floor holds them before any adopter setting is known.',
+      effect: 'Not enforced: it sizes limit:job.timeoutFloorMinutes.',
+      test: 'src/limits.test.ts > the job timeout floor counts every term once, each on its own digit',
+    },
+  ),
   derived(
     'job.timeoutFloorMinutes',
     'minutes',
@@ -3320,14 +3360,18 @@ export const DEFINITIONS = [
       'freshness.entryReads',
       'freshness.readsPerCheck',
       'snapshot.preConfigReads',
+      'publication.preConfigRequests',
       'github.requestTimeoutMs',
+      'publication.confirmLagMs',
       'job.preStartupAllowance',
       'workflow.dependabotReview.review.steps.0.timeoutMinutes',
     ],
-    (startup, entry, recheck, snapshot, requestMs, preStartup, appToken) =>
-      Math.ceil(((startup + entry + recheck + snapshot) * requestMs + preStartup) / 60_000) +
-      appToken,
-    "The least job timeout that holds every GitHub read before the config is parsed, which no adopter setting can shorten: startup's workflow resolve (limit:freshness.startupReads), event verification (limit:freshness.entryReads), the entry recheck (limit:freshness.readsPerCheck) and the snapshot reads up to the config blob (limit:snapshot.preConfigReads), each at limit:github.requestTimeoutMs, with limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385).",
+    (startup, entry, recheck, snapshot, publication, requestMs, lagMs, preStartup, appToken) =>
+      Math.ceil(
+        ((startup + entry + recheck + snapshot + publication) * requestMs + lagMs + preStartup) /
+          60_000,
+      ) + appToken,
+    "The least job timeout that holds every GitHub request before the config is parsed, which no adopter setting can shorten: startup's workflow resolve (limit:freshness.startupReads), event verification (limit:freshness.entryReads), the entry recheck (limit:freshness.readsPerCheck), the snapshot reads up to the config blob (limit:snapshot.preConfigReads) and G1's pre-config publication requests (limit:publication.preConfigRequests), each at limit:github.requestTimeoutMs, with the lag re-read's delay (limit:publication.confirmLagMs) and limit:job.preStartupAllowance, summed in milliseconds and rounded up to whole minutes once, plus the app-token step's timeout: ⌈(26 × 11,639 + 2,000 + 3,870) ÷ 60,000⌉ + 3 = 9. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J3, #385); the publication terms by the maintainer on 2026-12-19 (G1 planning duty 1, #282).",
     {
       protects:
         'Keeps a job timeout input from ending the job, or refusing its freshness reads, before the config is read, so a run with too small a value is rejected at the input instead of failing verification.',
@@ -4097,7 +4141,7 @@ export const DEFINITIONS = [
         Math.floor((work * WORK_SUB_UNITS) / (tokenWork * tokensPerByte + byteWork)),
         probedBytes,
       ),
-    'The decoded packument bytes at which the work cap stops the publish-time reader on the cheapest packument probed, never above the largest size the probe timed: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the work the reader charges a decoded byte at the lowest measured parser tokens per decoded packument byte, limit:npm.packumentMinTokensPerByte, which is limit:npm.publishTimeTokenWork times that rate plus limit:npm.publishTimeByteWork (both in sub-units, millionths of a work unit, WORK_SUB_UNITS in src/limits.ts), rounded down, and at most limit:npm.publishTimeProbedBytes: 3,357,250 ÷ (0.3016 × 0.1381 + 0.03346) = 3,357,250 ÷ 0.07511096 = 44,697,205 bytes at the defaults, 46% of the largest size timed, and 90,958,682 at limit:job.maxEvidenceDeadlineMs, 93.5% of it (#523, H10). The reader charges each read limit:npm.publishTimeReadWork and each parser token and decoded byte at those weights (src/evidence/npm-publish-times.ts), so at a share of this value the work cap binds first on any packument at or above the lowest probed rate. Bytes are charged to the work and to the share together before their tokens are parsed (debitBytes), so the work cap binds first only while the read charge covers the tokens of bytes not yet parsed: up to limit:npm.publishTimeReadWork ÷ (limit:npm.publishTimeTokenWork × limit:npm.packumentMinTokensPerByte) = 6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults, so a larger network chunk plus parser lag can still trip the byte cap first; a packument below that rate can still stop on the byte cap. The read charge is left out of the formula because it only makes the work cap bind sooner. The cap at the largest size timed keeps the share inside the sizes at which the probe measured the reader (#523, H7): a lower rate after a re-run, or smaller weights, could make it bind. Charging a whole work unit for each parser token, as before #523, the formula was the work cap over the rate alone, 24,310,282 bytes at the defaults; decided by the maintainer on 2026-11-30 at 01:06Z (#480): the cap from the lowest probe rate, not the 15,851,038 bytes the largest rate (0.2118) gave then, because a probed packument of 15,993,077 bytes and 3,011,092 tokens was over that cap and under the work cap. The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the work-cap stops this leaves. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1); the token and byte charge and the cap at the largest size timed are the Publish-Time Token Charge Amendment (#523), whose open questions were settled by recommendation on 2026-12-12.',
+    "The decoded packument bytes at which the work cap stops the publish-time reader on the cheapest packument probed, never above the largest size the probe timed: limit:research.maxWork, which is derived from the evidence deadline as a CPU harm point, divided by the work the reader charges a decoded byte at the lowest measured parser tokens per decoded packument byte, limit:npm.packumentMinTokensPerByte, which is limit:npm.publishTimeTokenWork times that rate plus limit:npm.publishTimeByteWork (both in sub-units, millionths of a work unit, WORK_SUB_UNITS in src/limits.ts), rounded down, and at most limit:npm.publishTimeProbedBytes: 3,357,250 ÷ (0.3016 × 0.1381 + 0.03346) = 3,357,250 ÷ 0.07511096 = 44,697,205 bytes at the defaults, 46% of the largest size timed, and 91,798,493 at limit:job.maxEvidenceDeadlineMs, 94.4% of it (#523, H10; 90,958,682 and 93.5% before G1's 21-minute default and publication reserve, #282). The reader charges each read limit:npm.publishTimeReadWork and each parser token and decoded byte at those weights (src/evidence/npm-publish-times.ts), so at a share of this value the work cap binds first on any packument at or above the lowest probed rate. Bytes are charged to the work and to the share together before their tokens are parsed (debitBytes), so the work cap binds first only while the read charge covers the tokens of bytes not yet parsed: up to limit:npm.publishTimeReadWork ÷ (limit:npm.publishTimeTokenWork × limit:npm.packumentMinTokensPerByte) = 6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults, so a larger network chunk plus parser lag can still trip the byte cap first; a packument below that rate can still stop on the byte cap. The read charge is left out of the formula because it only makes the work cap bind sooner. The cap at the largest size timed keeps the share inside the sizes at which the probe measured the reader (#523, H7): a lower rate after a re-run, or smaller weights, could make it bind. Charging a whole work unit for each parser token, as before #523, the formula was the work cap over the rate alone, 24,310,282 bytes at the defaults; decided by the maintainer on 2026-11-30 at 01:06Z (#480): the cap from the lowest probe rate, not the 15,851,038 bytes the largest rate (0.2118) gave then, because a probed packument of 15,993,077 bytes and 3,011,092 tokens was over that cap and under the work cap. The partial-coverage acceptance of 2026-11-30 at 00:44Z (#480) covers the work-cap stops this leaves. The share is not memory: the reader streams each packument through its token parser, keeps only the times it asked for (inside limit:research.maxRetainedBytes), and bypasses the research cache, so it is neither a Q10 retained input nor part of limit:research.cache.maxTotalBytes. It follows the evidence deadline setting through the work cap. Approved by the maintainer on 2026-11-29 (#480, D1); the token and byte charge and the cap at the largest size timed are the Publish-Time Token Charge Amendment (#523), whose open questions were settled by recommendation on 2026-12-12.",
     {
       protects:
         'Keeps an adopter setting of the publish-time byte share within the bytes the work cap lets the reader parse on the cheapest packument probed, and within the sizes the probe timed, so a larger share, which the work cap would stop first on every probed packument, cannot be set.',
@@ -6219,7 +6263,7 @@ export const DEFINITIONS = [
     'milliseconds',
     ['job.maxAnalysisTimeMs'],
     copy,
-    "The analysis time every run is guaranteed, a copy of limit:job.maxAnalysisTimeMs: the job window less the evidence deadline at its setting, the before-model recheck, the publication reserve and the final freshness allowance. 528,101 ms at the defaults (524,569 before limit:runner.startupMs was re-measured on 2026-11-30), 323,929 ms with limit:evidence.envelope.totalTimeoutMs at its hard maximum (440,640, where limit:packet.bytes meets its floor; values at the L11 exit), and 240,000 ms, one model call, with it at limit:job.maxEvidenceDeadlineMs. It is a floor, not a ceiling: analysis runs to the job time that actually remains, the caller deadline (job start + limit:job.window − limit:job.freshnessAllowance) less limit:analysis.publicationReserveMs, so evidence that ends early leaves its unspent time to analysis, and evidence that runs to its deadline still leaves this much. The earlier 600,000, timed from the start of analysis, had no basis and passed the job bound at the defaults; a cap of this value timed the same way would cut analysis short whenever evidence ended early. It was approved as configuration (SPEC-limit-register section 5, 2026-11-17), but the time a run leaves is not the adopter's to set, so it is derived. Approved by the maintainer on 2026-11-28 (L11, follow-up to Q17(a), #383).",
+    "The analysis time every run is guaranteed, a copy of limit:job.maxAnalysisTimeMs: the job window less the evidence deadline at its setting, the before-model recheck, the publication reserve and the final freshness allowance. 533,516 ms at the defaults (528,101 before G1's 21-minute default and publication reserve, #282, and 524,569 before limit:runner.startupMs was re-measured on 2026-11-30), 323,929 ms with limit:evidence.envelope.totalTimeoutMs at its hard maximum (440,640, where limit:packet.bytes meets its floor; values at the L11 exit), and 240,000 ms, one model call, with it at limit:job.maxEvidenceDeadlineMs. It is a floor, not a ceiling: analysis runs to the job time that actually remains, the caller deadline (job start + limit:job.window − limit:job.freshnessAllowance) less limit:analysis.publicationReserveMs, so evidence that ends early leaves its unspent time to analysis, and evidence that runs to its deadline still leaves this much. The earlier 600,000, timed from the start of analysis, had no basis and passed the job bound at the defaults; a cap of this value timed the same way would cut analysis short whenever evidence ended early. It was approved as configuration (SPEC-limit-register section 5, 2026-11-17), but the time a run leaves is not the adopter's to set, so it is derived. Approved by the maintainer on 2026-11-28 (L11, follow-up to Q17(a), #383).",
     {
       protects:
         'States the least analysis time the job leaves after evidence, so the evidence deadline setting can never leave analysis less than one model call.',
@@ -6231,9 +6275,9 @@ export const DEFINITIONS = [
   derived(
     'analysis.publicationReserveMs',
     'milliseconds',
-    ['github.requestTimeoutMs'],
-    (requestMs) => PUBLICATION_REQUESTS * requestMs,
-    'Five sequential publication requests (src/comments.ts:329-365: the comment selection, its re-read, the publication gate before the write, the write and the gate after it), each allowed the GitHub request timeout: 5 × limit:github.requestTimeoutMs. Each gate also re-verifies the binding through its own reads (src/comments.ts:246-261), so the count is final only once publication is wired (D4). Approved by the maintainer on 2026-11-27 (L11, #383).',
+    ['freshness.readsPerCheck', 'github.requestTimeoutMs'],
+    (recheck, requestMs) => publicationReserveRequests(recheck) * requestMs,
+    "The sequential publication requests after analysis, each read counted at one page and each allowed the GitHub request timeout (G1 requirement 13): the comment path, which is T3's check points before and after its write (each limit:freshness.readsPerCheck reads and one status-list read), its list, its reread and its write, 2 × 4 + 3 = 11; and the terminal path, which is T2's check points before and after its write and the write, 2 × 4 + 1 = 9. 20 × limit:github.requestTimeoutMs = 232,780 ms. The always-run attempt and any read past its first page are not reserved. Approved by the maintainer on 2026-11-27 (L11, #383); recomputed from G1's counts, which W2's D4 note left open until publication is wired, on 2026-12-19 (G1 planning duty 1, #282).",
     {
       protects:
         'Publication needs time after analysis. Without a reserve, a call could consume the whole deadline and leave nothing to publish.',

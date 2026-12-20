@@ -11,7 +11,7 @@ on:
         description: Minutes before GitHub cancels the review job; the review gets this less the app-token step.
         type: number
         required: false
-        default: 18
+        default: 21
     secrets:
       llm_api_key:
         required: true

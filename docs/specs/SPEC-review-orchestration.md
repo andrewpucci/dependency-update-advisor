@@ -686,7 +686,8 @@ locally, after `npm run build` (`limit:runner.startupMs`), times 10, the
 allowance of #467 for a slower runner, rounded up. It was measured in a
 development container, not on a hosted runner; a hosted-runner run of the same
 command remains a check, not a gate. The item 6 literals move with it: the
-final freshness reads end by 841,805 ms and the analysis deadline is
+final freshness reads end by 667,220 ms (841,805 before G1 raised
+`limit:analysis.publicationReserveMs`, #282) and the analysis deadline is
 865,083 ms on the injected clock.
 
 ### Amendment 3 Boundaries
