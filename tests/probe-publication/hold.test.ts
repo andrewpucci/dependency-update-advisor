@@ -106,8 +106,9 @@ test('a signal to the parent alone reaches the child by forwarding and never the
   expect(seen).toContain('child:handler-start');
   expect(seen).toContain('child:handler-end');
   expect(seen).not.toContain('child:done');
-  // The handler ran for its full time before the child exited.
+  // The handler ran for its full time before the child exited. Node's timers can fire up to 1 ms
+  // early against the millisecond `Date.now()` stamps, so a 200 ms handler can read as 199 ms.
   const start = events.find((event) => event.event === 'handler-start')!;
   const end = events.find((event) => event.event === 'handler-end')!;
-  expect(end.t - start.t).toBeGreaterThanOrEqual(200);
+  expect(end.t - start.t).toBeGreaterThanOrEqual(200 - 1);
 }, 60_000);
