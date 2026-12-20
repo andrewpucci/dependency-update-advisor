@@ -41,6 +41,7 @@ function transportFor(fetch: (url: string, init: RequestInit) => Promise<Respons
     githubToken: 'read-token',
     fetch,
     now,
+    startedAt: 0,
   });
 }
 
@@ -161,6 +162,48 @@ test('returns write responses whole and throws a fixed timeout or transport fail
   ).rejects.toThrow('transport');
 });
 
+test('counts the job window from the job start, not from when the transport is made', async () => {
+  const { sent, fetch } = fakeGithub(() => new Response('{}', { status: 200 }));
+  const transport = createPublicationTransport({
+    appToken: 'app-token',
+    githubToken: 'read-token',
+    fetch,
+    now: () => limit('job.window'),
+    startedAt: 0,
+  });
+  await expect(transport.readApp('example-reviewer')).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  expect(sent).toHaveLength(0);
+});
+
+test('reports a request cut by the end of the job window as a timeout, apart from a transport failure', async () => {
+  // A timed-out write may still have landed, so T2 and T3 must tell it from a request that failed.
+  // One millisecond of the window is left, so the request's timer is cut to it.
+  const hanging = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      }),
+  );
+  const transport = transportFor(hanging, () => limit('job.window') - 1);
+  await expect(
+    transport.createComment({ repository: REPOSITORY, pullNumber: 42, body: 'b' }),
+  ).rejects.toMatchObject({ kind: 'timeout' });
+  await expect(transport.readApp('example-reviewer')).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'timeout',
+  });
+  await expect(transport.listComments({ repository: REPOSITORY, pullNumber: 42 })).resolves.toEqual(
+    { complete: false, reason: 'timeout' },
+  );
+  await expect(transport.freshnessReads.readRun(REPOSITORY, 401)).rejects.toMatchObject({
+    reason: 'timeout',
+  });
+  expect(hanging).toHaveBeenCalledTimes(4);
+});
+
 test('reads a status list page and says whether another follows', async () => {
   const { fetch } = fakeGithub(
     (request) =>
@@ -203,18 +246,6 @@ test('refuses the publication request past its share without sending it', async 
   const pipeline = createGithubTransport({ token: 'read-token', fetch, now: () => 0 });
   await expect(pipeline.readRun(REPOSITORY, 401)).resolves.toMatchObject({ kind: 'available' });
   expect(sent).toHaveLength(62);
-});
-
-test('refuses a publication request once the job window has passed', async () => {
-  const { sent, fetch } = fakeGithub(() => new Response('{}', { status: 200 }));
-  let clock = 0;
-  const transport = transportFor(fetch, () => clock);
-  clock = limit('job.window');
-  await expect(transport.readApp('example-reviewer')).resolves.toEqual({
-    kind: 'unavailable',
-    reason: 'budget',
-  });
-  expect(sent).toHaveLength(0);
 });
 
 test('reads a response over the GitHub response cap as a budget failure, except a comment page', async () => {

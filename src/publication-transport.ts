@@ -53,8 +53,11 @@ type PublicationTransportDependencies = Readonly<{
   githubToken: string;
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   now: () => number;
-  /** The job's start on the `now` clock; defaults to when the transport is created. */
-  startedAt?: number;
+  /**
+   * The job's start on the `now` clock, as startup's transport takes it. Required: publication's
+   * transport is made late in the run, and a window counted from then would outlast the runner.
+   */
+  startedAt: number;
 }>;
 
 /** The ladder's sizes: each the one above divided by its smallest prime factor, down to 1. */
@@ -111,7 +114,7 @@ export function createPublicationTransport(
   dependencies: PublicationTransportDependencies,
 ): PublicationTransport {
   const used = { requests: 0, bytes: 0 };
-  const started = dependencies.startedAt ?? dependencies.now();
+  const started = dependencies.startedAt;
 
   const send = async (
     credential: Credential,
