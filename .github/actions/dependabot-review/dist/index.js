@@ -2522,6 +2522,22 @@ const DEFINITIONS = [
 		test: "src/runtime.test.ts > refuses a freshness read after the job window without a request"
 	}),
 	{
+		id: "github.status.descriptionMaxChars",
+		value: 140,
+		unit: "code units",
+		protects: "Records the longest commit status description GitHub stores, so every description T2 writes, with its stale-comment and claim suffixes, is accepted whole.",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:publication",
+			corpus: "commit statuses of 140 and 141 characters created by a private test App in a private test repository on github.com, on 2026-12-19 (G1 Task 2, #563); the repository and run links stay out of this repository",
+			statistic: "a 140-character description was stored whole; a 141-character one got 422",
+			headroom: "none: GitHub rejects a longer description, and T2's longest is 111 characters. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)",
+			measured: "2026-12-19"
+		},
+		effect: "Not enforced at run time: T2 writes only fixed ASCII texts and two safe integers, so a description's code units are its characters and none can pass it; the test pins the longest within it (G1 requirement 2).",
+		test: "src/status.test.ts > the longest description fits the measured description limit"
+	},
+	{
 		id: "publication.confirmLagMs",
 		value: 2e3,
 		unit: "milliseconds",

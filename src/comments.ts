@@ -14,6 +14,7 @@ import {
   type VerificationError,
 } from './event.js';
 import { limit } from './limits.js';
+import type { PublicationObsoleteCause } from './status.js';
 
 const MARKER = '<!-- dependabot-intelligent-review -->';
 type Publisher = Readonly<{ appId: number; botUserId: number }>;
@@ -201,7 +202,7 @@ export type CommentResult =
       mutation: 'not-attempted';
       receipt: CommentReceipt & Readonly<{ operation: 'identical' }>;
     }
-  | ({ kind: 'obsolete' } & (ConfirmedMutation | Unwritten))
+  | ({ kind: 'obsolete'; cause: PublicationObsoleteCause } & (ConfirmedMutation | Unwritten))
   | ((DiscoveryError | PublicationInputError | GateError) & Unwritten)
   | WriteError
   | ({ kind: 'error'; category: 'post-write'; field: GateError['field'] } & ConfirmedMutation);
@@ -246,10 +247,9 @@ function parsePublication(
 async function publicationGate(
   binding: ReviewBinding,
   deps: CommentDependencies,
-): Promise<{ kind: 'fresh' } | { kind: 'obsolete' } | GateError> {
+): Promise<{ kind: 'fresh' } | { kind: 'obsolete'; cause: PublicationObsoleteCause } | GateError> {
   const freshness = await reverifyReviewBinding(binding, deps.reads);
-  // The cause reaches T2's and T3's results with G1 Task 7 (#568); until then it stops here.
-  if (freshness.kind === 'obsolete') return { kind: 'obsolete' };
+  if (freshness.kind === 'obsolete') return { kind: 'obsolete', cause: freshness.cause };
   if (freshness.kind === 'error')
     return { kind: 'error', category: 'verification', field: freshness.field };
   try {
@@ -258,7 +258,7 @@ async function publicationGate(
       const claim = structuredClone({ identity: value.identity, state: value.state });
       if (sameIdentity(claim.identity, binding.identity)) {
         if (claim.state === 'owned') return { kind: 'fresh' };
-        if (claim.state === 'lost') return { kind: 'obsolete' };
+        if (claim.state === 'lost') return { kind: 'obsolete', cause: 'lost' };
       }
     }
   } catch {
@@ -367,5 +367,7 @@ export async function publishManagedComment(
       mutation: 'confirmed',
       receipt,
     };
-  return { kind: after.kind === 'fresh' ? 'recorded' : 'obsolete', mutation: 'confirmed', receipt };
+  if (after.kind === 'obsolete')
+    return { kind: 'obsolete', cause: after.cause, mutation: 'confirmed', receipt };
+  return { kind: 'recorded', mutation: 'confirmed', receipt };
 }
