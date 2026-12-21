@@ -430,3 +430,74 @@ test('charges a refused comment page and its resend to the publication byte shar
     bytes: 3 * MiB + Buffer.byteLength(resent),
   });
 });
+
+// G1 requirement 9: the always-run attempt's requests are exempt from the job window and bounded
+// by the cancel grace instead.
+
+test("the always-run attempt's reads and write are sent past the job window", async () => {
+  const { sent, fetch } = fakeGithub(() => new Response('{"id":1}', { status: 201 }));
+  const transport = transportFor(fetch, () => limit('job.window') + 60_000);
+  transport.beginAttempt(() => undefined);
+  await expect(transport.freshnessReads.readRun(REPOSITORY, 401)).rejects.toMatchObject({
+    reason: 'unknown',
+  });
+  await expect(
+    transport.createStatus({
+      repository: REPOSITORY,
+      sha: HEAD,
+      state: 'failure',
+      context: 'dependabot-review',
+      target_url: 'https://github.com/example/consumer/actions/runs/501/attempts/2',
+      description: 'Review unavailable or incomplete (CI run 401, attempt 1)',
+    }),
+  ).resolves.toEqual({ status: 201, data: { id: 1 } });
+  expect(sent.map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
+    'GET /repos/example/consumer/actions/runs/401',
+    'POST /repos/example/consumer/statuses/' + HEAD,
+  ]);
+  // The share still applies to the attempt.
+  expect(transport.spent().requests).toBe(2);
+});
+
+test.each([
+  ['the cancel grace left', 5, (): number => 5],
+  ['the request timeout', 60_000, (): number => limit('github.requestTimeoutMs')],
+  [
+    'the request timeout, before any signal',
+    undefined,
+    (): number => limit('github.requestTimeoutMs'),
+  ],
+] as const)(
+  'bounds each attempt request by the lesser of the request timeout and the cancel grace: %s',
+  async (_name, grace, bound) => {
+    // The timer is captured, not waited on, so each side can be the smaller in turn.
+    expect(limit('github.requestTimeoutMs')).toBeGreaterThan(5);
+    expect(limit('github.requestTimeoutMs')).toBeLessThan(60_000);
+    const delays: number[] = [];
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      delay?: number,
+    ) => {
+      delays.push(delay ?? 0);
+      return setImmediate(callback) as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+    try {
+      const hanging = vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      );
+      const now = limit('job.window') + 1_000;
+      const transport = transportFor(hanging, () => now);
+      transport.beginAttempt(() => (grace === undefined ? undefined : now + grace));
+      await expect(transport.freshnessReads.readRun(REPOSITORY, 401)).rejects.toMatchObject({
+        reason: 'timeout',
+      });
+      expect(hanging).toHaveBeenCalledTimes(1);
+      expect(delays).toEqual([bound()]);
+    } finally {
+      timer.mockRestore();
+    }
+  },
+);

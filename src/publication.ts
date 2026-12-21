@@ -155,3 +155,58 @@ async function writeSummary(
     return 'failed';
   }
 }
+
+export type AttemptDependencies = Readonly<{
+  transport: Pick<PublicationTransport, 'createStatus' | 'freshnessReads' | 'beginAttempt'>;
+  claims: Pick<ClaimStore, 'read' | 'confirm' | 'complete'>;
+  /** The end of the cancel grace on the transport's clock, or undefined before any signal. */
+  graceEndsAt: () => number | undefined;
+}>;
+
+export type AttemptRequest = Readonly<{
+  binding: ReviewBinding;
+  reviewer: ReviewerRun;
+  claim: OwnedClaim;
+  /** The stale-comment indicator the pre-config step found, when it found one. */
+  previousCommentIsStale?: boolean;
+}>;
+
+export type AttemptResult =
+  /** The deciding read found nothing to fail: a terminal status landed, the claim is lost, or the read failed. */
+  | Readonly<{ kind: 'not-needed'; reason: 'terminal' | 'lost' | 'error' }>
+  | Readonly<{ kind: 'attempted'; status: StatusResult }>;
+
+/**
+ * G1 requirement 9's always-run `failure` attempt. Its deciding `confirm` is not a check point and
+ * runs no freshness read: a terminal record of this run means that write landed, and `lost` or a
+ * failed read writes nothing, as T2's gate would refuse. Only `pending` calls T2's `failure` write,
+ * whose gate runs freshness and `confirm` before and after it. Its requests are exempt from the job
+ * window and bounded by the cancel grace instead.
+ */
+export async function attemptFailure(
+  request: AttemptRequest,
+  deps: AttemptDependencies,
+): Promise<AttemptResult> {
+  const { binding, reviewer, claim } = request;
+  deps.transport.beginAttempt(deps.graceEndsAt);
+  const decided = await deps.claims.confirm(claim);
+  if (decided.kind !== 'owned') return Object.freeze({ kind: 'not-needed', reason: decided.kind });
+  if (decided.state !== 'pending') return Object.freeze({ kind: 'not-needed', reason: 'terminal' });
+  const status = await publishExecutionStatus(
+    {
+      binding,
+      reviewer,
+      outcome: { kind: 'incomplete', identity: binding.identity },
+      ...(request.previousCommentIsStale === undefined
+        ? {}
+        : { previousCommentIsStale: request.previousCommentIsStale }),
+    },
+    {
+      reads: deps.transport.freshnessReads,
+      readOwnership: createOwnershipReader(deps.claims, claim, () => true),
+      createStatus: deps.transport.createStatus,
+    },
+  );
+  if (status.kind === 'published') await deps.claims.complete(claim);
+  return Object.freeze({ kind: 'attempted', status });
+}

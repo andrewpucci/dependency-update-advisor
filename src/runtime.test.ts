@@ -11,6 +11,7 @@ import {
 } from './runtime.js';
 import { parseReviewBinding } from './event.js';
 import { limit } from './limits.js';
+import { createPublicationTransport } from './publication-transport.js';
 import { atSettings } from '../tests/support/settings.js';
 
 const env = {
@@ -442,6 +443,21 @@ describe('freshness reads and the shared evidence deadline', () => {
       reason: 'budget',
     });
     expect(requests).toBe(0);
+    // G1 requirement 9's exception: the always-run attempt's freshness reads, from publication's
+    // reader, are sent at the same clock (src/publication-transport.test.ts pins their bound).
+    const attempt = createPublicationTransport({
+      appToken: 'app-token',
+      githubToken: 'read-token',
+      now: () => clock,
+      startedAt: 0,
+      fetch: async () => {
+        requests += 1;
+        return Response.json({ id: 401 });
+      },
+    });
+    attempt.beginAttempt(() => undefined);
+    await expect(attempt.freshnessReads.readRun(repo, 401)).resolves.toEqual({ id: 401 });
+    expect(requests).toBe(1);
   });
 
   test('measures its windows from the supplied job start, not from when it was created', async () => {

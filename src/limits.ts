@@ -3316,7 +3316,7 @@ export const DEFINITIONS = [
       protects:
         "Marks the end of the time the pipeline may use for reads and analysis, measured from job start and kept before the runner's timeout.",
       effect:
-        'A freshness read started at or after the window is refused with budget and no request is sent; one still in flight is cut off with timeout.',
+        "A freshness read started at or after the window is refused with budget and no request is sent; one still in flight is cut off with timeout. The always-run failure attempt's reads and write are the exception: they are sent after the window and bounded by the cancel grace instead (G1 requirement 9, #282; src/publication-transport.ts).",
       test: 'src/runtime.test.ts > refuses a freshness read after the job window without a request',
     },
   ),
@@ -5644,7 +5644,7 @@ export const DEFINITIONS = [
     "The GitHub request timeout mirrors the evidence envelope's request timeout.",
     {
       protects:
-        'A GitHub request cannot run longer than the cap, so a stalled connection cannot hold the job past its window (time).',
+        'A GitHub request cannot run longer than the cap, so a stalled connection cannot hold the job past its window (time). The always-run failure attempt runs past the window on purpose: each of its requests runs under the lesser of this cap and the cancel grace left (G1 requirement 9, #282).',
       effect: 'The request times out at the cap with reason timeout, and its body is cancelled.',
       test: 'src/runtime.test.ts > times out and cancels an error body that never finishes',
     },

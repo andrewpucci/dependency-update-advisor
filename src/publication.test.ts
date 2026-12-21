@@ -2,7 +2,10 @@ import { expect, test } from 'vite-plus/test';
 import { publicationLimits } from './budget.js';
 import type { ReviewBinding, ReviewIdentity } from './event.js';
 import type { PipelineHandoff } from './pipeline.js';
+import { limit } from './limits.js';
+import { createPublicationTransport } from './publication-transport.js';
 import {
+  attemptFailure,
   publishReview,
   type PublicationRequest,
   type PublisherDependencies,
@@ -390,4 +393,123 @@ test('sends no status once the claim is confirmed lost after the comment write',
     comment: { kind: 'obsolete', cause: 'lost', mutation: 'confirmed' },
     status: null,
   });
+});
+
+// G1 requirement 9: the always-run failure attempt.
+
+function attemptTransport() {
+  const fake = fakePublication();
+  const begun: string[] = [];
+  const transport = {
+    ...fake.transport,
+    beginAttempt: () => {
+      begun.push(`begin after ${fake.log.length} requests`);
+    },
+  };
+  return { ...fake, transport, begun };
+}
+
+test('the attempt writes failure when its deciding confirm finds this run pending', async () => {
+  const fake = attemptTransport();
+  const claims = createTestClaimStore();
+  const claim = (await claims.claim(BINDING, REVIEWER)) as OwnedClaim;
+  const result = await attemptFailure(
+    { binding: BINDING, reviewer: REVIEWER, claim, previousCommentIsStale: true },
+    { transport: fake.transport, claims, graceEndsAt: () => undefined },
+  );
+  expect(fake.begun).toEqual(['begin after 0 requests']);
+  expect(fake.log.filter((entry) => entry.startsWith('create '))).toEqual(['create failure']);
+  expect(fake.statuses[0]?.description).toBe(
+    'Review unavailable or incomplete. Previous comment is stale (CI run 401, attempt 1)',
+  );
+  expect(result).toMatchObject({ kind: 'attempted', status: { kind: 'published' } });
+  await expect(claims.read(claim)).resolves.toMatchObject({ kind: 'completed' });
+});
+
+test.each([
+  ['a terminal state of this run', { kind: 'owned', state: 'success' }, 'terminal'],
+  ['a failure already recorded', { kind: 'owned', state: 'failure' }, 'terminal'],
+  ['the claim lost', { kind: 'lost' }, 'lost'],
+  ['a failed read', { kind: 'error' }, 'error'],
+] as const)(
+  'the attempt writes nothing when its deciding confirm reports %s',
+  async (_name, decided, reason) => {
+    const fake = attemptTransport();
+    const claims = createTestClaimStore();
+    const claim = (await claims.claim(BINDING, REVIEWER)) as OwnedClaim;
+    const result = await attemptFailure(
+      { binding: BINDING, reviewer: REVIEWER, claim },
+      {
+        transport: fake.transport,
+        claims: { ...claims, confirm: async () => ({ ...decided, identity: IDENTITY }) },
+        graceEndsAt: () => undefined,
+      },
+    );
+    expect(result).toEqual({ kind: 'not-needed', reason });
+    expect(fake.log).toEqual([]);
+  },
+);
+
+test("the attempt's reads and write are sent past the job window through the real transport", async () => {
+  // The window check lives in the transport, so a transport left window-bound refuses the gate's
+  // reads and the write never happens.
+  const repo = { id: 101, full_name: 'example/consumer' };
+  const actor = { id: 201, login: 'dependabot[bot]', type: 'Bot' };
+  const sent: string[] = [];
+  const fetch = async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    sent.push(`${init.method ?? 'GET'} ${path}`);
+    if (path.endsWith('/actions/runs/401'))
+      return Response.json({
+        id: 401,
+        workflow_id: 301,
+        run_attempt: 1,
+        event: 'pull_request',
+        status: 'completed',
+        conclusion: 'success',
+        head_sha: HEAD,
+        run_started_at: '2026-12-20T10:00:00Z',
+        actor,
+        repository: repo,
+        head_repository: repo,
+        pull_requests: [
+          {
+            number: 42,
+            base: { repo: { id: 101, name: 'consumer' } },
+            head: { sha: HEAD, repo: { id: 101, name: 'consumer' } },
+          },
+        ],
+      });
+    if (path.endsWith('/pulls/42'))
+      return Response.json({
+        number: 42,
+        state: 'open',
+        merged: false,
+        user: actor,
+        base: { ref: 'main', sha: BASE, repo },
+        head: { sha: HEAD, repo },
+      });
+    if (path.endsWith(`/statuses/${HEAD}`)) {
+      const body = JSON.parse(String(init.body)) as Record<string, string>;
+      return Response.json({ id: 701, ...body }, { status: 201 });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const transport = createPublicationTransport({
+    appToken: 'app-token',
+    githubToken: 'read-token',
+    fetch,
+    now: () => limit('job.window') + 60_000,
+    startedAt: 0,
+  });
+  const claims = createTestClaimStore();
+  const claim = (await claims.claim(BINDING, REVIEWER)) as OwnedClaim;
+  const result = await attemptFailure(
+    { binding: BINDING, reviewer: REVIEWER, claim },
+    { transport, claims, graceEndsAt: () => undefined },
+  );
+  expect(result).toMatchObject({ kind: 'attempted', status: { kind: 'published' } });
+  expect(sent.filter((entry) => entry.startsWith('POST'))).toEqual([
+    `POST /repos/example/consumer/statuses/${HEAD}`,
+  ]);
 });

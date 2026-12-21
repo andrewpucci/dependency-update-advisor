@@ -47,6 +47,13 @@ export type PublicationTransport = Readonly<{
   freshnessReads: FreshnessReads;
   /** The requests and response bytes spent from the share so far. */
   spent: () => Readonly<{ requests: number; bytes: number }>;
+  /**
+   * Starts G1 requirement 9's always-run attempt: from now on no request is refused or cut by the
+   * job window, and each runs under the lesser of the request timeout and the cancel grace left.
+   * `graceEndsAt` gives the end of that grace on the `now` clock, or undefined before any signal.
+   * The share still applies, and no main-path write follows once the attempt has begun.
+   */
+  beginAttempt: (graceEndsAt: () => number | undefined) => void;
 }>;
 type PublicationTransportDependencies = Readonly<{
   appToken: string;
@@ -108,13 +115,28 @@ const malformed = (): Promise<GithubRead> =>
  * The publisher's and claim store's only route to GitHub (G1 requirements 12 and 13): the App token
  * goes to the fixed API origin for the App read, the status list and create, and the comment list,
  * read, create and update; `github-token` for the bot-user read and the check points' freshness
- * reads. Every request draws on publication's share and ends with the job window.
+ * reads. Every request draws on publication's share and ends with the job window, except the
+ * always-run attempt's (requirement 9).
  */
 export function createPublicationTransport(
   dependencies: PublicationTransportDependencies,
 ): PublicationTransport {
   const used = { requests: 0, bytes: 0 };
   const started = dependencies.startedAt;
+  let attemptGraceEndsAt: (() => number | undefined) | undefined;
+
+  /** How long a request may run, or null when it may not start. */
+  const timeoutMs = (requestTimeoutMs: number): number | null => {
+    const now = dependencies.now();
+    if (attemptGraceEndsAt) {
+      const graceEnd = attemptGraceEndsAt();
+      return graceEnd === undefined
+        ? requestTimeoutMs
+        : Math.max(0, Math.min(requestTimeoutMs, graceEnd - now));
+    }
+    const left = jobWindowMs() - (now - started);
+    return left > 0 ? Math.min(requestTimeoutMs, left) : null;
+  };
 
   const send = async (
     credential: Credential,
@@ -124,19 +146,16 @@ export function createPublicationTransport(
     body?: Readonly<Record<string, string>>,
   ): Promise<Sent> => {
     const limits = publicationLimits();
-    const elapsed = dependencies.now() - started;
+    const timeout = timeoutMs(limits.requestTimeoutMs);
     if (
       used.requests >= limits.maxRequests ||
       used.bytes >= limits.maxTotalBytes ||
-      elapsed >= jobWindowMs()
+      timeout === null
     )
       return { kind: 'refused' };
     used.requests += 1;
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(),
-      Math.min(limits.requestTimeoutMs, jobWindowMs() - elapsed),
-    );
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const token = credential === 'app' ? dependencies.appToken : dependencies.githubToken;
       const response = await dependencies.fetch(url, {
@@ -340,5 +359,8 @@ export function createPublicationTransport(
         ),
     }),
     spent: () => Object.freeze({ ...used }),
+    beginAttempt: (graceEndsAt) => {
+      attemptGraceEndsAt = graceEndsAt;
+    },
   });
 }
