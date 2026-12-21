@@ -83,7 +83,12 @@ GitHub App token.
    decision digest and, in the shared workflow, the optional
    `job_timeout_minutes` input, which replaces the fixed 15-minute job
    timeout, a step timeout for the app token, and `create-github-app-token`
-   v3.4.0. No re-pin changes a permission, secret, or trigger.
+   v3.4.0. For the live trial
+   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+   it was re-pinned to `7a81512b1bb65402b356710912d4a4dd20fd5a60`, the passing
+   `main` revision that merges G1's switch to live publication (PR #580), so
+   the reviewer writes the `dependabot-review` status and its managed comment.
+   No re-pin changes a permission, secret, or trigger.
 
 ## Commands
 
