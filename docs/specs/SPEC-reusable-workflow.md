@@ -560,20 +560,28 @@ against their bounds and fit.
 **Text this amends,** each of which applies this amendment where they
 differ:
 
-- Requirement 8 and the **App token** bullet's permission list in this spec.
+- In this spec: the workflow sketch's app-token `with`, which lists two
+  `permission-*` keys; "both `permission-*` inputs are mandatory" in the
+  **App token** bullet, which becomes all three; requirement 8; and Success
+  Criterion 3, whose two-permission token is W1 #25's historical evidence.
+  R1's live rerun is the evidence for the three-permission token.
 - [Shared-review requirement 4](SPEC-shared-review.md#requirements):
   the App token adds `Pull requests: write`, because GitHub checks that
   permission for a comment on a pull request.
-- [T3's W1 dependency](SPEC-managed-comments.md) ("the already approved
-  `Issues: write` permission. No broader publication permission ... is
-  proposed").
-- [G1's objective](SPEC-review-publication.md#objective) ("with no new
-  service, secret, App permission, or consumer caller change"): the claim
-  backend still needs none; the comment write needs this one.
-- [R1 Assumption 4](SPEC-adoption-self.md) ("No re-pin changes a
-  permission, secret, or trigger"): the re-pin to the revision that merges
-  this amendment changes the App token's permissions, after R1's App
-  accepts `Pull requests: write`.
+- [T3's W1 dependency](SPEC-managed-comments.md#inputs-and-handoffs) ("the
+  already approved `Issues: write` permission. No broader publication
+  permission ... is proposed").
+- [G1's objective](SPEC-review-publication.md#objective) and its
+  restatement in the [capability map](README.md)'s review-publication entry
+  ("with no new service, secret, App permission, or ... caller change"): the
+  claim backend still needs none; the comment write needs this one.
+- [R1 Assumption 3](SPEC-adoption-self.md#assumptions-to-verify-during-inventory)
+  ("with issues and statuses write access"): it reads issues, pull requests
+  and statuses write once R1's App accepts the permission.
+- [R1 Assumption 4](SPEC-adoption-self.md#assumptions-to-verify-during-inventory)
+  ("No re-pin changes a permission, secret, or trigger"): the re-pin to the
+  revision that merges this amendment changes the App token's permissions,
+  after R1's App accepts `Pull requests: write`.
 
 **Success criteria.**
 
