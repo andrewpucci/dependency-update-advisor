@@ -282,9 +282,11 @@ By convention, specs are value-free: they cite a register entry as
 - [R1 self-adoption](SPEC-adoption-self.md) — approved for planning,
   2026-11-11; supporting consumer record for
   [#27](https://github.com/andrewpucci/dependency-update-advisor/issues/27)
-  in `repo-adoption`. W2 #26 is merged as a no-write rehearsal; live
-  publication and the claim backend remain gates for the live trial. A
-  [rehearsal evidence amendment](SPEC-adoption-self.md#rehearsal-evidence-amendment)
+  in `repo-adoption`. W2 #26 merged as a no-write rehearsal; G1's live
+  publication and claim backend are merged (#580), and the caller is
+  re-pinned to them for the live trial
+  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+  A [rehearsal evidence amendment](SPEC-adoption-self.md#rehearsal-evidence-amendment)
   for the #329 close-out rehearsal is approved for planning, 2026-11-15.
 - [Comment experience](SPEC-comment-experience.md) — approved supporting contract.
   A [comment capacity amendment](SPEC-comment-experience.md#comment-capacity-amendment)
@@ -444,9 +446,10 @@ By convention, specs are value-free: they cite a register entry as
   was approved as of 3a57d26 on 2026-12-20. Tasks 4 to 14 merged in
   [#578](https://github.com/andrewpucci/dependency-update-advisor/pull/578);
   Task 15 switches the action to live publication, so a commit from then on
-  publishes and a consumer stays no-write by pinning an earlier one. The R1
-  live trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
-  remains. Supporting contract
+  publishes and a consumer stays no-write by pinning an earlier one. R1's
+  caller is re-pinned to the Task 15 merge for the live trial
+  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
+  which also closes #282. Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the

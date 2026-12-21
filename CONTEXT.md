@@ -12,8 +12,8 @@ The shared workflow remains fail closed and the old reviewer stays active.
 [C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md) supplies its
 collectors' trusted roots.
 [G1 publication](docs/specs/SPEC-review-publication.md) (#576) makes the
-action write statuses and comments; R1 stays no-write on its SHA pin until
-the live trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+action write statuses and comments; R1's caller is pinned to it for the live
+trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
 
 [M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
 category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
