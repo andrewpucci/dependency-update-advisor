@@ -2370,3 +2370,73 @@ test('a watch response over its own cap reporting a moved head changes nothing',
   });
   expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
 });
+
+// Task 10: the injected pre-config step. The live runner supplies T3's stale-comment discovery
+// there; the rehearsal supplies none.
+
+test('runs the pre-config step after the claim and before the config is read, and hands its result off', async () => {
+  const { input, claims } = await setup({ evidence: 'changes' });
+  const order: string[] = [];
+  const claim = claims.claim.bind(claims);
+  const readRepository = input.snapshotReads.readRepository;
+  const result = await runReview({
+    ...input,
+    claims: {
+      ...claims,
+      claim: async (...args: Parameters<typeof claims.claim>) => {
+        order.push('claim');
+        return claim(...args);
+      },
+    },
+    snapshotReads: {
+      ...input.snapshotReads,
+      readRepository: async (...args) => {
+        order.push('config');
+        return readRepository(...args);
+      },
+    },
+    preConfig: async () => {
+      order.push('pre-config');
+      return { previousCommentIsStale: true };
+    },
+  });
+  expect(order.slice(0, 3)).toEqual(['claim', 'pre-config', 'config']);
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'complete',
+    preConfig: { previousCommentIsStale: true },
+  });
+});
+
+test.each([
+  ['fails', () => Promise.reject(new ReadFailure('timeout'))],
+  ['returns an indicator that is not a boolean', async () => ({ previousCommentIsStale: 'yes' })],
+])('omits the pre-config result when the step %s, and the run continues', async (_name, step) => {
+  const { input } = await setup();
+  const result = await runReview({
+    ...input,
+    preConfig: step as unknown as NonNullable<PipelineInput['preConfig']>,
+  });
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete', preConfig: {} });
+  if (result.kind !== 'handed-off') return;
+  expect(result.preConfig).not.toHaveProperty('previousCommentIsStale');
+});
+
+test('runs no pre-config step for a claim that does not succeed, and the rehearsal hands off none', async () => {
+  const first = await setup();
+  await runReview(first.input);
+  const { input } = await setup({ claims: first.claims });
+  let called = false;
+  await expect(
+    runReview({
+      ...input,
+      preConfig: async () => {
+        called = true;
+        return {};
+      },
+    }),
+  ).resolves.toEqual({ kind: 'skipped', reason: 'duplicate' });
+  expect(called).toBe(false);
+  const rehearsal = await runReview((await setup()).input);
+  expect(rehearsal).not.toHaveProperty('preConfig');
+});

@@ -39409,6 +39409,11 @@ async function runReview(input) {
 		}, limit("freshness.watchIntervalMs"));
 		watchTimer.unref();
 	};
+	let preConfig;
+	if (input.preConfig) {
+		const found = await input.preConfig(attempt.signal).catch(() => ({}));
+		preConfig = Object.freeze(typeof found.previousCommentIsStale === "boolean" ? { previousCommentIsStale: found.previousCommentIsStale } : {});
+	}
 	let outcome;
 	const watcher = setInterval(() => void owns().catch(() => void 0), input.ownershipWatchMs ?? 2e3);
 	watcher.unref();
@@ -39459,7 +39464,11 @@ async function runReview(input) {
 			kind: "not-eligible",
 			reason: "ownership"
 		};
-		return handedOff(input.sink, outcome, handoff.handoff, staleCause);
+		const result = handedOff(input.sink, outcome, handoff.handoff, staleCause);
+		return preConfig && result.kind === "handed-off" ? {
+			...result,
+			preConfig
+		} : result;
 	} catch {
 		return {
 			kind: "failed",

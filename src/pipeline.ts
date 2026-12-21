@@ -51,6 +51,9 @@ import { withTrustedSnapshot, type SnapshotReads } from './snapshot.js';
 // oxlint-disable-next-line limits/no-literal-limit -- an internal constant outside the register (see above)
 export const OWNERSHIP_WATCH_MS = 2_000;
 
+/** What the pre-config step found; a field it could not read is omitted. */
+export type PreConfigResult = Readonly<{ previousCommentIsStale?: boolean }>;
+
 export type PipelineInput = Readonly<{
   /** The trusted workflow_run event with its expected repository and workflow, or a holder of it. */
   event: unknown;
@@ -68,6 +71,12 @@ export type PipelineInput = Readonly<{
    * none, no watch runs.
    */
   watchReads?: FreshnessReads;
+  /**
+   * Runs after the claim's post-pending check and before the config is parsed. The live runner
+   * supplies T3's stale-comment discovery here (G1 requirement 13); the rehearsal supplies none. A
+   * step that fails only omits what it would have found.
+   */
+  preConfig?: (signal: AbortSignal) => Promise<PreConfigResult>;
   sink: RehearsalSink;
   /** Authenticated fetch for the consumer repository; the only holder of the read token. */
   githubFetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -92,6 +101,13 @@ export type PipelineInput = Readonly<{
   /** How often a pending request is checked against ownership; defaults to two seconds. */
   ownershipWatchMs?: number;
 }>;
+/**
+ * A hand-off as the publisher receives it in-process: the outcome, the comment body and step
+ * summary, and what the pre-config step found. None of it leaves the job except through the
+ * publisher's writes.
+ */
+export type PipelineHandoff = Extract<PipelineResult, { kind: 'handed-off' }>;
+
 export type PipelineResult =
   | Readonly<{ kind: 'skipped'; reason: 'ineligible' | 'obsolete' | 'duplicate' }>
   /** T2 stopped the pending write as obsolete or lost (G1 requirement 14 maps it by cause). */
@@ -133,6 +149,8 @@ export type PipelineResult =
       Readonly<{ outcome: 'model-unavailable'; modelUnavailableReason: ModelUnavailableReason }>);
 type HandedOff = Readonly<{
   kind: 'handed-off';
+  /** What the pre-config step found, present only when one ran. */
+  preConfig?: PreConfigResult;
   handoff: ReviewHandoff;
   /** A comment-ready body, only for a complete or accurately rendered incomplete review. */
   body: string | null;
@@ -388,6 +406,16 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     watchTimer.unref();
   };
 
+  let preConfig: PreConfigResult | undefined;
+  if (input.preConfig) {
+    const found: PreConfigResult = await input.preConfig(attempt.signal).catch(() => ({}));
+    preConfig = Object.freeze(
+      typeof found.previousCommentIsStale === 'boolean'
+        ? { previousCommentIsStale: found.previousCommentIsStale }
+        : {},
+    );
+  }
+
   let outcome: Outcome;
   // Ownership is also watched while a request is pending, so a lost attempt stops its work.
   const watcher = setInterval(
@@ -443,7 +471,8 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
       ...(outcome.kind === 'internal-failure' ? { stage: outcome.stage } : {}),
     });
     if (handoff.kind !== 'ready') return { kind: 'not-eligible', reason: 'ownership' };
-    return handedOff(input.sink, outcome, handoff.handoff, staleCause);
+    const result = handedOff(input.sink, outcome, handoff.handoff, staleCause);
+    return preConfig && result.kind === 'handed-off' ? { ...result, preConfig } : result;
   } catch {
     return { kind: 'failed', outcome: 'internal-failure', stage: 'handoff' };
   }
