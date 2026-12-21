@@ -291,25 +291,29 @@ test('reports an invalid trusted config as a recorded status-only failure', asyn
 });
 
 test('reports a failed file listing as recorded incomplete evidence', async () => {
-  const { stderr } = await start(liveGithub({ github: { filesFail: true } }));
+  const { stderr, code } = await start(liveGithub({ github: { filesFail: true } }));
   expect(stderr).toEqual([
     'dependabot-review: published incomplete-evidence; analysis 0 calls, max split depth 0; status failure.',
   ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
 });
 
 test('records a moved PR head as stale', async () => {
-  const { stderr } = await start(liveGithub({ github: { heads: [HEAD, NEXT] } }));
+  const { stderr, code } = await start(liveGithub({ github: { heads: [HEAD, NEXT] } }));
   expect(stderr).toEqual([
     'dependabot-review: run obsolete (head-moved); nothing more was published.',
   ]);
+  // A moved head leaves the job green: the newer head's run reviews it.
+  expect(code).toBe(0);
 });
 
 test('records no model key as model-unavailable without evidence requests', async () => {
   const github = liveGithub();
-  const { stderr } = await start(github, { INPUT_LLM_API_KEY: '' });
+  const { stderr, code } = await start(github, { INPUT_LLM_API_KEY: '' });
   expect(stderr).toEqual([
     'dependabot-review: published model-unavailable (no-key); status failure.',
   ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(github.sent.some(({ path }) => path.includes('/git/'))).toBe(false);
 });
 
@@ -320,10 +324,13 @@ test.each([
   [400, 'http-other'],
 ] as const)('names the %s model response as %s', async (status, reason) => {
   modelAnswers(async () => new Response('RAW_PROVIDER_BODY', { status }));
-  const { stderr } = await start(liveGithub({ github: { changes: await upstreamScenario() } }));
+  const { stderr, code } = await start(
+    liveGithub({ github: { changes: await upstreamScenario() } }),
+  );
   expect(stderr).toEqual([
     `dependabot-review: published model-unavailable (${reason}); analysis 1 call (0 ms), max split depth 0; status failure.`,
   ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain('RAW_PROVIDER_BODY');
 });
 
@@ -341,10 +348,13 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       unitIds: batch.unitIds,
       diagnostics: { provider: 'mistral' },
     })) as never);
-    const { stderr } = await start(liveGithub({ github: { changes: await upstreamScenario() } }));
+    const { stderr, code } = await start(
+      liveGithub({ github: { changes: await upstreamScenario() } }),
+    );
     expect(stderr).toEqual([
       `dependabot-review: published model-unavailable (${category}); analysis 1 call (0 ms), max split depth 0; status failure.`,
     ]);
+    expect(code).toBe(EXIT_CODE.recordedFailure);
   },
 );
 
@@ -352,10 +362,13 @@ test('names a throwing model as transport without echoing the exception text', a
   vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce(async () => {
     throw new Error(`${sentinel} sentinel-model-key`);
   });
-  const { stderr } = await start(liveGithub({ github: { changes: await upstreamScenario() } }));
+  const { stderr, code } = await start(
+    liveGithub({ github: { changes: await upstreamScenario() } }),
+  );
   expect(stderr).toEqual([
     'dependabot-review: published model-unavailable (transport); analysis 1 call (0 ms), max split depth 0; status failure.',
   ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain(sentinel);
 });
 
@@ -446,13 +459,14 @@ test('records a head that moved during a late model step as stale, not as a fail
     return Response.json({ ...body, head: { ...body.head, sha: NEXT } });
   };
   const stderr: string[] = [];
-  await runStartup((line) => stderr.push(line), environmentFor(), {
+  const code = await runStartup((line) => stderr.push(line), environmentFor(), {
     ...dependencies,
     fetch: moved,
   });
   expect(stderr).toEqual([
     'dependabot-review: run obsolete (head-moved); nothing more was published.',
   ]);
+  expect(code).toBe(0);
 });
 
 /** When the PR file list is read: 230,000 ms into the job, inside the evidence deadline. */
@@ -646,6 +660,7 @@ test('skips an ineligible event and a duplicate delivery', async () => {
   expect(skipped.stderr).toEqual([
     'dependabot-review: event skipped (ineligible); nothing was published.',
   ]);
+  expect(skipped.code).toBe(0);
   // The second delivery reads the first one's completed record on the same head.
   const github = liveGithub();
   await start(github);
@@ -659,7 +674,7 @@ test('skips an ineligible event and a duplicate delivery', async () => {
 test('offers no handoff when identity cannot be verified', async () => {
   const github = liveGithub();
   const base = github.fetch;
-  const { stderr } = await start(
+  const { stderr, code } = await start(
     github,
     {},
     {
@@ -670,6 +685,7 @@ test('offers no handoff when identity cannot be verified', async () => {
   expect(stderr).toEqual([
     'dependabot-review: no publishable handoff (verification); nothing was published.',
   ]);
+  expect(code).toBe(EXIT_CODE.errorBeforePending);
 });
 
 test.each([
@@ -782,8 +798,9 @@ test.each([
         analysisTiming,
       }) as never,
   );
-  const { stderr } = await start(liveGithub());
+  const { stderr, code } = await start(liveGithub());
   expect(stderr).toEqual([`dependabot-review: published complete; ${timing}; status success.`]);
+  expect(code).toBe(0);
 });
 
 test.each([
@@ -966,6 +983,8 @@ test('writes the full review to the file GITHUB_STEP_SUMMARY names, then success
   const directory = await fs.mkdtemp(join(tmpdir(), 'startup-summary-'));
   try {
     const path = join(directory, 'summary.md');
+    // An earlier step's summary already in the file stays: the review is appended after it.
+    await fs.writeFile(path, 'Earlier step\n');
     const { code, stderr } = await start(
       liveGithub(),
       { GITHUB_STEP_SUMMARY: path },
@@ -975,7 +994,7 @@ test('writes the full review to the file GITHUB_STEP_SUMMARY names, then success
       'dependabot-review: published complete; analysis 0 calls, max split depth 0; status success.',
     ]);
     expect(code).toBe(0);
-    await expect(fs.readFile(path, 'utf8')).resolves.toBe('Review summary');
+    await expect(fs.readFile(path, 'utf8')).resolves.toBe('Earlier step\nReview summary');
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

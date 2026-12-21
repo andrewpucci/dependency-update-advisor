@@ -643,9 +643,16 @@ test.each([
 ] as const)(
   'SIGINT then SIGTERM %s: the child makes exactly one attempt',
   async (_name, toChildToo) => {
-    // The comment write is held open while both signals arrive, so the attempt must wait for it.
+    // The comment write is held open while both signals arrive, so the attempt must wait for it:
+    // its failure write may arrive only after the held write is answered.
     let childPid: number | undefined;
+    const order: string[] = [];
     const result = await startLive({
+      respond: (url, request) => {
+        if (request.method === 'POST' && new URL(url).pathname.includes('/statuses/'))
+          order.push(`status ${(JSON.parse(String(request.body)) as { state: string }).state}`);
+        return undefined;
+      },
       hold: async (request, entryProcess) => {
         const path = new URL(request.url).pathname;
         if (request.method !== 'POST' || !path.endsWith('/issues/42/comments')) return;
@@ -659,8 +666,10 @@ test.each([
         await pause(300);
         signal('SIGTERM');
         await pause(300);
+        order.push('comment answered');
       },
     });
+    expect(order).toEqual(['status pending', 'comment answered', 'status failure']);
     expect(childPid).toBeDefined();
     expect(result.stderr).toBe('dependabot-review: job cancelled at comment; status failure.\n');
     // The entry process exits with the child's code; neither signal ended it.
