@@ -14,11 +14,25 @@ import { upstreamScenario } from '../tests/parity/upstream.js';
 import { uvMetadataScenario } from '../tests/parity/uv-metadata.js';
 import { analysisLimits } from './analysis/contract.js';
 import { analyzeMistralBatch } from './analysis/mistral.js';
-import type { EventReads, RepositoryIdentity, ReviewIdentity } from './event.js';
-import { createEventReads } from './adapters.js';
+import {
+  ReadFailure,
+  type EventReads,
+  type FreshnessReads,
+  type RepositoryIdentity,
+  type ReviewIdentity,
+} from './event.js';
+import { createEventReads, createWatchReads } from './adapters.js';
+import { createGithubTransport } from './runtime.js';
 import { createRehearsalSink } from './handoff.js';
 import { OWNERSHIP_WATCH_MS, runReview, type PipelineInput } from './pipeline.js';
-import { limit, withRunLimits } from './limits.js';
+import {
+  buildRegister,
+  definitionsOf,
+  limit,
+  REGISTER,
+  withRunLimits,
+  type LimitDefinition,
+} from './limits.js';
 import { runAtJobTimeout } from './budget.js';
 import {
   ASSESSMENT_FAILURE_REASONS,
@@ -616,7 +630,9 @@ test('a full run has at most evidence.readsInFlight evidence responses in flight
   expect(modelCalls.length).toBeGreaterThan(0);
   expect(githubCalls.length + publicCalls.length).toBeGreaterThan(1);
   expect(live).toBe(0);
-  expect(most).toBe(limit('evidence.readsInFlight'));
+  // One of the responses evidence.readsInFlight counts is the supersession watch's (G1 requirement
+  // 15), which this run does not start; the evidence reads hold the rest.
+  expect(most).toBe(limit('evidence.readsInFlight') - 1);
 });
 
 test('hands off a model failure as a status-only failure with no body', async () => {
@@ -1453,7 +1469,11 @@ test('the research quota reserve covers every GitHub read after research', async
   // Two rechecks follow research, before the model and at the end; nothing else reads GitHub.
   expect(after).toEqual(['run', 'pullRequest', 'comparison', 'run', 'pullRequest', 'comparison']);
   expect(githubCalls.length).toBe(gate.githubCalls);
-  expect(after).toHaveLength(limit('research.githubQuota.reserve'));
+  // Since G1 (#282) the reserve also keeps publication's 6 post-analysis check points and the
+  // supersession watch's reads, so the pipeline's own reads after research are an upper bound.
+  expect(
+    after.length + 6 * limit('freshness.readsPerCheck') + limit('freshness.watch.maxRequests'),
+  ).toBe(limit('research.githubQuota.reserve'));
 });
 
 test('hands research the injected wall clock', async () => {
@@ -1758,7 +1778,44 @@ test.each([
   },
 );
 
-test('hands off a moved head seen only by the evidence session as stale, not as a failure', async () => {
+test("names the cause of a moved head the evidence session saw with T1's final check", async () => {
+  // G1 requirement 14: a stale outcome whose source names no cause, here D1's session, runs the
+  // final freshness check, which a stale outcome skipped before G1; T1 confirms the move.
+  const healthy = (await setup()).input.githubFetch;
+  let sessionSawMove = false;
+  const moved = async (url: string, init: RequestInit) => {
+    if (new URL(url).pathname.endsWith('/pulls/42')) {
+      sessionSawMove = true;
+      const response = await healthy(url, init);
+      const body = (await response.json()) as { head: { sha: string } };
+      return Response.json({ ...body, head: { ...body.head, sha: NEXT } });
+    }
+    return healthy(url, init);
+  };
+  const { input } = await setup({ githubFetch: moved });
+  const readPullRequest: typeof input.eventReads.readPullRequest = async (repository, number) => {
+    const pr = (await input.eventReads.readPullRequest(repository, number)) as {
+      head: { sha: string };
+    };
+    return sessionSawMove ? { ...pr, head: { ...pr.head, sha: NEXT } } : pr;
+  };
+  const result = await runReview({
+    ...input,
+    eventReads: { ...input.eventReads, readPullRequest },
+  });
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'stale',
+    cause: 'head-moved',
+    body: null,
+    handoff: { status: 'none', comment: 'none' },
+  });
+  if (result.kind !== 'handed-off') return;
+  expect(result.handoff).not.toHaveProperty('stage');
+});
+
+test("fails a moved head only the evidence session saw, when T1's final check finds it current", async () => {
+  // G1 requirement 14: D1 and T1 disagree, which is an error rather than a stale hand-off.
   const healthy = (await setup()).input.githubFetch;
   const moved = async (url: string, init: RequestInit) => {
     if (new URL(url).pathname.endsWith('/pulls/42')) {
@@ -1769,15 +1826,12 @@ test('hands off a moved head seen only by the evidence session as stale, not as 
     return healthy(url, init);
   };
   const { input } = await setup({ githubFetch: moved });
-  const result = await runReview(input);
-  expect(result).toMatchObject({
+  await expect(runReview(input)).resolves.toMatchObject({
     kind: 'handed-off',
-    outcome: 'stale',
-    body: null,
-    handoff: { status: 'none', comment: 'none' },
+    outcome: 'internal-failure',
+    detail: { field: 'binding', reason: 'mismatch' },
+    handoff: { stage: 'freshness' },
   });
-  if (result.kind !== 'handed-off') return;
-  expect(result.handoff).not.toHaveProperty('stage');
 });
 
 test('starts no further request once ownership is lost during collection', async () => {
@@ -2037,3 +2091,282 @@ function failingModel(category: string) {
     })) as never,
   };
 }
+
+// G1 requirement 15: the supersession watch. These rows run it at test speed, with its interval and
+// any share injected, so its checks happen while a gated model call keeps work pending.
+
+/** Runs `work` with `values` in place of the register's, each as a fixed value. */
+function withValues<T>(values: Readonly<Record<string, number>>, work: () => T): T {
+  const definitions = definitionsOf(REGISTER).map((definition): LimitDefinition =>
+    definition.id in values
+      ? ({
+          id: definition.id,
+          value: values[definition.id]!,
+          unit: definition.unit,
+          protects: definition.protects,
+          effect: definition.effect,
+          basis: { kind: 'safety', reason: 'a test value' },
+          test: definition.test,
+        } as LimitDefinition)
+      : definition,
+  );
+  return withRunLimits({ definitions, register: buildRegister(definitions) }, work);
+}
+
+const FAST_WATCH = { 'freshness.watchIntervalMs': 1 };
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves once `condition` holds, checking every millisecond. */
+async function until(condition: () => boolean) {
+  while (!condition()) await pause(1);
+}
+
+/** Watch reads over T1's fixtures, counting the checks they start (each starts with the run). */
+function watchOver(options: { run?: () => Promise<unknown>; head?: () => string } = {}) {
+  const { run, pullRequest } = t1();
+  const counts = { checks: 0, reads: 0 };
+  const reads: FreshnessReads = {
+    readRun: async () => {
+      counts.checks += 1;
+      counts.reads += 1;
+      return options.run ? options.run() : run;
+    },
+    readPullRequest: async () => {
+      counts.reads += 1;
+      return pullRequest(options.head?.() ?? HEAD);
+    },
+    readComparison: async () => {
+      counts.reads += 1;
+      return { base_commit: { sha: BASE }, merge_base_commit: { sha: BASE } };
+    },
+  };
+  return { reads, counts };
+}
+
+/** Gates: each model, once called, records that its gate ran. */
+const gates = { ran: 0 };
+/** The pipeline's model, held at each call until `release` resolves. */
+function gatedModel(input: PipelineInput, release: () => Promise<void>): PipelineInput['model'] {
+  const model = input.model!;
+  return {
+    ...model,
+    analyze: (async (...args: Parameters<typeof model.analyze>) => {
+      gates.ran += 1;
+      await release();
+      return model.analyze(...args);
+    }) as typeof model.analyze,
+  };
+}
+
+test.each([
+  ['a failed read', () => Promise.reject(new ReadFailure('timeout'))],
+  ['a run read that does not parse', () => Promise.resolve({})],
+])('the watch changes nothing on %s, and the run completes', async (_name, run) => {
+  const watch = watchOver({ run });
+  const { input } = await setup({ evidence: 'changes' });
+  gates.ran = 0;
+  const result = await withValues(FAST_WATCH, () =>
+    runReview({
+      ...input,
+      watchReads: watch.reads,
+      model: gatedModel(input, () => until(() => watch.counts.checks >= 2)),
+    }),
+  );
+  expect(gates.ran).toBeGreaterThan(0);
+  expect(watch.counts.checks).toBeGreaterThanOrEqual(2);
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});
+
+test('stops a run whose head moves during the model call, aborting it and handing nothing off', async () => {
+  // The model call settles only when aborted, so a watch that never aborts it hangs this test.
+  let modelPending = false;
+  const watch = watchOver({ head: () => (modelPending ? NEXT : HEAD) });
+  const { input, sink } = await setup({ evidence: 'changes' });
+  let aborted = false;
+  const model = input.model!;
+  const hanging = (async (_batch: unknown, options: { signal?: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      modelPending = true;
+      options.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('aborted'));
+      });
+    })) as unknown as typeof model.analyze;
+  const result = await withValues(FAST_WATCH, () =>
+    runReview({ ...input, watchReads: watch.reads, model: { ...model, analyze: hanging } }),
+  );
+  expect(aborted).toBe(true);
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'stale',
+    cause: 'head-moved',
+    body: null,
+    handoff: { status: 'none', comment: 'none' },
+  });
+  expect(sink.traces().map((trace) => trace.kind)).toEqual(['stale']);
+});
+
+test('stops a run when a newer CI attempt queues behind it, and skips the older one that comes later', async () => {
+  const { run } = t1();
+  const newer = { ...run, run_attempt: 2 };
+  let modelPending = false;
+  const watch = watchOver({ run: async () => (modelPending ? newer : run) });
+  const queued = await setup({ evidence: 'changes' });
+  const model = queued.input.model!;
+  const hanging = (async (_batch: unknown, options: { signal?: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      modelPending = true;
+      options.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    })) as unknown as typeof model.analyze;
+  await expect(
+    withValues(FAST_WATCH, () =>
+      runReview({
+        ...queued.input,
+        watchReads: watch.reads,
+        model: { ...model, analyze: hanging },
+      }),
+    ),
+  ).resolves.toMatchObject({ kind: 'handed-off', outcome: 'stale', cause: 'newer-attempt' });
+  // The newer attempt went first: T1 sees it before any claim, so the older run skips.
+  const later = await setup({ evidence: 'changes' });
+  await expect(
+    runReview({
+      ...later.input,
+      eventReads: { ...later.input.eventReads, readRun: async () => newer },
+    }),
+  ).resolves.toEqual({ kind: 'skipped', reason: 'obsolete' });
+});
+
+test('the watch attempts exactly freshness.watchChecks checks while work stays pending', async () => {
+  const watch = watchOver();
+  const { input } = await setup({ evidence: 'changes' });
+  const checks = 3;
+  gates.ran = 0;
+  const result = await withValues({ ...FAST_WATCH, 'freshness.watchChecks': checks }, () =>
+    runReview({
+      ...input,
+      watchReads: watch.reads,
+      model: gatedModel(input, async () => {
+        await until(() => watch.counts.checks >= checks);
+        // Many more intervals pass with work still pending; no further check starts.
+        await pause(30);
+      }),
+    }),
+  );
+  expect(gates.ran).toBeGreaterThan(0);
+  expect(watch.counts.checks).toBe(checks);
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});
+
+test('starts no second watch read while the first is unsettled past the interval', async () => {
+  let settle: (value: unknown) => void = () => undefined;
+  const { run } = t1();
+  const watch = watchOver({
+    run: () =>
+      watch.counts.checks === 1
+        ? new Promise((resolve) => (settle = resolve))
+        : Promise.resolve(run),
+  });
+  const { input } = await setup({ evidence: 'changes' });
+  let readsWhileUnsettled = -1;
+  gates.ran = 0;
+  const result = await withValues(FAST_WATCH, () =>
+    runReview({
+      ...input,
+      watchReads: watch.reads,
+      model: gatedModel(input, async () => {
+        await until(() => watch.counts.checks >= 1);
+        await pause(30);
+        readsWhileUnsettled = watch.counts.reads;
+        settle(run);
+      }),
+    }),
+  );
+  expect(gates.ran).toBeGreaterThan(0);
+  expect(readsWhileUnsettled).toBe(1);
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});
+
+/**
+ * A run whose T1 reads and watch reads go through the real GitHub transport over T1's fixtures.
+ * While the model call is pending only the watch reads, so `watchPullRequest` stages what it sees.
+ */
+async function realTransportRun(options: {
+  values?: Readonly<Record<string, number>>;
+  watchPullRequest?: () => Response;
+  releaseWhen: (seen: {
+    watchPullReads: number;
+    spent: ReturnType<typeof createGithubTransport>['spent'];
+  }) => boolean;
+}) {
+  const { run, pullRequest } = t1();
+  let modelPending = false;
+  let watchPullReads = 0;
+  const serve = async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/actions/workflows/301'))
+      return Response.json({ id: 301, path: '.github/workflows/ci.yml' });
+    if (path.endsWith('/actions/runs/401')) return Response.json(run);
+    if (path.endsWith('/pulls/42')) {
+      if (modelPending) {
+        watchPullReads += 1;
+        if (options.watchPullRequest) return options.watchPullRequest();
+      }
+      return Response.json(pullRequest(HEAD));
+    }
+    if (path.includes('/compare/'))
+      return Response.json({ base_commit: { sha: BASE }, merge_base_commit: { sha: BASE } });
+    return new Response(null, { status: 404 });
+  };
+  const transport = createGithubTransport({ token: 'read-token', fetch: serve, now: () => 0 });
+  const { input, claims } = await setup({ evidence: 'changes' });
+  const own = { reads: 0 };
+  gates.ran = 0;
+  const counted = createEventReads(transport, claims);
+  const eventReads: EventReads = {
+    ...counted,
+    readWorkflow: (...args) => (own.reads++, counted.readWorkflow(...args)),
+    readRun: (...args) => (own.reads++, counted.readRun(...args)),
+    readPullRequest: (...args) => (own.reads++, counted.readPullRequest(...args)),
+    readComparison: (...args) => (own.reads++, counted.readComparison(...args)),
+  };
+  const result = await withValues({ ...FAST_WATCH, ...options.values }, () =>
+    runReview({
+      ...input,
+      eventReads,
+      watchReads: createWatchReads(transport),
+      model: gatedModel(input, async () => {
+        modelPending = true;
+        await until(() => options.releaseWhen({ watchPullReads, spent: transport.spent }));
+        modelPending = false;
+      }),
+    }),
+  );
+  expect(gates.ran).toBeGreaterThan(0);
+  return { result, transport, own };
+}
+
+test("a failed or refused watch read leaves the run going and the checkpoints' share untouched", async () => {
+  // The watch share is injected smaller so it runs out; the checkpoints' share stays at register
+  // size and spends exactly the pipeline's own reads.
+  const { result, transport, own } = await realTransportRun({
+    values: { 'freshness.watch.maxRequests': 4 },
+    releaseWhen: ({ spent }) => spent().watch.requests >= 6,
+  });
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+  expect(transport.spent().watch.requests).toBeGreaterThanOrEqual(6);
+  expect(transport.spent().freshness.requests).toBe(own.reads);
+});
+
+test('a watch response over its own cap reporting a moved head changes nothing', async () => {
+  // Sized between the watch cap and the GitHub cap, so a watch without its own cap reads the moved
+  // head and stops the run.
+  const { pullRequest } = t1();
+  const body = JSON.stringify({ ...pullRequest(NEXT), pad: '' });
+  const size = (limit('freshness.watch.maxResponseBytes') + limit('github.maxResponseBytes')) / 2;
+  const padded = body.replace('"pad":""', `"pad":"${'x'.repeat(size - body.length)}"`);
+  const { result } = await realTransportRun({
+    watchPullRequest: () => new Response(padded, { status: 200 }),
+    releaseWhen: ({ watchPullReads }) => watchPullReads >= 2,
+  });
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});

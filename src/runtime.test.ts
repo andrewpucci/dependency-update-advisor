@@ -276,6 +276,7 @@ test('fails closed on a rate limit, redirect, or aggregate request budget', asyn
   expect(w2GithubLimits()).toEqual({
     snapshot: { maxRequests: 200, maxTotalBytes: 9 * 1024 * 1024 },
     freshness: { maxRequests: 17, maxTotalBytes: 17 * 1024 * 1024 },
+    watch: { maxRequests: 54, maxTotalBytes: 54 * 512 * 1024, maxResponseBytes: 512 * 1024 },
     maxResponseBytes: 1024 * 1024,
     requestTimeoutMs: 11_639,
     totalTimeoutMs: 240_000,
@@ -753,4 +754,81 @@ test('limits.evidenceBytes.snapshot below its default: the snapshot bytes stop a
     await expect(snapshotRead(transport)).resolves.toEqual(budget);
     await expect(freshnessRead(transport)).resolves.toMatchObject({ kind: 'available' });
   });
+});
+
+const WATCH_REPOSITORY = Object.freeze({ id: 101, owner: 'example', name: 'consumer' });
+
+test("the watch share is its own: refused past its size, apart from the checkpoints' share", async () => {
+  // G1 requirement 15: the watch's reads never spend the checkpoints' freshness share, and its own
+  // share refuses a read past freshness.watch.maxRequests without sending it.
+  const sent: string[] = [];
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => 0,
+    fetch: async (url) => {
+      sent.push(url);
+      return Response.json({ id: 401 });
+    },
+  });
+  const watchReads = limit('freshness.watch.maxRequests');
+  for (let index = 0; index < watchReads; index += 1)
+    await expect(transport.watch.readRun(WATCH_REPOSITORY, 401)).resolves.toMatchObject({
+      kind: 'available',
+    });
+  await expect(transport.watch.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  expect(sent).toHaveLength(watchReads);
+  expect(transport.spent().freshness).toEqual({ requests: 0, bytes: 0 });
+  await expect(transport.readRun(WATCH_REPOSITORY, 401)).resolves.toMatchObject({
+    kind: 'available',
+  });
+  expect(transport.spent().freshness.requests).toBe(1);
+  expect(transport.spent().watch.bytes).toBeLessThanOrEqual(limit('freshness.watch.maxTotalBytes'));
+});
+
+test('refuses a watch response over its own cap, below the GitHub response cap', async () => {
+  // A moved head padded between the watch cap and the GitHub cap: the checkpoints read it, the
+  // watch refuses it, and the watch stops reading at its cap.
+  const chunk = 64 * 1024;
+  const size = (limit('freshness.watch.maxResponseBytes') + limit('github.maxResponseBytes')) / 2;
+  expect(size).toBeGreaterThan(limit('freshness.watch.maxResponseBytes'));
+  expect(size).toBeLessThan(limit('github.maxResponseBytes'));
+  const body = JSON.stringify({ number: 42, head: { sha: 'c'.repeat(40) }, pad: '' });
+  const padded = body.replace('"pad":""', `"pad":"${'x'.repeat(size - body.length)}"`);
+  let consumed = 0;
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => 0,
+    fetch: async () => {
+      const bytes = new TextEncoder().encode(padded);
+      let offset = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= bytes.length) return controller.close();
+            const next = bytes.subarray(offset, offset + chunk);
+            offset += next.length;
+            consumed += next.length;
+            controller.enqueue(next);
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  await expect(transport.watch.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // The read stops at the cap: the chunk that crossed it, plus the one the stream pulls ahead.
+  expect(consumed).toBeLessThanOrEqual(limit('freshness.watch.maxResponseBytes') + 2 * chunk);
+  expect(consumed).toBeLessThan(size);
+  consumed = 0;
+  await expect(transport.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toMatchObject({
+    kind: 'available',
+    value: { head: { sha: 'c'.repeat(40) } },
+  });
+  expect(consumed).toBe(size);
 });

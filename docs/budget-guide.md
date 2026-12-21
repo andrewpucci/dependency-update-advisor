@@ -61,7 +61,7 @@ own rules, under [Workflow input](#workflow-input).
 - Register entry: `limit:packet.changes`.
 - Default: 128.
 - Minimum: 1.
-- Maximum: `limit:packet.changesMax`: 560 with every other setting at its
+- Maximum: `limit:packet.changesMax`: 558 with every other setting at its
   default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`.
 - Why change it: Raise it when PRs you want reviewed are rejected for having too
@@ -204,7 +204,7 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: 1.
 - Maximum: `limit:job.maxEvidenceDeadlineMs`, which is 533,516 milliseconds at
   the defaults. Another bound, a joint maximum or the packet floor, is reached
-  first: 425,751 milliseconds with every other setting at its default.
+  first: 424,916 milliseconds with every other setting at its default.
 - Derived from the job timeout: its bounds derive from `job_timeout_minutes`,
   and `job_timeout_minutes`'s minimum derives from it.
 - Why change it: Raise it when evidence is not checked within the review's
@@ -227,7 +227,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 200.
 - Minimum: `limit:snapshot.fixedReads`, which is 7 at the defaults.
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
-  [Joint maximums](#joint-maximums)): 567 with every other setting at its
+  [Joint maximums](#joint-maximums)): 488 with every other setting at its
   default.
 - Why change it: Raise it when the review can't read all the repository files it
   needs, as happens with deep paths, at the cost of quota. Lower it to spend
@@ -241,7 +241,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 160.
 - Minimum: 1.
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
-  [Joint maximums](#joint-maximums)): 527 with every other setting at its
+  [Joint maximums](#joint-maximums)): 448 with every other setting at its
   default.
 - Why change it: Raise it when the review can't read all of a PR's lockfiles and
   workflow files, at the cost of quota; it must leave room for
@@ -256,7 +256,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 240.
 - Minimum: 1.
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
-  [Joint maximums](#joint-maximums)): 607 with every other setting at its
+  [Joint maximums](#joint-maximums)): 528 with every other setting at its
   default.
 - Why change it: Raise it when release notes go unchecked on PRs that update
   many packages together, at the cost of quota and time. Lower it to spend less
@@ -273,7 +273,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 16.
 - Minimum: 1.
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
-  [Joint maximums](#joint-maximums)): 383 with every other setting at its
+  [Joint maximums](#joint-maximums)): 304 with every other setting at its
   default.
 - Why change it: Raise it when GitHub Actions upstream checks go unchecked on
   PRs that update many actions, at the cost of quota. Lower it to spend less
@@ -296,8 +296,8 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 9,437,184 bytes (9 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 71,053,533 bytes with every other
-  setting at its default.
+  (see [Joint maximums](#joint-maximums)): 70,748,160 bytes (69,090 KiB) with
+  every other setting at its default.
 - Why change it: Raise it when the review can't read all the repository files it
   needs on a large repository. Lower it to leave more memory for the review
   packet.
@@ -312,8 +312,8 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: `limit:w2.session.maxResponseBytes`, which is 1,048,576 bytes (1 MiB)
   at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 74,199,261 bytes with every other
-  setting at its default.
+  (see [Joint maximums](#joint-maximums)): 73,893,888 bytes (72,162 KiB) with
+  every other setting at its default.
 - Why change it: Raise it when the review stops reading a PR's lockfiles or
   workflow files because they are large. Lower it to leave more memory for the
   review packet.
@@ -327,7 +327,7 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: `limit:evidence.envelope.maxResponseBytes`, which is 1,048,576 bytes
   (1 MiB) at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 34,448,989 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 34,296,302 bytes with every other
   setting at its default.
 - Why change it: Raise it when npm package details are not checked within the
   review's limits. Lower it to leave more memory for the review packet.
@@ -340,7 +340,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 5,242,880 bytes (5 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 35,497,565 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 35,344,878 bytes with every other
   setting at its default.
 - Why change it: Raise it when security advisories are not checked within the
   review's limits. Lower it to leave more memory for the review packet.
@@ -354,7 +354,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 1,572,864 bytes (1,536 KiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 31,827,549 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 31,674,862 bytes with every other
   setting at its default.
 - Why change it: Raise it when the malware check is not completed within the
   review's limits. Lower it to leave more memory for the review packet.
@@ -385,7 +385,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 2,097,152 bytes (2 MiB).
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 32,351,837 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 32,199,150 bytes with every other
   setting at its default.
 - Why change it: Raise it when npm registry policy checks are not completed
   within the review's limits. Lower it to leave more memory for the review
@@ -401,7 +401,7 @@ own rules, under [Workflow input](#workflow-input).
 - Minimum: `limit:evidence.envelope.maxResponseBytes`, which is 1,048,576 bytes
   (1 MiB) at the defaults.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 31,303,261 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 31,150,574 bytes with every other
   setting at its default.
 - Why change it: Raise it when GitHub Actions upstream checks stop on large
   responses. Lower it to leave more memory for the review packet.
@@ -414,7 +414,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 63,616,349 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 63,310,976 bytes with every other
   setting at its default.
 - Why change it: Raise it when the review stops reading a PR's files because it
   has kept as much as this allows. Lower it to leave more memory for the review
@@ -429,7 +429,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 63,616,349 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 63,310,976 bytes with every other
   setting at its default.
 - Why change it: Raise it when the list of a PR's npm package changes is cut
   short. Lower it to leave more memory for the review packet.
@@ -443,7 +443,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 63,616,349 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 63,310,976 bytes with every other
   setting at its default.
 - Why change it: Raise it when the list of a PR's GitHub Actions changes is cut
   short. Lower it to leave more memory for the review packet.
@@ -457,7 +457,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 1,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 62,616,349 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 62,310,976 bytes with every other
   setting at its default.
 - Why change it: Raise it when the list of a PR's uv package changes is cut
   short. Lower it to leave more memory for the review packet.
@@ -471,7 +471,7 @@ own rules, under [Workflow input](#workflow-input).
 - Default: 2,000,000 bytes.
 - Minimum: 1.
 - Maximum: `limit:runner.maxEvidenceRetainedBytes`, shared with other settings
-  (see [Joint maximums](#joint-maximums)): 63,616,349 bytes with every other
+  (see [Joint maximums](#joint-maximums)): 63,310,976 bytes with every other
   setting at its default.
 - Why change it: Raise it when the review can't work out how the changed
   packages depend on each other, or drops the proof of how they do. Lower it to
@@ -501,7 +501,7 @@ own rules, under [Workflow input](#workflow-input).
 - Register entry: `limit:analysis.completionTokens`.
 - Default: 16,384 tokens.
 - Minimum: 1.
-- Maximum: `limit:analysis.completionTokensMax`: 66,765 tokens with every other
+- Maximum: `limit:analysis.completionTokensMax`: 66,679 tokens with every other
   setting at its default.
 - Why change it: Raise it when a model that reasons at length has its replies
   cut off. Each raise costs more output per call, which you pay for, and more
@@ -602,14 +602,14 @@ own rules, under [Workflow input](#workflow-input).
 
 ## Joint maximums
 
-`limit:github.token.requestCapMax`, 983 at the defaults, bounds the sum of:
+`limit:github.token.requestCapMax`, 904 at the defaults, bounds the sum of:
 
 - `limits.githubRequests.snapshot`
 - `limits.githubRequests.session`
 - `limits.githubRequests.upstream`
 - `limits.githubRequests.signalsUpstream`
 
-`limit:runner.maxEvidenceRetainedBytes`, 106,792,221 bytes at the defaults,
+`limit:runner.maxEvidenceRetainedBytes`, 106,486,848 bytes at the defaults,
 bounds the sum of:
 
 - `limits.evidenceBytes.snapshot`

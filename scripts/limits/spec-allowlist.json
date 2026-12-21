@@ -394,5 +394,23 @@
     "line": "[scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)",
     "values": [115],
     "reason": "name: a link anchor naming the scenario's pull request numbers (115 to 118 and 120), not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-actions-inventory.md",
+    "line": "composition: C4 `x: {` with 60,000 commas measured 35 ms `budget` before and",
+    "values": [60000],
+    "reason": "measurement: a C4 composition of 60,000 commas, not a register value; coincides with freshness.watchIntervalMs (G1, #282)"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "of 2,280.4 ms), and 3,638.0 ms on the most reads at the longest deadline (78%",
+    "values": [78],
+    "reason": "a percentage of a measured run, not a register value; coincides with research.githubQuota.reserve (G1, #282)"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "| A quarter of the deadline                                      | 60,000 ms | 132,025.25 ms    |",
+    "values": [60000],
+    "reason": "a quarter of a 240,000 ms deadline in a measurement table, not a register value; coincides with freshness.watchIntervalMs (G1, #282)"
   }
 ]

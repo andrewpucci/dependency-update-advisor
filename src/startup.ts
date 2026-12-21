@@ -11,7 +11,12 @@ import { canonicalLicense } from './evidence/policy-signals-licenses.js';
 import { readToml } from './evidence/uv-toml.js';
 import { compareUpstreamVersions } from './evidence/upstream-version.js';
 import fs from 'node:fs/promises';
-import { authenticatedFetch, createEventReads, researchFetchWithToken } from './adapters.js';
+import {
+  authenticatedFetch,
+  createEventReads,
+  createWatchReads,
+  researchFetchWithToken,
+} from './adapters.js';
 import { createRehearsalSink, type RehearsalSink } from './handoff.js';
 import {
   holdEvent,
@@ -257,6 +262,7 @@ async function review(
       repository: runtime.repository,
       llmApiKey: runtime.llmApiKey,
       eventReads: createEventReads(transport, claims),
+      watchReads: createWatchReads(transport),
       snapshotReads: createGithubSnapshotReads(transport),
       claims,
       sink,

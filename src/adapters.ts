@@ -1,4 +1,4 @@
-import { ReadFailure, type EventReads, type ReviewIdentity } from './event.js';
+import { ReadFailure, type EventReads, type FreshnessReads, type ReviewIdentity } from './event.js';
 import type { GithubRead, GithubTransport } from './runtime.js';
 import type { ClaimStore, OwnedClaim } from './review.js';
 
@@ -50,6 +50,22 @@ export function createOwnershipReader(
     if (read.kind === 'lost') return Object.freeze({ identity: claim.identity, state: 'lost' });
     throw new OwnershipReadError();
   };
+}
+
+/** The supersession watch's freshness reads, which throw on any failure as T1's reads do. */
+export function createWatchReads(transport: Pick<GithubTransport, 'watch'>): FreshnessReads {
+  const value = async (read: Promise<GithubRead>): Promise<unknown> => {
+    const result = await read;
+    if (result.kind !== 'available') throw new ReadFailure(result.reason);
+    return result.value;
+  };
+  return Object.freeze({
+    readRun: (repository, runId) => value(transport.watch.readRun(repository, runId)),
+    readPullRequest: (repository, pullNumber) =>
+      value(transport.watch.readPullRequest(repository, pullNumber)),
+    readComparison: (repository, base, head) =>
+      value(transport.watch.readComparison(repository, base, head)),
+  });
 }
 
 function httpsUrl(url: string): URL {

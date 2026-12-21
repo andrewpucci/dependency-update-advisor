@@ -1979,7 +1979,7 @@ const DEFINITIONS = [
 		"runner.analysisMsPerChange",
 		"runner.analysisCountChanges",
 		"runner.analysisExponentChanges"
-	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (533,516 ÷ 10 ÷ 30,476.16)^(1/1.83) = 782, so the cap binds at 576 (777 before G1's 21-minute default and publication reserve, #282). No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 560 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (560 ÷ 576)^1.83 = 289,448 ms, about 54% of limit:analysis.maxAnalysisMs (533,516 ms at the defaults), which leaves about 244 s for model calls (55% and 239 s at 528,101 ms, before G1's 21-minute default and publication reserve, #282; 565 changes, 56% and 230 s before limit:runner.baselineBytes was re-measured on 2026-11-30; 543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
+	], analysisTimeMaximum, `The time maximum of the change setting (analysisTimeMaximum in src/limits.ts): the largest change count whose deterministic analysis CPU (unit forming, batch preparation, validation of stub replies and render, which no model latency shortens), on the cost curve through limit:runner.analysisCountChanges changes at limit:runner.analysisMsPerChange each, growing as the count to the power limit:runner.analysisExponentChanges, takes at most limit:analysis.maxAnalysisMs on a runner HARM_SLOWER_RUNNER (10) times slower, the allowance of #467, with no share of the analysis time reserved: count × (analysis time ÷ 10 ÷ (cost × count))^(1/exponent), rounded down, and never above limit:runner.analysisCountChanges, so the curve is never extrapolated beyond the largest count timed: its local slope steepens there (2.54 from 384 to 576 changes against the fitted 1.83). At the defaults the curve gives 576 × (533,516 ÷ 10 ÷ 30,476.16)^(1/1.83) = 782, so the cap binds at 576 (777 before G1's 21-minute default and publication reserve, #282). No share is reserved, so the CPU takes time from the model calls: at the setting maximum, 558 changes, the fitted CPU on the slower runner is 10 × 30,476.16 × (558 ÷ 576)^1.83 = 287,559 ms, about 54% of limit:analysis.maxAnalysisMs (533,516 ms at the defaults), which leaves about 246 s for model calls (560 changes, 289,448 ms and 244 s before G1 counted the supersession watch's response and a comment-list response in the heap, #282; 55% and 239 s at 528,101 ms, before G1's 21-minute default and publication reserve, #282; 565 changes, 56% and 230 s before limit:runner.baselineBytes was re-measured on 2026-11-30; 543 changes, 52% and 251 s before the publish-time share left the retained state, #480). Units the analysis deadline stops before are recorded unattempted with category deadline, and the review fails closed on them rather than assessing them. It follows the evidence deadline setting through the analysis time. ${L11_D1B_TIME_APPROVAL}.`, {
 		protects: "Keeps an adopter setting of the change cap from admitting a PR whose analysis CPU alone, on a slower runner, would spend the analysis time the job guarantees.",
 		effect: "Not enforced. limit:packet.changesMax is at most this count.",
 		test: "src/limits.test.ts > the analysis time maximum recomputes from the recorded timings"
@@ -2170,10 +2170,11 @@ const DEFINITIONS = [
 				"context.maxSourceFileBytes",
 				"analysis.maxConcurrentCalls",
 				"analysis.responseBytes",
-				"startup.maxEventBytes"
+				"startup.maxEventBytes",
+				"publication.commentList.maxResponseBytes"
 			],
-			formula: (cache, inFlight, response, blob, file, source, calls, reply, event) => cache + inFlight * 2 * (response + Math.max(blob, file, source)) + calls * 2 * reply + 2 * event + 1,
-			description: "Every off-heap buffer the register bounds, summed over both phases because an ArrayBuffer is freed only by a later collection: the research cache bodies (limit:research.cache.maxTotalBytes, Uint8Array, src/evidence/research-cache.ts:106); for each evidence read in flight (limit:evidence.readsInFlight), its body chunks and their concatenation (2 × limit:evidence.envelope.maxResponseBytes, for example src/github-read.ts:412) and the largest decoded file with its copy (2 × the largest of limit:snapshot.maxBlobBytes, src/snapshot.ts:119; limit:w2.session.maxFileBytes; limit:context.maxSourceFileBytes, src/context.ts:494); and for each model call in flight, its reply chunks and their concatenation (2 × limit:analysis.responseBytes, src/analysis/mistral.ts:199-211); and the event read buffer, at most limit:startup.maxEventBytes plus one probe byte (src/startup.ts readBoundedEvent, sized from the file since the item 11 review follow-up), added by L11 item 11(b) on 2026-11-28, and its decoded text, limit:startup.maxEventBytes more, which V8 keeps outside its heap as an external string when the event is ASCII (npm run probe:parse-cost -- event, textExternalBytes 25,000,000 on 2026-11-28 under Node 24.22.3), added by the item 11 review follow-up. Approved by the maintainer on 2026-11-27 (L11, #383)."
+			formula: (cache, inFlight, response, blob, file, source, calls, reply, event, comments) => cache + inFlight * 2 * (response + Math.max(blob, file, source)) + calls * 2 * reply + 2 * event + 1 + 2 * comments,
+			description: "Every off-heap buffer the register bounds, summed over both phases because an ArrayBuffer is freed only by a later collection: the research cache bodies (limit:research.cache.maxTotalBytes, Uint8Array, src/evidence/research-cache.ts:106); for each evidence read in flight (limit:evidence.readsInFlight), its body chunks and their concatenation (2 × limit:evidence.envelope.maxResponseBytes, for example src/github-read.ts:412) and the largest decoded file with its copy (2 × the largest of limit:snapshot.maxBlobBytes, src/snapshot.ts:119; limit:w2.session.maxFileBytes; limit:context.maxSourceFileBytes, src/context.ts:494); and for each model call in flight, its reply chunks and their concatenation (2 × limit:analysis.responseBytes, src/analysis/mistral.ts:199-211); and the event read buffer, at most limit:startup.maxEventBytes plus one probe byte (src/startup.ts readBoundedEvent, sized from the file since the item 11 review follow-up), added by L11 item 11(b) on 2026-11-28, and its decoded text, limit:startup.maxEventBytes more, which V8 keeps outside its heap as an external string when the event is ASCII (npm run probe:parse-cost -- event, textExternalBytes 25,000,000 on 2026-11-28 under Node 24.22.3), added by the item 11 review follow-up. Approved by the maintainer on 2026-11-27 (L11, #383). G1 (#282) adds one publication comment-list response's chunks and their concatenation (2 × limit:publication.commentList.maxResponseBytes, src/runtime.ts boundedBody), since publication reads one at a time (G1 planning duty 4). Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)."
 		},
 		test: "src/limits.test.ts > the runner heap derives from runner memory less what is not old generation"
 	},
@@ -2285,7 +2286,7 @@ const DEFINITIONS = [
 			perChange
 		};
 		return largestAtFloor(Math.min(measured, timeMax), 0, (changes) => packetMarginAtChanges(heap, inputs, changes));
-	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 561, the smallest of the three terms: the floor rule gives 561, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 562 changes the floor (73,302,710 bytes) passes the packet cap (73,101,793 bytes). The floor rule gave 565 before limit:runner.baselineBytes was re-measured (2026-11-30): at 566 changes the floor (73,824,314 bytes) passed the packet cap (73,791,194 bytes). The floor rule gave 543 before the npm publish-time byte share left the retained evidence state and the research cache total (#480, 2026-11-29): at 544 changes the floor (70,955,492 bytes) passed the packet cap (70,790,558), while the analysis phase still left 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
+	}, `The hard maximum of the change setting: the largest change count at which limit:packet.bytes stays at or above limit:packet.floorBytes, with every other setting at its default (the floor rule, SPEC-limit-register section 5), and never above limit:runner.unitExpansionMaxChanges, the largest count the expansion heap was measured at, so the measured bound is never extrapolated. More changes raise the floor by about 130 KB each, raise limit:runner.unitExpansionHeapBytes with the square of the count, and raise the metadata byte share by its eligible rate, which takes off-heap memory and retained evidence heap (packetMarginAtChanges in src/limits.ts). It is also never above limit:packet.changesTimeMax, the time maximum, so the analysis CPU of the costliest measured shape fits the guaranteed analysis time on a runner 10 times slower. At the defaults it is 558, the smallest of the three terms: the floor rule gives 558, limit:runner.unitExpansionMaxChanges 576 and limit:packet.changesTimeMax 576 (its curve, capped at the largest count timed). The evidence phase binds: at 559 changes the floor (72,911,507 bytes) passes the packet cap (72,833,432 bytes). The floor rule gave 560 before G1 counted the supersession watch's response in limit:evidence.readsInFlight and one publication comment-list response in limit:runner.offHeapBytes (#282). The floor rule gave 565 before limit:runner.baselineBytes was re-measured (2026-11-30): at 566 changes the floor (73,824,314 bytes) passed the packet cap (73,791,194 bytes). The floor rule gave 543 before the npm publish-time byte share left the retained evidence state and the research cache total (#480, 2026-11-29): at 544 changes the floor (70,955,492 bytes) passed the packet cap (70,790,558), while the analysis phase still left 189,868,360. It is above the change count at which the largest-expansion brief passes the comment and step-summary caps, about 400 (the series packets of 448, 543 and 576 changes end with a render-size gap, the one of 320 does not), so a PR of that shape near the maximum publishes its size gap rather than the brief; the structural shape had no such gap at 576. ${L11_D1B_APPROVAL}; the time maximum: ${L11_D1B_TIME_APPROVAL}. D1(a), approved on 2026-11-28, had held it at 128 until the expansion was measured against the change count.`, {
 		protects: "Keeps an adopter setting of the change cap from taking the packet cap below its structural floor, and within the change counts the unit expansion heap was measured at.",
 		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits evaluates the register at this value.",
 		test: "src/limits.test.ts > the change maximum is the largest setting at which packet.bytes holds its floor"
@@ -2672,6 +2673,56 @@ const DEFINITIONS = [
 		effect: "Not enforced: it sizes limit:evidence.allocation.transport.freshness.maxRequests and limit:job.maxEvidenceDeadlineMs.",
 		test: "src/event.test.ts > a freshness recheck makes exactly freshness.readsPerCheck GitHub reads"
 	}),
+	{
+		id: "freshness.watchIntervalMs",
+		value: 6e4,
+		unit: "milliseconds",
+		protects: "Sets how often the supersession watch runs T1's freshness check while evidence or model work is pending, so an obsolete run stops and frees the PR's concurrency group without spending the GITHUB_TOKEN quota other reviews share.",
+		basis: {
+			kind: "safety",
+			reason: "A judgment of quota against how long an obsolete run holds the group (G1 requirement 15). At 60 s a run makes at most 18 checks (54 reads) and an obsolete run holds the group 61 s typically, 130 s at worst (the interval plus 6 × limit:github.requestTimeoutMs); 30 s would cost 105 reads and lower limit:github.token.requestCapMax to 853, and 120 s would hold the group up to 190 s. Typical is one interval plus a check's three reads at about 300 ms each. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)"
+		},
+		effect: "The watch starts its next check this long after the previous one settles (src/pipeline.ts).",
+		test: "src/pipeline.test.ts > the watch attempts exactly freshness.watchChecks checks while work stays pending"
+	},
+	{
+		id: "freshness.watchChecks",
+		value: 18,
+		unit: "count",
+		protects: "Bounds the supersession watch's checks per run, so its reads have a fixed share and a fixed place in the GITHUB_TOKEN quota.",
+		basis: {
+			kind: "safety",
+			reason: "The checks that cover all pending work at the 21-minute default: ⌈(limit:job.window − limit:job.freshnessAllowance) ÷ limit:freshness.watchIntervalMs⌉ = ⌈(1,076,130 − 34,917) ÷ 60,000⌉ = ⌈17.35⌉ = 18 (src/limits.test.ts checks the arithmetic). It is fixed at that default, not recomputed for a run's timeout, so limit:github.token.requestCapMax and limit:research.githubQuota.reserve do not move with the adopter's setting; at the 59-minute maximum it covers the first 18 of 55.4 minutes and the checkpoints cover the rest. The plan listed it as derived; a derived entry would follow the run's timeout. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)"
+		},
+		effect: "The watch stops after this many checks (src/pipeline.ts).",
+		test: "src/pipeline.test.ts > the watch attempts exactly freshness.watchChecks checks while work stays pending"
+	},
+	derived("freshness.watch.maxRequests", "count", ["freshness.watchChecks", "freshness.readsPerCheck"], (checks, reads) => checks * reads, "Every watch check's reads: limit:freshness.watchChecks × limit:freshness.readsPerCheck, 18 × 3 = 54 at the defaults (G1 requirement 15). Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
+		protects: "Bounds the supersession watch's reads from a share of their own, so the watch can never starve the checkpoints' freshness share.",
+		effect: "The GitHub transport refuses a watch read past it; a refused watch read changes nothing (src/runtime.ts).",
+		test: "src/runtime.test.ts > the watch share is its own: refused past its size, apart from the checkpoints' share"
+	}),
+	{
+		id: "freshness.watch.maxResponseBytes",
+		value: 524288,
+		unit: "bytes",
+		protects: "Bounds one watch response, so a watch read that overlaps evidence reads and model calls adds only a bounded response to the heap (G1 requirement 15).",
+		basis: {
+			kind: "measured",
+			command: "npm run probe:response-size, run by hand in a test repository (committed with G1 Task 10, #571)",
+			corpus: "the three freshness reads with the job token: the PR read with a maximum-length body and the run read with a maximum-length head_commit message, the two fields requirement 15 names, each in 7 character classes (ASCII, <, a double quote, a backslash, a control character, U+2028, an astral emoji), plus the three reads on 9 of this repository's Dependabot PRs (#554, #527, #526, #525, #524, #437, #427, #387, #172); other fields stayed ordinary; in a private test repository on github.com, on 2026-12-20, whose repository and run links stay out of this repository",
+			statistic: "the largest response: the PR read with a 65,536-character body of control characters, 409,185 bytes",
+			headroom: "1.25 × 409,185 = 511,482, rounded up to 512 KiB. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)",
+			measured: "2026-12-20"
+		},
+		effect: "A watch response over it is refused, a failed watch read that changes nothing (src/runtime.ts). limit:evidence.readsInFlight reserves heap for one watch response at the larger limit:evidence.envelope.maxResponseBytes.",
+		test: "src/runtime.test.ts > refuses a watch response over its own cap, below the GitHub response cap"
+	},
+	derived("freshness.watch.maxTotalBytes", "bytes", ["freshness.watch.maxRequests", "freshness.watch.maxResponseBytes"], (requests, response) => requests * response, "Every watch read at its response cap: limit:freshness.watch.maxRequests × limit:freshness.watch.maxResponseBytes, 54 × 524,288 = 28,311,552 at the defaults. Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
+		protects: "Bounds the response bytes the supersession watch reads, from a share of its own.",
+		effect: "The GitHub transport reads a watch response only within the bytes left (src/runtime.ts).",
+		test: "src/runtime.test.ts > the watch share is its own: refused past its size, apart from the checkpoints' share"
+	}),
 	derived("freshness.startupReads", "count", [], () => 1, "Startup reads the workflow file once to resolve the workflow identity (resolveWorkflow, src/runtime.ts), a fixed call site. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Counts the freshness reads startup makes, so the freshness share reserves them.",
 		effect: "Not enforced: it sizes limit:evidence.allocation.transport.freshness.maxRequests.",
@@ -2687,7 +2738,7 @@ const DEFINITIONS = [
 		effect: "Not enforced: it sizes limit:evidence.allocation.transport.freshness.maxRequests.",
 		test: "src/pipeline.test.ts > a full run makes freshness.checksPerRun freshness checks"
 	}),
-	derived("evidence.readsInFlight", "count", [], () => 1, "Evidence responses one run holds in flight at once. Every evidence read is awaited before the next starts: the collectors run in turn (src/packet.ts:97-99), the research stages in turn (src/research.ts:395-421), each reader refuses a second read while one is pending (for example src/github-read.ts:534-538 and src/evidence/advisory-read.ts:783-792), and no evidence code calls Promise.all; only analysis batches run concurrently (src/analysis/batches.ts). Approved by the maintainer on 2026-11-27 (L11, #383).", {
+	derived("evidence.readsInFlight", "count", [], () => 2, "Responses one run holds in flight at once: one evidence read and one supersession watch read. Every evidence read is awaited before the next starts: the collectors run in turn (src/packet.ts:97-99), the research stages in turn (src/research.ts:395-421), each reader refuses a second read while one is pending (for example src/github-read.ts:534-538 and src/evidence/advisory-read.ts:783-792), and no evidence code calls Promise.all; only analysis batches run concurrently (src/analysis/batches.ts). Approved by the maintainer on 2026-11-27 (L11, #383). G1 requirement 15 (#282) adds the watch read, which overlaps evidence reads and model calls with at most one in flight; counting it as a whole evidence response reserves more than limit:freshness.watch.maxResponseBytes needs (planning duty 4 of the G1 plan). Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
 		protects: "Counts the response bodies the evidence phase parses at once, so the per-response heap bound multiplies by it.",
 		effect: "Not enforced: it divides the evidence-phase heap for limit:runner.maxEvidenceResponseBytes.",
 		test: "src/pipeline.test.ts > a full run has at most evidence.readsInFlight evidence responses in flight"
@@ -4636,7 +4687,12 @@ const DEFINITIONS = [
 		effect: "Not enforced yet; L12 makes it the hard maximum of the GitHub request cap. Research already follows the quota GitHub reports at run time.",
 		test: "none: platform figure; L12 makes it the hard maximum of the GitHub request cap"
 	},
-	derived("github.token.requestCapMax", "count", ["github.token.restRequestsPerHour", "evidence.allocation.transport.freshness.maxRequests"], (perHour, freshness) => perHour - freshness, "The joint hard maximum of the GitHub request cap's settings: the documented GITHUB_TOKEN quota, limit:github.token.restRequestsPerHour, less the freshness reads every run makes, limit:evidence.allocation.transport.freshness.maxRequests, so the settings together never spend the reads a review needs to stay valid. It bounds only GitHub reads: limit:research.githubQuota.researchCeiling also counts other hosts, so it cannot serve. Approved by the maintainer on 2026-11-27 (L11, Q6(a), #383).", {
+	derived("github.token.requestCapMax", "count", [
+		"github.token.restRequestsPerHour",
+		"evidence.allocation.transport.freshness.maxRequests",
+		"freshness.readsPerCheck",
+		"freshness.watch.maxRequests"
+	], (perHour, freshness, readsPerCheck, watch) => perHour - freshness - 1 - 8 * readsPerCheck - watch, "The joint hard maximum of the GitHub request cap's settings: the documented GITHUB_TOKEN quota, limit:github.token.restRequestsPerHour, less the freshness reads every run makes, limit:evidence.allocation.transport.freshness.maxRequests, so the settings together never spend the reads a review needs to stay valid. It bounds only GitHub reads: limit:research.githubQuota.researchCeiling also counts other hosts, so it cannot serve. Approved by the maintainer on 2026-11-27 (L11, Q6(a), #383). G1 (#282) also subtracts publication's github-token reads, the bot-user read and 8 check points × limit:freshness.readsPerCheck, and the supersession watch's limit:freshness.watch.maxRequests: 1,000 − 17 − 1 − 24 − 54 = 904 at the defaults (983 before). Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)", {
 		protects: "Keeps the adopter's GitHub request settings, together, inside one hour of the GITHUB_TOKEN quota with the freshness reads reserved.",
 		effect: "The config parser rejects a file whose request shares sum past it with category limits (src/config.ts, L12, #384); check:limits checks the defaults against it.",
 		test: "src/config.limits.test.ts > $name above its hard maximum at the defaults fails with category limits, and the maximum passes"
@@ -4755,9 +4811,9 @@ const DEFINITIONS = [
 		effect: "Research GitHub requests are refused once the estimated remaining quota would fall below this; refused members are unavailable with rate_limit and the rechecks still run.",
 		basis: {
 			kind: "derived",
-			inputs: [],
-			formula: () => 6,
-			description: "Two freshness rechecks run after research (before the model and the final check), each reading the run, the pull request, and the comparison when the base moved.",
+			inputs: ["freshness.readsPerCheck", "freshness.watch.maxRequests"],
+			formula: (reads, watch) => 8 * reads + watch,
+			description: "The github-token reads that can run after research: two freshness rechecks (before the model and the final check), each reading the run, the pull request, and the comparison when the base moved; since G1 (#282), publication's 6 post-analysis check points (the comment's, the terminal status's and the always-run attempt's, before and after each write, which over-reserves one), each limit:freshness.readsPerCheck reads; and the supersession watch's limit:freshness.watch.maxRequests, since how many watch reads land after research depends on timing. 6 + 18 + 54 = 78 at the defaults (6 before). Approved by the maintainer on 2026-12-20 (G1 Task 3, #564, posted on #282)",
 			structuralTest: "src/pipeline.test.ts > the research quota reserve covers every GitHub read after research"
 		},
 		test: "src/pipeline.test.ts > the research quota reserve covers every GitHub read after research"
@@ -26831,6 +26887,19 @@ function createEventReads(transport, claims) {
 		readReplay: (identity, sourceAttemptStartedAtMs) => claims.replay(identity, sourceAttemptStartedAtMs)
 	};
 }
+/** The supersession watch's freshness reads, which throw on any failure as T1's reads do. */
+function createWatchReads(transport) {
+	const value = async (read) => {
+		const result = await read;
+		if (result.kind !== "available") throw new ReadFailure(result.reason);
+		return result.value;
+	};
+	return Object.freeze({
+		readRun: (repository, runId) => value(transport.watch.readRun(repository, runId)),
+		readPullRequest: (repository, pullNumber) => value(transport.watch.readPullRequest(repository, pullNumber)),
+		readComparison: (repository, base, head) => value(transport.watch.readComparison(repository, base, head))
+	});
+}
 function httpsUrl(url) {
 	const parsed = new URL(url);
 	if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("request refused");
@@ -39255,6 +39324,8 @@ async function runReview(input) {
 	};
 	const claim = claimed;
 	let state = "current";
+	/** Why the run became stale, once a check or the watch names it. */
+	let staleCause;
 	/** Ends every request of this attempt, including ones already in flight. */
 	const attempt = new AbortController();
 	/** Ownership alone is a cheap read, so it is checked before each request and on a timer. */
@@ -39262,6 +39333,7 @@ async function runReview(input) {
 		const owner = await input.claims.read(claim);
 		const mine = owner.kind === "owned" && owner.owner === claim.owner && owner.generation === claim.generation;
 		if (!mine) {
+			staleCause ??= "lost";
 			state = "stale";
 			attempt.abort();
 		}
@@ -39290,6 +39362,7 @@ async function runReview(input) {
 		const fresh = await reverifyReviewBinding(binding, input.eventReads);
 		if (fresh.kind === "fresh") return state = "current";
 		if (fresh.kind === "error") return unverified(freshnessDetail(fresh));
+		staleCause ??= fresh.cause;
 		state = "stale";
 		attempt.abort();
 		return state;
@@ -39319,9 +39392,27 @@ async function runReview(input) {
 			publicFetch: withTokenFlag(guard(input.publicFetch), input.publicFetch)
 		}, binding, started, attempt.signal, () => state, stillCurrent, halted);
 	};
+	let watching = input.watchReads !== void 0;
+	let watchChecks = 0;
+	let watchTimer;
+	const scheduleWatch = () => {
+		const reads = input.watchReads;
+		if (!watching || !reads || watchChecks >= limit("freshness.watchChecks")) return;
+		watchTimer = setTimeout(() => {
+			watchChecks += 1;
+			reverifyReviewBinding(binding, reads).then((fresh) => {
+				if (fresh.kind !== "obsolete" || !watching || state !== "current") return;
+				staleCause ??= fresh.cause;
+				state = "stale";
+				attempt.abort();
+			}, () => void 0).finally(scheduleWatch);
+		}, limit("freshness.watchIntervalMs"));
+		watchTimer.unref();
+	};
 	let outcome;
 	const watcher = setInterval(() => void owns().catch(() => void 0), input.ownershipWatchMs ?? 2e3);
 	watcher.unref();
+	scheduleWatch();
 	try {
 		outcome = await evaluate();
 	} catch {
@@ -39332,6 +39423,21 @@ async function runReview(input) {
 		};
 	} finally {
 		clearInterval(watcher);
+		watching = false;
+		clearTimeout(watchTimer);
+	}
+	if (outcome.kind === "stale" && staleCause === void 0) {
+		const named = await reverifyReviewBinding(binding, input.eventReads).catch(() => null);
+		if (named?.kind === "obsolete") staleCause = named.cause;
+		else outcome = {
+			kind: "internal-failure",
+			stage: "freshness",
+			freshness: named?.kind === "error" ? freshnessDetail(named) : {
+				field: "binding",
+				reason: named ? "mismatch" : "unknown"
+			},
+			body: null
+		};
 	}
 	if (outcome.kind !== "stale") {
 		const final = await stillCurrent().catch(() => unverified({
@@ -39353,7 +39459,7 @@ async function runReview(input) {
 			kind: "not-eligible",
 			reason: "ownership"
 		};
-		return handedOff(input.sink, outcome, handoff.handoff);
+		return handedOff(input.sink, outcome, handoff.handoff, staleCause);
 	} catch {
 		return {
 			kind: "failed",
@@ -39363,7 +39469,7 @@ async function runReview(input) {
 	}
 }
 /** Records the handoff in the no-write sink and reports it, with the detail only its kind keeps. */
-function handedOff(sink, outcome, handoff) {
+function handedOff(sink, outcome, handoff, staleCause) {
 	const freshness = outcome.kind === "internal-failure" ? outcome.freshness : void 0;
 	const recordDetail = freshness ?? (outcome.kind === "internal-failure" && outcome.stage === "assessment" ? { assessmentFailureReason: outcome.assessmentFailureReason } : outcome.kind === "model-unavailable" ? { modelUnavailableReason: outcome.modelUnavailableReason } : void 0);
 	const handed = {
@@ -39387,6 +39493,11 @@ function handedOff(sink, outcome, handoff) {
 	} : {
 		...handed,
 		outcome: outcome.kind
+	};
+	if (outcome.kind === "stale") return {
+		...handed,
+		outcome: outcome.kind,
+		cause: staleCause ?? "lost"
 	};
 	return {
 		...handed,
@@ -39583,6 +39694,12 @@ const w2GithubLimits = perRun(() => Object.freeze({
 		maxRequests: limit("github.freshness.maxRequests"),
 		maxTotalBytes: limit("github.freshness.maxTotalBytes")
 	}),
+	/** The supersession watch's own share and response cap (G1 requirement 15). */
+	watch: Object.freeze({
+		maxRequests: limit("freshness.watch.maxRequests"),
+		maxTotalBytes: limit("freshness.watch.maxTotalBytes"),
+		maxResponseBytes: limit("freshness.watch.maxResponseBytes")
+	}),
 	maxResponseBytes: limit("github.maxResponseBytes"),
 	requestTimeoutMs: limit("github.requestTimeoutMs"),
 	totalTimeoutMs: limit("github.totalTimeoutMs")
@@ -39700,13 +39817,18 @@ function createGithubTransport(dependencies) {
 		freshness: {
 			requests: 0,
 			bytes: 0
+		},
+		watch: {
+			requests: 0,
+			bytes: 0
 		}
 	};
 	const started = dependencies.startedAt ?? dependencies.now();
 	const read = async (share, url, signal) => {
 		const limits = w2GithubLimits()[share];
 		const spent = used[share];
-		const window = share === "freshness" ? jobWindowMs() : w2GithubLimits().totalTimeoutMs;
+		const window = share === "snapshot" ? w2GithubLimits().totalTimeoutMs : jobWindowMs();
+		const responseCap = share === "watch" ? w2GithubLimits().watch.maxResponseBytes : w2GithubLimits().maxResponseBytes;
 		if (signal?.aborted || ++spent.requests > limits.maxRequests || dependencies.now() - started >= window) return {
 			kind: "unavailable",
 			reason: "budget"
@@ -39727,7 +39849,7 @@ function createGithubTransport(dependencies) {
 				},
 				signal: controller.signal
 			});
-			const { body, size } = await boundedBody(response, Math.min(w2GithubLimits().maxResponseBytes, limits.maxTotalBytes - spent.bytes), controller.signal);
+			const { body, size } = await boundedBody(response, Math.min(responseCap, limits.maxTotalBytes - spent.bytes), controller.signal);
 			spent.bytes += size;
 			if (!body) return {
 				kind: "unavailable",
@@ -39760,11 +39882,20 @@ function createGithubTransport(dependencies) {
 		reason: "malformed"
 	});
 	const sha = (value) => /^[a-f\d]{40}$/u.test(value);
+	const freshnessRoutes = (share) => Object.freeze({
+		readRun: (repository, runId) => positiveId(runId) ? read(share, route("repos", repository.owner, repository.name, "actions", "runs", String(runId))) : malformed(),
+		readPullRequest: (repository, pullNumber) => positiveId(pullNumber) ? read(share, route("repos", repository.owner, repository.name, "pulls", String(pullNumber))) : malformed(),
+		readComparison: (repository, base, head) => sha(base) && sha(head) ? read(share, route("repos", repository.owner, repository.name, "compare", `${base}...${head}`)) : malformed()
+	});
 	return Object.freeze({
 		readWorkflowById: (repository, workflowId) => positiveId(workflowId) ? read("freshness", route("repos", repository.owner, repository.name, "actions", "workflows", String(workflowId))) : malformed(),
-		readRun: (repository, runId) => positiveId(runId) ? read("freshness", route("repos", repository.owner, repository.name, "actions", "runs", String(runId))) : malformed(),
-		readPullRequest: (repository, pullNumber) => positiveId(pullNumber) ? read("freshness", route("repos", repository.owner, repository.name, "pulls", String(pullNumber))) : malformed(),
-		readComparison: (repository, base, head) => sha(base) && sha(head) ? read("freshness", route("repos", repository.owner, repository.name, "compare", `${base}...${head}`)) : malformed(),
+		...freshnessRoutes("freshness"),
+		watch: freshnessRoutes("watch"),
+		spent: () => Object.freeze({
+			snapshot: Object.freeze({ ...used.snapshot }),
+			freshness: Object.freeze({ ...used.freshness }),
+			watch: Object.freeze({ ...used.watch })
+		}),
 		readWorkflow: (repository, file) => read("freshness", route("repos", repository.owner, repository.name, "actions", "workflows", file)),
 		readRepository: (repository, signal) => read("snapshot", route("repos", repository.owner, repository.name), signal),
 		readCommit: (repository, ref, signal) => read("snapshot", route("repos", repository.owner, repository.name, "commits", ref), signal),
@@ -39939,6 +40070,7 @@ async function review(writeError, environment, dependencies, runtime, jobStarted
 			repository: runtime.repository,
 			llmApiKey: runtime.llmApiKey,
 			eventReads: createEventReads(transport, claims),
+			watchReads: createWatchReads(transport),
 			snapshotReads: createGithubSnapshotReads(transport),
 			claims,
 			sink,

@@ -807,6 +807,9 @@ test('stops research GitHub requests at the quota reserve, keeping other hosts a
   const reset = String(Math.floor(wall / 1000) + 30 * 60);
   let stage = 'none';
   let reported = 0;
+  // GitHub starts 14 requests above the reserve, fewer than upstream's 18, so the reserve binds.
+  const reserve = limit('research.githubQuota.reserve');
+  const start = reserve + 14;
   const calls: { stage: string; host: string }[] = [];
   const fetch = async (url: string, init: RequestInit) => {
     const host = new URL(url).host;
@@ -818,7 +821,7 @@ test('stops research GitHub requests at the quota reserve, keeping other hosts a
     if (host !== 'api.github.com') return response;
     // GitHub reports a falling quota, as it would for a busy repository.
     const headers = new Headers(response.headers);
-    headers.set('x-ratelimit-remaining', String(20 - reported++));
+    headers.set('x-ratelimit-remaining', String(start - reported++));
     headers.set('x-ratelimit-reset', reset);
     return new Response(response.body, { status: response.status, headers });
   };
@@ -836,11 +839,10 @@ test('stops research GitHub requests at the quota reserve, keeping other hosts a
   // Upstream needs 18 GitHub requests unguarded; the reserve stops it partway.
   expect(count('upstream', 'api.github.com')).toBeGreaterThan(0);
   expect(count('upstream', 'api.github.com')).toBeLessThan(18);
-  // GitHub reports 20, 19, ...; research stops once the next request would leave less than the
-  // reserve, so it sends exactly 20 - reserve + 1 and the last reported quota is the reserve.
-  const reserve = limit('research.githubQuota.reserve');
-  expect(count('upstream', 'api.github.com')).toBe(20 - reserve + 1);
-  expect(20 - (reported - 1)).toBe(reserve);
+  // GitHub reports start, start - 1, ...; research stops once the next request would leave less than
+  // the reserve, so it sends exactly start - reserve + 1 and the last reported quota is the reserve.
+  expect(count('upstream', 'api.github.com')).toBe(start - reserve + 1);
+  expect(start - (reported - 1)).toBe(reserve);
   // Later stages send no GitHub request while the estimate is at the reserve...
   expect(count('advisories', 'api.github.com')).toBe(0);
   expect(count('signals', 'api.github.com')).toBe(0);
