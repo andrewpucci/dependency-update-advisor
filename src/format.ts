@@ -115,7 +115,7 @@ export const REVIEW_IDENTITY = Object.freeze({ length: 6, shaIndex: 5 });
  * (SPEC-action-package, exit codes).
  */
 export const EXIT_CODE = Object.freeze({
-  /** Invalid runtime, event, or workflow resolution; also the no-write rehearsal's exit. */
+  /** Invalid runtime, event, or workflow resolution. */
   setupFailure: 78,
   selfCheck: 79,
   heap: 80,

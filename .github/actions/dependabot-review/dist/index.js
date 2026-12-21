@@ -154,7 +154,7 @@ const REVIEW_IDENTITY = Object.freeze({
 * (SPEC-action-package, exit codes).
 */
 const EXIT_CODE = Object.freeze({
-	/** Invalid runtime, event, or workflow resolution; also the no-write rehearsal's exit. */
+	/** Invalid runtime, event, or workflow resolution. */
 	setupFailure: 78,
 	selfCheck: 79,
 	heap: 80,
@@ -2459,12 +2459,12 @@ const DEFINITIONS = [
 	}, "The adopter: a longer job spends more of their Actions minutes and leaves a PR waiting longer for its review, and a shorter one leaves less time for evidence and analysis. The reusable workflow's job_timeout_minutes input sets the job's timeout-minutes, and the review step's copies it; workflow expressions have no arithmetic, so the review's budget is this less the app-token step's timeout (limit:job.budget). The job setup (the action download) and the app-token post step's one revocation request are bounded by no register value; they run in the app-token step's minutes that step does not spend, and if they pass them the job timeout ends the review early, which fails closed. The runner still runs the post step after a job timeout, inside its cancel deadline (#487).", {
 		protects: "The runner kills the job at its timeout-minutes, timed from the job's start, so the pipeline's deadlines must finish inside that wall-clock limit less the time before the review step.",
 		effect: "The runner cancels the job when the timeout passes; the pipeline derives its job budget from this value less the app-token step, so its deadlines are set to end before it.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure"
 	}, "approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), which made the reusable-workflow input the user admitted as configuration on 2026-11-17 (section 5, Resolved) the job's timeout; the default rose from 18 to 21 on 2026-12-19, the smallest whole number of minutes at which the publication reserve leaves the slowest case one model call of analysis time (G1 choice 10, #282)"),
 	derived("workflow.dependabotReview.review.steps.1.timeoutMinutes", "minutes", ["workflow.dependabotReview.review.timeoutMinutes"], (job) => job, "The review step's timeout-minutes reads the same job_timeout_minutes input as the job's, so it is a copy of limit:workflow.dependabotReview.review.timeoutMinutes and never ends the review before the job timeout does; the review's own budget is limit:job.budget. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), in place of L11 item 10(b)'s step timeout, from which the job timeout was derived.", {
 		protects: "Keeps the review step's timeout from cutting the review short of the job timeout the adopter set.",
 		effect: "The runner cancels the step when the timeout passes; the job timeout, timed from an earlier start, passes first.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure"
 	}),
 	{
 		id: "appToken.maxRequests",
@@ -2479,7 +2479,7 @@ const DEFINITIONS = [
 			margin: "none. At the pinned v3.4.0, main.js retries the token request with p-retry (retries: 3, so 4 attempts, only on a 5xx or network error); each attempt is GET /repos/{owner}/{repo}/installation through the @octokit/auth-app 8.3.1 hook (dist-src/hook.js), which repeats a JWT request once after a clock-skew 401, and POST /app/installations/{installation_id}/access_tokens on the plain request (dist-src/get-installation-authentication.js), which has no retry: 4 × (2 + 1) = 12. The post step's one DELETE /installation/token (lib/post.js) runs after the review step and is not counted here"
 		},
 		effect: "Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure"
 	},
 	{
 		id: "appToken.retryWaitMs",
@@ -2494,7 +2494,7 @@ const DEFINITIONS = [
 			margin: "none. main.js sets only retries: 3, so p-retry 8.0.1 (the version its package-lock.json resolves) waits minTimeout × factor^(n − 1) before retry n with its defaults minTimeout 1,000, factor 2 and randomize false: 1,000 + 2,000 + 4,000 = 7,000 ms"
 		},
 		effect: "Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure"
 	},
 	derived("workflow.dependabotReview.review.steps.0.timeoutMinutes", "minutes", [
 		"appToken.maxRequests",
@@ -2503,7 +2503,7 @@ const DEFINITIONS = [
 	], (requests, requestMs, waitMs) => Math.ceil((requests * requestMs + waitMs) / 6e4), "The app-token step's timeout: its requests (limit:appToken.maxRequests), each allowed the reviewer's own GitHub request timeout (limit:github.requestTimeoutMs), and the waits between its attempts (limit:appToken.retryWaitMs), rounded up to whole minutes: ⌈(12 × 11,639 + 7,000) ÷ 60,000⌉ = 3. The action sets no request timeout of its own, so the step timeout is what bounds it. Added by the L11 item 10 review follow-up (2026-11-28, #383) in place of job.preStepAllowance, the user's 2026-11-11 allowance, which is deleted.", {
 		protects: "The runner kills the app-token step at its timeout-minutes, so a stalled token request cannot spend the job timeout the review step needs.",
 		effect: "The runner cancels the step when the timeout passes; the job fails before the review starts, which fails closed.",
-		test: "tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures"
+		test: "tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure"
 	}),
 	derived("job.budget", "milliseconds", ["workflow.dependabotReview.review.timeoutMinutes", "workflow.dependabotReview.review.steps.0.timeoutMinutes"], (job, appToken) => (job - appToken) * 6e4, "The review's wall-clock budget: the job timeout (limit:workflow.dependabotReview.review.timeoutMinutes) less the app-token step's (limit:workflow.dependabotReview.review.steps.0.timeoutMinutes), in milliseconds, timed from the review step's start. Approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), in place of L11 item 10(b)'s review step timeout.", {
 		protects: "The time the review step has before the job timeout, assuming the job setup and the app-token step fit the app-token step's timeout; every pipeline deadline is measured against it.",
@@ -14240,11 +14240,21 @@ function failure$6(field, category = "input") {
 		field
 	};
 }
-function record(value, keys = []) {
+function record$1(value, keys = []) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && keys.every((key) => Object.hasOwn(value, key));
 }
 function positiveId(value) {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+/** An HTTP status that GitHub definitively rejected; other non-2xx values stay unknown. */
+function rejectedStatus(status) {
+	return typeof status === "number" && Number.isInteger(status) && status >= HTTP_STATUS.min && status <= HTTP_STATUS.max && (status < HTTP_STATUS.successMin || status > HTTP_STATUS.successMax);
+}
+function dispatchFailure(error) {
+	try {
+		if (record$1(error) && error.kind === "timeout") return "timeout";
+	} catch {}
+	return "transport";
 }
 function text$4(value) {
 	return typeof value === "string" && value.length > 0 && value.trim() === value && !Array.from(value).some((character) => {
@@ -14255,14 +14265,14 @@ function text$4(value) {
 function segment(value) {
 	return text$4(value) && !/[\s/\\]/u.test(value) && value !== "." && value !== "..";
 }
-function sha$4(value) {
+function sha$5(value) {
 	return typeof value === "string" && value.length === 40 && /^[a-f\d]{40}$/iu.test(value) ? value.toLowerCase() : null;
 }
 function conclusion(value) {
 	return CONCLUSIONS.some((item) => item === value);
 }
 function repository$2(value) {
-	if (!record(value, ["id", "full_name"]) || !positiveId(value.id) || !text$4(value.full_name)) return null;
+	if (!record$1(value, ["id", "full_name"]) || !positiveId(value.id) || !text$4(value.full_name)) return null;
 	const parts = value.full_name.split("/");
 	if (parts.length !== 2 || !segment(parts[0]) || !segment(parts[1])) return null;
 	return Object.freeze({
@@ -14272,7 +14282,7 @@ function repository$2(value) {
 	});
 }
 function expectedRepository(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"id",
 		"owner",
 		"name"
@@ -14284,14 +14294,14 @@ function expectedRepository(value) {
 	});
 }
 function workflow$1(value) {
-	if (!record(value, ["id", "path"]) || !positiveId(value.id) || !text$4(value.path)) return null;
+	if (!record$1(value, ["id", "path"]) || !positiveId(value.id) || !text$4(value.path)) return null;
 	return Object.freeze({
 		id: value.id,
 		path: value.path
 	});
 }
 function actor(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"id",
 		"login",
 		"type"
@@ -14310,13 +14320,13 @@ function isDependabot(value) {
 	return value.login === "dependabot[bot]" && value.type === "Bot";
 }
 function association(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"number",
 		"base",
 		"head"
-	]) || !positiveId(value.number) || !record(value.base, ["repo"]) || !record(value.head, ["repo", "sha"])) return null;
-	const base = value.base.repo, head = value.head.repo, headSha = sha$4(value.head.sha);
-	if (!record(base, ["id", "name"]) || !record(head, ["id", "name"]) || !positiveId(base.id) || !segment(base.name) || !positiveId(head.id) || !segment(head.name) || !headSha) return null;
+	]) || !positiveId(value.number) || !record$1(value.base, ["repo"]) || !record$1(value.head, ["repo", "sha"])) return null;
+	const base = value.base.repo, head = value.head.repo, headSha = sha$5(value.head.sha);
+	if (!record$1(base, ["id", "name"]) || !record$1(head, ["id", "name"]) || !positiveId(base.id) || !segment(base.name) || !positiveId(head.id) || !segment(head.name) || !headSha) return null;
 	return {
 		number: value.number,
 		baseId: base.id,
@@ -14327,7 +14337,7 @@ function association(value) {
 	};
 }
 function run(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"id",
 		"workflow_id",
 		"run_attempt",
@@ -14341,7 +14351,7 @@ function run(value) {
 		"pull_requests"
 	]) || !positiveId(value.id) || !positiveId(value.workflow_id) || !positiveId(value.run_attempt) || !text$4(value.event) || !text$4(value.status) || !RUN_STATUSES.includes(value.status) || value.conclusion !== null && !conclusion(value.conclusion) || !Array.isArray(value.pull_requests)) return null;
 	const runActor = actor(value.actor), repo = repository$2(value.repository);
-	const headRepo = repository$2(value.head_repository), headSha = sha$4(value.head_sha);
+	const headRepo = repository$2(value.head_repository), headSha = sha$5(value.head_sha);
 	const associations = Array.from(value.pull_requests, association);
 	if (!runActor || !repo || !headRepo || !headSha || !associations.every((item) => item !== null)) return null;
 	return {
@@ -14360,21 +14370,21 @@ function run(value) {
 	};
 }
 function pullRequest(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"number",
 		"state",
 		"merged",
 		"user",
 		"base",
 		"head"
-	]) || !positiveId(value.number) || value.state !== "open" && value.state !== "closed" || typeof value.merged !== "boolean" || !record(value.base, [
+	]) || !positiveId(value.number) || value.state !== "open" && value.state !== "closed" || typeof value.merged !== "boolean" || !record$1(value.base, [
 		"repo",
 		"ref",
 		"sha"
-	]) || !text$4(value.base.ref) || Buffer.byteLength(value.base.ref, "utf8") > limit("packet.identityBytes") || !record(value.head, ["repo", "sha"])) return null;
+	]) || !text$4(value.base.ref) || Buffer.byteLength(value.base.ref, "utf8") > limit("packet.identityBytes") || !record$1(value.head, ["repo", "sha"])) return null;
 	const prActor = actor(value.user), repo = repository$2(value.base.repo);
-	const headRepo = repository$2(value.head.repo), headSha = sha$4(value.head.sha);
-	const baseSha = sha$4(value.base.sha);
+	const headRepo = repository$2(value.head.repo), headSha = sha$5(value.head.sha);
+	const baseSha = sha$5(value.base.sha);
 	if (!prActor || !repo || !headRepo || !headSha || !baseSha) return null;
 	return {
 		number: value.number,
@@ -14388,8 +14398,8 @@ function pullRequest(value) {
 	};
 }
 function comparisonMergeBase(value, baseSha) {
-	if (!record(value, ["base_commit", "merge_base_commit"]) || !record(value.base_commit, ["sha"]) || !record(value.merge_base_commit, ["sha"]) || sha$4(value.base_commit.sha) !== baseSha) return null;
-	return sha$4(value.merge_base_commit.sha);
+	if (!record$1(value, ["base_commit", "merge_base_commit"]) || !record$1(value.base_commit, ["sha"]) || !record$1(value.merge_base_commit, ["sha"]) || sha$5(value.base_commit.sha) !== baseSha) return null;
+	return sha$5(value.merge_base_commit.sha);
 }
 function sameRepository(a, b) {
 	return a.id === b.id && a.owner === b.owner && a.name === b.name;
@@ -14440,21 +14450,21 @@ function readReason(error) {
 	}
 }
 function verifyEventInput(input) {
-	if (!record(input, ["eventName"]) || !text$4(input.eventName)) return failure$6("event");
+	if (!record$1(input, ["eventName"]) || !text$4(input.eventName)) return failure$6("event");
 	if (input.eventName !== "workflow_run") return {
 		kind: "skip",
 		reason: "ineligible"
 	};
-	if (!record(input, ["payload", "expected"]) || !record(input.payload, ["action"]) || !text$4(input.payload.action)) return failure$6("event");
+	if (!record$1(input, ["payload", "expected"]) || !record$1(input.payload, ["action"]) || !text$4(input.payload.action)) return failure$6("event");
 	if (input.payload.action !== "completed") return {
 		kind: "skip",
 		reason: "ineligible"
 	};
-	if (!record(input.expected, ["repository", "workflow"])) return failure$6("expected");
+	if (!record$1(input.expected, ["repository", "workflow"])) return failure$6("expected");
 	const expectedRepo = expectedRepository(input.expected.repository);
 	const expectedWorkflow = workflow$1(input.expected.workflow);
 	if (!expectedRepo || !expectedWorkflow) return failure$6("expected");
-	if (!record(input.payload, ["repository", "workflow_run"])) return failure$6("event");
+	if (!record$1(input.payload, ["repository", "workflow_run"])) return failure$6("event");
 	const eventRepo = repository$2(input.payload.repository), eventRun = run(input.payload.workflow_run);
 	if (!eventRepo || !eventRun) return failure$6("event");
 	if (eventRun.event !== "pull_request" || !isDependabot(eventRun.actor)) return {
@@ -14521,7 +14531,7 @@ function verifyEventPullRequest(value, event, currentAssociation) {
 	};
 }
 function verifyReplay(replay, reviewIdentity) {
-	if (!record(replay, ["identity", "state"]) || !sameIdentity(replay.identity, reviewIdentity)) return failure$6("replay", "replay");
+	if (!record$1(replay, ["identity", "state"]) || !sameIdentity(replay.identity, reviewIdentity)) return failure$6("replay", "replay");
 	if (replay.state === "claimed" || replay.state === "completed") return {
 		kind: "skip",
 		reason: "duplicate"
@@ -14585,7 +14595,7 @@ async function verifyCiEvent(input, reads) {
 	}
 }
 function binding$1(value) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"repository",
 		"workflow",
 		"runId",
@@ -14601,8 +14611,8 @@ function binding$1(value) {
 		"identity"
 	]) || !positiveId(value.runId) || !positiveId(value.runAttempt) || !positiveId(value.pullNumber) || !positiveId(value.actorId) || !conclusion(value.conclusion)) return null;
 	const repo = expectedRepository(value.repository), expectedWorkflow = workflow$1(value.workflow);
-	const headRepo = expectedRepository(value.headRepository), headSha = sha$4(value.headSha);
-	const baseSha = sha$4(value.baseSha), mergeBaseSha = sha$4(value.mergeBaseSha);
+	const headRepo = expectedRepository(value.headRepository), headSha = sha$5(value.headSha);
+	const baseSha = sha$5(value.baseSha), mergeBaseSha = sha$5(value.mergeBaseSha);
 	if (!repo || !expectedWorkflow || !headRepo || !headSha || !baseSha || !mergeBaseSha || !text$4(value.baseRef) || Buffer.byteLength(value.baseRef, "utf8") > limit("packet.identityBytes")) return null;
 	const reviewIdentity = identity$2(repo.id, expectedWorkflow.id, value.runId, value.runAttempt, value.pullNumber, headSha);
 	if (!sameIdentity(value.identity, reviewIdentity)) return null;
@@ -14877,7 +14887,7 @@ function positive(value, field) {
 	requireValue$2(positiveId(value), field, "identity");
 	return value;
 }
-function sha$3(value, field) {
+function sha$4(value, field) {
 	requireValue$2(typeof value === "string" && value.length === 40 && /^[a-f\d]{40}$/iu.test(value), field, "identity");
 	return value.toLowerCase();
 }
@@ -14930,12 +14940,12 @@ function binding(value) {
 		pullNumber: positive(r.pullNumber, "binding"),
 		actorId: positive(r.actorId, "binding"),
 		headRepository: repository$1(r.headRepository, "binding"),
-		headSha: sha$3(r.headSha, "binding"),
+		headSha: sha$4(r.headSha, "binding"),
 		baseRef: text$3(r.baseRef, "binding"),
-		baseSha: sha$3(r.baseSha, "binding"),
-		mergeBaseSha: sha$3(r.mergeBaseSha, "binding"),
+		baseSha: sha$4(r.baseSha, "binding"),
+		mergeBaseSha: sha$4(r.mergeBaseSha, "binding"),
 		conclusion: text$3(r.conclusion, "binding"),
-		identity: [...tuple.slice(0, REVIEW_IDENTITY.shaIndex).map((v) => positive(v, "binding")), sha$3(tuple[REVIEW_IDENTITY.shaIndex], "binding")]
+		identity: [...tuple.slice(0, REVIEW_IDENTITY.shaIndex).map((v) => positive(v, "binding")), sha$4(tuple[REVIEW_IDENTITY.shaIndex], "binding")]
 	};
 	const parsed = parseReviewBinding(copy);
 	requireValue$2(parsed, "binding", "identity");
@@ -14945,7 +14955,7 @@ function revision(value) {
 	const r = object$3(value, ["repository", "sha"], [], "contextRevision");
 	return {
 		repository: repository$1(r.repository, "contextRevision"),
-		sha: sha$3(r.sha, "contextRevision")
+		sha: sha$4(r.sha, "contextRevision")
 	};
 }
 const CONTEXT_REASONS = [
@@ -15048,7 +15058,7 @@ function expected(value) {
 		], [], "expected");
 		return {
 			binding: binding(r.binding),
-			baseSha: sha$3(r.baseSha, "baseSha"),
+			baseSha: sha$4(r.baseSha, "baseSha"),
 			contextRevision: revision(r.contextRevision),
 			context: context(r.context)
 		};
@@ -15105,7 +15115,7 @@ function provenance$1(value, e) {
 			"absentEcosystems"
 		], [], "sources");
 		const repo = repository$1(r.repository, "sources");
-		requireValue$2(isDeepStrictEqual(repo, e.binding.repository) && sha$3(r.baseSha, "sources") === e.baseSha && sha$3(r.headSha, "sources") === e.binding.headSha, "sources", "identity");
+		requireValue$2(isDeepStrictEqual(repo, e.binding.repository) && sha$4(r.baseSha, "sources") === e.baseSha && sha$4(r.headSha, "sources") === e.binding.headSha, "sources", "identity");
 		const absent = distinct(array$1(r.absentEcosystems, ECOSYSTEMS.length, "sources").map((v) => choice(v, ECOSYSTEMS, "sources")), "sources");
 		return {
 			kind: "inventory",
@@ -15128,7 +15138,7 @@ function provenance$1(value, e) {
 			"head",
 			"context"
 		], "sources");
-		const repo = repository$1(r.repository, "sources"), commit = sha$3(r.sha, "sources");
+		const repo = repository$1(r.repository, "sources"), commit = sha$4(r.sha, "sources");
 		const expectedRepo = side === "head" ? e.binding.headRepository : side === "base" ? e.binding.repository : e.contextRevision.repository;
 		const expectedSha = side === "head" ? e.binding.headSha : side === "base" ? e.baseSha : e.contextRevision.sha;
 		requireValue$2(isDeepStrictEqual(repo, expectedRepo) && commit === expectedSha, "sources", "identity");
@@ -15318,7 +15328,7 @@ function actionsSide(value) {
 		"sha",
 		"unknown"
 	], "changes");
-	const ref = refKind === "sha" ? sha$3(r.ref, "changes") : text$3(r.ref, "changes");
+	const ref = refKind === "sha" ? sha$4(r.ref, "changes") : text$3(r.ref, "changes");
 	return {
 		workflow,
 		jobId: id$1(r.jobId, "changes"),
@@ -16061,7 +16071,7 @@ function validateReviewPacket(candidate, trusted) {
 			"context"
 		], [], "packet");
 		requireValue$2(r.version === 1, "packet");
-		const b = binding(r.binding), baseSha = sha$3(r.baseSha, "baseSha"), ctxRevision = revision(r.contextRevision);
+		const b = binding(r.binding), baseSha = sha$4(r.baseSha, "baseSha"), ctxRevision = revision(r.contextRevision);
 		requireValue$2(isDeepStrictEqual(b, e.binding), "binding", "identity");
 		requireValue$2(e.baseSha === e.binding.baseSha, "expected", "identity");
 		requireValue$2(baseSha === e.baseSha, "baseSha", "identity");
@@ -16187,7 +16197,7 @@ function longestFittingPrefix(length, prefix, fits) {
 * by its smallest prime factor, so every size divides every larger one. From a power of two this is
 * plain halving.
 */
-function divisorChain(start) {
+function divisorChain$1(start) {
 	const sizes = [start];
 	for (let size = start; size > 1; sizes.push(size)) {
 		let factor = 2;
@@ -16523,7 +16533,7 @@ async function waitForRetry(guard, retryAt, time) {
 const BATCH_MAX_TARGETS = limit("advisory.batch.maxTargets");
 const BATCH_PAGE_SIZE = String(limit("advisory.batch.pageSize"));
 /** A batch page over the per-response cap is retried at the next smaller size of this chain. */
-const BATCH_PAGE_SIZES = Object.freeze(divisorChain(limit("advisory.batch.pageSize")));
+const BATCH_PAGE_SIZES = Object.freeze(divisorChain$1(limit("advisory.batch.pageSize")));
 /**
 * A batch's first URL is filled to at most this cap, with no room reserved for GitHub's `after`
 * cursor; a batch whose continuation URL is over it is resplit (L11 exit D4(a)).
@@ -16710,7 +16720,7 @@ const DISCOVERY_URL_CAP = limit("advisory.discovery.urlBytes");
 * Discovery and batches page by cursor, so a smaller page at the same cursor resumes exactly
 * where the refused one would have started.
 */
-const DISCOVERY_PAGE_SIZES = Object.freeze(divisorChain(limit("advisory.discovery.pageSize")));
+const DISCOVERY_PAGE_SIZES = Object.freeze(divisorChain$1(limit("advisory.discovery.pageSize")));
 /** PEP 503 treats each of these as the same separator. */
 const PIP_SEPARATORS = [
 	"-",
@@ -19317,9 +19327,9 @@ const BYTE_WORK_WEIGHT = limit("research.byteWorkWeight");
 * copied entry, so it is charged at its measured weight, rounded up (L11, 2026-11-28, #383).
 */
 const byteWork = (bytes) => Math.ceil(bytes * BYTE_WORK_WEIGHT);
-const RELEASE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.releasePageSize")));
+const RELEASE_PAGE_SIZES = Object.freeze(divisorChain$1(limit("upstream.releasePageSize")));
 /** The compare commit page sizes, a divisor chain from the register's compare page size to 1. */
-const COMPARE_PAGE_SIZES = Object.freeze(divisorChain(limit("upstream.comparePageSize")));
+const COMPARE_PAGE_SIZES = Object.freeze(divisorChain$1(limit("upstream.comparePageSize")));
 var UpstreamFailure = class extends Error {
 	reason;
 	limit;
@@ -24806,7 +24816,7 @@ async function metadataLookup(input, change, side, reader, pypiReader) {
 		reasons: ["unsupported"]
 	};
 }
-function metadata$2(input, output, change, side, lookup) {
+function metadata$3(input, output, change, side, lookup) {
 	const instance = side === "base" ? change.from : change.to;
 	if (!instance || !lookup) return;
 	const sourceIds = [];
@@ -25137,7 +25147,7 @@ async function prefetchMetadata(input, output, reader, pypiReader) {
 		for (const side of ["base", "head"]) try {
 			const lookup = await metadataLookup(input, change, side, reader, pypiReader);
 			sides.set(side, { lookup });
-			metadata$2(input, scratch, scratch.changes[index], side, lookup);
+			metadata$3(input, scratch, scratch.changes[index], side, lookup);
 			bounds(scratch, input, scratch.changes[index]);
 		} catch (error) {
 			if (!sides.has(side)) sides.set(side, { error });
@@ -25166,7 +25176,7 @@ function attachMetadata(input, output, change, prefetched) {
 		const read = prefetched?.get(side);
 		if (read && "error" in read) throw read.error;
 		const lookup = read?.lookup;
-		metadata$2(input, output, change, side, lookup);
+		metadata$3(input, output, change, side, lookup);
 		if (lookup) lookups.set(side, lookup);
 		bounds(output, input, change);
 	}
@@ -26928,6 +26938,30 @@ function createEventReads(transport, claims) {
 		readReplay: (identity, sourceAttemptStartedAtMs) => claims.replay(identity, sourceAttemptStartedAtMs)
 	};
 }
+/** The claim could not be read; T2's and T3's gates report it as an ownership error. */
+var OwnershipReadError = class extends Error {
+	constructor() {
+		super("ownership unavailable");
+	}
+};
+/**
+* T2's and T3's `readOwnership` (G1's Code Style). Before the pending write is dispatched it answers
+* in-process, since no record exists yet; afterward it reads the records with `confirm`.
+*/
+function createOwnershipReader(claims, claim, dispatched) {
+	return async (_identity) => {
+		const read = dispatched() ? await claims.confirm(claim) : await claims.read(claim);
+		if (read.kind === "owned") return Object.freeze({
+			identity: claim.identity,
+			state: "owned"
+		});
+		if (read.kind === "lost") return Object.freeze({
+			identity: claim.identity,
+			state: "lost"
+		});
+		throw new OwnershipReadError();
+	};
+}
 /** The supersession watch's freshness reads, which throw on any failure as T1's reads do. */
 function createWatchReads(transport) {
 	const value = async (read) => {
@@ -27018,335 +27052,6 @@ function guardedFetch(fetchImpl, attempt, owns) {
 			signal
 		});
 	};
-}
-
-// src/review.ts
-/** Trusted internal labels for the only redacted diagnostic detail a rehearsal may expose. */
-const INTERNAL_FAILURE_STAGES = [
-	"snapshot",
-	"packet",
-	"research",
-	"assessment",
-	"handoff",
-	"freshness",
-	"unclassified"
-];
-function internalFailureStage(value) {
-	return INTERNAL_FAILURE_STAGES.includes(value) ? value : "unclassified";
-}
-const FRESHNESS_FIELDS = [
-	"run",
-	"pullRequest",
-	"comparison"
-];
-/** Maps T1's fixed freshness error, with the reason its read adapter gave, to the detail. */
-function freshnessDetail(error) {
-	const field = FRESHNESS_FIELDS.includes(error.field) ? error.field : "binding";
-	if (error.category === "mismatch" || error.category === "input") return {
-		field,
-		reason: error.category
-	};
-	return {
-		field,
-		reason: error.category === "read" && error.reason && EVIDENCE_REASONS.includes(error.reason) ? error.reason : "unknown"
-	};
-}
-/**
-* Every category analysis can report for a unit that no model assessment covered: M1's, plus
-* `call_budget`, the one M2 adds. A fixed literal; it is never built from provider output.
-*/
-const MODEL_FAILURE_CATEGORIES = [
-	"input",
-	"configuration",
-	"projection",
-	"budget",
-	"reference",
-	"policy",
-	"schema",
-	"call_budget",
-	"cancelled",
-	"deadline",
-	"transport",
-	"http-auth",
-	"http-rate-limit",
-	"http-server",
-	"http-other",
-	"media-type",
-	"response-size",
-	"encoding",
-	"envelope",
-	"json",
-	"length"
-];
-/** Narrows an analysis record's `string` category to the closed list; anything else is `unknown`. */
-function modelUnavailableReason(category) {
-	return MODEL_FAILURE_CATEGORIES.includes(category) ? category : "unknown";
-}
-/** Trusted labels for the assessment paths a no-write rehearsal may distinguish. */
-const ASSESSMENT_FAILURE_REASONS = [
-	"config",
-	"analysis-input",
-	"analysis-configuration",
-	"analysis-exception",
-	"render-size",
-	"render-rejected",
-	"render-exception",
-	"assessment-exception"
-];
-/** Narrows an internal assessment label to the closed rehearsal vocabulary. */
-function assessmentFailureReason(value) {
-	return ASSESSMENT_FAILURE_REASONS.includes(value) ? value : void 0;
-}
-const outcomeEligibility = Object.freeze({
-	skipped: {
-		kind: "skipped",
-		status: "none",
-		comment: "none"
-	},
-	stale: {
-		kind: "stale",
-		status: "none",
-		comment: "none"
-	},
-	"invalid-config": {
-		kind: "invalid-config",
-		status: "failure",
-		comment: "none"
-	},
-	"incomplete-evidence": {
-		kind: "incomplete-evidence",
-		status: "failure",
-		comment: "eligible"
-	},
-	"model-unavailable": {
-		kind: "model-unavailable",
-		status: "failure",
-		comment: "none"
-	},
-	complete: {
-		kind: "complete",
-		status: "success",
-		comment: "eligible"
-	},
-	"internal-failure": {
-		kind: "internal-failure",
-		status: "failure",
-		comment: "none"
-	}
-});
-function copyIdentity(identity) {
-	return Object.freeze([...identity]);
-}
-function identityKey(identity) {
-	return JSON.stringify(identity);
-}
-function ownerKey(identity) {
-	return JSON.stringify([
-		identity[0],
-		identity[1],
-		identity[4]
-	]);
-}
-function reviewOutcome(kind) {
-	return outcomeEligibility[kind];
-}
-function createTestClaimStore() {
-	const records = /* @__PURE__ */ new Map();
-	const current = /* @__PURE__ */ new Map();
-	const generations = /* @__PURE__ */ new Map();
-	let nextOwner = 0;
-	const read = async (claim) => {
-		const record = records.get(identityKey(claim.identity));
-		if (!record || record.owner !== claim.owner || record.generation !== claim.generation) return {
-			kind: "lost",
-			identity: copyIdentity(claim.identity),
-			generation: claim.generation
-		};
-		if (record.state === "owned") return {
-			kind: "owned",
-			identity: copyIdentity(record.identity),
-			owner: record.owner,
-			generation: record.generation
-		};
-		return {
-			kind: record.state,
-			identity: copyIdentity(record.identity),
-			generation: record.generation
-		};
-	};
-	return Object.freeze({
-		replay: async (value, _sourceAttemptStartedAtMs) => {
-			const identity = copyIdentity(value);
-			const record = records.get(identityKey(identity));
-			return {
-				identity,
-				state: !record ? "unseen" : record.state === "completed" ? "completed" : "claimed"
-			};
-		},
-		claim: async (binding, _reviewer) => {
-			const identity = copyIdentity(binding.identity);
-			const key = identityKey(identity);
-			if (records.has(key)) return {
-				kind: "duplicate",
-				identity
-			};
-			const group = ownerKey(identity);
-			const previous = current.get(group);
-			if (previous) {
-				const record = records.get(previous);
-				if (record?.state === "owned") record.state = "lost";
-			}
-			const generation = (generations.get(group) ?? 0) + 1;
-			const owner = "test-owner-" + ++nextOwner;
-			records.set(key, {
-				identity,
-				owner,
-				generation,
-				state: "owned"
-			});
-			current.set(group, key);
-			generations.set(group, generation);
-			return {
-				kind: "owned",
-				identity,
-				owner,
-				generation
-			};
-		},
-		read,
-		confirm: async (claim) => {
-			const state = await read(claim);
-			const identity = copyIdentity(claim.identity);
-			if (state.kind === "lost") return {
-				kind: "lost",
-				identity
-			};
-			return {
-				kind: "owned",
-				identity,
-				state: state.kind === "owned" ? "pending" : "success"
-			};
-		},
-		abandon: async (claim) => {
-			const record = records.get(identityKey(claim.identity));
-			if (record?.owner === claim.owner && record.generation === claim.generation) record.state = "lost";
-		},
-		complete: async (claim) => {
-			const record = records.get(identityKey(claim.identity));
-			if (record?.owner === claim.owner && record.generation === claim.generation) record.state = "completed";
-		}
-	});
-}
-
-// src/handoff.ts
-function copyAnalysisTiming(value) {
-	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0)) return void 0;
-	return Object.freeze({
-		callsDispatched: value.callsDispatched,
-		callDurationsMs: Object.freeze([...value.callDurationsMs]),
-		maxSplitDepth: value.maxSplitDepth
-	});
-}
-/** Every gap is kept: a handoff that hid one would report evidence as more complete than it is. */
-function copyGaps(gaps) {
-	return Object.freeze(gaps.map(({ source, reason }) => Object.freeze({
-		source,
-		reason
-	})));
-}
-function countDroppedOptional(dropped) {
-	let reachability = 0, proof = 0;
-	for (const record of dropped) if (record.kind === "reachability") reachability += 1;
-	else proof += 1;
-	return Object.freeze({
-		reachability,
-		proof
-	});
-}
-function stepSummaryRecord(summary) {
-	return Object.freeze({
-		bytes: Buffer.byteLength(summary),
-		sha256: createHash("sha256").update(summary).digest("hex")
-	});
-}
-/** Maps an owned outcome to publication intent without receiving a write capability. */
-async function createReviewHandoff(claims, claim, kind, detail = {
-	body: false,
-	gaps: [],
-	droppedOptional: []
-}) {
-	const state = await claims.read(claim);
-	if (state.kind !== "owned" || state.owner !== claim.owner || state.generation !== claim.generation) return { kind: "stale" };
-	const outcome = reviewOutcome(kind);
-	const detailBase = {
-		identity: claim.identity,
-		generation: claim.generation,
-		status: outcome.status,
-		comment: outcome.comment,
-		body: detail.body ? "present" : "absent",
-		gaps: copyGaps(detail.gaps),
-		droppedOptional: countDroppedOptional(detail.droppedOptional ?? []),
-		...detail.summary === void 0 ? {} : { stepSummary: stepSummaryRecord(detail.summary) }
-	};
-	return {
-		kind: "ready",
-		handoff: Object.freeze({
-			kind,
-			...kind === "internal-failure" ? { stage: internalFailureStage(detail.stage) } : {},
-			...detailBase
-		})
-	};
-}
-function traceDetail(handoff, detail) {
-	const modelReason = handoff.kind === "model-unavailable" && detail && "modelUnavailableReason" in detail ? modelUnavailableReason(detail.modelUnavailableReason) : void 0;
-	if (handoff.kind === "model-unavailable" && !modelReason) return null;
-	const assessmentReason = handoff.kind === "internal-failure" && handoff.stage === "assessment" && detail && "assessmentFailureReason" in detail ? assessmentFailureReason(detail.assessmentFailureReason) : void 0;
-	if (detail && "assessmentFailureReason" in detail && !(handoff.kind === "internal-failure" && handoff.stage === "assessment") || handoff.kind === "internal-failure" && handoff.stage === "assessment" && !assessmentReason) return null;
-	return {
-		modelUnavailableReason: modelReason,
-		assessmentFailureReason: assessmentReason,
-		freshness: handoff.kind === "internal-failure" && handoff.stage === "freshness" && detail && "field" in detail ? Object.freeze({
-			field: detail.field,
-			reason: detail.reason
-		}) : void 0
-	};
-}
-/** A bounded local sink deliberately rejects every usable App token and has no client fallback. */
-function createRehearsalSink(appToken) {
-	if (appToken) return null;
-	const traces = [];
-	return Object.freeze({
-		record: (handoff, detail, analysisTiming) => {
-			if (traces.length >= limit("handoff.maxTraces")) return false;
-			const keptDetail = traceDetail(handoff, detail);
-			if (!keptDetail) return false;
-			const timing = copyAnalysisTiming(analysisTiming);
-			const traceBase = {
-				identity: Object.freeze([...handoff.identity]),
-				generation: handoff.generation,
-				status: handoff.status,
-				comment: handoff.comment,
-				body: handoff.body,
-				gaps: copyGaps(handoff.gaps),
-				droppedOptional: handoff.droppedOptional,
-				...handoff.stepSummary ? { stepSummary: Object.freeze({
-					bytes: handoff.stepSummary.bytes,
-					sha256: handoff.stepSummary.sha256
-				}) } : {}
-			};
-			traces.push(Object.freeze({
-				kind: handoff.kind,
-				...handoff.kind === "internal-failure" ? { stage: handoff.stage } : {},
-				...keptDetail.freshness ? { detail: keptDetail.freshness } : {},
-				...keptDetail.modelUnavailableReason ? { modelUnavailableReason: keptDetail.modelUnavailableReason } : {},
-				...keptDetail.assessmentFailureReason ? { assessmentFailureReason: keptDetail.assessmentFailureReason } : {},
-				...timing ? { analysisTiming: timing } : {},
-				...traceBase
-			}));
-			return true;
-		},
-		traces: () => Object.freeze([...traces])
-	});
 }
 
 // src/config.ts
@@ -29319,6 +29024,1110 @@ async function analyzeMistralBatch(batch, options, deps = {
 	}
 }
 
+// src/status.ts
+const BASE_TEXT = Object.freeze({
+	pending: "Review in progress",
+	success: "Review completed",
+	failure: "Review unavailable or incomplete"
+});
+const STALE_SUFFIX = ". Previous comment is stale";
+const CLAIM_DESCRIPTION = /^(Review in progress|Review completed|Review unavailable or incomplete)((?:\. Previous comment is stale)?) \(CI run ([1-9]\d*), attempt ([1-9]\d*)\)$/u;
+/**
+* T2's exact description: the state's base text, the stale-comment suffix when the previous comment
+* is stale and the state is not `success`, then G1 requirement 2's claim suffix naming the source
+* CI run and attempt from the T1 binding. Nothing else is interpolated.
+*/
+function claimDescription(state, stale, runId, runAttempt) {
+	return BASE_TEXT[state] + (stale && state !== "success" ? STALE_SUFFIX : "") + ` (CI run ${runId}, attempt ${runAttempt})`;
+}
+/** The state, staleness, and source run and attempt of a description T2 writes; null otherwise. */
+function parseClaimDescription(value) {
+	if (typeof value !== "string") return null;
+	const match = CLAIM_DESCRIPTION.exec(value);
+	if (!match) return null;
+	const state = Object.keys(BASE_TEXT).find((key) => BASE_TEXT[key] === match[1]);
+	const stale = match[2] !== "";
+	const runId = Number(match[3]), runAttempt = Number(match[4]);
+	if (!positiveId(runId) || !positiveId(runAttempt)) return null;
+	if (claimDescription(state, stale, runId, runAttempt) !== value) return null;
+	return Object.freeze({
+		state,
+		stale,
+		runId,
+		runAttempt
+	});
+}
+function parseInput(value) {
+	if (!record$1(value)) return null;
+	const snapshot = structuredClone({
+		binding: value.binding,
+		reviewer: value.reviewer,
+		outcome: value.outcome,
+		previousCommentIsStale: value.previousCommentIsStale
+	});
+	const { reviewer, outcome } = snapshot;
+	if (!record$1(reviewer) || !positiveId(reviewer.runId) || !positiveId(reviewer.runAttempt) || !record$1(outcome) || outcome.kind !== "running" && outcome.kind !== "complete" && outcome.kind !== "incomplete" || outcome.kind === "complete" && outcome.commentRecorded !== true || snapshot.previousCommentIsStale !== void 0 && typeof snapshot.previousCommentIsStale !== "boolean") return null;
+	return {
+		binding: snapshot.binding,
+		reviewer: {
+			runId: reviewer.runId,
+			runAttempt: reviewer.runAttempt
+		},
+		identity: outcome.identity,
+		stale: snapshot.previousCommentIsStale === true,
+		state: outcome.kind === "complete" ? "success" : outcome.kind === "incomplete" ? "failure" : "pending"
+	};
+}
+async function checkGate(value, deps) {
+	const freshness = await reverifyReviewBinding(value, deps.reads);
+	if (freshness.kind === "obsolete") return {
+		kind: "obsolete",
+		cause: freshness.cause
+	};
+	if (freshness.kind === "error") return {
+		kind: "error",
+		category: freshness.field === "binding" ? "input" : "verification",
+		field: freshness.field
+	};
+	const binding = value;
+	const identity = Object.freeze([...binding.identity]);
+	try {
+		const ownership = await deps.readOwnership(identity);
+		if (record$1(ownership) && sameIdentity(ownership.identity, identity)) {
+			if (ownership.state === "owned") return {
+				kind: "fresh",
+				binding
+			};
+			if (ownership.state === "lost") return {
+				kind: "obsolete",
+				cause: "lost"
+			};
+		}
+	} catch {}
+	return {
+		kind: "error",
+		category: "ownership",
+		field: "ownership"
+	};
+}
+/** T2's target URL: this reviewer run's attempt, which G1's `confirm` matches its own record by. */
+function reviewerTargetUrl(repository, runId, runAttempt) {
+	return `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${runId}/attempts/${runAttempt}`;
+}
+function requestFor(input, binding) {
+	const repository = Object.freeze({
+		id: binding.repository.id,
+		owner: binding.repository.owner,
+		name: binding.repository.name
+	});
+	return Object.freeze({
+		repository,
+		sha: binding.headSha.toLowerCase(),
+		state: input.state,
+		context: "dependabot-review",
+		target_url: reviewerTargetUrl(repository, input.reviewer.runId, input.reviewer.runAttempt),
+		description: claimDescription(input.state, input.stale, binding.runId, binding.runAttempt)
+	});
+}
+/** The receipt for a write GitHub acknowledged as this request, or null. */
+function acknowledged(value, request) {
+	if (!record$1(value) || value.status !== HTTP_STATUS.created || !record$1(value.data)) return null;
+	const data = value.data;
+	if (!positiveId(data.id) || data.state !== request.state || data.context !== request.context || data.target_url !== request.target_url || data.description !== request.description) return null;
+	return Object.freeze({
+		headSha: request.sha,
+		state: request.state,
+		context: request.context,
+		statusId: data.id
+	});
+}
+function writeError$1(diagnostic) {
+	return {
+		kind: "error",
+		category: "write",
+		field: "status",
+		publication: "unknown",
+		diagnostic
+	};
+}
+async function writeStatus(request, createStatus) {
+	try {
+		const response = await createStatus(request);
+		if (record$1(response) && rejectedStatus(response.status)) return writeError$1("rejection");
+		const receipt = acknowledged(response, request);
+		if (!receipt) return writeError$1("acknowledgement");
+		return receipt;
+	} catch (error) {
+		return writeError$1(dispatchFailure(error));
+	}
+}
+/** One status attempt; W2 owns job failure, comment ordering, and any guarded recovery. */
+async function publishExecutionStatus(value, deps) {
+	let input;
+	try {
+		input = parseInput(value);
+	} catch {
+		input = null;
+	}
+	if (!input) return {
+		kind: "error",
+		category: "input",
+		field: "input",
+		publication: "not-attempted"
+	};
+	if (record$1(input.binding)) {
+		const expected = input.binding.identity;
+		if (!Array.isArray(expected) || !sameIdentity(input.identity, expected)) return {
+			kind: "error",
+			category: "input",
+			field: "outcome",
+			publication: "not-attempted"
+		};
+		if (input.reviewer.runId === input.binding.runId) return {
+			kind: "error",
+			category: "input",
+			field: "reviewer",
+			publication: "not-attempted"
+		};
+	}
+	const gate = await checkGate(input.binding, deps);
+	if (gate.kind !== "fresh") return {
+		...gate,
+		publication: "not-attempted"
+	};
+	const receipt = await writeStatus(requestFor(input, gate.binding), deps.createStatus);
+	if ("kind" in receipt) return receipt;
+	const after = await checkGate(input.binding, deps);
+	if (after.kind === "error") return {
+		kind: "error",
+		category: "post-write",
+		field: after.field,
+		publication: "confirmed",
+		receipt
+	};
+	if (after.kind === "obsolete") return {
+		kind: "obsolete",
+		cause: after.cause,
+		publication: "confirmed",
+		receipt
+	};
+	return {
+		kind: "published",
+		publication: "confirmed",
+		receipt
+	};
+}
+
+// src/claims.ts
+/**
+* The claim a pending write for this binding and reviewer run makes. The store compares claims by
+* value, so the live runner can name the claim before `claim` returns (G1 requirement 9).
+*/
+function ownedClaimFor(binding, reviewer) {
+	return Object.freeze({
+		kind: "owned",
+		identity: Object.freeze([...binding.identity]),
+		owner: reviewer ? `${reviewer.runId}/${reviewer.runAttempt}` : "",
+		generation: binding.runAttempt
+	});
+}
+const STATES = [
+	"pending",
+	"success",
+	"failure"
+];
+const record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function statusRecord(value, botUserId) {
+	if (!record(value)) return null;
+	const createdAtMs = utcTimestamp$1(value.created_at);
+	if (createdAtMs === null) return null;
+	const app = value.context === "dependabot-review" && record(value.creator) && value.creator.id === botUserId;
+	const parsed = app ? parseClaimDescription(value.description) : null;
+	const claim = parsed && STATES.includes(value.state) && value.state === parsed.state ? Object.freeze({
+		state: parsed.state,
+		runId: parsed.runId,
+		runAttempt: parsed.runAttempt
+	}) : null;
+	return Object.freeze({
+		createdAtMs,
+		app,
+		claim,
+		targetUrl: value.target_url
+	});
+}
+const sameRun = (claim, identity) => claim.runId === identity[2] && claim.runAttempt === identity[3];
+/**
+* The production claim store (G1 requirements 3, 4 and 6): the head's `dependabot-review` commit
+* statuses are the claim records. It makes no request until T1's replay read asks for one.
+*/
+function createGithubClaimStore(dependencies) {
+	const { transport, repository } = dependencies;
+	let publisher = null;
+	let pendingReceipt = null;
+	let replayAnswer = null;
+	/** The source attempt's start, kept from the replay read for `confirm`. */
+	let cutoffMs = null;
+	let current = null;
+	/** Whether a `confirm` read, with any lag re-read, has completed since the pending write. */
+	let confirmedSincePending = false;
+	const resolvePublisher = async () => {
+		if (publisher) return publisher;
+		const app = await transport.readApp(dependencies.appSlug);
+		if (app.kind !== "available") throw new ReadFailure(app.reason);
+		const bot = await transport.readBotUser(dependencies.appSlug);
+		if (bot.kind !== "available") throw new ReadFailure(bot.reason);
+		const appValue = app.value;
+		const botValue = bot.value;
+		if (!record(appValue) || !positiveId(appValue.id) || appValue.slug !== dependencies.appSlug || !record(botValue) || !positiveId(botValue.id) || botValue.type !== "Bot" || botValue.login !== `${dependencies.appSlug}[bot]`) throw new ReadFailure("malformed");
+		publisher = Object.freeze({
+			appId: appValue.id,
+			botUserId: botValue.id
+		});
+		return publisher;
+	};
+	/**
+	* Reads the head's statuses newest first until `visit` decides, the list ends, or it reaches a
+	* record created before the source attempt started. Reaching the page bound first is an error.
+	*/
+	const scan = async (head, botUserId, cutoff, visit) => {
+		const pages = limit("publication.claimReadPages");
+		for (let page = 1; page <= pages; page += 1) {
+			const read = await transport.listStatuses(repository, head, page);
+			if (read.kind !== "available") return {
+				kind: "error",
+				reason: read.reason
+			};
+			if (!Array.isArray(read.value)) return {
+				kind: "error",
+				reason: "malformed"
+			};
+			for (const item of read.value) {
+				const status = statusRecord(item, botUserId);
+				if (!status) return {
+					kind: "error",
+					reason: "malformed"
+				};
+				if (status.createdAtMs < cutoff) return { kind: "ended" };
+				const value = visit(status);
+				if (value !== void 0) return {
+					kind: "found",
+					value
+				};
+			}
+			if (!read.next) return { kind: "ended" };
+		}
+		return {
+			kind: "error",
+			reason: "budget"
+		};
+	};
+	const replay = async (value, sourceAttemptStartedAtMs) => {
+		if (!Array.isArray(value) || value[0] !== repository.id || typeof value[5] !== "string" || !positiveId(sourceAttemptStartedAtMs)) throw new ReadFailure("malformed");
+		const identity = Object.freeze([...value]);
+		cutoffMs = sourceAttemptStartedAtMs;
+		const { botUserId } = await resolvePublisher();
+		const found = await scan(identity[5], botUserId, cutoffMs, (status) => status.claim && sameRun(status.claim, identity) ? status.claim.state : void 0);
+		if (found.kind === "error") throw new ReadFailure(found.reason);
+		replayAnswer = found.kind === "ended" ? "unseen" : found.value === "pending" ? "claimed" : found.value;
+		return Object.freeze({
+			identity,
+			state: replayAnswer === "unseen" || replayAnswer === "claimed" ? replayAnswer : "completed"
+		});
+	};
+	const confirmOnce = async (claim, targetUrl) => {
+		if (!publisher || cutoffMs === null) return { kind: "error" };
+		let newest = true;
+		const found = await scan(claim.identity[5], publisher.botUserId, cutoffMs, (status) => {
+			if (!status.app) return void 0;
+			const mine = status.claim !== null && sameRun(status.claim, claim.identity) && status.targetUrl === targetUrl;
+			if (newest) {
+				newest = false;
+				if (!status.claim) return { kind: "unparsed" };
+				return mine ? {
+					kind: "owned",
+					state: status.claim.state
+				} : void 0;
+			}
+			return mine ? { kind: "lost" } : void 0;
+		});
+		if (found.kind === "found") return found.value;
+		return { kind: found.kind === "ended" ? "not-found" : "error" };
+	};
+	const isCurrent = (claim) => current !== null && current.claim.owner === claim.owner && current.claim.generation === claim.generation && sameIdentity(claim.identity, current.claim.identity);
+	const read = async (claim) => {
+		const identity = Object.freeze([...claim.identity]);
+		if (!current || !isCurrent(claim) || current.state === "lost") return {
+			kind: "lost",
+			identity,
+			generation: claim.generation
+		};
+		if (current.state === "completed") return {
+			kind: "completed",
+			identity,
+			generation: claim.generation
+		};
+		return {
+			kind: "owned",
+			identity,
+			owner: current.claim.owner,
+			generation: current.claim.generation
+		};
+	};
+	const confirm = async (claim) => {
+		const identity = Object.freeze([...claim.identity]);
+		if (!current || !isCurrent(claim)) return {
+			kind: "error",
+			identity
+		};
+		const targetUrl = current.targetUrl;
+		let result = await confirmOnce(claim, targetUrl);
+		if (result.kind === "not-found" && !confirmedSincePending) {
+			if (await dependencies.delay(limit("publication.confirmLagMs")) === "cut") return {
+				kind: "error",
+				identity
+			};
+			result = await confirmOnce(claim, targetUrl);
+		}
+		if (result.kind !== "error") confirmedSincePending = true;
+		if (result.kind === "owned") return {
+			kind: "owned",
+			identity,
+			state: result.state
+		};
+		if (result.kind === "lost") return {
+			kind: "lost",
+			identity
+		};
+		return {
+			kind: "error",
+			identity
+		};
+	};
+	const claim = async (binding, reviewer) => {
+		const owned = ownedClaimFor(binding, reviewer);
+		const identity = owned.identity;
+		current = {
+			claim: owned,
+			targetUrl: reviewer ? reviewerTargetUrl(repository, reviewer.runId, reviewer.runAttempt) : "",
+			state: "owned"
+		};
+		pendingReceipt = null;
+		let dispatched = false;
+		const status = await publishExecutionStatus({
+			binding,
+			reviewer,
+			outcome: {
+				kind: "running",
+				identity
+			}
+		}, {
+			reads: transport.freshnessReads,
+			readOwnership: createOwnershipReader({
+				read,
+				confirm
+			}, owned, () => dispatched),
+			createStatus: (request) => {
+				dispatched = true;
+				confirmedSincePending = false;
+				return transport.createStatus(request);
+			}
+		});
+		if (status.kind === "published") {
+			pendingReceipt = status.receipt;
+			return owned;
+		}
+		current.state = "lost";
+		if (status.kind === "obsolete") return {
+			kind: "obsolete",
+			identity,
+			cause: status.cause,
+			publication: status.publication
+		};
+		return {
+			kind: "status-error",
+			identity,
+			error: status
+		};
+	};
+	const settle = (state) => async (value) => {
+		if (current && isCurrent(value)) current.state = state;
+	};
+	return Object.freeze({
+		replay,
+		claim,
+		read,
+		confirm,
+		complete: settle("completed"),
+		abandon: settle("lost"),
+		publisher: () => publisher,
+		pending: () => pendingReceipt,
+		replayed: () => replayAnswer
+	});
+}
+
+// src/comments.ts
+const MARKER = "<!-- dependabot-intelligent-review -->";
+function inputError(field) {
+	return {
+		kind: "error",
+		category: "input",
+		field
+	};
+}
+function parseBase(value) {
+	if (!record$1(value)) return inputError("input");
+	const binding = parseReviewBinding(value.binding);
+	if (!binding) return inputError("binding");
+	const publisher = value.publisher;
+	if (!record$1(publisher) || !positiveId(publisher.appId) || !positiveId(publisher.botUserId)) return inputError("publisher");
+	return {
+		binding,
+		publisher: Object.freeze({
+			appId: publisher.appId,
+			botUserId: publisher.botUserId
+		})
+	};
+}
+function metadata$2(body) {
+	const lines = body.split("\n");
+	if (lines[0] !== MARKER || body.split(MARKER).length !== 2) return null;
+	if ((body.match(/<!--\s*reviewed-head\b/giu) ?? []).length !== 1) return null;
+	const head = /^<!-- reviewed-head: ([a-f\d]{40}) -->$/u.exec(lines[1] ?? "");
+	if (!head) return null;
+	const digests = (body.match(/<!--\s*review-digest\b/giu) ?? []).length;
+	if (digests === 0) return { headSha: head[1] };
+	const digest = /^<!-- review-digest: ([a-f\d]{64}) -->$/u.exec(lines[2] ?? "");
+	return digests === 1 && digest ? {
+		headSha: head[1],
+		reviewDigest: digest[1]
+	} : null;
+}
+function asciiLower(value) {
+	return value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
+}
+function ownedComment(value, input) {
+	if (!record$1(value) || !positiveId(value.id) || typeof value.body !== "string" || !record$1(value.user) || !positiveId(value.user.id) || typeof value.user.type !== "string") throw new Error("comments");
+	if (value.user.id !== input.publisher.botUserId) return null;
+	if (value.user.type !== "Bot") throw new Error("comments");
+	const app = value.performed_via_github_app;
+	if (app !== void 0 && app !== null && (!record$1(app) || app.id !== input.publisher.appId)) throw new Error("comments");
+	if (value.body.split("\n", 1)[0] !== MARKER) return null;
+	const { repository, pullNumber } = input.binding;
+	const expected = `https://api.github.com/repos/${repository.owner}/${repository.name}/issues/${pullNumber}`;
+	if (typeof value.issue_url !== "string" || asciiLower(value.issue_url) !== expected) throw new Error("comments");
+	return Object.freeze({
+		id: value.id,
+		body: value.body
+	});
+}
+async function selectComment(input, deps) {
+	try {
+		const target = Object.freeze({
+			repository: input.binding.repository,
+			pullNumber: input.binding.pullNumber
+		});
+		const response = await deps.listComments(target);
+		if (!record$1(response)) throw new Error("comments");
+		const snapshot = structuredClone({
+			status: response.status,
+			complete: response.complete,
+			data: response.data
+		});
+		if (snapshot.status !== HTTP_STATUS.ok || snapshot.complete !== true || !Array.isArray(snapshot.data)) throw new Error("comments");
+		const comments = [];
+		for (const value of snapshot.data) {
+			const comment = ownedComment(value, input);
+			if (!comment) continue;
+			if (comments.some((other) => other.id === comment.id)) throw new Error("comments");
+			comments.push(comment);
+		}
+		if (comments.length > 1) return {
+			kind: "error",
+			category: "discovery",
+			field: "comments",
+			diagnostic: "ambiguity",
+			commentIds: Object.freeze(comments.map((comment) => comment.id))
+		};
+		return {
+			kind: "selected",
+			comment: comments[0] ?? null
+		};
+	} catch {
+		return {
+			kind: "error",
+			category: "discovery",
+			field: "comments"
+		};
+	}
+}
+/** Read-only discovery; transport must supply the complete bounded collection. */
+async function discoverManagedComment(value, deps) {
+	let input;
+	try {
+		if (!record$1(value)) return inputError("input");
+		input = parseBase(structuredClone({
+			binding: value.binding,
+			publisher: value.publisher
+		}));
+	} catch {
+		return inputError("input");
+	}
+	if ("kind" in input) return input;
+	const selected = await selectComment(input, deps);
+	if (selected.kind === "error") return selected;
+	const comment = selected.comment;
+	const old = comment ? metadata$2(comment.body) : null;
+	return {
+		kind: "discovered",
+		comment: comment ? Object.freeze({
+			commentId: comment.id,
+			...old ? { reviewedHeadSha: old.headSha } : {}
+		}) : null
+	};
+}
+function parsePublication(value) {
+	if (!record$1(value)) return inputError("input");
+	const snapshot = structuredClone({
+		binding: value.binding,
+		publisher: value.publisher,
+		result: value.result,
+		pending: value.pending
+	});
+	const base = parseBase(snapshot);
+	if ("kind" in base) return base;
+	const result = snapshot.result;
+	if (!record$1(result) || !sameIdentity(result.identity, base.binding.identity) || result.kind !== "complete" && result.kind !== "incomplete" || typeof result.body !== "string" || result.body.length > limit("comment.maxBodyCodeUnits")) return {
+		kind: "error",
+		category: "input",
+		field: "result"
+	};
+	const meta = metadata$2(result.body);
+	if (!meta || meta.headSha !== base.binding.headSha || meta.reviewDigest !== result.reviewDigest) return {
+		kind: "error",
+		category: "input",
+		field: "result"
+	};
+	const pending = snapshot.pending;
+	if (!record$1(pending) || pending.state !== "pending" || pending.context !== "dependabot-review" || pending.headSha !== base.binding.headSha || !positiveId(pending.statusId)) return {
+		kind: "error",
+		category: "input",
+		field: "pending"
+	};
+	return {
+		...base,
+		body: result.body
+	};
+}
+async function publicationGate(binding, deps) {
+	const freshness = await reverifyReviewBinding(binding, deps.reads);
+	if (freshness.kind === "obsolete") return {
+		kind: "obsolete",
+		cause: freshness.cause
+	};
+	if (freshness.kind === "error") return {
+		kind: "error",
+		category: "verification",
+		field: freshness.field
+	};
+	try {
+		const value = await deps.readOwnership(binding.identity);
+		if (record$1(value)) {
+			const claim = structuredClone({
+				identity: value.identity,
+				state: value.state
+			});
+			if (sameIdentity(claim.identity, binding.identity)) {
+				if (claim.state === "owned") return { kind: "fresh" };
+				if (claim.state === "lost") return {
+					kind: "obsolete",
+					cause: "lost"
+				};
+			}
+		}
+	} catch {}
+	return {
+		kind: "error",
+		category: "ownership",
+		field: "ownership"
+	};
+}
+function writeError(diagnostic) {
+	return {
+		kind: "error",
+		category: "write",
+		field: "comments",
+		mutation: "unknown",
+		diagnostic
+	};
+}
+async function writeComment(input, deps, selected) {
+	const fields = {
+		repository: input.binding.repository,
+		body: input.body
+	};
+	let response;
+	try {
+		response = selected ? await deps.updateComment(Object.freeze({
+			...fields,
+			commentId: selected.id
+		})) : await deps.createComment(Object.freeze({
+			...fields,
+			pullNumber: input.binding.pullNumber
+		}));
+	} catch (error) {
+		return writeError(dispatchFailure(error));
+	}
+	try {
+		if (!record$1(response)) return writeError("acknowledgement");
+		const ack = structuredClone({
+			status: response.status,
+			data: response.data
+		});
+		if (rejectedStatus(ack.status)) return writeError("rejection");
+		const comment = ack.status === (selected ? HTTP_STATUS.ok : HTTP_STATUS.created) ? ownedComment(ack.data, input) : null;
+		if (!comment || comment.body !== input.body || selected && comment.id !== selected.id) return writeError("acknowledgement");
+		return Object.freeze({
+			identity: input.binding.identity,
+			headSha: input.binding.headSha,
+			commentId: comment.id,
+			operation: selected ? "updated" : "created"
+		});
+	} catch {
+		return writeError("acknowledgement");
+	}
+}
+async function rereadComment(input, selected, deps) {
+	try {
+		const response = await deps.readComment(Object.freeze({
+			repository: input.binding.repository,
+			commentId: selected.id
+		}));
+		if (!record$1(response)) return false;
+		const snapshot = structuredClone({
+			status: response.status,
+			data: response.data
+		});
+		const comment = snapshot.status === HTTP_STATUS.ok ? ownedComment(snapshot.data, input) : null;
+		return comment !== null && comment.id === selected.id && comment.body === selected.body;
+	} catch {
+		return false;
+	}
+}
+/** One mutation attempt; W2 owns pending provenance, job failure, and status ordering. */
+async function publishManagedComment(value, deps) {
+	let input;
+	try {
+		input = parsePublication(value);
+	} catch {
+		input = inputError("input");
+	}
+	if ("kind" in input) return {
+		...input,
+		mutation: "not-attempted"
+	};
+	const selection = await selectComment(input, deps);
+	if (selection.kind === "error") return {
+		...selection,
+		mutation: "not-attempted"
+	};
+	const selected = selection.comment;
+	if (selected && !await rereadComment(input, selected, deps)) return {
+		kind: "error",
+		category: "discovery",
+		field: "comments",
+		mutation: "not-attempted"
+	};
+	const before = await publicationGate(input.binding, deps);
+	if (before.kind !== "fresh") return {
+		...before,
+		mutation: "not-attempted"
+	};
+	if (selected?.body === input.body) return {
+		kind: "recorded",
+		mutation: "not-attempted",
+		receipt: Object.freeze({
+			identity: input.binding.identity,
+			headSha: input.binding.headSha,
+			commentId: selected.id,
+			operation: "identical"
+		})
+	};
+	const receipt = await writeComment(input, deps, selected);
+	if ("kind" in receipt) return receipt;
+	const after = await publicationGate(input.binding, deps);
+	if (after.kind === "error") return {
+		kind: "error",
+		category: "post-write",
+		field: after.field,
+		mutation: "confirmed",
+		receipt
+	};
+	if (after.kind === "obsolete") return {
+		kind: "obsolete",
+		cause: after.cause,
+		mutation: "confirmed",
+		receipt
+	};
+	return {
+		kind: "recorded",
+		mutation: "confirmed",
+		receipt
+	};
+}
+
+// src/exit.ts
+const PREFIX = "dependabot-review:";
+const SUCCEEDED$1 = 0;
+/** T1 causes that leave the job green when the run turns obsolete after its pending write (choice 9). */
+const PASSING_CAUSES = [
+	"closed",
+	"head-moved",
+	"newer-attempt"
+];
+/** R1's analysis timing, as W2's rehearsal lines print it. */
+function analysisTimingLine(timing) {
+	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
+	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
+	const label = timing.callsDispatched === 1 ? "call" : "calls";
+	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}`;
+}
+/**
+* `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
+* it. Only fixed literals chosen in trusted code reach it. `failedAt` names a publication stage for
+* an outcome that has none of its own, as only an internal failure does.
+*/
+function outcomeText(review, failedAt) {
+	if (review.handoff.kind !== "internal-failure") {
+		const reason = review.outcome === "model-unavailable" ? ` (${review.modelUnavailableReason})` : "";
+		return `${review.outcome}${reason}${failedAt ? ` at ${failedAt}` : ""}`;
+	}
+	const detail = review.handoff.stage === "assessment" && review.assessmentFailureReason ? ` (${review.assessmentFailureReason})` : review.detail ? ` (${review.detail.field} ${review.detail.reason})` : "";
+	return `internal-failure at ${review.handoff.stage}${detail}`;
+}
+/** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
+function timingText(review) {
+	return review.analysisTiming ? `; ${analysisTimingLine(review.analysisTiming)}` : "";
+}
+function recordedLine(recorded) {
+	return `${PREFIX} published ${outcomeText(recorded.review, recorded.failedAt)}${timingText(recorded.review)}; status ${recorded.state}`;
+}
+/** The one extra line T3 requires: the numeric IDs of duplicate managed comments, nothing else. */
+function duplicateCommentsLine(ids) {
+	return `${PREFIX} duplicate managed comments ${ids.join(", ")}.`;
+}
+const lostExit = () => ({
+	code: EXIT_CODE.lost,
+	line: `${PREFIX} another writer changed this review's status; nothing more was published.`
+});
+const isLost = (facts) => facts.lost === true || facts.recorded?.after?.kind === "obsolete" && facts.recorded.after.cause === "lost" || facts.end.kind === "obsolete" && facts.end.cause === "lost";
+/** The status a cancelled job reports: what the main path or the always-run attempt recorded. */
+function cancelledStatus(facts) {
+	if (facts.recorded) return facts.recorded.state;
+	return facts.attemptRecorded ? "failure" : "not recorded";
+}
+function endExit(end) {
+	switch (end.kind) {
+		case "skipped": return {
+			code: SUCCEEDED$1,
+			line: `${PREFIX} event skipped (${end.reason}); nothing was published.`
+		};
+		case "duplicate":
+			if (end.replay === "success") return {
+				code: SUCCEEDED$1,
+				line: `${PREFIX} event skipped (duplicate); nothing was published.`
+			};
+			return end.replay === "claimed" ? {
+				code: EXIT_CODE.duplicateClaimed,
+				line: `${PREFIX} review claimed by an earlier attempt; start a new CI attempt.`
+			} : {
+				code: EXIT_CODE.duplicateFailure,
+				line: `${PREFIX} review already recorded failure; start a new CI attempt.`
+			};
+		case "obsolete": {
+			const cause = end.cause;
+			if (!end.afterPending || PASSING_CAUSES.includes(cause)) return {
+				code: SUCCEEDED$1,
+				line: `${PREFIX} run obsolete (${cause}); nothing more was published.`
+			};
+			return {
+				code: EXIT_CODE.obsoleteNeedsAttempt,
+				line: `${PREFIX} run obsolete (${cause}); start a new CI attempt.`
+			};
+		}
+		case "error-before-pending": return {
+			code: EXIT_CODE.errorBeforePending,
+			line: `${PREFIX} no publishable handoff (${end.reason}); nothing was published.`
+		};
+		case "after-pending": return afterPendingError("unclassified", false);
+	}
+}
+function afterPendingError(stage, failureRecorded) {
+	return {
+		code: EXIT_CODE.errorAfterPending,
+		line: `${PREFIX} publication failed at ${stage}; failure status ${failureRecorded ? "recorded" : "not recorded"}.`
+	};
+}
+/**
+* G1 requirement 14: the job's exit code and its one live stderr line. Rows are matched in the
+* requirement's order: `lost` always wins, so a breach never hides behind a recorded `success`; then
+* a cancellation; then a status the main path recorded; then an error after the pending write, which
+* a later passing obsolete cause cannot clear; then how the run ended.
+*/
+function exitFor(facts) {
+	if (isLost(facts)) return lostExit();
+	if (facts.signal) return {
+		code: EXIT_CODE.cancelled,
+		line: `${PREFIX} job cancelled at ${facts.signal}; status ${cancelledStatus(facts)}.`
+	};
+	const recorded = facts.recorded;
+	if (recorded) {
+		const statusCode = recorded.state === "success" ? SUCCEEDED$1 : EXIT_CODE.recordedFailure;
+		if (recorded.after?.kind === "error") return {
+			code: EXIT_CODE.recheckFailed,
+			line: `${recordedLine(recorded)}; recheck failed at terminal.`
+		};
+		if (recorded.after?.kind === "obsolete") return {
+			code: statusCode,
+			line: `${recordedLine(recorded)}; run obsolete (${recorded.after.cause}) afterward.`
+		};
+		return {
+			code: statusCode,
+			line: `${recordedLine(recorded)}.`
+		};
+	}
+	if (facts.errorAfterPending) return afterPendingError(facts.errorAfterPending, facts.attemptRecorded === true);
+	return endExit(facts.end);
+}
+
+// src/review.ts
+/** Trusted internal labels for the only redacted diagnostic detail a rehearsal may expose. */
+const INTERNAL_FAILURE_STAGES = [
+	"snapshot",
+	"packet",
+	"research",
+	"assessment",
+	"handoff",
+	"freshness",
+	"unclassified"
+];
+function internalFailureStage(value) {
+	return INTERNAL_FAILURE_STAGES.includes(value) ? value : "unclassified";
+}
+const FRESHNESS_FIELDS = [
+	"run",
+	"pullRequest",
+	"comparison"
+];
+/** Maps T1's fixed freshness error, with the reason its read adapter gave, to the detail. */
+function freshnessDetail(error) {
+	const field = FRESHNESS_FIELDS.includes(error.field) ? error.field : "binding";
+	if (error.category === "mismatch" || error.category === "input") return {
+		field,
+		reason: error.category
+	};
+	return {
+		field,
+		reason: error.category === "read" && error.reason && EVIDENCE_REASONS.includes(error.reason) ? error.reason : "unknown"
+	};
+}
+/**
+* Every category analysis can report for a unit that no model assessment covered: M1's, plus
+* `call_budget`, the one M2 adds. A fixed literal; it is never built from provider output.
+*/
+const MODEL_FAILURE_CATEGORIES = [
+	"input",
+	"configuration",
+	"projection",
+	"budget",
+	"reference",
+	"policy",
+	"schema",
+	"call_budget",
+	"cancelled",
+	"deadline",
+	"transport",
+	"http-auth",
+	"http-rate-limit",
+	"http-server",
+	"http-other",
+	"media-type",
+	"response-size",
+	"encoding",
+	"envelope",
+	"json",
+	"length"
+];
+/** Narrows an analysis record's `string` category to the closed list; anything else is `unknown`. */
+function modelUnavailableReason(category) {
+	return MODEL_FAILURE_CATEGORIES.includes(category) ? category : "unknown";
+}
+/** Trusted labels for the assessment paths a no-write rehearsal may distinguish. */
+const ASSESSMENT_FAILURE_REASONS = [
+	"config",
+	"analysis-input",
+	"analysis-configuration",
+	"analysis-exception",
+	"render-size",
+	"render-rejected",
+	"render-exception",
+	"assessment-exception"
+];
+/** Narrows an internal assessment label to the closed rehearsal vocabulary. */
+function assessmentFailureReason(value) {
+	return ASSESSMENT_FAILURE_REASONS.includes(value) ? value : void 0;
+}
+const outcomeEligibility = Object.freeze({
+	skipped: {
+		kind: "skipped",
+		status: "none",
+		comment: "none"
+	},
+	stale: {
+		kind: "stale",
+		status: "none",
+		comment: "none"
+	},
+	"invalid-config": {
+		kind: "invalid-config",
+		status: "failure",
+		comment: "none"
+	},
+	"incomplete-evidence": {
+		kind: "incomplete-evidence",
+		status: "failure",
+		comment: "eligible"
+	},
+	"model-unavailable": {
+		kind: "model-unavailable",
+		status: "failure",
+		comment: "none"
+	},
+	complete: {
+		kind: "complete",
+		status: "success",
+		comment: "eligible"
+	},
+	"internal-failure": {
+		kind: "internal-failure",
+		status: "failure",
+		comment: "none"
+	}
+});
+function reviewOutcome(kind) {
+	return outcomeEligibility[kind];
+}
+
+// src/handoff.ts
+function copyAnalysisTiming(value) {
+	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0)) return void 0;
+	return Object.freeze({
+		callsDispatched: value.callsDispatched,
+		callDurationsMs: Object.freeze([...value.callDurationsMs]),
+		maxSplitDepth: value.maxSplitDepth
+	});
+}
+/** Every gap is kept: a handoff that hid one would report evidence as more complete than it is. */
+function copyGaps(gaps) {
+	return Object.freeze(gaps.map(({ source, reason }) => Object.freeze({
+		source,
+		reason
+	})));
+}
+function countDroppedOptional(dropped) {
+	let reachability = 0, proof = 0;
+	for (const record of dropped) if (record.kind === "reachability") reachability += 1;
+	else proof += 1;
+	return Object.freeze({
+		reachability,
+		proof
+	});
+}
+function stepSummaryRecord(summary) {
+	return Object.freeze({
+		bytes: Buffer.byteLength(summary),
+		sha256: createHash("sha256").update(summary).digest("hex")
+	});
+}
+/** Maps an owned outcome to publication intent without receiving a write capability. */
+async function createReviewHandoff(claims, claim, kind, detail = {
+	body: false,
+	gaps: [],
+	droppedOptional: []
+}) {
+	const state = await claims.read(claim);
+	if (state.kind !== "owned" || state.owner !== claim.owner || state.generation !== claim.generation) return { kind: "stale" };
+	const outcome = reviewOutcome(kind);
+	const detailBase = {
+		identity: claim.identity,
+		generation: claim.generation,
+		status: outcome.status,
+		comment: outcome.comment,
+		body: detail.body ? "present" : "absent",
+		gaps: copyGaps(detail.gaps),
+		droppedOptional: countDroppedOptional(detail.droppedOptional ?? []),
+		...detail.summary === void 0 ? {} : { stepSummary: stepSummaryRecord(detail.summary) }
+	};
+	return {
+		kind: "ready",
+		handoff: Object.freeze({
+			kind,
+			...kind === "internal-failure" ? { stage: internalFailureStage(detail.stage) } : {},
+			...detailBase
+		})
+	};
+}
+function traceDetail(handoff, detail) {
+	const modelReason = handoff.kind === "model-unavailable" && detail && "modelUnavailableReason" in detail ? modelUnavailableReason(detail.modelUnavailableReason) : void 0;
+	if (handoff.kind === "model-unavailable" && !modelReason) return null;
+	const assessmentReason = handoff.kind === "internal-failure" && handoff.stage === "assessment" && detail && "assessmentFailureReason" in detail ? assessmentFailureReason(detail.assessmentFailureReason) : void 0;
+	if (detail && "assessmentFailureReason" in detail && !(handoff.kind === "internal-failure" && handoff.stage === "assessment") || handoff.kind === "internal-failure" && handoff.stage === "assessment" && !assessmentReason) return null;
+	return {
+		modelUnavailableReason: modelReason,
+		assessmentFailureReason: assessmentReason,
+		freshness: handoff.kind === "internal-failure" && handoff.stage === "freshness" && detail && "field" in detail ? Object.freeze({
+			field: detail.field,
+			reason: detail.reason
+		}) : void 0
+	};
+}
+/** A bounded local sink deliberately rejects every usable App token and has no client fallback. */
+function createRehearsalSink(appToken) {
+	if (appToken) return null;
+	const traces = [];
+	return Object.freeze({
+		record: (handoff, detail, analysisTiming) => {
+			if (traces.length >= limit("handoff.maxTraces")) return false;
+			const keptDetail = traceDetail(handoff, detail);
+			if (!keptDetail) return false;
+			const timing = copyAnalysisTiming(analysisTiming);
+			const traceBase = {
+				identity: Object.freeze([...handoff.identity]),
+				generation: handoff.generation,
+				status: handoff.status,
+				comment: handoff.comment,
+				body: handoff.body,
+				gaps: copyGaps(handoff.gaps),
+				droppedOptional: handoff.droppedOptional,
+				...handoff.stepSummary ? { stepSummary: Object.freeze({
+					bytes: handoff.stepSummary.bytes,
+					sha256: handoff.stepSummary.sha256
+				}) } : {}
+			};
+			traces.push(Object.freeze({
+				kind: handoff.kind,
+				...handoff.kind === "internal-failure" ? { stage: handoff.stage } : {},
+				...keptDetail.freshness ? { detail: keptDetail.freshness } : {},
+				...keptDetail.modelUnavailableReason ? { modelUnavailableReason: keptDetail.modelUnavailableReason } : {},
+				...keptDetail.assessmentFailureReason ? { assessmentFailureReason: keptDetail.assessmentFailureReason } : {},
+				...timing ? { analysisTiming: timing } : {},
+				...traceBase
+			}));
+			return true;
+		},
+		traces: () => Object.freeze([...traces])
+	});
+}
+
 // src/analysis/batches.ts
 /** Analyze an immutable inventory; deadlineMs is in the monotonic clock domain. */
 async function analyzeDecisionUnits(input, options, dependencies = {}) {
@@ -31135,7 +31944,7 @@ function collectorRoots(outcome, ecosystem) {
 
 // src/evidence/actions.ts
 const workflowPath = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
-const sha$2 = (value) => typeof value === "string" && /^[a-f\d]{40}$/iu.test(value);
+const sha$3 = (value) => typeof value === "string" && /^[a-f\d]{40}$/iu.test(value);
 var InventoryFailure = class extends Error {
 	reason;
 	constructor(reason) {
@@ -31222,7 +32031,7 @@ async function readSideResult(state, side, path) {
 		snapshot.state = "absent";
 		return snapshot;
 	}
-	need$3(sha$2(result.blobSha) && result.bytes instanceof Uint8Array);
+	need$3(sha$3(result.blobSha) && result.bytes instanceof Uint8Array);
 	snapshot.blobSha = result.blobSha;
 	snapshot.sourceId = identity$1(state, "file", [
 		repository,
@@ -31466,7 +32275,7 @@ function comparisonIdentity$1(state, result) {
 	need$3(result.baseSha === b.baseSha && result.headSha === b.headSha && result.mergeBaseSha === b.mergeBaseSha && isDeepStrictEqual(result.repository, b.repository) && isDeepStrictEqual(result.headRepository, b.headRepository), "conflict");
 }
 function versionMatches(ref, version) {
-	return ref === version || ref.startsWith("v") && ref.slice(1) === version || sha$2(ref) && sha$2(version) && ref.toLowerCase() === version.toLowerCase();
+	return ref === version || ref.startsWith("v") && ref.slice(1) === version || sha$3(ref) && sha$3(version) && ref.toLowerCase() === version.toLowerCase();
 }
 function comparisonSource(state, path, action, side, refs) {
 	const field = side === "base" ? "from" : "to";
@@ -33894,7 +34703,7 @@ const reasons = [
 	"conflict",
 	"unknown"
 ];
-const sha$1 = (value) => typeof value === "string" && /^[a-f\d]{40}$/iu.test(value);
+const sha$2 = (value) => typeof value === "string" && /^[a-f\d]{40}$/iu.test(value);
 function failure$2(error) {
 	return error instanceof UvFailure ? error.reason : "unknown";
 }
@@ -33925,7 +34734,7 @@ function input(value) {
 	need$4(limits.maxStringBytes <= limits.maxFileBytes);
 	const config = table(raw.configRevision);
 	table(config.repository);
-	need$4(isDeepStrictEqual(config.repository, binding.repository) && sha$1(config.sha));
+	need$4(isDeepStrictEqual(config.repository, binding.repository) && sha$2(config.sha));
 	const roots = array(raw.roots).map((root) => {
 		need$4(root === "." || isEvidencePath(root));
 		return root;
@@ -33986,8 +34795,8 @@ function emptyFile(state, side, path) {
 function checkFile(snapshot, result) {
 	need$4(result.kind !== "invalid", "conflict");
 	need$4(result.side === snapshot.side && result.path === snapshot.path && result.commitSha === snapshot.commitSha && isDeepStrictEqual(result.repository, snapshot.repository), "conflict");
-	if (result.kind === "available") need$4(sha$1(result.blobSha) && result.bytes instanceof Uint8Array, "conflict");
-	if (result.kind === "absent") need$4(sha$1(result.treeSha), "conflict");
+	if (result.kind === "available") need$4(sha$2(result.blobSha) && result.bytes instanceof Uint8Array, "conflict");
+	if (result.kind === "absent") need$4(sha$2(result.treeSha), "conflict");
 	return result;
 }
 function fileSource$1(state, snapshot, why) {
@@ -34289,7 +35098,7 @@ function capStop(limit, count) {
 function need(value) {
 	if (!value) throw new Error("invalid uv handoff");
 }
-const sha = (v) => typeof v === "string" && /^[a-f\d]{40}$/u.test(v);
+const sha$1 = (v) => typeof v === "string" && /^[a-f\d]{40}$/u.test(v);
 const safe = (v) => typeof v === "string" && v.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(v);
 const name = (v) => typeof v === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(v);
 const path = (v) => v === "." || isEvidencePath(v);
@@ -34564,12 +35373,12 @@ function fileData(file, m, root, side, filename) {
 	].includes(file.state));
 	fileSource(file, m);
 	if (file.state === "present" || file.state === "partial") {
-		need(sha(file.blobSha) && file.treeSha === null && file.data !== null);
+		need(sha$1(file.blobSha) && file.treeSha === null && file.data !== null);
 		if (filename === "uv.lock") lockData(file.data);
 		else manifestData(file.data);
 	} else {
 		need(file.data === null);
-		if (file.state === "absent") need(sha(file.treeSha) && file.blobSha === null);
+		if (file.state === "absent") need(sha$1(file.treeSha) && file.blobSha === null);
 	}
 }
 function rootData(r, m) {
@@ -34614,7 +35423,7 @@ function metadataData(m, binding) {
 		"discovery",
 		"comparison"
 	]);
-	need(isDeepStrictEqual(m.binding, binding) && sha(m.configRevision.sha));
+	need(isDeepStrictEqual(m.binding, binding) && sha$1(m.configRevision.sha));
 	need(isDeepStrictEqual(m.configRevision.repository, binding.repository));
 	need(Array.isArray(m.roots) && Array.isArray(m.sources) && Array.isArray(m.gaps));
 	need(new Set(m.sources.map((s) => s.id)).size === m.sources.length);
@@ -36235,7 +37044,7 @@ function reconcileUvGraph(input) {
 }
 
 // src/github-read.ts
-const ORIGIN = "https://api.github.com";
+const ORIGIN$1 = "https://api.github.com";
 const LIMIT_KEYS = [
 	"maxRequests",
 	"maxPages",
@@ -36274,7 +37083,7 @@ function fixedFailure(error) {
 	};
 }
 function parseLimits(value) {
-	if (!record(value)) return null;
+	if (!record$1(value)) return null;
 	const copy = {};
 	for (const key of LIMIT_KEYS) {
 		const n = value[key];
@@ -36293,7 +37102,7 @@ function httpReason$1(response, body) {
 	const retry = response.headers.get("retry-after");
 	if (response.status === HTTP_STATUS.tooManyRequests || response.status === HTTP_STATUS.forbidden && (remaining === "0" || retry !== null && /^\d+$/u.test(retry) && Number.isSafeInteger(Number(retry)))) return "rate_limit";
 	if (response.status === HTTP_STATUS.notFound) return "missing";
-	if (response.status === HTTP_STATUS.unauthorized || response.status === HTTP_STATUS.forbidden && record(body) && typeof body.message === "string" && ["Resource not accessible by integration", "Resource not accessible by personal access token"].includes(body.message)) return "permission";
+	if (response.status === HTTP_STATUS.unauthorized || response.status === HTTP_STATUS.forbidden && record$1(body) && typeof body.message === "string" && ["Resource not accessible by integration", "Resource not accessible by personal access token"].includes(body.message)) return "permission";
 	return "unknown";
 }
 /** Undecodable or absent bodies keep the reason their HTTP status supports. */
@@ -36322,7 +37131,7 @@ function fullSha(value) {
 	return typeof value === "string" && /^[a-f\d]{40}$/iu.test(value) ? value.toLowerCase() : null;
 }
 function fileChange(value) {
-	requireRead(record(value));
+	requireRead(record$1(value));
 	requireRead(canonicalPath$1(value.filename));
 	requireRead(typeof value.status === "string" && [
 		"added",
@@ -36347,7 +37156,7 @@ function fileChange(value) {
 }
 function fileRequest(value) {
 	try {
-		if (!record(value, ["side", "path"])) return null;
+		if (!record$1(value, ["side", "path"])) return null;
 		const side = value.side, path = value.path;
 		return (side === "base" || side === "head") && canonicalPath$1(path) ? {
 			side,
@@ -36391,7 +37200,7 @@ function nextPage(headers, paths, page) {
 		requireRead(!seen.has(rel), "conflict");
 		seen.add(rel);
 		const url = URL.parse(target);
-		requireRead(url && url.origin === ORIGIN && paths.includes(url.pathname) && !url.hash && !url.username && !url.password, "conflict");
+		requireRead(url && url.origin === ORIGIN$1 && paths.includes(url.pathname) && !url.hash && !url.username && !url.password, "conflict");
 		requireRead(url.searchParams.size === 2 && url.searchParams.get("per_page") === String(limit("github.pageSize")), "conflict");
 		const number = url.searchParams.get("page");
 		requireRead(number && /^[1-9]\d*$/u.test(number) && Number.isSafeInteger(Number(number)), "conflict");
@@ -36570,7 +37379,7 @@ var ReadSession = class {
 			controller.abort();
 		});
 		try {
-			const response = await Promise.race([this.dependencies.fetch(`${ORIGIN}${path}`, {
+			const response = await Promise.race([this.dependencies.fetch(`${ORIGIN$1}${path}`, {
 				method: "GET",
 				redirect: "manual",
 				signal: controller.signal,
@@ -36616,7 +37425,7 @@ var ReadSession = class {
 			if (checked.kind === "obsolete") throw new GithubReadFailure("conflict", true);
 			requireRead(checked.kind === "current");
 		}
-		requireRead(record(value) && typeof value.changed_files === "number" && Number.isSafeInteger(value.changed_files) && value.changed_files >= 0);
+		requireRead(record$1(value) && typeof value.changed_files === "number" && Number.isSafeInteger(value.changed_files) && value.changed_files >= 0);
 		return value.changed_files;
 	}
 	async discoverFiles() {
@@ -36770,7 +37579,7 @@ var ReadSession = class {
 		if (cached !== void 0) return cached;
 		const { value: commit } = await this.get(`${prefix}/git/commits/${commitSha}`);
 		this.consumeEntries(commit);
-		requireRead(record(commit) && fullSha(commit.sha) === commitSha && record(commit.tree));
+		requireRead(record$1(commit) && fullSha(commit.sha) === commitSha && record$1(commit.tree));
 		const root = fullSha(commit.tree.sha);
 		requireRead(root);
 		this.rootTrees.set(key, root);
@@ -36782,11 +37591,11 @@ var ReadSession = class {
 		if (cached !== void 0) return cached;
 		const { value: tree } = await this.get(`${prefix}/git/trees/${treeSha}`);
 		this.consumeEntries(tree);
-		requireRead(record(tree) && fullSha(tree.sha) === treeSha && typeof tree.truncated === "boolean" && Array.isArray(tree.tree));
+		requireRead(record$1(tree) && fullSha(tree.sha) === treeSha && typeof tree.truncated === "boolean" && Array.isArray(tree.tree));
 		requireRead(!tree.truncated, "truncated");
 		const rows = [];
 		for (const item of tree.tree) {
-			requireRead(record(item) && typeof item.path === "string" && item.path !== "" && !item.path.includes("/") && typeof item.mode === "string" && typeof item.type === "string");
+			requireRead(record$1(item) && typeof item.path === "string" && item.path !== "" && !item.path.includes("/") && typeof item.mode === "string" && typeof item.type === "string");
 			const sha = fullSha(item.sha);
 			requireRead(sha);
 			rows.push({
@@ -36816,7 +37625,7 @@ var ReadSession = class {
 	async blobBytes(prefix, sha) {
 		const { value: blob } = await this.get(`${prefix}/git/blobs/${sha}`);
 		this.consumeEntries(blob);
-		requireRead(record(blob) && fullSha(blob.sha) === sha && typeof blob.size === "number" && Number.isSafeInteger(blob.size) && blob.size >= 0 && typeof blob.content === "string");
+		requireRead(record$1(blob) && fullSha(blob.sha) === sha && typeof blob.size === "number" && Number.isSafeInteger(blob.size) && blob.size >= 0 && typeof blob.content === "string");
 		requireRead(blob.encoding === "base64", "unsupported");
 		const content = blob.content.replace(/[\r\n]/gu, "");
 		const size = base64Size(content);
@@ -36856,7 +37665,7 @@ var ReadSession = class {
 			const response = await this.get(`${repoPath(this.binding.repository)}/dependency-graph/compare/${this.binding.baseSha}...${this.binding.headSha}`);
 			requireRead(Array.isArray(response.value));
 			for (const item of response.value) {
-				requireRead(record(item));
+				requireRead(record$1(item));
 				this.consumeEntries([item]);
 				records.push(frozenRecord(item));
 			}
@@ -36882,7 +37691,7 @@ async function createGithubReadSession(input, dependencies) {
 	let binding;
 	let limits;
 	try {
-		if (!record(input, ["binding", "limits"])) return { kind: "invalid" };
+		if (!record$1(input, ["binding", "limits"])) return { kind: "invalid" };
 		classifier = createPullRequestClassifier(input.binding);
 		limits = parseLimits(input.limits);
 		if (!classifier || !limits) return { kind: "invalid" };
@@ -37271,7 +38080,7 @@ function fitOptionalEvidence(input) {
 
 // src/packet.ts
 function gapReason(value) {
-	if (!record(value, ["kind"])) return "malformed";
+	if (!record$1(value, ["kind"])) return "malformed";
 	if (value.kind !== "unavailable") return "malformed";
 	return EVIDENCE_REASONS.find((reason) => reason === value.reason) ?? "unknown";
 }
@@ -37290,7 +38099,7 @@ function budgetGap(source, limit, count) {
 /** A collector's gap, keeping its stopping cap only when it is a register id with a count. */
 function collectorGap(value, source) {
 	const reason = gapReason(value);
-	if (reason !== "budget" || !record(value, ["limit", "count"])) return {
+	if (reason !== "budget" || !record$1(value, ["limit", "count"])) return {
 		source,
 		reason
 	};
@@ -37326,7 +38135,7 @@ function packetBudgetGap(candidate, field) {
 	};
 }
 function fragment(value, ecosystem) {
-	if (!record(value, [
+	if (!record$1(value, [
 		"kind",
 		"ecosystem",
 		"coverage",
@@ -37359,7 +38168,7 @@ async function collectFragments(input, session) {
 	};
 }
 async function collectTrustedContext(input, fragments) {
-	if (!record(input.trusted, [
+	if (!record$1(input.trusted, [
 		"binding",
 		"baseSha",
 		"contextRevision"
@@ -37368,10 +38177,10 @@ async function collectTrustedContext(input, fragments) {
 	if (input.collectContext) {
 		const context = await input.collectContext(fragments.flatMap((item) => item.changes));
 		if (!input.isCurrent()) return { kind: "stale" };
-		if (!record(context, ["ok"])) return { kind: "internal-failure" };
+		if (!record$1(context, ["ok"])) return { kind: "internal-failure" };
 		if (context.ok !== true) return {
 			kind: "context-failure",
-			category: record(context.error, ["category"]) ? String(context.error.category) : "unknown"
+			category: record$1(context.error, ["category"]) ? String(context.error.category) : "unknown"
 		};
 		trusted = {
 			...trusted,
@@ -38820,7 +39629,7 @@ function readFailure(read) {
 	return unavailable(read.kind === "unavailable" ? read.reason : "malformed");
 }
 function decodedBlob(value) {
-	if (!record(value, ["encoding", "content"]) || value.encoding !== "base64" || typeof value.content !== "string") return null;
+	if (!record$1(value, ["encoding", "content"]) || value.encoding !== "base64" || typeof value.content !== "string") return null;
 	const encoded = value.content.replace(/[\r\n]/gu, "");
 	if (!/^(?:[A-Za-z\d+/]{4})*(?:[A-Za-z\d+/]{2}==|[A-Za-z\d+/]{3}=)?$/u.test(encoded)) return null;
 	const bytes = Buffer.from(encoded, "base64");
@@ -38832,7 +39641,7 @@ function createGithubSnapshotReads(transport) {
 		readRepository: async (repository, signal) => {
 			const read = await transport.readRepository(repository, signal);
 			const value = rawValue(read);
-			if (!record(value, ["private", "default_branch"]) || typeof value.private !== "boolean" || !validRef(value.default_branch)) return readFailure(read);
+			if (!record$1(value, ["private", "default_branch"]) || typeof value.private !== "boolean" || !validRef(value.default_branch)) return readFailure(read);
 			return available({
 				visibility: value.private ? "private" : "public",
 				defaultBranch: value.default_branch
@@ -38841,7 +39650,7 @@ function createGithubSnapshotReads(transport) {
 		readCommit: async (repository, ref, signal) => {
 			const read = await transport.readCommit(repository, ref, signal);
 			const value = rawValue(read);
-			if (!record(value, ["sha", "commit"]) || !validSha(value.sha) || !record(value.commit, ["tree"]) || !record(value.commit.tree, ["sha"]) || !validSha(value.commit.tree.sha)) return readFailure(read);
+			if (!record$1(value, ["sha", "commit"]) || !validSha(value.sha) || !record$1(value.commit, ["tree"]) || !record$1(value.commit.tree, ["sha"]) || !validSha(value.commit.tree.sha)) return readFailure(read);
 			return available({
 				sha: value.sha.toLowerCase(),
 				treeSha: value.commit.tree.sha.toLowerCase()
@@ -38850,10 +39659,10 @@ function createGithubSnapshotReads(transport) {
 		readTree: async (repository, sha, signal) => {
 			const read = await transport.readTree(repository, sha, signal);
 			const value = rawValue(read);
-			if (!record(value, ["truncated", "tree"]) || value.truncated !== false || !Array.isArray(value.tree)) return record(value, ["truncated"]) && value.truncated === true ? unavailable("truncated") : readFailure(read);
+			if (!record$1(value, ["truncated", "tree"]) || value.truncated !== false || !Array.isArray(value.tree)) return record$1(value, ["truncated"]) && value.truncated === true ? unavailable("truncated") : readFailure(read);
 			const entries = [];
 			for (const item of value.tree) {
-				if (!record(item, [
+				if (!record$1(item, [
 					"path",
 					"mode",
 					"type",
@@ -39736,30 +40545,140 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 	} : halted(check);
 }
 
-// src/exit.ts
-/** R1's analysis timing, as W2's rehearsal lines print it. */
-function analysisTimingLine(timing) {
-	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
-	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
-	const label = timing.callsDispatched === 1 ? "call" : "calls";
-	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}`;
+// src/publication.ts
+/** Thrown in place of a write the share no longer covers, so the request is never sent. */
+var ShareExhausted = class extends Error {};
+/**
+* G1 requirement 8's order after the pending write: at most one comment create or update through
+* T3, the step summary for a digest body (requirement 11), then T2's terminal status, `success`
+* only after the comment is confirmed current. Every check point reads ownership with `confirm`,
+* since the pending write has been made. A hand-off with status `none` writes nothing.
+*/
+async function publishReview(request, deps) {
+	const { binding, reviewer, claim, handoff } = request;
+	let shareExhausted = false;
+	const spent = () => deps.transport.exhausted();
+	/** Refuses a write the share no longer covers before it reaches the transport. */
+	const guarded = (write) => async (value) => {
+		if (spent()) {
+			shareExhausted = true;
+			throw new ShareExhausted();
+		}
+		return write(value);
+	};
+	const readOwnership = createOwnershipReader(deps.claims, claim, () => true);
+	const reads = deps.transport.freshnessReads;
+	const done = (comment, summary, status) => Object.freeze({
+		comment,
+		summary,
+		status,
+		shareExhausted
+	});
+	if (handoff.handoff.status === "none") return done(null, null, null);
+	let comment = null;
+	let summary = null;
+	if (handoff.handoff.comment === "eligible" && handoff.body !== null) {
+		deps.onStage?.("comment");
+		comment = await publishManagedComment({
+			binding,
+			publisher: request.publisher,
+			result: {
+				identity: binding.identity,
+				kind: handoff.outcome === "complete" ? "complete" : "incomplete",
+				body: handoff.body
+			},
+			pending: request.pending
+		}, {
+			reads,
+			readOwnership,
+			listComments: deps.transport.listComments,
+			readComment: deps.transport.readComment,
+			createComment: guarded(deps.transport.createComment),
+			updateComment: guarded(deps.transport.updateComment)
+		});
+		if (comment.kind === "obsolete") {
+			await deps.claims.abandon(claim);
+			return done(comment, null, null);
+		}
+		if (comment.kind === "recorded" && handoff.summary !== void 0) {
+			deps.onStage?.("summary");
+			summary = await writeSummary(handoff.summary, deps.writeStepSummary);
+		}
+	}
+	const commentRecorded = comment?.kind === "recorded" && summary !== "failed";
+	const complete = handoff.handoff.status === "success" && commentRecorded;
+	if (spent()) {
+		shareExhausted = true;
+		return done(comment, summary, null);
+	}
+	deps.onStage?.("terminal");
+	const status = await publishExecutionStatus({
+		binding,
+		reviewer,
+		outcome: complete ? {
+			kind: "complete",
+			identity: binding.identity,
+			commentRecorded: true
+		} : {
+			kind: "incomplete",
+			identity: binding.identity
+		},
+		...handoff.preConfig?.previousCommentIsStale === void 0 ? {} : { previousCommentIsStale: handoff.preConfig.previousCommentIsStale }
+	}, {
+		reads,
+		readOwnership,
+		createStatus: guarded(deps.transport.createStatus)
+	});
+	if (status.kind === "published") await deps.claims.complete(claim);
+	else if (status.kind === "obsolete") await deps.claims.abandon(claim);
+	return done(comment, summary, status);
+}
+async function writeSummary(text, write) {
+	if (Buffer.byteLength(text) > limit("github.stepSummary.maxBytes")) return "failed";
+	try {
+		await write(text);
+		return "written";
+	} catch {
+		return "failed";
+	}
 }
 /**
-* `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
-* it. Only fixed literals chosen in trusted code reach it. `failedAt` names a publication stage for
-* an outcome that has none of its own, as only an internal failure does.
+* G1 requirement 9's always-run `failure` attempt. Its deciding `confirm` is not a check point and
+* runs no freshness read: a terminal record of this run means that write landed, and `lost` or a
+* failed read writes nothing, as T2's gate would refuse. Only `pending` calls T2's `failure` write,
+* whose gate runs freshness and `confirm` before and after it. Its requests are exempt from the job
+* window and bounded by the cancel grace instead.
 */
-function outcomeText(review, failedAt) {
-	if (review.handoff.kind !== "internal-failure") {
-		const reason = review.outcome === "model-unavailable" ? ` (${review.modelUnavailableReason})` : "";
-		return `${review.outcome}${reason}${failedAt ? ` at ${failedAt}` : ""}`;
-	}
-	const detail = review.handoff.stage === "assessment" && review.assessmentFailureReason ? ` (${review.assessmentFailureReason})` : review.detail ? ` (${review.detail.field} ${review.detail.reason})` : "";
-	return `internal-failure at ${review.handoff.stage}${detail}`;
-}
-/** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
-function timingText(review) {
-	return review.analysisTiming ? `; ${analysisTimingLine(review.analysisTiming)}` : "";
+async function attemptFailure(request, deps) {
+	const { binding, reviewer, claim } = request;
+	deps.transport.beginAttempt(deps.graceEndsAt);
+	const decided = await deps.claims.confirm(claim);
+	if (decided.kind !== "owned") return Object.freeze({
+		kind: "not-needed",
+		reason: decided.kind
+	});
+	if (decided.state !== "pending") return Object.freeze({
+		kind: "not-needed",
+		reason: "terminal"
+	});
+	const status = await publishExecutionStatus({
+		binding,
+		reviewer,
+		outcome: {
+			kind: "incomplete",
+			identity: binding.identity
+		},
+		...request.previousCommentIsStale === void 0 ? {} : { previousCommentIsStale: request.previousCommentIsStale }
+	}, {
+		reads: deps.transport.freshnessReads,
+		readOwnership: createOwnershipReader(deps.claims, claim, () => true),
+		createStatus: deps.transport.createStatus
+	});
+	if (status.kind === "published") await deps.claims.complete(claim);
+	return Object.freeze({
+		kind: "attempted",
+		status
+	});
 }
 
 // src/runtime.ts
@@ -39844,6 +40763,30 @@ function parseRuntime(value) {
 		workflowPath: selectedWorkflow.path,
 		workflowFile: selectedWorkflow.file,
 		jobTimeoutMinutes: jobTimeout
+	});
+}
+/** A GitHub App slug: lowercase letters, digits, and inner hyphens. */
+function appSlug(value) {
+	return typeof value === "string" && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u.test(value);
+}
+/** A positive safe integer written as plain decimal digits, or null. */
+function decimalId(value) {
+	if (value === void 0 || !/^[1-9]\d*$/u.test(value)) return null;
+	const id = Number(value);
+	return positiveId(id) ? id : null;
+}
+/** `parseRuntime` plus the live inputs; only the live path calls it, so today's runs are unchanged. */
+function parseLiveRuntime(value) {
+	const runtime = parseRuntime(value);
+	const reviewerRunId = decimalId(value.GITHUB_RUN_ID);
+	const reviewerRunAttempt = decimalId(value.GITHUB_RUN_ATTEMPT);
+	const slug = value["INPUT_APP-SLUG"] ?? value.INPUT_APP_SLUG;
+	if (!runtime || reviewerRunId === null || reviewerRunAttempt === null || !appSlug(slug)) return null;
+	return Object.freeze({
+		...runtime,
+		reviewerRunId,
+		reviewerRunAttempt,
+		appSlug: slug
 	});
 }
 function route(...segments) {
@@ -39989,11 +40932,679 @@ function createGithubTransport(dependencies) {
 }
 async function resolveWorkflow(runtime, transport) {
 	const result = await transport.readWorkflow(runtime.repository, runtime.workflowFile);
-	if (result.kind !== "available" || !record(result.value, ["id", "path"]) || !positiveId(result.value.id) || result.value.path !== runtime.workflowPath) return null;
+	if (result.kind !== "available" || !record$1(result.value, ["id", "path"]) || !positiveId(result.value.id) || result.value.path !== runtime.workflowPath) return null;
 	return Object.freeze({
 		id: result.value.id,
 		path: result.value.path
 	});
+}
+
+// src/publication-transport.ts
+const ORIGIN = "https://api.github.com";
+/** The ladder's sizes: each the one above divided by its smallest prime factor, down to 1. */
+function divisorChain(start) {
+	const chain = [start];
+	for (let size = start; size > 1;) {
+		let factor = 2;
+		while (size % factor !== 0) factor += 1;
+		size /= factor;
+		chain.push(size);
+	}
+	return chain;
+}
+const LINK_PART = /^<([^<>]*)>;\s*rel="([a-z]+)"$/u;
+/**
+* Whether a list page claims a next page, or null when its `Link` header is malformed: every
+* relation must point at the API origin and name the page size this request asked for, and `next`
+* the page after this one.
+*/
+function claimsNext(header, size, page) {
+	if (header === null || header.trim() === "") return false;
+	let next = false;
+	for (const part of header.split(",")) {
+		const match = LINK_PART.exec(part.trim());
+		if (!match) return null;
+		let url;
+		try {
+			url = new URL(match[1]);
+		} catch {
+			return null;
+		}
+		if (url.origin !== ORIGIN || url.searchParams.get("per_page") !== String(size)) return null;
+		if (match[2] === "next") {
+			if (url.searchParams.get("page") !== String(page + 1)) return null;
+			next = true;
+		}
+	}
+	return next;
+}
+const sha = (value) => /^[a-f\d]{40}$/u.test(value);
+const malformed = () => Promise.resolve({
+	kind: "unavailable",
+	reason: "malformed"
+});
+/**
+* The publisher's and claim store's only route to GitHub (G1 requirements 12 and 13): the App token
+* goes to the fixed API origin for the App read, the status list and create, and the comment list,
+* read, create and update; `github-token` for the bot-user read and the check points' freshness
+* reads. Every request draws on publication's share and ends with the job window, except the
+* always-run attempt's (requirement 9).
+*/
+function createPublicationTransport(dependencies) {
+	const used = {
+		requests: 0,
+		bytes: 0
+	};
+	/** The share's size: the register's, or what the caller injected. */
+	const share = () => {
+		const limits = publicationLimits();
+		return {
+			requests: dependencies.maxRequests ?? limits.maxRequests,
+			bytes: dependencies.maxTotalBytes ?? limits.maxTotalBytes
+		};
+	};
+	const started = dependencies.startedAt;
+	let attemptGraceEndsAt;
+	/** How long a request may run, or null when it may not start. */
+	const timeoutMs = (requestTimeoutMs) => {
+		const now = dependencies.now();
+		if (attemptGraceEndsAt) {
+			const graceEnd = attemptGraceEndsAt();
+			return graceEnd === void 0 ? requestTimeoutMs : Math.max(0, Math.min(requestTimeoutMs, graceEnd - now));
+		}
+		const left = jobWindowMs() - (now - started);
+		return left > 0 ? Math.min(requestTimeoutMs, left) : null;
+	};
+	const send = async (credential, method, url, bound, body) => {
+		const limits = publicationLimits();
+		const timeout = timeoutMs(limits.requestTimeoutMs);
+		if (used.requests >= share().requests || used.bytes >= share().bytes || timeout === null) return { kind: "refused" };
+		used.requests += 1;
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), timeout);
+		try {
+			const token = credential === "app" ? dependencies.appToken : dependencies.githubToken;
+			const response = await dependencies.fetch(url, {
+				method,
+				redirect: "manual",
+				credentials: "omit",
+				headers: {
+					accept: "application/vnd.github+json",
+					authorization: "Bearer " + token,
+					...body ? { "content-type": "application/json" } : {}
+				},
+				...body ? { body: JSON.stringify(body) } : {},
+				signal: controller.signal
+			});
+			const left = share().bytes - used.bytes;
+			const read = await boundedBody(response, Math.min(bound, left), controller.signal);
+			used.bytes += read.size;
+			if (!read.body) return bound <= left ? {
+				kind: "over",
+				status: response.status
+			} : { kind: "refused" };
+			return {
+				kind: "response",
+				response,
+				value: json(read.body)
+			};
+		} catch {
+			return {
+				kind: "failed",
+				timeout: controller.signal.aborted
+			};
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	const read = async (credential, url) => {
+		const sent = await send(credential, "GET", url, publicationLimits().maxResponseBytes);
+		if (sent.kind === "refused" || sent.kind === "over") return {
+			kind: "unavailable",
+			reason: "budget"
+		};
+		if (sent.kind === "failed") return {
+			kind: "unavailable",
+			reason: sent.timeout ? "timeout" : "unknown"
+		};
+		if (sent.response.status !== HTTP_STATUS.ok) return {
+			kind: "unavailable",
+			reason: httpReason$1(sent.response, sent.value ?? null)
+		};
+		return sent.value === void 0 ? {
+			kind: "unavailable",
+			reason: "malformed"
+		} : {
+			kind: "available",
+			value: sent.value
+		};
+	};
+	/** A write or comment read: its status and data, or a thrown fixed failure. */
+	const answer = async (method, url, body) => {
+		const sent = await send("app", method, url, publicationLimits().maxResponseBytes, body);
+		if (sent.kind === "refused") throw new Error("refused");
+		if (sent.kind === "failed") {
+			if (sent.timeout) throw Object.assign(/* @__PURE__ */ new Error("timeout"), { kind: "timeout" });
+			throw new Error("transport");
+		}
+		if (sent.kind === "over") return { status: 0 };
+		return {
+			status: sent.response.status,
+			data: sent.value
+		};
+	};
+	const freshness = async (url) => {
+		const result = await read("github", url);
+		if (result.kind !== "available") throw new ReadFailure(result.reason);
+		return result.value;
+	};
+	const listComments = async ({ repository, pullNumber }) => {
+		if (!positiveId(pullNumber)) return {
+			complete: false,
+			reason: "malformed"
+		};
+		const limits = publicationLimits();
+		const chain = divisorChain(limits.commentPageSize);
+		const comments = [];
+		let size = chain[0];
+		for (let requests = 0;;) {
+			if (requests >= limits.commentListPages) return {
+				complete: false,
+				reason: "budget"
+			};
+			requests += 1;
+			const page = comments.length / size + 1;
+			const sent = await send("app", "GET", route("repos", repository.owner, repository.name, "issues", String(pullNumber), "comments") + `?per_page=${size}&page=${page}`, limits.commentListMaxResponseBytes);
+			if (sent.kind === "refused") return {
+				complete: false,
+				reason: "budget"
+			};
+			if (sent.kind === "failed") return {
+				complete: false,
+				reason: sent.timeout ? "timeout" : "unknown"
+			};
+			if (sent.kind === "over") {
+				if (sent.status !== HTTP_STATUS.ok || size === 1) return {
+					complete: false,
+					reason: "budget"
+				};
+				size = chain[chain.indexOf(size) + 1];
+				continue;
+			}
+			if (sent.response.status !== HTTP_STATUS.ok) return {
+				complete: false,
+				reason: httpReason$1(sent.response, sent.value ?? null)
+			};
+			const items = sent.value;
+			const next = claimsNext(sent.response.headers.get("link"), size, page);
+			if (!Array.isArray(items) || items.length > size || next === null || next && items.length < size) return {
+				complete: false,
+				reason: "malformed"
+			};
+			comments.push(...items);
+			if (!next) return {
+				status: HTTP_STATUS.ok,
+				complete: true,
+				data: comments
+			};
+			size = chain.find((candidate) => comments.length % candidate === 0);
+		}
+	};
+	return Object.freeze({
+		readApp: (value) => appSlug(value) ? read("app", route("apps", value)) : malformed(),
+		readBotUser: (value) => appSlug(value) ? read("github", route("users", `${value}[bot]`)) : malformed(),
+		listStatuses: async (repository, head, page) => {
+			if (!sha(head) || !positiveId(page)) return {
+				kind: "unavailable",
+				reason: "malformed"
+			};
+			const size = publicationLimits().statusPageSize;
+			const sent = await send("app", "GET", route("repos", repository.owner, repository.name, "commits", head, "statuses") + `?per_page=${size}&page=${page}`, publicationLimits().maxResponseBytes);
+			if (sent.kind === "refused" || sent.kind === "over") return {
+				kind: "unavailable",
+				reason: "budget"
+			};
+			if (sent.kind === "failed") return {
+				kind: "unavailable",
+				reason: sent.timeout ? "timeout" : "unknown"
+			};
+			if (sent.response.status !== HTTP_STATUS.ok) return {
+				kind: "unavailable",
+				reason: httpReason$1(sent.response, sent.value ?? null)
+			};
+			const next = claimsNext(sent.response.headers.get("link"), size, page);
+			if (sent.value === void 0 || next === null) return {
+				kind: "unavailable",
+				reason: "malformed"
+			};
+			return {
+				kind: "available",
+				value: sent.value,
+				next
+			};
+		},
+		createStatus: (request) => answer("POST", route("repos", request.repository.owner, request.repository.name, "statuses", request.sha), {
+			state: request.state,
+			target_url: request.target_url,
+			description: request.description,
+			context: request.context
+		}),
+		listComments,
+		readComment: (request) => answer("GET", route("repos", request.repository.owner, request.repository.name, "issues", "comments", String(request.commentId))),
+		createComment: (request) => answer("POST", route("repos", request.repository.owner, request.repository.name, "issues", String(request.pullNumber), "comments"), { body: request.body }),
+		updateComment: (request) => answer("PATCH", route("repos", request.repository.owner, request.repository.name, "issues", "comments", String(request.commentId)), { body: request.body }),
+		freshnessReads: Object.freeze({
+			readRun: (repository, runId) => freshness(route("repos", repository.owner, repository.name, "actions", "runs", String(runId))),
+			readPullRequest: (repository, pullNumber) => freshness(route("repos", repository.owner, repository.name, "pulls", String(pullNumber))),
+			readComparison: (repository, base, head) => freshness(route("repos", repository.owner, repository.name, "compare", `${base}...${head}`))
+		}),
+		spent: () => Object.freeze({ ...used }),
+		exhausted: () => used.requests >= share().requests || used.bytes >= share().bytes,
+		beginAttempt: (graceEndsAt) => {
+			attemptGraceEndsAt = graceEndsAt;
+		}
+	});
+}
+
+// src/live.ts
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const AFTER_PENDING = Object.freeze({ kind: "after-pending" });
+const SUCCEEDED = 0;
+/** The fixed stage a gate or write error from T2 or T3 names on the live line. */
+function gateStage(error, write) {
+	if (error.category === "verification") return "freshness";
+	if (error.category === "ownership") return "ownership";
+	return write;
+}
+/**
+* G1 Task 14: one live review. It builds every reader from the raw inputs, claims the run, runs the
+* pipeline with T3's stale-comment discovery as its pre-config step, publishes, makes requirement
+* 9's always-run attempt when the job is failing without a confirmed terminal status, and maps the
+* facts to requirement 14's exit code and line. It returns the code; nothing here exits.
+*/
+async function runLiveReview(dependencies) {
+	const { runtime, fetch, now, jobStartedAt } = dependencies;
+	const reviewer = Object.freeze({
+		runId: runtime.reviewerRunId,
+		runAttempt: runtime.reviewerRunAttempt
+	});
+	const github = createGithubTransport({
+		token: runtime.githubToken,
+		fetch,
+		now,
+		startedAt: jobStartedAt
+	});
+	const publication = createPublicationTransport({
+		appToken: runtime.appToken,
+		githubToken: runtime.githubToken,
+		fetch,
+		now,
+		startedAt: jobStartedAt,
+		...dependencies.publicationRequests === void 0 ? {} : { maxRequests: dependencies.publicationRequests }
+	});
+	let stopping = false;
+	let signalStage;
+	let signalAt;
+	let stage = "verification";
+	let pendingSent = false;
+	let lost = false;
+	let binding;
+	let handoff;
+	let terminalSent;
+	let terminalConfirmed = false;
+	const inFlight = /* @__PURE__ */ new Set();
+	const abort = new AbortController();
+	let firstSignal = () => void 0;
+	const signalled = new Promise((resolve) => firstSignal = resolve);
+	dependencies.onSignal(() => {
+		if (signalAt !== void 0) return;
+		signalAt = now();
+		signalStage = stage;
+		stopping = true;
+		abort.abort();
+		firstSignal();
+	});
+	/** A main-path write: none starts once the attempt may have begun; each is awaited by it. */
+	const mainWrite = (send) => (...args) => {
+		if (stopping) return Promise.reject(/* @__PURE__ */ new Error("stopped"));
+		const sent = send(...args);
+		inFlight.add(sent);
+		sent.then(() => inFlight.delete(sent), () => inFlight.delete(sent));
+		return sent;
+	};
+	const mainTransport = Object.freeze({
+		...publication,
+		createStatus: (request) => {
+			if (stopping) return mainWrite(publication.createStatus)(request);
+			if (request.state === "pending") {
+				pendingSent = true;
+				stage = "pending";
+			} else terminalSent = request.state;
+			const sent = mainWrite(publication.createStatus)(request);
+			if (request.state === "pending") return sent;
+			return sent.then((response) => {
+				if (acknowledged(response, request)) terminalConfirmed = true;
+				return response;
+			});
+		},
+		createComment: mainWrite(publication.createComment),
+		updateComment: mainWrite(publication.updateComment)
+	});
+	const delay = dependencies.delay ?? sleep;
+	const store = createGithubClaimStore({
+		transport: mainTransport,
+		repository: runtime.repository,
+		appSlug: runtime.appSlug,
+		delay: (ms) => stopping ? delay(ms) : Promise.race([delay(ms), signalled.then(() => "cut")])
+	});
+	const claims = Object.freeze({
+		...store,
+		claim: async (value, run) => {
+			binding = value;
+			if (stopping) throw new Error("stopped");
+			const result = await store.claim(value, run);
+			if (result.kind === "owned" && stage === "pending") stage = "analysis";
+			return result;
+		},
+		confirm: async (claim) => {
+			const result = await store.confirm(claim);
+			if (result.kind === "lost") lost = true;
+			return result;
+		},
+		complete: async (claim) => {
+			terminalConfirmed = true;
+			await store.complete(claim);
+		}
+	});
+	/** T3's discovery, kept to the one indicator T2 needs; a failed read omits it. */
+	const preConfig = async () => {
+		const publisher = store.publisher();
+		if (!binding || !publisher) return {};
+		const found = await discoverManagedComment({
+			binding,
+			publisher
+		}, { listComments: publication.listComments });
+		const reviewed = found.kind === "discovered" ? found.comment?.reviewedHeadSha : void 0;
+		return reviewed === void 0 ? {} : { previousCommentIsStale: reviewed !== binding.headSha };
+	};
+	const resolved = await resolveWorkflow(runtime, github);
+	if (!resolved) {
+		dependencies.writeError("dependabot-review: workflow could not be verified; no review ran.");
+		return EXIT_CODE.setupFailure;
+	}
+	const sink = createRehearsalSink(null);
+	if (!sink) {
+		dependencies.writeError("dependabot-review: no publishable handoff (unclassified); nothing was published.");
+		return EXIT_CODE.errorBeforePending;
+	}
+	const extraLines = [];
+	const publish = async (result) => {
+		const pending = store.pending();
+		const publisher = store.publisher();
+		if (!binding || !pending || !publisher) return {
+			errorAfterPending: "unclassified",
+			end: AFTER_PENDING
+		};
+		let published;
+		try {
+			published = await publishReview({
+				binding,
+				reviewer,
+				claim: ownedClaimFor(binding, reviewer),
+				publisher,
+				pending,
+				handoff: result
+			}, {
+				transport: mainTransport,
+				claims,
+				writeStepSummary: dependencies.writeStepSummary,
+				onStage: (next) => stage = next
+			});
+		} catch {
+			return terminalConfirmed && terminalSent && terminalSent !== "pending" ? {
+				recorded: {
+					state: terminalSent,
+					review: result,
+					after: { kind: "error" }
+				},
+				end: AFTER_PENDING
+			} : {
+				errorAfterPending: "unclassified",
+				end: AFTER_PENDING
+			};
+		}
+		return publishedFacts(result, published);
+	};
+	const publishedFacts = (result, published) => {
+		const { comment, summary, status } = published;
+		if (status && "publication" in status && status.publication === "confirmed") terminalConfirmed = true;
+		if (comment?.kind === "error" && "commentIds" in comment && comment.commentIds) extraLines.push(duplicateCommentsLine(comment.commentIds));
+		let errorAfterPending = commentError(comment);
+		const failedAt = comment?.kind === "error" ? "comment" : summary === "failed" ? "summary" : void 0;
+		if (comment?.kind === "obsolete") return {
+			lost: comment.cause === "lost",
+			end: {
+				kind: "obsolete",
+				cause: comment.cause,
+				afterPending: true
+			}
+		};
+		if (status === null) {
+			errorAfterPending ??= published.shareExhausted ? "terminal" : "unclassified";
+			return {
+				errorAfterPending,
+				end: AFTER_PENDING
+			};
+		}
+		return statusFacts(status, result, failedAt, errorAfterPending);
+	};
+	const run = async () => {
+		let result;
+		try {
+			result = await runReview({
+				event: holdEvent({
+					eventName: dependencies.event.name,
+					payload: dependencies.event.payload.take(),
+					expected: {
+						repository: runtime.repository,
+						workflow: resolved
+					}
+				}),
+				repository: runtime.repository,
+				llmApiKey: runtime.llmApiKey,
+				eventReads: createEventReads(github, claims),
+				watchReads: createWatchReads(github),
+				snapshotReads: createGithubSnapshotReads(github),
+				claims,
+				reviewer,
+				preConfig,
+				abort: abort.signal,
+				sink,
+				githubFetch: authenticatedFetch(runtime.githubToken, fetch),
+				publicFetch: researchFetchWithToken(runtime.githubToken, fetch),
+				model: {
+					now,
+					analyze: ((batch, options) => analyzeMistralBatch(batch, options, {
+						fetch,
+						now
+					}))
+				},
+				now,
+				jobStartedAt,
+				evaluationTime: dependencies.wallNow(),
+				wallNow: dependencies.wallNow
+			});
+		} catch {
+			return pendingSent ? {
+				errorAfterPending: "unclassified",
+				end: AFTER_PENDING
+			} : { end: {
+				kind: "error-before-pending",
+				reason: "unclassified"
+			} };
+		}
+		if (result.kind === "handed-off") handoff = result;
+		if (result.kind === "handed-off" && result.finalCheckError) return {
+			errorAfterPending: "freshness",
+			end: AFTER_PENDING
+		};
+		if (result.kind === "handed-off" && result.outcome !== "stale") return publish(result);
+		return pipelineFacts(result, store.replayed());
+	};
+	const main = run();
+	const first = await Promise.race([main.then((facts) => ({ facts })), signalled.then(() => ({ facts: void 0 }))]);
+	main.catch(() => void 0);
+	let facts = first.facts ?? { end: AFTER_PENDING };
+	const failing = first.facts === void 0 || exitFor(first.facts).code !== SUCCEEDED;
+	let attemptRecorded = false;
+	if (failing && pendingSent && !terminalConfirmed && binding) {
+		await Promise.allSettled(inFlight);
+		stopping = true;
+		const attempted = await attemptFailure({
+			binding,
+			reviewer,
+			claim: ownedClaimFor(binding, reviewer),
+			...handoff?.preConfig?.previousCommentIsStale === void 0 ? {} : { previousCommentIsStale: handoff.preConfig.previousCommentIsStale }
+		}, {
+			transport: publication,
+			claims: store,
+			graceEndsAt: () => signalAt === void 0 ? void 0 : signalAt + limit("runner.cancelGraceMs")
+		});
+		if (attempted.kind === "attempted") attemptRecorded = attempted.status.kind === "published";
+		if (attempted.kind === "not-needed" && attempted.reason === "lost") lost = true;
+		if (attempted.kind === "not-needed" && attempted.reason === "terminal") terminalConfirmed = true;
+	} else if (first.facts === void 0) await Promise.allSettled(inFlight);
+	if (!facts.recorded && terminalConfirmed && handoff && terminalSent && terminalSent !== "pending") facts = {
+		...facts,
+		recorded: {
+			state: terminalSent,
+			review: handoff
+		}
+	};
+	facts = {
+		...facts,
+		...lost ? { lost: true } : {},
+		...signalStage ? { signal: signalStage } : {},
+		...attemptRecorded ? { attemptRecorded: true } : {}
+	};
+	const exit = exitFor(facts);
+	dependencies.observe?.({
+		github: github.spent(),
+		publication: publication.spent()
+	});
+	dependencies.writeError(exit.line);
+	for (const line of extraLines) dependencies.writeError(line);
+	return exit.code;
+}
+/** T3's error, as the stage the after-pending line names; nothing for any other result. */
+function commentError(comment) {
+	if (comment?.kind !== "error") return void 0;
+	return gateStage(comment, "comment");
+}
+function statusFacts(status, review, failedAt, errorAfterPending) {
+	const withFailedAt = failedAt ? { failedAt } : {};
+	const recordedState = (state) => state === "success" ? "success" : "failure";
+	switch (status.kind) {
+		case "published": return {
+			recorded: {
+				state: recordedState(status.receipt.state),
+				review,
+				...withFailedAt
+			},
+			end: AFTER_PENDING
+		};
+		case "obsolete":
+			if (status.publication === "confirmed") return {
+				recorded: {
+					state: recordedState(status.receipt.state),
+					review,
+					...withFailedAt,
+					after: {
+						kind: "obsolete",
+						cause: status.cause
+					}
+				},
+				end: AFTER_PENDING
+			};
+			return {
+				lost: status.cause === "lost",
+				...errorAfterPending ? { errorAfterPending } : {},
+				end: {
+					kind: "obsolete",
+					cause: status.cause,
+					afterPending: true
+				}
+			};
+		case "error":
+			if (status.category === "post-write") return {
+				recorded: {
+					state: recordedState(status.receipt.state),
+					review,
+					...withFailedAt,
+					after: { kind: "error" }
+				},
+				end: AFTER_PENDING
+			};
+			return {
+				errorAfterPending: errorAfterPending ?? gateStage(status, "terminal"),
+				end: AFTER_PENDING
+			};
+	}
+}
+/** The facts of a pipeline result that published nothing past the claim. */
+function pipelineFacts(result, replayed) {
+	switch (result.kind) {
+		case "skipped":
+			if (result.reason !== "duplicate") return { end: {
+				kind: "skipped",
+				reason: result.reason
+			} };
+			return replayed === "claimed" || replayed === "success" || replayed === "failure" ? { end: {
+				kind: "duplicate",
+				replay: replayed
+			} } : { end: {
+				kind: "error-before-pending",
+				reason: "unclassified"
+			} };
+		case "claim-obsolete": return {
+			lost: result.cause === "lost",
+			end: {
+				kind: "obsolete",
+				cause: result.cause,
+				afterPending: result.publication === "confirmed"
+			}
+		};
+		case "claim-error": {
+			const error = result.error;
+			if (error.category === "write" || error.category === "post-write") return {
+				errorAfterPending: "pending",
+				end: AFTER_PENDING
+			};
+			return { end: {
+				kind: "error-before-pending",
+				reason: error.category === "verification" ? "freshness" : error.category === "ownership" ? "ownership" : "unclassified"
+			} };
+		}
+		case "not-eligible": return result.reason === "verification" ? { end: {
+			kind: "error-before-pending",
+			reason: "verification"
+		} } : {
+			errorAfterPending: "ownership",
+			end: AFTER_PENDING
+		};
+		case "failed": return {
+			errorAfterPending: "handoff",
+			end: AFTER_PENDING
+		};
+		case "handed-off": return {
+			lost: result.outcome === "stale" && result.cause === "lost",
+			end: result.outcome === "stale" ? {
+				kind: "obsolete",
+				cause: result.cause,
+				afterPending: true
+			} : AFTER_PENDING
+		};
+	}
 }
 
 // src/startup.ts
@@ -40032,6 +41643,23 @@ async function selfCheck() {
 	};
 }
 const MAX_EVENT_BYTES = limit("startup.maxEventBytes");
+/** The signals the entry process forwards (src/relaunch.ts); only the first starts anything. */
+const CANCELLATION_SIGNALS = [
+	"SIGINT",
+	"SIGTERM",
+	"SIGHUP"
+];
+function listenForCancellation(handler) {
+	for (const signal of CANCELLATION_SIGNALS) process.on(signal, handler);
+}
+/** Appends to the step summary file; with none named, the write fails and the run records it. */
+function stepSummaryWriter(environment) {
+	return async (text) => {
+		const path = environment.GITHUB_STEP_SUMMARY;
+		if (!path) throw new Error("no step summary");
+		await fs.appendFile(path, text, "utf8");
+	};
+}
 /**
 * Reads the event file whole into a buffer sized from its own length, one probe byte past it and
 * never past the cap plus that byte, so an ordinary event allocates only its own size. A file over
@@ -40063,27 +41691,11 @@ function platformDependencies() {
 		evaluationTime: () => Date.now()
 	};
 }
-function handedOffRehearsalLine(result) {
-	if (!result.recorded) return "dependabot-review: no-write rehearsal could not record the handoff; nothing was published.";
-	return `dependabot-review: no-write rehearsal recorded ${outcomeText(result)}${timingText(result)}; nothing was published.`;
-}
-/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
-function rehearsalLine(result) {
-	const recorded = "dependabot-review: no-write rehearsal recorded";
-	switch (result.kind) {
-		case "failed": return `${recorded} internal-failure at ${result.stage}; nothing was published.`;
-		case "handed-off": return handedOffRehearsalLine(result);
-		case "skipped": return `dependabot-review: event skipped (${result.reason}); nothing was published.`;
-		case "claim-obsolete": return `dependabot-review: claim stopped (obsolete: ${result.cause}); nothing was published.`;
-		case "claim-error": return `dependabot-review: claim stopped (${result.error.category} error); nothing was published.`;
-		default: return `dependabot-review: no publishable handoff (${result.reason}); nothing was published.`;
-	}
-}
 /**
-* Runs one no-write rehearsal of the review pipeline. It reads GitHub and public sources and records
-* the intended publication in a sink that cannot write, so the exit code stays non-zero: no status
-* or comment is ever published, and the run must not be mistaken for a live review. Every message
-* is a fixed string; no input, error text, or stack is echoed.
+* Starts one live review (G1 Task 15): it checks the bundle, parses the live runtime, and reads the
+* event, then hands everything to the live runner, which claims, reviews, publishes, and maps the
+* result to requirement 14's exit code and line. Every message is a fixed string; no input, error
+* text, or stack is echoed.
 */
 async function runStartup(writeError, environment = process.env, dependencies = platformDependencies()) {
 	if (!await selfCheck().then((checks) => Object.values(checks).every(Boolean), () => false)) {
@@ -40091,9 +41703,9 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 		return SELF_CHECK_EXIT_CODE;
 	}
 	const jobStartedAt = dependencies.now();
-	const runtime = parseRuntime(environment);
+	const runtime = parseLiveRuntime(environment);
 	if (!runtime) {
-		writeError(parseRuntime({
+		writeError(parseLiveRuntime({
 			...environment,
 			"INPUT_JOB-TIMEOUT-MINUTES": void 0,
 			INPUT_JOB_TIMEOUT_MINUTES: String(limit("workflow.dependabotReview.review.timeoutMinutes"))
@@ -40104,59 +41716,31 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 }
 /** The review after startup has parsed its runtime, inside the run register at its job timeout. */
 async function review(writeError, environment, dependencies, runtime, jobStartedAt) {
+	const eventPath = environment.GITHUB_EVENT_PATH;
+	const eventName = environment.GITHUB_EVENT_NAME;
+	let event;
 	try {
-		const eventPath = environment.GITHUB_EVENT_PATH;
-		const eventName = environment.GITHUB_EVENT_NAME;
-		let event;
-		try {
-			if (!eventPath || !eventName) throw new Error("no event");
-			event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
-		} catch {
-			writeError("dependabot-review: event unavailable; no review ran.");
-			return SETUP_FAILURE_EXIT_CODE;
-		}
-		const transport = createGithubTransport({
-			token: runtime.githubToken,
-			fetch: dependencies.fetch,
-			now: dependencies.now,
-			startedAt: jobStartedAt
-		});
-		const workflow = await resolveWorkflow(runtime, transport);
-		if (!workflow) {
-			writeError("dependabot-review: workflow could not be verified; no review ran.");
-			return SETUP_FAILURE_EXIT_CODE;
-		}
-		const sink = dependencies.sink ?? createRehearsalSink(null);
-		if (!sink) throw new Error("sink");
-		const claims = dependencies.claims ?? createTestClaimStore();
-		writeError(rehearsalLine(await runReview({
-			event: holdEvent({
-				eventName,
-				payload: event.take(),
-				expected: {
-					repository: runtime.repository,
-					workflow
-				}
-			}),
-			repository: runtime.repository,
-			llmApiKey: runtime.llmApiKey,
-			eventReads: createEventReads(transport, claims),
-			watchReads: createWatchReads(transport),
-			snapshotReads: createGithubSnapshotReads(transport),
-			claims,
-			sink,
-			githubFetch: authenticatedFetch(runtime.githubToken, dependencies.fetch),
-			publicFetch: researchFetchWithToken(runtime.githubToken, dependencies.fetch),
-			model: dependencies.model,
-			now: dependencies.now,
-			jobStartedAt,
-			evaluationTime: dependencies.evaluationTime(),
-			wallNow: dependencies.evaluationTime
-		})));
+		if (!eventPath || !eventName) throw new Error("no event");
+		event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
 	} catch {
-		writeError("dependabot-review: no-write rehearsal recorded internal-failure at unclassified; nothing was published.");
+		writeError("dependabot-review: event unavailable; no review ran.");
+		return SETUP_FAILURE_EXIT_CODE;
 	}
-	return SETUP_FAILURE_EXIT_CODE;
+	return runLiveReview({
+		runtime,
+		event: {
+			name: eventName,
+			payload: event
+		},
+		fetch: dependencies.fetch,
+		now: dependencies.now,
+		jobStartedAt,
+		wallNow: dependencies.evaluationTime,
+		onSignal: dependencies.onSignal ?? listenForCancellation,
+		writeError,
+		writeStepSummary: dependencies.writeStepSummary ?? stepSummaryWriter(environment),
+		...dependencies.delay ? { delay: dependencies.delay } : {}
+	});
 }
 
 // src/index.ts
