@@ -148,11 +148,25 @@ const REVIEW_IDENTITY = Object.freeze({
 	length: 6,
 	shaIndex: 5
 });
-/** Process exit codes the action reports to the runner. */
+/**
+* Process exit codes the action reports to the runner. A successful run exits 0; 1 stays reserved
+* for an unexpected crash, and every failing row of G1 requirement 14's exit table has its own code
+* (SPEC-action-package, exit codes).
+*/
 const EXIT_CODE = Object.freeze({
-	notWired: 78,
+	/** Invalid runtime, event, or workflow resolution; also the no-write rehearsal's exit. */
+	setupFailure: 78,
 	selfCheck: 79,
-	heap: 80
+	heap: 80,
+	recordedFailure: 81,
+	recheckFailed: 82,
+	errorAfterPending: 83,
+	errorBeforePending: 84,
+	cancelled: 85,
+	lost: 86,
+	obsoleteNeedsAttempt: 87,
+	duplicateClaimed: 88,
+	duplicateFailure: 89
 });
 /**
 * The lines startup writes when the action runtime is invalid. The budget guide quotes them, and
@@ -39714,6 +39728,32 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 	} : halted(check);
 }
 
+// src/exit.ts
+/** R1's analysis timing, as W2's rehearsal lines print it. */
+function analysisTimingLine(timing) {
+	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
+	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
+	const label = timing.callsDispatched === 1 ? "call" : "calls";
+	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}`;
+}
+/**
+* `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
+* it. Only fixed literals chosen in trusted code reach it. `failedAt` names a publication stage for
+* an outcome that has none of its own, as only an internal failure does.
+*/
+function outcomeText(review, failedAt) {
+	if (review.handoff.kind !== "internal-failure") {
+		const reason = review.outcome === "model-unavailable" ? ` (${review.modelUnavailableReason})` : "";
+		return `${review.outcome}${reason}${failedAt ? ` at ${failedAt}` : ""}`;
+	}
+	const detail = review.handoff.stage === "assessment" && review.assessmentFailureReason ? ` (${review.assessmentFailureReason})` : review.detail ? ` (${review.detail.field} ${review.detail.reason})` : "";
+	return `internal-failure at ${review.handoff.stage}${detail}`;
+}
+/** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
+function timingText(review) {
+	return review.analysisTiming ? `; ${analysisTimingLine(review.analysisTiming)}` : "";
+}
+
 // src/runtime.ts
 /**
 * Snapshot reads (repository, commit, trees, blobs) and freshness reads (workflow, run, pull
@@ -39950,7 +39990,7 @@ async function resolveWorkflow(runtime, transport) {
 
 // src/startup.ts
 /** Distinct from 1, which Node uses when the bundle itself fails to load. */
-const NOT_WIRED_EXIT_CODE = EXIT_CODE.notWired;
+const SETUP_FAILURE_EXIT_CODE = EXIT_CODE.setupFailure;
 const SELF_CHECK_EXIT_CODE = EXIT_CODE.selfCheck;
 const bundledModules = { createNpmPublishTimeReader };
 const bytes = (text) => new TextEncoder().encode(text);
@@ -40015,24 +40055,11 @@ function platformDependencies() {
 		evaluationTime: () => Date.now()
 	};
 }
-/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
-function analysisTimingLine(timing) {
-	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
-	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
-	const label = timing.callsDispatched === 1 ? "call" : "calls";
-	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}`;
-}
 function handedOffRehearsalLine(result) {
-	const recorded = "dependabot-review: no-write rehearsal recorded";
 	if (!result.recorded) return "dependabot-review: no-write rehearsal could not record the handoff; nothing was published.";
-	const timing = result.analysisTiming ? `; ${analysisTimingLine(result.analysisTiming)}` : "";
-	if (result.handoff.kind !== "internal-failure") {
-		const reason = result.outcome === "model-unavailable" ? ` (${result.modelUnavailableReason})` : "";
-		return `${recorded} ${result.outcome}${reason}${timing}; nothing was published.`;
-	}
-	const detail = result.handoff.stage === "assessment" && result.assessmentFailureReason ? ` (${result.assessmentFailureReason})` : result.detail ? ` (${result.detail.field} ${result.detail.reason})` : "";
-	return `${recorded} internal-failure at ${result.handoff.stage}${detail}${timing}; nothing was published.`;
+	return `dependabot-review: no-write rehearsal recorded ${outcomeText(result)}${timingText(result)}; nothing was published.`;
 }
+/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
 function rehearsalLine(result) {
 	const recorded = "dependabot-review: no-write rehearsal recorded";
 	switch (result.kind) {
@@ -40063,7 +40090,7 @@ async function runStartup(writeError, environment = process.env, dependencies = 
 			"INPUT_JOB-TIMEOUT-MINUTES": void 0,
 			INPUT_JOB_TIMEOUT_MINUTES: String(limit("workflow.dependabotReview.review.timeoutMinutes"))
 		}) !== null ? RUNTIME_INVALID_LINES.jobTimeout : RUNTIME_INVALID_LINES.runtime);
-		return NOT_WIRED_EXIT_CODE;
+		return SETUP_FAILURE_EXIT_CODE;
 	}
 	return withRunLimits(runAtJobTimeout(runtime.jobTimeoutMinutes), () => review(writeError, environment, dependencies, runtime, jobStartedAt));
 }
@@ -40078,7 +40105,7 @@ async function review(writeError, environment, dependencies, runtime, jobStarted
 			event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
 		} catch {
 			writeError("dependabot-review: event unavailable; no review ran.");
-			return NOT_WIRED_EXIT_CODE;
+			return SETUP_FAILURE_EXIT_CODE;
 		}
 		const transport = createGithubTransport({
 			token: runtime.githubToken,
@@ -40089,7 +40116,7 @@ async function review(writeError, environment, dependencies, runtime, jobStarted
 		const workflow = await resolveWorkflow(runtime, transport);
 		if (!workflow) {
 			writeError("dependabot-review: workflow could not be verified; no review ran.");
-			return NOT_WIRED_EXIT_CODE;
+			return SETUP_FAILURE_EXIT_CODE;
 		}
 		const sink = dependencies.sink ?? createRehearsalSink(null);
 		if (!sink) throw new Error("sink");
@@ -40121,7 +40148,7 @@ async function review(writeError, environment, dependencies, runtime, jobStarted
 	} catch {
 		writeError("dependabot-review: no-write rehearsal recorded internal-failure at unclassified; nothing was published.");
 	}
-	return NOT_WIRED_EXIT_CODE;
+	return SETUP_FAILURE_EXIT_CODE;
 }
 
 // src/index.ts

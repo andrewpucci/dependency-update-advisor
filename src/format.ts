@@ -109,8 +109,26 @@ export const FORMAT_VERSION = Object.freeze({
 /** The review identity tuple: five positive ids, then the head SHA last. */
 export const REVIEW_IDENTITY = Object.freeze({ length: 6, shaIndex: 5 });
 
-/** Process exit codes the action reports to the runner. */
-export const EXIT_CODE = Object.freeze({ notWired: 78, selfCheck: 79, heap: 80 });
+/**
+ * Process exit codes the action reports to the runner. A successful run exits 0; 1 stays reserved
+ * for an unexpected crash, and every failing row of G1 requirement 14's exit table has its own code
+ * (SPEC-action-package, exit codes).
+ */
+export const EXIT_CODE = Object.freeze({
+  /** Invalid runtime, event, or workflow resolution; also the no-write rehearsal's exit. */
+  setupFailure: 78,
+  selfCheck: 79,
+  heap: 80,
+  recordedFailure: 81,
+  recheckFailed: 82,
+  errorAfterPending: 83,
+  errorBeforePending: 84,
+  cancelled: 85,
+  lost: 86,
+  obsoleteNeedsAttempt: 87,
+  duplicateClaimed: 88,
+  duplicateFailure: 89,
+});
 
 /**
  * The lines startup writes when the action runtime is invalid. The budget guide quotes them, and

@@ -1,5 +1,11 @@
 [
   {
+    "file": "docs/specs/SPEC-action-package.md",
+    "line": "| 78   | `setupFailure`         | Invalid runtime, event, or workflow resolution (formerly not wired); also the no-write rehearsal        |",
+    "values": [78],
+    "reason": "identifier: the setup-failure process exit code in EXIT_CODE (src/format.ts), not a register value; it equals research.githubQuota.reserve only by coincidence"
+  },
+  {
     "file": "docs/specs/SPEC-actions-inventory.md",
     "line": "empty sequence item costs nothing. Measured on yaml@2.9.1, about 20,000 list",
     "values": [20000],

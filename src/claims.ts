@@ -34,7 +34,14 @@ export type GithubClaimStore = ClaimStore &
     publisher: () => PublisherIdentity | null;
     /** The receipt of this run's confirmed pending write, which T3's input names; null before it. */
     pending: () => StatusReceipt | null;
+    /**
+     * The last replay read's answer, keeping a completed record's state apart, which requirement
+     * 14's exit mapping reads; null before a replay read. T1's result type is unchanged.
+     */
+    replayed: () => ReplayAnswer | null;
   }>;
+/** What a replay read found for this exact attempt: no record, its `pending`, or a terminal state. */
+export type ReplayAnswer = 'unseen' | 'claimed' | 'success' | 'failure';
 type GithubClaimStoreDependencies = Readonly<{
   transport: Pick<
     PublicationTransport,
@@ -99,6 +106,7 @@ export function createGithubClaimStore(
   const { transport, repository } = dependencies;
   let publisher: PublisherIdentity | null = null;
   let pendingReceipt: StatusReceipt | null = null;
+  let replayAnswer: ReplayAnswer | null = null;
   /** The source attempt's start, kept from the replay read for `confirm`. */
   let cutoffMs: number | null = null;
   let current: {
@@ -174,8 +182,10 @@ export function createGithubClaimStore(
       status.claim && sameRun(status.claim, identity) ? status.claim.state : undefined,
     );
     if (found.kind === 'error') throw new ReadFailure(found.reason);
+    replayAnswer =
+      found.kind === 'ended' ? 'unseen' : found.value === 'pending' ? 'claimed' : found.value;
     const state: ReplayState['state'] =
-      found.kind === 'ended' ? 'unseen' : found.value === 'pending' ? 'claimed' : 'completed';
+      replayAnswer === 'unseen' || replayAnswer === 'claimed' ? replayAnswer : 'completed';
     return Object.freeze({ identity, state });
   };
 
@@ -299,5 +309,6 @@ export function createGithubClaimStore(
     abandon: settle('lost'),
     publisher: () => publisher,
     pending: () => pendingReceipt,
+    replayed: () => replayAnswer,
   });
 }

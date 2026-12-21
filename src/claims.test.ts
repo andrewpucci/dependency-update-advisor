@@ -283,20 +283,23 @@ test.each([
 });
 
 test.each([
-  ['pending', 'claimed'],
-  ['success', 'completed'],
-  ['failure', 'completed'],
+  ['pending', 'claimed', 'claimed'],
+  ['success', 'completed', 'success'],
+  ['failure', 'completed', 'failure'],
 ] as const)(
   "replays this identity's %s record past a newer record of another identity as %s",
-  async (state, expected) => {
+  async (state, expected, kept) => {
     // Older record past the newest: replay reads past a newer attempt's record.
     const github = fakeGithub({
       statuses: [status({ runAttempt: 2, seconds: 90 }), status({ state, seconds: 60 })],
     });
+    expect(github.store.replayed()).toBeNull();
     await expect(github.store.replay(IDENTITY, SOURCE_STARTED_MS)).resolves.toEqual({
       identity: IDENTITY,
       state: expected,
     });
+    // Requirement 14's exit mapping tells a completed success from a completed failure.
+    expect(github.store.replayed()).toBe(kept);
   },
 );
 
@@ -305,6 +308,7 @@ test("replays as unseen when the newest record is a different identity's pending
   await expect(github.store.replay(IDENTITY, SOURCE_STARTED_MS)).resolves.toMatchObject({
     state: 'unseen',
   });
+  expect(github.store.replayed()).toBe('unseen');
 });
 
 test.each([
