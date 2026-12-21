@@ -24,11 +24,17 @@ import {
   publishExecutionStatus,
   reviewerTargetUrl,
   type ExecutionState,
+  type StatusReceipt,
 } from './status.js';
 
 /** T3's `publisher.appId` and `publisher.botUserId`, from G1 requirement 3's App identity reads. */
 export type PublisherIdentity = Readonly<{ appId: number; botUserId: number }>;
-export type GithubClaimStore = ClaimStore & Readonly<{ publisher: () => PublisherIdentity | null }>;
+export type GithubClaimStore = ClaimStore &
+  Readonly<{
+    publisher: () => PublisherIdentity | null;
+    /** The receipt of this run's confirmed pending write, which T3's input names; null before it. */
+    pending: () => StatusReceipt | null;
+  }>;
 type GithubClaimStoreDependencies = Readonly<{
   transport: Pick<
     PublicationTransport,
@@ -92,6 +98,7 @@ export function createGithubClaimStore(
 ): GithubClaimStore {
   const { transport, repository } = dependencies;
   let publisher: PublisherIdentity | null = null;
+  let pendingReceipt: StatusReceipt | null = null;
   /** The source attempt's start, kept from the replay read for `confirm`. */
   let cutoffMs: number | null = null;
   let current: {
@@ -250,6 +257,7 @@ export function createGithubClaimStore(
       ? reviewerTargetUrl(repository, reviewer.runId, reviewer.runAttempt)
       : '';
     current = { claim: owned, targetUrl, state: 'owned' };
+    pendingReceipt = null;
     let dispatched = false;
     const status = await publishExecutionStatus(
       { binding, reviewer, outcome: { kind: 'running', identity } },
@@ -263,7 +271,10 @@ export function createGithubClaimStore(
         },
       },
     );
-    if (status.kind === 'published') return owned;
+    if (status.kind === 'published') {
+      pendingReceipt = status.receipt;
+      return owned;
+    }
     current.state = 'lost';
     if (status.kind === 'obsolete')
       return {
@@ -287,5 +298,6 @@ export function createGithubClaimStore(
     complete: settle('completed'),
     abandon: settle('lost'),
     publisher: () => publisher,
+    pending: () => pendingReceipt,
   });
 }

@@ -409,6 +409,13 @@ test("claims with T2's pending write, read in-process before it and confirmed af
     identity: IDENTITY,
     state: 'pending',
   });
+  // T3's input names the confirmed pending write's receipt.
+  expect(github.store.pending()).toEqual({
+    headSha: HEAD,
+    state: 'pending',
+    context: 'dependabot-review',
+    statusId: expect.any(Number),
+  });
 });
 
 test('writes the pending claim record with the source run in its description and this run as its target', async () => {
@@ -562,6 +569,7 @@ test('reports a claim stopped by T2 as obsolete or a status error, and holds not
     publication: 'not-attempted',
   });
   expect(github.log).not.toContain('create pending');
+  expect(github.store.pending()).toBeNull();
   const missing = fakeGithub();
   await missing.store.replay(IDENTITY, SOURCE_STARTED_MS);
   const result = await missing.store.claim(binding(), undefined);
