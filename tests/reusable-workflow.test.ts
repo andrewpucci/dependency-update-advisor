@@ -199,14 +199,14 @@ test('R10 bounds execution without concurrency or ignored failures', () => {
   expect(appToken).toBe(3);
   expect(limitEntry(JOB_TIMEOUT).configurable).toEqual({
     setting: 'inputs.job_timeout_minutes',
-    default: 18,
+    default: 21,
     tradeoff: expect.any(String),
-    maximum: 'github.hostedJobMaxMinutes',
+    maximum: 'job.timeoutMaxMinutes',
     minimum: 'job.timeoutMinMinutes',
   });
   expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(limit(JOB_TIMEOUT));
   expect(limit('job.budget')).toBe((limit(JOB_TIMEOUT) - appToken) * 60_000);
-  expect(limit('job.budget')).toBe(900_000);
+  expect(limit('job.budget')).toBe(1_080_000);
   expect(workflow.concurrency).toBeUndefined();
   expect(review.concurrency).toBeUndefined();
   expect(review['continue-on-error']).toBeUndefined();

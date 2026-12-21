@@ -11,7 +11,12 @@ import { canonicalLicense } from './evidence/policy-signals-licenses.js';
 import { readToml } from './evidence/uv-toml.js';
 import { compareUpstreamVersions } from './evidence/upstream-version.js';
 import fs from 'node:fs/promises';
-import { authenticatedFetch, createEventReads, researchFetchWithToken } from './adapters.js';
+import {
+  authenticatedFetch,
+  createEventReads,
+  createWatchReads,
+  researchFetchWithToken,
+} from './adapters.js';
 import { createRehearsalSink, type RehearsalSink } from './handoff.js';
 import {
   holdEvent,
@@ -20,14 +25,15 @@ import {
   type PipelineInput,
   type PipelineResult,
 } from './pipeline.js';
-import { createTestClaimStore, type AnalysisTiming, type ClaimStore } from './review.js';
+import { createTestClaimStore, type ClaimStore } from './review.js';
+import { outcomeText, timingText } from './exit.js';
 import { createGithubTransport, parseRuntime, resolveWorkflow, type Runtime } from './runtime.js';
 import { limit, withRunLimits } from './limits.js';
 import { JOB_TIMEOUT_ID, runAtJobTimeout } from './budget.js';
 import { createGithubSnapshotReads } from './snapshot.js';
 
 /** Distinct from 1, which Node uses when the bundle itself fails to load. */
-export const NOT_WIRED_EXIT_CODE = EXIT_CODE.notWired;
+export const SETUP_FAILURE_EXIT_CODE = EXIT_CODE.setupFailure;
 export const SELF_CHECK_EXIT_CODE = EXIT_CODE.selfCheck;
 
 // Referenced so the bundler keeps the module that owns the stream-json parse path.
@@ -122,37 +128,14 @@ function platformDependencies(): StartupDependencies {
   };
 }
 
-/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
-function analysisTimingLine(timing: AnalysisTiming): string {
-  const durations = timing.callDurationsMs.map((duration) =>
-    Math.min(duration, limit('startup.maxReportedDurationMs')),
-  );
-  if (timing.callsDispatched === 0)
-    return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
-  const label = timing.callsDispatched === 1 ? 'call' : 'calls';
-  return `analysis ${timing.callsDispatched} ${label} (${durations.join(', ')} ms), max split depth ${timing.maxSplitDepth}`;
-}
-
 function handedOffRehearsalLine(result: Extract<PipelineResult, { kind: 'handed-off' }>): string {
-  const recorded = 'dependabot-review: no-write rehearsal recorded';
   if (!result.recorded)
     return 'dependabot-review: no-write rehearsal could not record the handoff; nothing was published.';
-  const timing = result.analysisTiming ? `; ${analysisTimingLine(result.analysisTiming)}` : '';
-  if (result.handoff.kind !== 'internal-failure') {
-    // Only a model-unavailable result states a reason, a fixed literal chosen in trusted code.
-    const reason =
-      result.outcome === 'model-unavailable' ? ` (${result.modelUnavailableReason})` : '';
-    return `${recorded} ${result.outcome}${reason}${timing}; nothing was published.`;
-  }
-  const detail =
-    result.handoff.stage === 'assessment' && result.assessmentFailureReason
-      ? ` (${result.assessmentFailureReason})`
-      : result.detail
-        ? ` (${result.detail.field} ${result.detail.reason})`
-        : '';
-  return `${recorded} internal-failure at ${result.handoff.stage}${detail}${timing}; nothing was published.`;
+  // Shared with the live lines, so both print W2's fragments the same way (G1 requirement 14).
+  return `dependabot-review: no-write rehearsal recorded ${outcomeText(result)}${timingText(result)}; nothing was published.`;
 }
 
+/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
 function rehearsalLine(result: PipelineResult): string {
   const recorded = 'dependabot-review: no-write rehearsal recorded';
   switch (result.kind) {
@@ -162,6 +145,11 @@ function rehearsalLine(result: PipelineResult): string {
       return handedOffRehearsalLine(result);
     case 'skipped':
       return `dependabot-review: event skipped (${result.reason}); nothing was published.`;
+    // The rehearsal's test store never writes, so it never returns these; they stay fixed text.
+    case 'claim-obsolete':
+      return `dependabot-review: claim stopped (obsolete: ${result.cause}); nothing was published.`;
+    case 'claim-error':
+      return `dependabot-review: claim stopped (${result.error.category} error); nothing was published.`;
     default:
       return `dependabot-review: no publishable handoff (${result.reason}); nothing was published.`;
   }
@@ -199,7 +187,7 @@ export async function runStartup(
         INPUT_JOB_TIMEOUT_MINUTES: String(limit(JOB_TIMEOUT_ID)),
       }) !== null;
     writeError(onlyJobTimeout ? RUNTIME_INVALID_LINES.jobTimeout : RUNTIME_INVALID_LINES.runtime);
-    return NOT_WIRED_EXIT_CODE;
+    return SETUP_FAILURE_EXIT_CODE;
   }
   // From here on every deadline follows the job timeout input (SPEC-limit-register, Job Timeout
   // Input Amendment J3, #385).
@@ -226,7 +214,7 @@ async function review(
       event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
     } catch {
       writeError('dependabot-review: event unavailable; no review ran.');
-      return NOT_WIRED_EXIT_CODE;
+      return SETUP_FAILURE_EXIT_CODE;
     }
     const transport = createGithubTransport({
       token: runtime.githubToken,
@@ -237,7 +225,7 @@ async function review(
     const workflow = await resolveWorkflow(runtime, transport);
     if (!workflow) {
       writeError('dependabot-review: workflow could not be verified; no review ran.');
-      return NOT_WIRED_EXIT_CODE;
+      return SETUP_FAILURE_EXIT_CODE;
     }
     // The sink is built without the App token, so nothing here can publish.
     const sink = dependencies.sink ?? createRehearsalSink(null);
@@ -252,6 +240,7 @@ async function review(
       repository: runtime.repository,
       llmApiKey: runtime.llmApiKey,
       eventReads: createEventReads(transport, claims),
+      watchReads: createWatchReads(transport),
       snapshotReads: createGithubSnapshotReads(transport),
       claims,
       sink,
@@ -269,5 +258,5 @@ async function review(
       'dependabot-review: no-write rehearsal recorded internal-failure at unclassified; nothing was published.',
     );
   }
-  return NOT_WIRED_EXIT_CODE;
+  return SETUP_FAILURE_EXIT_CODE;
 }

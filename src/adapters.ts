@@ -1,6 +1,6 @@
-import { ReadFailure, type EventReads } from './event.js';
+import { ReadFailure, type EventReads, type FreshnessReads, type ReviewIdentity } from './event.js';
 import type { GithubRead, GithubTransport } from './runtime.js';
-import type { ClaimStore } from './review.js';
+import type { ClaimStore, OwnedClaim } from './review.js';
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -21,8 +21,51 @@ export function createEventReads(transport: GithubTransport, claims: ClaimStore)
       value(transport.readPullRequest(repository, pullNumber)),
     readComparison: (repository, base, head) =>
       value(transport.readComparison(repository, base, head)),
-    readReplay: (identity) => claims.replay(identity),
+    readReplay: (identity, sourceAttemptStartedAtMs) =>
+      claims.replay(identity, sourceAttemptStartedAtMs),
   };
+}
+
+/** The claim could not be read; T2's and T3's gates report it as an ownership error. */
+export class OwnershipReadError extends Error {
+  constructor() {
+    super('ownership unavailable');
+  }
+}
+
+/**
+ * T2's and T3's `readOwnership` (G1's Code Style). Before the pending write is dispatched it answers
+ * in-process, since no record exists yet; afterward it reads the records with `confirm`.
+ */
+export function createOwnershipReader(
+  claims: Pick<ClaimStore, 'read' | 'confirm'>,
+  claim: OwnedClaim,
+  dispatched: () => boolean,
+): (
+  identity: ReviewIdentity,
+) => Promise<Readonly<{ identity: ReviewIdentity; state: 'owned' | 'lost' }>> {
+  return async (_identity) => {
+    const read = dispatched() ? await claims.confirm(claim) : await claims.read(claim);
+    if (read.kind === 'owned') return Object.freeze({ identity: claim.identity, state: 'owned' });
+    if (read.kind === 'lost') return Object.freeze({ identity: claim.identity, state: 'lost' });
+    throw new OwnershipReadError();
+  };
+}
+
+/** The supersession watch's freshness reads, which throw on any failure as T1's reads do. */
+export function createWatchReads(transport: Pick<GithubTransport, 'watch'>): FreshnessReads {
+  const value = async (read: Promise<GithubRead>): Promise<unknown> => {
+    const result = await read;
+    if (result.kind !== 'available') throw new ReadFailure(result.reason);
+    return result.value;
+  };
+  return Object.freeze({
+    readRun: (repository, runId) => value(transport.watch.readRun(repository, runId)),
+    readPullRequest: (repository, pullNumber) =>
+      value(transport.watch.readPullRequest(repository, pullNumber)),
+    readComparison: (repository, base, head) =>
+      value(transport.watch.readComparison(repository, base, head)),
+  });
 }
 
 function httpsUrl(url: string): URL {

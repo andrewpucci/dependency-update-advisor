@@ -20,7 +20,7 @@ import { limit } from './limits.js';
 import type { StartupDependencies } from './startup.js';
 import {
   MAX_EVENT_BYTES,
-  NOT_WIRED_EXIT_CODE,
+  SETUP_FAILURE_EXIT_CODE,
   SELF_CHECK_EXIT_CODE,
   readBoundedEvent,
   runStartup,
@@ -66,7 +66,7 @@ test('self-check exercises every bundled production dependency', async () => {
 test('startup fails closed without a valid action runtime', async () => {
   const stderr: string[] = [];
   const code = await runStartup((line) => stderr.push(line));
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr).toEqual(['dependabot-review: runtime configuration invalid; no review ran.']);
 });
 
@@ -77,28 +77,28 @@ test('rejects malformed action configuration without echoing input values', asyn
       ...environment,
       INPUT_GITHUB_TOKEN: 'sentinel-token\n',
     }),
-  ).resolves.toBe(NOT_WIRED_EXIT_CODE);
+  ).resolves.toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr).toEqual(['dependabot-review: runtime configuration invalid; no review ran.']);
   expect(stderr.join('\n')).not.toContain('sentinel-token');
 });
 
 test.each([
   ['malformed', '20.5'],
-  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['above the hard maximum', String(limit('job.timeoutMaxMinutes') + 1)],
   ['below the floor', String(limit('job.timeoutFloorMinutes') - 1)],
 ])('names a job-timeout-minutes input that is %s, without echoing it', async (_name, value) => {
   // Code review of #494: the generic message did not point at the new input.
   const stderr: string[] = [];
   await expect(
     runStartup((line) => stderr.push(line), { ...environment, INPUT_JOB_TIMEOUT_MINUTES: value }),
-  ).resolves.toBe(NOT_WIRED_EXIT_CODE);
+  ).resolves.toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr).toEqual(['dependabot-review: job-timeout-minutes input invalid; no review ran.']);
   expect(stderr.join('\n')).not.toContain(value);
 });
 
 test('uses exit codes that differ from a Node load failure', () => {
-  expect([NOT_WIRED_EXIT_CODE, SELF_CHECK_EXIT_CODE]).not.toContain(1);
-  expect(NOT_WIRED_EXIT_CODE).not.toBe(SELF_CHECK_EXIT_CODE);
+  expect([SETUP_FAILURE_EXIT_CODE, SELF_CHECK_EXIT_CODE]).not.toContain(1);
+  expect(SETUP_FAILURE_EXIT_CODE).not.toBe(SELF_CHECK_EXIT_CODE);
 });
 
 const sentinel = 'sentinel-secret-value';
@@ -167,7 +167,7 @@ test('records a current success without publishing, and never exits as a live re
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded complete; analysis 0 calls, max split depth 0; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(github.urls.length).toBeGreaterThan(0);
   expect(github.urls.every((url) => url.startsWith('https://api.github.com/'))).toBe(true);
   expect(stderr.join('')).not.toContain(sentinel);
@@ -199,7 +199,7 @@ test('accepts the hyphenated input environment names supplied by GitHub Actions'
     dependenciesFor(github),
   );
 
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded complete; analysis 0 calls, max split depth 0; nothing was published.',
   ]);
@@ -231,7 +231,7 @@ test('reports an invalid trusted config as a recorded status-only failure', asyn
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded invalid-config; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
 });
 
 test('reports a failed file listing as recorded incomplete evidence', async () => {
@@ -347,7 +347,7 @@ test('reports a recorded internal failure with its fixed snapshot stage', async 
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded internal-failure at snapshot; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr.join('')).not.toContain(sentinel);
 });
 
@@ -363,7 +363,7 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
     expect(stderr).toEqual([
       `dependabot-review: no-write rehearsal recorded internal-failure at assessment (${reason}); nothing was published.`,
     ]);
-    expect(code).toBe(NOT_WIRED_EXIT_CODE);
+    expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
     expect(stderr.join('')).not.toContain(sentinel);
   },
 );
@@ -410,7 +410,7 @@ test('records the normal outcome when the model step ends after the 240 s eviden
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded complete; analysis 1 call (300000 ms), max split depth 0; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
 });
 
 test('records a head that moved during a late model step as stale, not as a failure', async () => {
@@ -490,10 +490,15 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   expect(late.finalReadEnds.length).toBeGreaterThan(0);
   // The call runs from the files read at FILES_READ_AT to the analysis deadline (job start at the
   // pre-startup allowance + window − freshness allowance) less the publication reserve, ending 1 ms
-  // before it.
+  // before it. The window is the fixture's explicit job timeout's, not the register default's.
+  const fixtureWindowMs =
+    (Number(environment.INPUT_JOB_TIMEOUT_MINUTES) -
+      limit('workflow.dependabotReview.review.steps.0.timeoutMinutes')) *
+      60_000 -
+    limit('job.preStartupAllowance');
   const callMs =
     limit('job.preStartupAllowance') +
-    limit('job.window') -
+    fixtureWindowMs -
     limit('job.freshnessAllowance') -
     limit('analysis.publicationReserveMs') -
     FILES_READ_AT -
@@ -503,8 +508,9 @@ test('leaves the publication reserve intact when the whole pre-startup allowance
   expect(late.stderr).toEqual([
     `dependabot-review: no-write rehearsal recorded complete; analysis 1 call (${callMs} ms), max split depth 0; nothing was published.`,
   ]);
-  // 900,000 ms runner timeout less the 58,195 ms publication reserve, as a literal.
-  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(841_805);
+  // The fixture's 900,000 ms runner budget (18 minutes less the app-token step) less the
+  // 232,780 ms publication reserve, as a literal.
+  expect(Math.max(...late.finalReadEnds)).toBeLessThanOrEqual(667_220);
 });
 
 test('hands analysis a deadline inside the job window, not the full job budget', async () => {
@@ -604,7 +610,7 @@ test.each([
     expect(stderr).toEqual([
       `dependabot-review: no-write rehearsal recorded internal-failure at freshness (${detail}); nothing was published.`,
     ]);
-    expect(code).toBe(NOT_WIRED_EXIT_CODE);
+    expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
     expect(stderr.join('')).not.toContain(sentinel);
   },
 );
@@ -645,7 +651,7 @@ test.each([
   const github = mockGithub();
   const { stderr, code } = await start(github, env);
   expect(stderr).toEqual([`dependabot-review: ${message}`]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(github.urls).toEqual([]);
 });
 
@@ -691,7 +697,7 @@ test('reports an unexpected failure as an unclassified fixed stage with no error
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded internal-failure at unclassified; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr.join('')).not.toContain(sentinel);
 });
 
@@ -704,7 +710,7 @@ test('says so, and does not claim a recording, when the sink refuses the handoff
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal could not record the handoff; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
 });
 
 test('reports a throwing no-write sink as a fixed handoff failure without error text', async () => {
@@ -718,7 +724,7 @@ test('reports a throwing no-write sink as a fixed handoff failure without error 
   expect(stderr).toEqual([
     'dependabot-review: no-write rehearsal recorded internal-failure at handoff; nothing was published.',
   ]);
-  expect(code).toBe(NOT_WIRED_EXIT_CODE);
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   expect(stderr.join('')).not.toContain(sentinel);
 });
 
@@ -742,6 +748,15 @@ test('sends the read token only to api.github.com, never to a registry or any ot
   expect(JSON.stringify(github.headers)).not.toContain(sentinel);
 });
 
+// The clamp is limit:startup.maxReportedDurationMs at the fixture's explicit job timeout, not the
+// register default's (G1 choice 10, #282): the largest number with as many digits as that run's job
+// budget.
+const FIXTURE_JOB_BUDGET_MS =
+  (Number(environment.INPUT_JOB_TIMEOUT_MINUTES) -
+    limit('workflow.dependabotReview.review.steps.0.timeoutMinutes')) *
+  60_000;
+const FIXTURE_DURATION_CAP_MS = 10 ** String(FIXTURE_JOB_BUDGET_MS).length - 1;
+
 test.each([
   [
     'two calls',
@@ -752,10 +767,14 @@ test.each([
     '32 calls with a clamped duration',
     {
       callsDispatched: 32,
-      callDurationsMs: [999_999, 1_000_000, ...Array.from({ length: 30 }, () => 7)],
+      callDurationsMs: [
+        FIXTURE_DURATION_CAP_MS,
+        FIXTURE_DURATION_CAP_MS + 1,
+        ...Array.from({ length: 30 }, () => 7),
+      ],
       maxSplitDepth: 3,
     },
-    `analysis 32 calls (999999, 999999${', 7'.repeat(30)} ms), max split depth 3`,
+    `analysis 32 calls (${FIXTURE_DURATION_CAP_MS}, ${FIXTURE_DURATION_CAP_MS}${', 7'.repeat(30)} ms), max split depth 3`,
   ],
 ] as const)('prints bounded timing for %s', async (_name, analysisTiming, timing) => {
   vi.mocked(pipelineModule.runReview).mockResolvedValueOnce({
@@ -843,7 +862,7 @@ describe('an event at the webhook payload cap', { timeout: 60_000 }, () => {
       expect(stderr).toEqual([
         'dependabot-review: no-write rehearsal recorded complete; analysis 0 calls, max split depth 0; nothing was published.',
       ]);
-      expect(code).toBe(NOT_WIRED_EXIT_CODE);
+      expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
     } finally {
       await fs.rm(directory, { recursive: true, force: true });
     }
@@ -885,7 +904,7 @@ test('the raw event is unreachable once verification is done, before the first t
         },
       },
     );
-    expect(code).toBe(NOT_WIRED_EXIT_CODE);
+    expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
   } finally {
     JSON.parse = parse;
   }

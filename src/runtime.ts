@@ -21,12 +21,27 @@ export const w2GithubLimits = perRun(() =>
       maxRequests: limit('github.freshness.maxRequests'),
       maxTotalBytes: limit('github.freshness.maxTotalBytes'),
     }),
+    /** The supersession watch's own share and response cap (G1 requirement 15). */
+    watch: Object.freeze({
+      maxRequests: limit('freshness.watch.maxRequests'),
+      maxTotalBytes: limit('freshness.watch.maxTotalBytes'),
+      maxResponseBytes: limit('freshness.watch.maxResponseBytes'),
+    }),
     maxResponseBytes: limit('github.maxResponseBytes'),
     requestTimeoutMs: limit('github.requestTimeoutMs'),
     totalTimeoutMs: limit('github.totalTimeoutMs'),
   }),
 );
-type Share = 'snapshot' | 'freshness';
+type Share = 'snapshot' | 'freshness' | 'watch';
+type FreshnessRoutes = Readonly<{
+  readRun: (repository: RepositoryIdentity, runId: number) => Promise<GithubRead>;
+  readPullRequest: (repository: RepositoryIdentity, pullNumber: number) => Promise<GithubRead>;
+  readComparison: (
+    repository: RepositoryIdentity,
+    base: string,
+    head: string,
+  ) => Promise<GithubRead>;
+}>;
 
 export type Runtime = Readonly<{
   githubToken: string;
@@ -38,10 +53,23 @@ export type Runtime = Readonly<{
   /** The job's timeout-minutes, from the job-timeout-minutes input (L13, #385). */
   jobTimeoutMinutes: number;
 }>;
+/**
+ * The live path's runtime (G1 Task 8): this reviewer run's ID and attempt, for T2's target URL, and
+ * the app-token step's `app-slug` output, for G1 requirement 3's App identity reads.
+ */
+export type LiveRuntime = Runtime &
+  Readonly<{ reviewerRunId: number; reviewerRunAttempt: number; appSlug: string }>;
 export type GithubRead =
   | Readonly<{ kind: 'available'; value: unknown }>
   | Readonly<{ kind: 'unavailable'; reason: EvidenceReason }>;
 export type GithubTransport = Readonly<{
+  /**
+   * The supersession watch's run, PR and comparison reads (G1 requirement 15), from a share of
+   * their own with their own response cap, so they never spend the checkpoints' freshness share.
+   */
+  watch: FreshnessRoutes;
+  /** The requests attempted and response bytes read from each share so far. */
+  spent: () => Readonly<Record<Share, Readonly<{ requests: number; bytes: number }>>>;
   readWorkflow: (repository: RepositoryIdentity, file: string) => Promise<GithubRead>;
   readWorkflowById: (repository: RepositoryIdentity, workflowId: number) => Promise<GithubRead>;
   readRun: (repository: RepositoryIdentity, runId: number) => Promise<GithubRead>;
@@ -116,15 +144,15 @@ function workflow(value: string | undefined): Readonly<{ path: string; file: str
 
 /**
  * The job-timeout-minutes input as a whole number of minutes, or null when it is not a plain
- * decimal one or lies outside its config-independent bounds: above limit:github.hostedJobMaxMinutes
- * or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout Input Amendment J3,
- * #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
+ * decimal one or lies outside its config-independent bounds: above limit:job.timeoutMaxMinutes (G1
+ * requirement 16, #282) or below limit:job.timeoutFloorMinutes (SPEC-limit-register, Job Timeout
+ * Input Amendment J3, #385). The bound that depends on the config, limit:job.timeoutMinMinutes, is checked once the
  * run's settings are known. Nothing is clamped.
  */
 function jobTimeoutMinutes(value: string | undefined): number | null {
   if (value === undefined || !/^[1-9]\d*$/u.test(value)) return null;
   const minutes = Number(value);
-  if (minutes > limit('github.hostedJobMaxMinutes') || minutes < limit('job.timeoutFloorMinutes'))
+  if (minutes > limit('job.timeoutMaxMinutes') || minutes < limit('job.timeoutFloorMinutes'))
     return null;
   return minutes;
 }
@@ -158,7 +186,30 @@ export function parseRuntime(value: RuntimeEnvironment): Runtime | null {
   });
 }
 
-function route(...segments: string[]): string {
+/** A GitHub App slug: lowercase letters, digits, and inner hyphens. */
+export function appSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/u.test(value);
+}
+
+/** A positive safe integer written as plain decimal digits, or null. */
+function decimalId(value: string | undefined): number | null {
+  if (value === undefined || !/^[1-9]\d*$/u.test(value)) return null;
+  const id = Number(value);
+  return positiveId(id) ? id : null;
+}
+
+/** `parseRuntime` plus the live inputs; only the live path calls it, so today's runs are unchanged. */
+export function parseLiveRuntime(value: RuntimeEnvironment): LiveRuntime | null {
+  const runtime = parseRuntime(value);
+  const reviewerRunId = decimalId(value.GITHUB_RUN_ID);
+  const reviewerRunAttempt = decimalId(value.GITHUB_RUN_ATTEMPT);
+  const slug = value['INPUT_APP-SLUG'] ?? value.INPUT_APP_SLUG;
+  if (!runtime || reviewerRunId === null || reviewerRunAttempt === null || !appSlug(slug))
+    return null;
+  return Object.freeze({ ...runtime, reviewerRunId, reviewerRunAttempt, appSlug: slug });
+}
+
+export function route(...segments: string[]): string {
   return (
     'https://api.github.com/' + segments.map((segment) => encodeURIComponent(segment)).join('/')
   );
@@ -167,7 +218,7 @@ function route(...segments: string[]): string {
 class BodyAborted extends Error {}
 
 /** Reads at most `limit` bytes; `body` is null as soon as the response would exceed it. */
-async function boundedBody(
+export async function boundedBody(
   response: Response,
   limit: number,
   signal: AbortSignal,
@@ -197,7 +248,7 @@ async function boundedBody(
   }
 }
 
-function json(body: Uint8Array): unknown {
+export function json(body: Uint8Array): unknown {
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
   } catch {
@@ -209,13 +260,18 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
   const used = {
     snapshot: { requests: 0, bytes: 0 },
     freshness: { requests: 0, bytes: 0 },
+    watch: { requests: 0, bytes: 0 },
   };
   const started = dependencies.startedAt ?? dependencies.now();
 
   const read = async (share: Share, url: string, signal?: AbortSignal): Promise<GithubRead> => {
     const limits = w2GithubLimits()[share];
     const spent = used[share];
-    const window = share === 'freshness' ? jobWindowMs() : w2GithubLimits().totalTimeoutMs;
+    const window = share === 'snapshot' ? w2GithubLimits().totalTimeoutMs : jobWindowMs();
+    const responseCap =
+      share === 'watch'
+        ? w2GithubLimits().watch.maxResponseBytes
+        : w2GithubLimits().maxResponseBytes;
     if (
       signal?.aborted ||
       ++spent.requests > limits.maxRequests ||
@@ -243,7 +299,7 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
       });
       const { body, size } = await boundedBody(
         response,
-        Math.min(w2GithubLimits().maxResponseBytes, limits.maxTotalBytes - spent.bytes),
+        Math.min(responseCap, limits.maxTotalBytes - spent.bytes),
         controller.signal,
       );
       spent.bytes += size;
@@ -272,6 +328,30 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
   const malformed = (): Promise<GithubRead> =>
     Promise.resolve({ kind: 'unavailable', reason: 'malformed' });
   const sha = (value: string) => /^[a-f\d]{40}$/u.test(value);
+  const freshnessRoutes = (share: 'freshness' | 'watch'): FreshnessRoutes =>
+    Object.freeze({
+      readRun: (repository, runId) =>
+        positiveId(runId)
+          ? read(
+              share,
+              route('repos', repository.owner, repository.name, 'actions', 'runs', String(runId)),
+            )
+          : malformed(),
+      readPullRequest: (repository, pullNumber) =>
+        positiveId(pullNumber)
+          ? read(
+              share,
+              route('repos', repository.owner, repository.name, 'pulls', String(pullNumber)),
+            )
+          : malformed(),
+      readComparison: (repository, base, head) =>
+        sha(base) && sha(head)
+          ? read(
+              share,
+              route('repos', repository.owner, repository.name, 'compare', `${base}...${head}`),
+            )
+          : malformed(),
+    });
 
   return Object.freeze({
     readWorkflowById: (repository, workflowId) =>
@@ -288,27 +368,14 @@ export function createGithubTransport(dependencies: TransportDependencies): Gith
             ),
           )
         : malformed(),
-    readRun: (repository, runId) =>
-      positiveId(runId)
-        ? read(
-            'freshness',
-            route('repos', repository.owner, repository.name, 'actions', 'runs', String(runId)),
-          )
-        : malformed(),
-    readPullRequest: (repository, pullNumber) =>
-      positiveId(pullNumber)
-        ? read(
-            'freshness',
-            route('repos', repository.owner, repository.name, 'pulls', String(pullNumber)),
-          )
-        : malformed(),
-    readComparison: (repository, base, head) =>
-      sha(base) && sha(head)
-        ? read(
-            'freshness',
-            route('repos', repository.owner, repository.name, 'compare', `${base}...${head}`),
-          )
-        : malformed(),
+    ...freshnessRoutes('freshness'),
+    watch: freshnessRoutes('watch'),
+    spent: () =>
+      Object.freeze({
+        snapshot: Object.freeze({ ...used.snapshot }),
+        freshness: Object.freeze({ ...used.freshness }),
+        watch: Object.freeze({ ...used.watch }),
+      }),
     readWorkflow: (repository, file) =>
       read(
         'freshness',

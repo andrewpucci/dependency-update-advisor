@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vite-plus/test';
 import { jobWindowMs } from './budget.js';
 import {
   createGithubTransport,
+  parseLiveRuntime,
   parseRuntime,
   resolveWorkflow,
   w2GithubLimits,
@@ -10,6 +11,7 @@ import {
 } from './runtime.js';
 import { parseReviewBinding } from './event.js';
 import { limit } from './limits.js';
+import { createPublicationTransport } from './publication-transport.js';
 import { atSettings } from '../tests/support/settings.js';
 
 const env = {
@@ -86,11 +88,18 @@ test('accepts the hyphenated input names the GitHub runner supplies', () => {
 });
 
 // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): a malformed value, one above the
-// hosted-job limit, or one below the floor fails closed before any read; nothing is clamped.
+// hard maximum, or one below the floor fails closed before any read; nothing is clamped.
 const JOB_TIMEOUT_INPUT = 'INPUT_JOB_TIMEOUT_MINUTES';
 
+// G1 requirement 16 (#282): the hard maximum is the App token's one-hour lifetime less the runner's
+// 10-second cancel grace, in whole minutes: ⌊(3,600,000 − 10,000) ÷ 60,000⌋ = 59, hand-computed
+// from the approved values so a rounding or grace bug in the derivation fails here.
+const JOB_TIMEOUT_MAX_MINUTES = 59;
+
 test.each([
-  ['above the hosted-job limit', String(limit('github.hostedJobMaxMinutes') + 1)],
+  ['one minute above the hard maximum', String(JOB_TIMEOUT_MAX_MINUTES + 1)],
+  ['above the token lifetime', '61'],
+  ['at the hosted-job limit, past the token lifetime', '360'],
   ['zero', '0'],
   ['negative', '-18'],
   ['a fraction', '18.5'],
@@ -106,11 +115,60 @@ test.each([
 
 test.each([
   ['the floor', limit('job.timeoutFloorMinutes')],
-  ['the hosted-job limit', limit('github.hostedJobMaxMinutes')],
+  ['the hard maximum', JOB_TIMEOUT_MAX_MINUTES],
 ])('accepts a job timeout input at %s', (_name, minutes) => {
   expect(parseRuntime({ ...env, [JOB_TIMEOUT_INPUT]: String(minutes) })).toMatchObject({
     jobTimeoutMinutes: minutes,
   });
+});
+
+// G1 Task 8: the live path also needs this reviewer run's ID and attempt, for T2's target URL, and
+// the app-token step's app-slug output, for G1 requirement 3's App identity reads.
+const live = {
+  ...env,
+  GITHUB_RUN_ID: '501',
+  GITHUB_RUN_ATTEMPT: '2',
+  INPUT_APP_SLUG: 'example-reviewer',
+};
+
+test('the live runtime adds the reviewer run and the App slug to the runtime', () => {
+  expect(parseLiveRuntime(live)).toEqual({
+    ...parseRuntime(env),
+    reviewerRunId: 501,
+    reviewerRunAttempt: 2,
+    appSlug: 'example-reviewer',
+  });
+  // GitHub passes an input with hyphens as written.
+  const { INPUT_APP_SLUG: _slug, ...rest } = live;
+  expect(parseLiveRuntime({ ...rest, 'INPUT_APP-SLUG': 'example-reviewer' })).toMatchObject({
+    appSlug: 'example-reviewer',
+  });
+});
+
+test("today's runtime ignores the live inputs and does not need them", () => {
+  expect(parseRuntime(live)).toEqual(parseRuntime(env));
+  expect(parseRuntime(env)).not.toBeNull();
+  expect(parseLiveRuntime(env)).toBeNull();
+});
+
+test.each([
+  ['GITHUB_RUN_ID', undefined],
+  ['GITHUB_RUN_ID', '0'],
+  ['GITHUB_RUN_ID', '0501'],
+  ['GITHUB_RUN_ID', '5.1'],
+  ['GITHUB_RUN_ID', '9007199254740992'],
+  ['GITHUB_RUN_ATTEMPT', undefined],
+  ['GITHUB_RUN_ATTEMPT', '0'],
+  ['GITHUB_RUN_ATTEMPT', '+2'],
+  ['INPUT_APP_SLUG', undefined],
+  ['INPUT_APP_SLUG', ''],
+  ['INPUT_APP_SLUG', 'Upgrade-Advisor'],
+  ['INPUT_APP_SLUG', 'upgrade/advisor'],
+  ['INPUT_APP_SLUG', '-advisor'],
+  ['INPUT_APP_SLUG', 'advisor\n'],
+  ['INPUT_JOB_TIMEOUT_MINUTES', '60'],
+])('the live runtime rejects %s set to %j', (key, value) => {
+  expect(parseLiveRuntime({ ...live, [key]: value })).toBeNull();
 });
 
 test.each([
@@ -219,6 +277,7 @@ test('fails closed on a rate limit, redirect, or aggregate request budget', asyn
   expect(w2GithubLimits()).toEqual({
     snapshot: { maxRequests: 200, maxTotalBytes: 9 * 1024 * 1024 },
     freshness: { maxRequests: 17, maxTotalBytes: 17 * 1024 * 1024 },
+    watch: { maxRequests: 54, maxTotalBytes: 54 * 512 * 1024, maxResponseBytes: 512 * 1024 },
     maxResponseBytes: 1024 * 1024,
     requestTimeoutMs: 11_639,
     totalTimeoutMs: 240_000,
@@ -384,6 +443,21 @@ describe('freshness reads and the shared evidence deadline', () => {
       reason: 'budget',
     });
     expect(requests).toBe(0);
+    // G1 requirement 9's exception: the always-run attempt's freshness reads, from publication's
+    // reader, are sent at the same clock (src/publication-transport.test.ts pins their bound).
+    const attempt = createPublicationTransport({
+      appToken: 'app-token',
+      githubToken: 'read-token',
+      now: () => clock,
+      startedAt: 0,
+      fetch: async () => {
+        requests += 1;
+        return Response.json({ id: 401 });
+      },
+    });
+    attempt.beginAttempt(() => undefined);
+    await expect(attempt.freshnessReads.readRun(repo, 401)).resolves.toEqual({ id: 401 });
+    expect(requests).toBe(1);
   });
 
   test('measures its windows from the supplied job start, not from when it was created', async () => {
@@ -696,4 +770,99 @@ test('limits.evidenceBytes.snapshot below its default: the snapshot bytes stop a
     await expect(snapshotRead(transport)).resolves.toEqual(budget);
     await expect(freshnessRead(transport)).resolves.toMatchObject({ kind: 'available' });
   });
+});
+
+const WATCH_REPOSITORY = Object.freeze({ id: 101, owner: 'example', name: 'consumer' });
+
+test("the watch share runs to the job window, past the snapshot's own time bound", async () => {
+  // The watch runs while evidence and the model work, long after the snapshot's bound has passed.
+  let clock = limit('github.totalTimeoutMs');
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => clock,
+    startedAt: 0,
+    fetch: async () => new Response('{}'),
+  });
+  expect(limit('github.totalTimeoutMs')).toBeLessThan(jobWindowMs());
+  await expect(transport.watch.readRun(repo, 401)).resolves.toMatchObject({ kind: 'available' });
+  clock = jobWindowMs();
+  await expect(transport.watch.readRun(repo, 401)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+});
+
+test("the watch share is its own: refused past its size, apart from the checkpoints' share", async () => {
+  // G1 requirement 15: the watch's reads never spend the checkpoints' freshness share, and its own
+  // share refuses a read past freshness.watch.maxRequests without sending it.
+  const sent: string[] = [];
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => 0,
+    fetch: async (url) => {
+      sent.push(url);
+      return Response.json({ id: 401 });
+    },
+  });
+  const watchReads = limit('freshness.watch.maxRequests');
+  for (let index = 0; index < watchReads; index += 1)
+    await expect(transport.watch.readRun(WATCH_REPOSITORY, 401)).resolves.toMatchObject({
+      kind: 'available',
+    });
+  await expect(transport.watch.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  expect(sent).toHaveLength(watchReads);
+  expect(transport.spent().freshness).toEqual({ requests: 0, bytes: 0 });
+  await expect(transport.readRun(WATCH_REPOSITORY, 401)).resolves.toMatchObject({
+    kind: 'available',
+  });
+  expect(transport.spent().freshness.requests).toBe(1);
+  expect(transport.spent().watch.bytes).toBeLessThanOrEqual(limit('freshness.watch.maxTotalBytes'));
+});
+
+test('refuses a watch response over its own cap, below the GitHub response cap', async () => {
+  // A moved head padded between the watch cap and the GitHub cap: the checkpoints read it, the
+  // watch refuses it, and the watch stops reading at its cap.
+  const chunk = 64 * 1024;
+  const size = (limit('freshness.watch.maxResponseBytes') + limit('github.maxResponseBytes')) / 2;
+  expect(size).toBeGreaterThan(limit('freshness.watch.maxResponseBytes'));
+  expect(size).toBeLessThan(limit('github.maxResponseBytes'));
+  const body = JSON.stringify({ number: 42, head: { sha: 'c'.repeat(40) }, pad: '' });
+  const padded = body.replace('"pad":""', `"pad":"${'x'.repeat(size - body.length)}"`);
+  let consumed = 0;
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => 0,
+    fetch: async () => {
+      const bytes = new TextEncoder().encode(padded);
+      let offset = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= bytes.length) return controller.close();
+            const next = bytes.subarray(offset, offset + chunk);
+            offset += next.length;
+            consumed += next.length;
+            controller.enqueue(next);
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  await expect(transport.watch.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+  // The read stops at the cap: the chunk that crossed it, plus the one the stream pulls ahead.
+  expect(consumed).toBeLessThanOrEqual(limit('freshness.watch.maxResponseBytes') + 2 * chunk);
+  expect(consumed).toBeLessThan(size);
+  consumed = 0;
+  await expect(transport.readPullRequest(WATCH_REPOSITORY, 42)).resolves.toMatchObject({
+    kind: 'available',
+    value: { head: { sha: 'c'.repeat(40) } },
+  });
+  expect(consumed).toBe(size);
 });

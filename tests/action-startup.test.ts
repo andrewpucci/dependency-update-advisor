@@ -92,6 +92,7 @@ function startNoWriteFailure(mode: 'snapshot' | 'freshness', llmApiKey = sentine
         status: 'completed',
         conclusion: 'success',
         head_sha: head,
+        run_started_at: '2026-12-20T10:00:00Z',
         actor: { id: 201, login: 'dependabot[bot]', type: 'Bot' },
         repository: { id: 101, full_name: 'example/consumer' },
         head_repository: { id: 101, full_name: 'example/consumer' },
@@ -120,7 +121,7 @@ function startNoWriteFailure(mode: 'snapshot' | 'freshness', llmApiKey = sentine
       if (path.endsWith('/actions/runs/401'))
         return Response.json({
           id: 401, workflow_id: 301, run_attempt: 1, event: 'pull_request', status: 'completed',
-          conclusion: 'success', head_sha: '${head}', actor: { id: 201, login: 'dependabot[bot]', type: 'Bot' },
+          conclusion: 'success', head_sha: '${head}', run_started_at: '2026-12-20T10:00:00Z', actor: { id: 201, login: 'dependabot[bot]', type: 'Bot' },
           repository: { id: 101, full_name: 'example/consumer' },
           head_repository: { id: 101, full_name: 'example/consumer' },
           pull_requests: [{ number: 42, base: { repo: { id: 101, name: 'consumer', full_name: 'example/consumer' } }, head: { sha: '${head}', repo: { id: 101, name: 'consumer', full_name: 'example/consumer' } } }],

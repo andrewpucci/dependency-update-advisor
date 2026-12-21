@@ -15,11 +15,13 @@ import {
   reverifyReviewBinding,
   verifyCiEvent,
   type EventReads,
+  type FreshnessReads,
   type RepositoryIdentity,
   type ReviewBinding,
 } from './event.js';
 import { createReviewHandoff, type RehearsalSink, type ReviewHandoff } from './handoff.js';
 import { guardedFetch, withTokenFlag, type TokenFetch } from './adapters.js';
+import { limit } from './limits.js';
 import { assembleReviewPacket, type PacketGap } from './packet.js';
 import type { DroppedOptional } from './optional-evidence.js';
 import { runResearch } from './research.js';
@@ -32,8 +34,10 @@ import {
   type InternalFailureStage,
   type ModelUnavailableReason,
   type OwnedClaim,
+  type ReviewerRun,
   type ReviewOutcomeKind,
 } from './review.js';
+import type { PublicationObsoleteCause, StatusResult } from './status.js';
 import { withTrustedSnapshot, type SnapshotReads } from './snapshot.js';
 
 /**
@@ -47,6 +51,9 @@ import { withTrustedSnapshot, type SnapshotReads } from './snapshot.js';
 // oxlint-disable-next-line limits/no-literal-limit -- an internal constant outside the register (see above)
 export const OWNERSHIP_WATCH_MS = 2_000;
 
+/** What the pre-config step found; a field it could not read is omitted. */
+export type PreConfigResult = Readonly<{ previousCommentIsStale?: boolean }>;
+
 export type PipelineInput = Readonly<{
   /** The trusted workflow_run event with its expected repository and workflow, or a holder of it. */
   event: unknown;
@@ -57,6 +64,24 @@ export type PipelineInput = Readonly<{
   eventReads: EventReads;
   snapshotReads: SnapshotReads;
   claims: ClaimStore;
+  /** This reviewer run and attempt, for the pending write; the rehearsal's test store ignores it. */
+  reviewer?: ReviewerRun;
+  /**
+   * The supersession watch's freshness reads, from a share of their own (G1 requirement 15). With
+   * none, no watch runs.
+   */
+  watchReads?: FreshnessReads;
+  /**
+   * Runs after the claim's post-pending check and before the config is parsed. The live runner
+   * supplies T3's stale-comment discovery here (G1 requirement 13); the rehearsal supplies none. A
+   * step that fails only omits what it would have found.
+   */
+  preConfig?: (signal: AbortSignal) => Promise<PreConfigResult>;
+  /**
+   * Ends the run's work once it fires: the live runner's first cancellation signal (G1 requirement
+   * 9). Only work after the claim has any to end.
+   */
+  abort?: AbortSignal;
   sink: RehearsalSink;
   /** Authenticated fetch for the consumer repository; the only holder of the read token. */
   githubFetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -81,15 +106,39 @@ export type PipelineInput = Readonly<{
   /** How often a pending request is checked against ownership; defaults to two seconds. */
   ownershipWatchMs?: number;
 }>;
+/**
+ * A hand-off as the publisher receives it in-process: the outcome, the comment body and step
+ * summary, and what the pre-config step found. None of it leaves the job except through the
+ * publisher's writes.
+ */
+export type PipelineHandoff = Extract<PipelineResult, { kind: 'handed-off' }>;
+
 export type PipelineResult =
   | Readonly<{ kind: 'skipped'; reason: 'ineligible' | 'obsolete' | 'duplicate' }>
+  /** T2 stopped the pending write as obsolete or lost (G1 requirement 14 maps it by cause). */
+  | Readonly<{
+      kind: 'claim-obsolete';
+      cause: PublicationObsoleteCause;
+      publication: 'not-attempted' | 'confirmed';
+    }>
+  /** T2's gate, write, or post-write error on the pending write; the job fails. */
+  | Readonly<{ kind: 'claim-error'; error: Extract<StatusResult, { kind: 'error' }> }>
   /** Identity could not be verified or ownership was never held or was lost: nothing is publishable. */
   | Readonly<{ kind: 'not-eligible'; reason: 'verification' | 'ownership' }>
   /** The no-write sink failed after a valid handoff was built; it is not publishable. */
   | Readonly<{ kind: 'failed'; outcome: 'internal-failure'; stage: 'handoff' }>
   | (HandedOff &
       Readonly<{
-        outcome: Exclude<ReviewOutcomeKind, 'model-unavailable' | 'internal-failure'>;
+        outcome: Exclude<ReviewOutcomeKind, 'model-unavailable' | 'internal-failure' | 'stale'>;
+        cause?: never;
+        modelUnavailableReason?: never;
+        assessmentFailureReason?: never;
+      }>)
+  /** Why the run stopped as obsolete (G1 requirement 14 maps it by cause). */
+  | (HandedOff &
+      Readonly<{
+        outcome: 'stale';
+        cause: PublicationObsoleteCause;
         modelUnavailableReason?: never;
         assessmentFailureReason?: never;
       }>)
@@ -105,6 +154,13 @@ export type PipelineResult =
       Readonly<{ outcome: 'model-unavailable'; modelUnavailableReason: ModelUnavailableReason }>);
 type HandedOff = Readonly<{
   kind: 'handed-off';
+  /** What the pre-config step found, present only when one ran. */
+  preConfig?: PreConfigResult;
+  /**
+   * Set when the final check after a causeless stale outcome found the binding fresh or failed: G1
+   * requirement 14 counts both as an error result after pending, not a recorded failure.
+   */
+  finalCheckError?: true;
   handoff: ReviewHandoff;
   /** A comment-ready body, only for a complete or accurately rendered incomplete review. */
   body: string | null;
@@ -258,13 +314,20 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   if (verified.kind === 'error') return { kind: 'not-eligible', reason: 'verification' };
   const binding = verified.binding;
 
-  const claimed = await input.claims.claim(binding.identity);
+  const claimed = await input.claims.claim(binding, input.reviewer);
   if (claimed.kind === 'duplicate') return { kind: 'skipped', reason: 'duplicate' };
+  if (claimed.kind === 'obsolete')
+    return { kind: 'claim-obsolete', cause: claimed.cause, publication: claimed.publication };
+  if (claimed.kind === 'status-error') return { kind: 'claim-error', error: claimed.error };
   const claim: OwnedClaim = claimed;
 
   let state: Freshness = 'current';
+  /** Why the run became stale, once a check or the watch names it. */
+  let staleCause: PublicationObsoleteCause | undefined;
   /** Ends every request of this attempt, including ones already in flight. */
   const attempt = new AbortController();
+  if (input.abort?.aborted) attempt.abort();
+  else input.abort?.addEventListener('abort', () => attempt.abort(), { once: true });
   /** Ownership alone is a cheap read, so it is checked before each request and on a timer. */
   const owns = async (): Promise<boolean> => {
     const owner = await input.claims.read(claim);
@@ -273,6 +336,7 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
       owner.owner === claim.owner &&
       owner.generation === claim.generation;
     if (!mine) {
+      staleCause ??= 'lost';
       state = 'stale';
       attempt.abort();
     }
@@ -295,6 +359,7 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     const fresh = await reverifyReviewBinding(binding, input.eventReads);
     if (fresh.kind === 'fresh') return (state = 'current');
     if (fresh.kind === 'error') return unverified(freshnessDetail(fresh));
+    staleCause ??= fresh.cause;
     state = 'stale';
     attempt.abort();
     return state;
@@ -327,6 +392,42 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     );
   };
 
+  // G1 requirement 15: while evidence or model work is pending, T1's freshness check runs on its own
+  // share. At most one check is in flight; the next is scheduled only after it settles. Anything but
+  // an obsolete result changes nothing, since the checkpoints and write gates stay authoritative.
+  let watching = input.watchReads !== undefined;
+  let watchChecks = 0;
+  let watchTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleWatch = (): void => {
+    const reads = input.watchReads;
+    if (!watching || !reads || watchChecks >= limit('freshness.watchChecks')) return;
+    watchTimer = setTimeout(() => {
+      watchChecks += 1;
+      void reverifyReviewBinding(binding, reads)
+        .then(
+          (fresh) => {
+            if (fresh.kind !== 'obsolete' || !watching || state !== 'current') return;
+            staleCause ??= fresh.cause;
+            state = 'stale';
+            attempt.abort();
+          },
+          () => undefined,
+        )
+        .finally(scheduleWatch);
+    }, limit('freshness.watchIntervalMs'));
+    watchTimer.unref();
+  };
+
+  let preConfig: PreConfigResult | undefined;
+  if (input.preConfig) {
+    const found: PreConfigResult = await input.preConfig(attempt.signal).catch(() => ({}));
+    preConfig = Object.freeze(
+      typeof found.previousCommentIsStale === 'boolean'
+        ? { previousCommentIsStale: found.previousCommentIsStale }
+        : {},
+    );
+  }
+
   let outcome: Outcome;
   // Ownership is also watched while a request is pending, so a lost attempt stops its work.
   const watcher = setInterval(
@@ -334,12 +435,35 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     input.ownershipWatchMs ?? OWNERSHIP_WATCH_MS,
   );
   watcher.unref();
+  scheduleWatch();
   try {
     outcome = await evaluate();
   } catch {
     outcome = { kind: 'internal-failure', stage: 'unclassified', body: null };
   } finally {
     clearInterval(watcher);
+    watching = false;
+    clearTimeout(watchTimer);
+  }
+  // A stale outcome whose source names no cause, such as D1's session open, runs T1's final check
+  // to name it: obsolete supplies the cause; fresh means D1 and T1 disagree, an error; an error
+  // stays an error (G1 requirement 14).
+  let finalCheckError = false;
+  if (outcome.kind === 'stale' && staleCause === undefined) {
+    const named = await reverifyReviewBinding(binding, input.eventReads).catch(() => null);
+    if (named?.kind === 'obsolete') staleCause = named.cause;
+    else {
+      finalCheckError = true;
+      outcome = {
+        kind: 'internal-failure',
+        stage: 'freshness',
+        freshness:
+          named?.kind === 'error'
+            ? freshnessDetail(named)
+            : { field: 'binding', reason: named ? 'mismatch' : 'unknown' },
+        body: null,
+      };
+    }
   }
   // A result is only publishable if the attempt is still the owner's, on the same PR head. A
   // freshness read that fails is a failure to verify, not proof the head moved.
@@ -362,7 +486,13 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
       ...(outcome.kind === 'internal-failure' ? { stage: outcome.stage } : {}),
     });
     if (handoff.kind !== 'ready') return { kind: 'not-eligible', reason: 'ownership' };
-    return handedOff(input.sink, outcome, handoff.handoff);
+    const result = handedOff(input.sink, outcome, handoff.handoff, staleCause);
+    if (result.kind !== 'handed-off') return result;
+    return {
+      ...result,
+      ...(preConfig ? { preConfig } : {}),
+      ...(finalCheckError ? { finalCheckError: true } : {}),
+    };
   } catch {
     return { kind: 'failed', outcome: 'internal-failure', stage: 'handoff' };
   }
@@ -373,6 +503,7 @@ function handedOff(
   sink: PipelineInput['sink'],
   outcome: Outcome,
   handoff: ReviewHandoff,
+  staleCause: PublicationObsoleteCause | undefined,
 ): PipelineResult {
   const freshness = outcome.kind === 'internal-failure' ? outcome.freshness : undefined;
   const recordDetail =
@@ -405,6 +536,10 @@ function handedOff(
           assessmentFailureReason: outcome.assessmentFailureReason,
         }
       : { ...handed, outcome: outcome.kind };
+  if (outcome.kind === 'stale')
+    // A stale outcome has its cause by now: a check named it, or the final check did. Were it ever
+    // missing, `lost` fails the job rather than passing it.
+    return { ...handed, outcome: outcome.kind, cause: staleCause ?? 'lost' };
   return { ...handed, outcome: outcome.kind };
 }
 

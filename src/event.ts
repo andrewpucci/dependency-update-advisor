@@ -65,10 +65,27 @@ export type EventReads = {
   readRun: (repository: RepositoryIdentity, runId: number) => Promise<unknown>;
   readPullRequest: (repository: RepositoryIdentity, pullNumber: number) => Promise<unknown>;
   readComparison: (repository: RepositoryIdentity, base: string, head: string) => Promise<unknown>;
-  readReplay: (identity: ReviewIdentity) => Promise<unknown>;
+  /**
+   * The claim store's replay state for this attempt. `sourceAttemptStartedAtMs` is the source
+   * attempt's start from the run read, the cutoff of G1 requirement 4's status scan.
+   */
+  readReplay: (identity: ReviewIdentity, sourceAttemptStartedAtMs: number) => Promise<unknown>;
 };
 export type FreshnessReads = Pick<EventReads, 'readRun' | 'readPullRequest' | 'readComparison'>;
-export type FreshnessResult = { kind: 'fresh' } | { kind: 'obsolete' } | VerificationError;
+/**
+ * Why a bound attempt is obsolete (G1 requirement 14). Closed (or merged), head moved, and newer
+ * source attempt are passing causes, always reported over retargeted or merge base moved.
+ */
+export type ObsoleteCause =
+  | 'closed'
+  | 'head-moved'
+  | 'newer-attempt'
+  | 'retargeted'
+  | 'merge-base-moved';
+export type FreshnessResult =
+  | { kind: 'fresh' }
+  | { kind: 'obsolete'; cause: ObsoleteCause }
+  | VerificationError;
 
 type Actor = { id: number; login: string; type: string };
 type Association = {
@@ -87,11 +104,28 @@ type Run = {
   status: string;
   conclusion: CiConclusion | null;
   headSha: string;
+  /** The latest attempt's start in epoch milliseconds, or null when absent or malformed. */
+  startedAtMs: number | null;
   actor: Actor;
   repository: RepositoryIdentity;
   headRepository: RepositoryIdentity;
   associations: Association[];
 };
+
+/** The length of `YYYY-MM-DDTHH:MM:SS`, the part of a timestamp before its fraction and zone. */
+const TIMESTAMP_SECONDS_LENGTH = 'YYYY-MM-DDTHH:MM:SS'.length;
+const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+
+/** An ISO 8601 UTC timestamp as GitHub writes it, in epoch milliseconds; null otherwise. */
+/** A whole-second UTC timestamp as GitHub writes it, in epoch milliseconds, or null. */
+export function utcTimestamp(value: unknown): number | null {
+  if (typeof value !== 'string' || !UTC_TIMESTAMP.test(value)) return null;
+  const ms = Date.parse(value);
+  // A calendar date that does not exist, such as 30 February, does not survive the round trip.
+  const seconds = (text: string) => text.slice(0, TIMESTAMP_SECONDS_LENGTH);
+  if (!Number.isFinite(ms) || seconds(new Date(ms).toISOString()) !== seconds(value)) return null;
+  return ms;
+}
 type PullRequest = {
   number: number;
   closed: boolean;
@@ -302,6 +336,7 @@ function run(value: unknown): Run | null {
     status: value.status,
     conclusion: value.conclusion,
     headSha,
+    startedAtMs: utcTimestamp(value.run_started_at),
     actor: runActor,
     repository: repo,
     headRepository: headRepo,
@@ -552,6 +587,9 @@ export async function verifyCiEvent(input: unknown, reads: EventReads): Promise<
     if (!currentRun) return failure('run');
     const checkedRun = verifyCurrentRun(currentRun, event);
     if (checkedRun.kind !== 'current') return checkedRun;
+    // The run read describes its latest attempt, which is now the source attempt.
+    const startedAtMs = currentRun.startedAtMs;
+    if (startedAtMs === null) return failure('run');
     const currentAssociation = checkedRun.association;
     const prRead = await read('pullRequest', () =>
       reads.readPullRequest(expectedRepo, eventAssociation.number),
@@ -568,7 +606,7 @@ export async function verifyCiEvent(input: unknown, reads: EventReads): Promise<
       pr.number,
       pr.headSha,
     );
-    const replayRead = await read('replay', () => reads.readReplay(reviewIdentity));
+    const replayRead = await read('replay', () => reads.readReplay(reviewIdentity, startedAtMs));
     if (!replayRead.ok) return replayRead.error;
     const replayError = verifyReplay(replayRead.value, reviewIdentity);
     if (replayError) return replayError;
@@ -694,7 +732,7 @@ function verifyBoundRun(
     current.actor.id !== original.actorId
   )
     return failure('run', 'mismatch');
-  if (current.attempt > original.runAttempt) return { kind: 'obsolete' };
+  if (current.attempt > original.runAttempt) return { kind: 'obsolete', cause: 'newer-attempt' };
   if (current.attempt !== original.runAttempt || current.status !== 'completed')
     return failure('run', 'mismatch');
   if (current.conclusion === null) return failure('run');
@@ -724,7 +762,10 @@ function pullRequestMatchesBinding(pr: PullRequest, original: ReviewBinding): bo
   );
 }
 
-export type PullRequestDecision = { kind: 'current' } | { kind: 'obsolete' } | VerificationError;
+export type PullRequestDecision =
+  | { kind: 'current' }
+  | { kind: 'obsolete'; cause: ObsoleteCause }
+  | VerificationError;
 export type PullRequestState =
   | PullRequestDecision
   | Readonly<{
@@ -745,7 +786,9 @@ function completeComparison(
   try {
     const mergeBaseSha = comparisonMergeBase(value, baseSha);
     if (!mergeBaseSha) return failure('comparison');
-    return { kind: mergeBaseSha === originalMergeBaseSha ? 'current' : 'obsolete' };
+    return mergeBaseSha === originalMergeBaseSha
+      ? { kind: 'current' }
+      : { kind: 'obsolete', cause: 'merge-base-moved' };
   } catch {
     return failure('comparison');
   }
@@ -756,8 +799,10 @@ function classifyBoundPullRequest(original: ReviewBinding, value: unknown): Pull
     const pr = pullRequest(value);
     if (!pr) return failure('pullRequest');
     if (!pullRequestMatchesBinding(pr, original)) return failure('pullRequest', 'mismatch');
-    if (pr.closed || pr.headSha !== original.headSha || pr.baseRef !== original.baseRef)
-      return { kind: 'obsolete' };
+    // One PR read shows all three, so a passing cause wins over retargeting (G1 requirement 14).
+    if (pr.closed) return { kind: 'obsolete', cause: 'closed' };
+    if (pr.headSha !== original.headSha) return { kind: 'obsolete', cause: 'head-moved' };
+    if (pr.baseRef !== original.baseRef) return { kind: 'obsolete', cause: 'retargeted' };
     if (pr.baseSha === original.baseSha) return { kind: 'current' };
     const baseSha = pr.baseSha,
       mergeBaseSha = original.mergeBaseSha;

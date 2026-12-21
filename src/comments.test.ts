@@ -198,6 +198,7 @@ function publicationFixture(comments: unknown[] = []) {
     status: 'completed',
     conclusion: 'success',
     head_sha: HEAD,
+    run_started_at: '2026-12-20T10:00:00Z',
     actor,
     repository: repo,
     head_repository: repo,
@@ -370,6 +371,20 @@ test('enforces the exact body ceiling and optional digest agreement', async () =
   expect(await publishManagedComment(f.input, f.dependencies)).toMatchObject({ category: 'input' });
 });
 
+// An obsolete result carries T1's cause, or `lost` for a claim confirmed lost (G1, T3 amendment);
+// a failed verification or ownership read is an error instead.
+const STOP_CAUSES: Readonly<Record<string, string>> = {
+  head: 'head-moved',
+  closed: 'closed',
+  merged: 'closed',
+  attempt: 'newer-attempt',
+  lost: 'lost',
+};
+function expectedStop(change: string) {
+  const cause = STOP_CAUSES[change];
+  return cause ? { kind: 'obsolete', cause } : { kind: 'error' };
+}
+
 test.each(['head', 'closed', 'merged', 'attempt', 'lost', 'verification', 'ownership'])(
   'rejects %s changes before create',
   async (change) => {
@@ -384,7 +399,7 @@ test.each(['head', 'closed', 'merged', 'attempt', 'lost', 'verification', 'owner
     if (change === 'ownership') f.readOwnership.mockResolvedValue({ identity: [], state: 'owned' });
     const result = await publishManagedComment(f.input, f.dependencies);
     expect(result).toMatchObject({
-      kind: change === 'verification' || change === 'ownership' ? 'error' : 'obsolete',
+      ...expectedStop(change),
       mutation: 'not-attempted',
     });
     expect(f.createComment).not.toHaveBeenCalled();
@@ -456,7 +471,7 @@ test.each(['head', 'attempt', 'lost', 'verification', 'ownership'])(
     });
     const result = await publishManagedComment(f.input, f.dependencies);
     expect(result).toMatchObject({
-      kind: ['verification', 'ownership'].includes(change) ? 'error' : 'obsolete',
+      ...expectedStop(change),
       mutation: 'confirmed',
       receipt: receipt(),
     });
@@ -555,7 +570,7 @@ test.each(['head', 'closed', 'attempt', 'lost', 'verification', 'ownership'])(
     if (change === 'ownership') f.readOwnership.mockResolvedValue(null);
     const result = await publishManagedComment(f.input, f.dependencies);
     expect(result).toMatchObject({
-      kind: ['verification', 'ownership'].includes(change) ? 'error' : 'obsolete',
+      ...expectedStop(change),
       mutation: 'not-attempted',
     });
     expect(result).not.toHaveProperty('receipt');
@@ -581,7 +596,7 @@ test.each(['head', 'merged', 'attempt', 'lost', 'verification', 'ownership'])(
     });
     const result = await publishManagedComment(f.input, f.dependencies);
     expect(result).toMatchObject({
-      kind: ['verification', 'ownership'].includes(change) ? 'error' : 'obsolete',
+      ...expectedStop(change),
       mutation: 'confirmed',
       receipt: receipt('updated'),
     });
@@ -836,7 +851,9 @@ test.each(['complete', 'incomplete'] as const)(
     expect(
       r.f.order.filter((item) => ['pending', 'update', 'success', 'failure'].includes(item)),
     ).toEqual(['pending', 'update', mode === 'complete' ? 'success' : 'failure']);
-    expect(r.statusRequests[0].description).toBe('Review in progress. Previous comment is stale');
+    expect(r.statusRequests[0].description).toBe(
+      'Review in progress. Previous comment is stale (CI run 401, attempt 1)',
+    );
     expect(r.statusRequests[1].description).not.toContain('stale');
   },
 );
@@ -851,7 +868,7 @@ test.each(['pre-analysis', 'pending-fails'] as const)(
     expect(r.f.createComment).not.toHaveBeenCalled();
     if (mode === 'pre-analysis')
       expect(r.statusRequests[1].description).toBe(
-        'Review unavailable or incomplete. Previous comment is stale',
+        'Review unavailable or incomplete. Previous comment is stale (CI run 401, attempt 1)',
       );
     else expect(r.pending).toMatchObject({ category: 'write', publication: 'unknown' });
   },
@@ -869,7 +886,9 @@ test('an unknown comment write cannot select success or retain the previous stal
   const r = await coordinateFixture('unknown-write');
   expect(r.comment).toMatchObject({ category: 'write', mutation: 'unknown' });
   expect(r.terminal).toMatchObject({ kind: 'published', receipt: { state: 'failure' } });
-  expect(r.statusRequests[1].description).toBe('Review unavailable or incomplete');
+  expect(r.statusRequests[1].description).toBe(
+    'Review unavailable or incomplete (CI run 401, attempt 1)',
+  );
   expect(r.f.updateComment).toHaveBeenCalledTimes(1);
 });
 

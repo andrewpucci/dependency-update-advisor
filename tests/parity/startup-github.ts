@@ -15,6 +15,7 @@ const run = {
   status: 'completed',
   conclusion: 'success',
   head_sha: HEAD,
+  run_started_at: '2026-12-20T10:00:00Z',
   actor,
   repository: full,
   head_repository: full,

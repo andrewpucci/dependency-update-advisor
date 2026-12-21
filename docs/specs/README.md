@@ -438,7 +438,11 @@ By convention, specs are value-free: they cite a register entry as
   2026-12-19; plan approved and execution started the same day
   ([#562](https://github.com/andrewpucci/dependency-update-advisor/issues/562)
   to [#576](https://github.com/andrewpucci/dependency-update-advisor/issues/576));
-  supporting contract `review-publication` for
+  its requirement 13 amendment, the comment list's own response bound and
+  page-size ladder after Task 3
+  ([#564](https://github.com/andrewpucci/dependency-update-advisor/issues/564)),
+  was approved as of 3a57d26 on 2026-12-20; supporting contract
+  `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the
   publisher and a production claim store built on a per-PR Actions

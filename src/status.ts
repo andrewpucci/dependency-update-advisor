@@ -7,6 +7,7 @@ import {
   reverifyReviewBinding,
   sameIdentity,
   type FreshnessReads,
+  type ObsoleteCause,
   type RepositoryIdentity,
   type ReviewBinding,
   type ReviewIdentity,
@@ -14,6 +15,8 @@ import {
 } from './event.js';
 
 export type ExecutionState = 'pending' | 'success' | 'failure';
+/** Why publication stopped: T1's cause, or `lost` for a claim confirmed lost (G1 requirement 14). */
+export type PublicationObsoleteCause = ObsoleteCause | 'lost';
 export type StatusRequest = Readonly<{
   repository: RepositoryIdentity;
   sha: string;
@@ -44,7 +47,7 @@ type GateError = {
 };
 export type StatusResult =
   | ({ kind: 'published' } & Confirmed)
-  | ({ kind: 'obsolete' } & (Confirmed | Unwritten))
+  | ({ kind: 'obsolete'; cause: PublicationObsoleteCause } & (Confirmed | Unwritten))
   | (GateError & Unwritten)
   | {
       kind: 'error';
@@ -67,7 +70,60 @@ type Input = {
   stale: boolean;
   state: ExecutionState;
 };
-type Gate = { kind: 'fresh'; binding: ReviewBinding } | { kind: 'obsolete' } | GateError;
+type Gate =
+  | { kind: 'fresh'; binding: ReviewBinding }
+  | { kind: 'obsolete'; cause: PublicationObsoleteCause }
+  | GateError;
+
+const BASE_TEXT: Readonly<Record<ExecutionState, string>> = Object.freeze({
+  pending: 'Review in progress',
+  success: 'Review completed',
+  failure: 'Review unavailable or incomplete',
+});
+const STALE_SUFFIX = '. Previous comment is stale';
+const CLAIM_DESCRIPTION =
+  /^(Review in progress|Review completed|Review unavailable or incomplete)((?:\. Previous comment is stale)?) \(CI run ([1-9]\d*), attempt ([1-9]\d*)\)$/u;
+
+/**
+ * T2's exact description: the state's base text, the stale-comment suffix when the previous comment
+ * is stale and the state is not `success`, then G1 requirement 2's claim suffix naming the source
+ * CI run and attempt from the T1 binding. Nothing else is interpolated.
+ */
+export function claimDescription(
+  state: ExecutionState,
+  stale: boolean,
+  runId: number,
+  runAttempt: number,
+): string {
+  return (
+    BASE_TEXT[state] +
+    (stale && state !== 'success' ? STALE_SUFFIX : '') +
+    ` (CI run ${runId}, attempt ${runAttempt})`
+  );
+}
+
+/** The state, staleness, and source run and attempt of a description T2 writes; null otherwise. */
+export function parseClaimDescription(value: unknown): Readonly<{
+  state: ExecutionState;
+  stale: boolean;
+  runId: number;
+  runAttempt: number;
+}> | null {
+  if (typeof value !== 'string') return null;
+  const match = CLAIM_DESCRIPTION.exec(value);
+  if (!match) return null;
+  const state = (Object.keys(BASE_TEXT) as ExecutionState[]).find(
+    (key) => BASE_TEXT[key] === match[1],
+  )!;
+  const stale = match[2] !== '';
+  const runId = Number(match[3]),
+    runAttempt = Number(match[4]);
+  if (!positiveId(runId) || !positiveId(runAttempt)) return null;
+  // Only what claimDescription writes parses: no stale suffix on success.
+  if (claimDescription(state, stale, runId, runAttempt) !== value) return null;
+
+  return Object.freeze({ state, stale, runId, runAttempt });
+}
 
 function parseInput(value: unknown): Input | null {
   if (!record(value)) return null;
@@ -105,7 +161,7 @@ function parseInput(value: unknown): Input | null {
 
 async function checkGate(value: unknown, deps: StatusDependencies): Promise<Gate> {
   const freshness = await reverifyReviewBinding(value, deps.reads);
-  if (freshness.kind === 'obsolete') return freshness;
+  if (freshness.kind === 'obsolete') return { kind: 'obsolete', cause: freshness.cause };
   if (freshness.kind === 'error')
     return {
       kind: 'error',
@@ -119,12 +175,21 @@ async function checkGate(value: unknown, deps: StatusDependencies): Promise<Gate
     const ownership = await deps.readOwnership(identity);
     if (record(ownership) && sameIdentity(ownership.identity, identity)) {
       if (ownership.state === 'owned') return { kind: 'fresh', binding };
-      if (ownership.state === 'lost') return { kind: 'obsolete' };
+      if (ownership.state === 'lost') return { kind: 'obsolete', cause: 'lost' };
     }
   } catch {
     /* Raw claim failures never enter diagnostics. */
   }
   return { kind: 'error', category: 'ownership', field: 'ownership' };
+}
+
+/** T2's target URL: this reviewer run's attempt, which G1's `confirm` matches its own record by. */
+export function reviewerTargetUrl(
+  repository: Readonly<{ owner: string; name: string }>,
+  runId: number,
+  runAttempt: number,
+): string {
+  return `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${runId}/attempts/${runAttempt}`;
 }
 
 function requestFor(input: Input, binding: ReviewBinding): StatusRequest {
@@ -139,18 +204,13 @@ function requestFor(input: Input, binding: ReviewBinding): StatusRequest {
     sha: binding.headSha.toLowerCase(),
     state: input.state,
     context: 'dependabot-review',
-    target_url: `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${input.reviewer.runId}/attempts/${input.reviewer.runAttempt}`,
-    description:
-      {
-        pending: 'Review in progress',
-        success: 'Review completed',
-        failure: 'Review unavailable or incomplete',
-      }[input.state] +
-      (input.stale && input.state !== 'success' ? '. Previous comment is stale' : ''),
+    target_url: reviewerTargetUrl(repository, input.reviewer.runId, input.reviewer.runAttempt),
+    description: claimDescription(input.state, input.stale, binding.runId, binding.runAttempt),
   });
 }
 
-function acknowledged(value: unknown, request: StatusRequest): StatusReceipt | null {
+/** The receipt for a write GitHub acknowledged as this request, or null. */
+export function acknowledged(value: unknown, request: StatusRequest): StatusReceipt | null {
   if (!record(value) || value.status !== HTTP_STATUS.created || !record(value.data)) return null;
   const data = value.data;
   if (
@@ -225,9 +285,7 @@ export async function publishExecutionStatus(
       publication: 'confirmed',
       receipt,
     };
-  return {
-    kind: after.kind === 'obsolete' ? 'obsolete' : 'published',
-    publication: 'confirmed',
-    receipt,
-  };
+  if (after.kind === 'obsolete')
+    return { kind: 'obsolete', cause: after.cause, publication: 'confirmed', receipt };
+  return { kind: 'published', publication: 'confirmed', receipt };
 }

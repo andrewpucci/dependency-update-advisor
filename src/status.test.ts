@@ -1,6 +1,13 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { publishExecutionStatus, type StatusRequest, type StatusDependencies } from './status.js';
+import {
+  claimDescription,
+  parseClaimDescription,
+  publishExecutionStatus,
+  type StatusRequest,
+  type StatusDependencies,
+} from './status.js';
 import type { ReviewBinding, ReviewIdentity } from './event.js';
+import { limit } from './limits.js';
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -47,6 +54,7 @@ function fixture(kind = 'running') {
     status: 'completed',
     conclusion: 'success',
     head_sha: HEAD,
+    run_started_at: '2026-12-20T10:00:00Z',
     actor,
     repository: repo,
     head_repository: repo,
@@ -137,7 +145,8 @@ test('publishes pending only between fresh ownership observations', async () => 
     state: 'pending',
     context: 'dependabot-review',
     target_url: 'https://github.com/example/consumer/actions/runs/501/attempts/2',
-    description: 'Review in progress',
+    // G1 requirement 2: the source CI run and attempt (401, 1), never the reviewer's (501, 2).
+    description: 'Review in progress (CI run 401, attempt 1)',
   });
   expect(f.order).toEqual(['run', 'pr', 'ownership', 'write', 'run', 'pr', 'ownership']);
 });
@@ -147,6 +156,7 @@ test('rejects a changed head before pending without a fallback write', async () 
   f.pr.head.sha = NEXT_HEAD;
   expect(await publishExecutionStatus(f.input, f.dependencies)).toEqual({
     kind: 'obsolete',
+    cause: 'head-moved',
     publication: 'not-attempted',
   });
   expect(f.createStatus).not.toHaveBeenCalled();
@@ -162,6 +172,7 @@ test('retains the original receipt when the head changes during pending', async 
   });
   expect(await publishExecutionStatus(f.input, f.dependencies)).toEqual({
     kind: 'obsolete',
+    cause: 'head-moved',
     publication: 'confirmed',
     receipt: { headSha: HEAD, state: 'pending', context: 'dependabot-review', statusId: 601 },
   });
@@ -180,8 +191,69 @@ test.each([
   expect(result).toMatchObject({ kind: 'published', publication: 'confirmed', receipt: { state } });
   expect(f.createStatus.mock.calls[0]![0]).toMatchObject({
     state,
-    description: description + (state === 'success' ? '' : '. Previous comment is stale'),
+    description:
+      description +
+      (state === 'success' ? '' : '. Previous comment is stale') +
+      ' (CI run 401, attempt 1)',
   });
+});
+
+test.each([
+  ['pending', false, 'Review in progress (CI run 401, attempt 1)'],
+  ['pending', true, 'Review in progress. Previous comment is stale (CI run 401, attempt 1)'],
+  ['success', false, 'Review completed (CI run 401, attempt 1)'],
+  ['failure', false, 'Review unavailable or incomplete (CI run 401, attempt 1)'],
+  [
+    'failure',
+    true,
+    'Review unavailable or incomplete. Previous comment is stale (CI run 401, attempt 1)',
+  ],
+] as const)(
+  'a %s description with stale %s parses to the source run and attempt',
+  (state, stale, text) => {
+    // G1 requirement 2: both suffixes parse back to what was written.
+    expect(claimDescription(state, stale, 401, 1)).toBe(text);
+    expect(parseClaimDescription(text)).toEqual({ state, stale, runId: 401, runAttempt: 1 });
+  },
+);
+
+test.each([
+  ['no claim suffix', 'Review in progress'],
+  [
+    'the claim suffix before the stale suffix',
+    'Review in progress (CI run 401, attempt 1). Previous comment is stale',
+  ],
+  [
+    'a stale suffix on success',
+    'Review completed. Previous comment is stale (CI run 401, attempt 1)',
+  ],
+  ['an unknown base text', 'Review started (CI run 401, attempt 1)'],
+  ['a run ID of zero', 'Review in progress (CI run 0, attempt 1)'],
+  ['a leading zero', 'Review in progress (CI run 0401, attempt 1)'],
+  ['an unsafe run ID', 'Review in progress (CI run 9007199254740992, attempt 1)'],
+  ['an unsafe attempt', 'Review in progress (CI run 401, attempt 9007199254740992)'],
+  ['a sign', 'Review in progress (CI run +401, attempt 1)'],
+  ['trailing text', 'Review in progress (CI run 401, attempt 1) '],
+  ['a second suffix', 'Review in progress (CI run 401, attempt 1) (CI run 402, attempt 1)'],
+  ['a non-string', 401],
+])('a description with %s does not parse', (_name, text) => {
+  expect(parseClaimDescription(text)).toBeNull();
+});
+
+test('the longest description fits the measured description limit', () => {
+  // G1 requirement 2: the longest base text and the stale suffix, with the largest safe integers.
+  const longest = claimDescription(
+    'failure',
+    true,
+    Number.MAX_SAFE_INTEGER,
+    Number.MAX_SAFE_INTEGER,
+  );
+  expect(longest).toBe(
+    'Review unavailable or incomplete. Previous comment is stale (CI run 9007199254740991, attempt 9007199254740991)',
+  );
+  expect(longest).toHaveLength(111);
+  expect(limit('github.status.descriptionMaxChars')).toBe(140);
+  expect(longest.length).toBeLessThanOrEqual(limit('github.status.descriptionMaxChars'));
 });
 
 test.each([undefined, false, 'true', null])(
@@ -254,6 +326,14 @@ test.each([
 
 const kinds = ['running', 'complete', 'incomplete'];
 const changes = ['head', 'closed', 'merged', 'attempt', 'lost'] as const;
+// The result carries T1's cause, or `lost` for a claim confirmed lost (G1, T2 amendment).
+const CAUSES = {
+  head: 'head-moved',
+  closed: 'closed',
+  merged: 'closed',
+  attempt: 'newer-attempt',
+  lost: 'lost',
+} as const;
 function advance(f: ReturnType<typeof fixture>, change: (typeof changes)[number]) {
   if (change === 'head') f.pr.head.sha = NEXT_HEAD;
   if (change === 'closed') f.pr.state = 'closed';
@@ -271,6 +351,7 @@ test.each(kinds.flatMap((kind) => changes.map((change) => ({ kind, change }))))(
     advance(f, change);
     expect(await publishExecutionStatus(f.input, f.dependencies)).toEqual({
       kind: 'obsolete',
+      cause: CAUSES[change],
       publication: 'not-attempted',
     });
     expect(f.createStatus).not.toHaveBeenCalled();
@@ -288,6 +369,7 @@ test.each(kinds.flatMap((kind) => changes.map((change) => ({ kind, change }))))(
     const state = kind === 'running' ? 'pending' : kind === 'complete' ? 'success' : 'failure';
     expect(await publishExecutionStatus(f.input, f.dependencies)).toEqual({
       kind: 'obsolete',
+      cause: CAUSES[change],
       publication: 'confirmed',
       receipt: { headSha: HEAD, state, context: 'dependabot-review', statusId: 601 },
     });
@@ -531,7 +613,7 @@ test('owns binding, reviewer, outcome, and stale metadata before the first read'
     repository: { name: 'consumer' },
     sha: HEAD,
     target_url: 'https://github.com/example/consumer/actions/runs/501/attempts/2',
-    description: 'Review completed',
+    description: 'Review completed (CI run 401, attempt 1)',
   });
 });
 
@@ -578,7 +660,9 @@ test.each([false, undefined])('omits the stale suffix when W2 reports %j', async
   expect(await publishExecutionStatus(f.input, f.dependencies)).toMatchObject({
     kind: 'published',
   });
-  expect(f.createStatus.mock.calls[0]![0].description).toBe('Review in progress');
+  expect(f.createStatus.mock.calls[0]![0].description).toBe(
+    'Review in progress (CI run 401, attempt 1)',
+  );
 });
 
 test.each([

@@ -57,6 +57,29 @@ replaces the body, it exits non-zero with a message that review
 orchestration is not wired. Nothing references the action yet, so the stub
 cannot affect a PR.
 
+### Exit codes
+
+G1 requirement 14
+([review publication](SPEC-review-publication.md#requirements)) gives each
+failing row of its exit table its own code. `EXIT_CODE` in `src/format.ts`
+holds them. A run that succeeds exits 0. Exit code 1 stays reserved for an
+unexpected crash, because a load failure also exits 1.
+
+| Code | Name                   | When                                                                                                    |
+| ---- | ---------------------- | ------------------------------------------------------------------------------------------------------- |
+| 78   | `setupFailure`         | Invalid runtime, event, or workflow resolution (formerly not wired); also the no-write rehearsal        |
+| 79   | `selfCheck`            | Startup self-check failed                                                                               |
+| 80   | `heap`                 | The heap relaunch failed                                                                                |
+| 81   | `recordedFailure`      | The main path recorded `failure`                                                                        |
+| 82   | `recheckFailed`        | A terminal status was recorded, then T2's check after it failed or a throw escaped                      |
+| 83   | `errorAfterPending`    | An error after the pending write, before a terminal status, including handoff `failed`                  |
+| 84   | `errorBeforePending`   | Not eligible, App identity, ownership, or T2 gate error, or a throw, before the pending write           |
+| 85   | `cancelled`            | A cancellation or timeout signal arrived                                                                |
+| 86   | `lost`                 | Another writer outside the concurrency group changed this review's status                               |
+| 87   | `obsoleteNeedsAttempt` | Obsolete after pending, before a terminal status, because the PR was retargeted or its merge base moved |
+| 88   | `duplicateClaimed`     | A rerun of an attempt whose record is still `pending`                                                   |
+| 89   | `duplicateFailure`     | A rerun of an attempt whose record is a completed `failure`                                             |
+
 ## Commands
 
 ```sh

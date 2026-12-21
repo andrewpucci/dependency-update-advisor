@@ -8,6 +8,7 @@ import {
   type OwnedClaim,
   type ReviewIdentity,
 } from './review.js';
+import { bindingOf } from '../tests/support/claims.js';
 
 const head = 'a'.repeat(40);
 const nextHead = 'b'.repeat(40);
@@ -29,10 +30,10 @@ function owned(value: ClaimResult): OwnedClaim {
 
 test('exclusively claims one attempt and rejects duplicate delivery', async () => {
   const claims = createTestClaimStore();
-  const first = owned(await claims.claim(attempt(1)));
+  const first = owned(await claims.claim(bindingOf(attempt(1)), undefined));
 
   expect(first).toMatchObject({ kind: 'owned', generation: 1, identity: attempt(1) });
-  await expect(claims.claim(attempt(1))).resolves.toEqual({
+  await expect(claims.claim(bindingOf(attempt(1)), undefined)).resolves.toEqual({
     kind: 'duplicate',
     identity: attempt(1),
   });
@@ -41,8 +42,8 @@ test('exclusively claims one attempt and rejects duplicate delivery', async () =
 
 test('supersedes the earlier owner for a later eligible attempt on the same PR', async () => {
   const claims = createTestClaimStore();
-  const first = owned(await claims.claim(attempt(1)));
-  const second = owned(await claims.claim(attempt(2)));
+  const first = owned(await claims.claim(bindingOf(attempt(1)), undefined));
+  const second = owned(await claims.claim(bindingOf(attempt(2)), undefined));
 
   expect(second).toMatchObject({ kind: 'owned', generation: 2, identity: attempt(2) });
   await expect(claims.read(first)).resolves.toEqual({
@@ -55,14 +56,14 @@ test('supersedes the earlier owner for a later eligible attempt on the same PR',
 
 test('does not let an abandoned identity resume, but accepts a new eligible attempt', async () => {
   const claims = createTestClaimStore();
-  const first = owned(await claims.claim(attempt(1)));
+  const first = owned(await claims.claim(bindingOf(attempt(1)), undefined));
 
   await claims.abandon(first);
-  await expect(claims.claim(attempt(1))).resolves.toEqual({
+  await expect(claims.claim(bindingOf(attempt(1)), undefined)).resolves.toEqual({
     kind: 'duplicate',
     identity: attempt(1),
   });
-  await expect(claims.claim(attempt(2, nextHead))).resolves.toMatchObject({
+  await expect(claims.claim(bindingOf(attempt(2, nextHead)), undefined)).resolves.toMatchObject({
     kind: 'owned',
     generation: 2,
     identity: attempt(2, nextHead),
@@ -83,24 +84,29 @@ test.each([
 
 test('reports replay state for T1 without claiming', async () => {
   const claims = createTestClaimStore();
-  await expect(claims.replay(attempt(1))).resolves.toEqual({
+  await expect(claims.replay(attempt(1), 0)).resolves.toEqual({
     identity: attempt(1),
     state: 'unseen',
   });
-  await expect(claims.claim(attempt(1))).resolves.toMatchObject({ kind: 'owned' });
-  const first = owned(await claims.claim(attempt(2)));
-  await expect(claims.replay(attempt(1))).resolves.toEqual({
+  await expect(claims.claim(bindingOf(attempt(1)), undefined)).resolves.toMatchObject({
+    kind: 'owned',
+  });
+  const first = owned(await claims.claim(bindingOf(attempt(2)), undefined));
+  await expect(claims.replay(attempt(1), 0)).resolves.toEqual({
     identity: attempt(1),
     state: 'claimed',
   });
   await claims.complete(first);
-  await expect(claims.replay(attempt(2))).resolves.toEqual({
+  await expect(claims.replay(attempt(2), 0)).resolves.toEqual({
     identity: attempt(2),
     state: 'completed',
   });
   // Looking must not create a claim.
-  await expect(claims.replay(attempt(3))).resolves.toMatchObject({ state: 'unseen' });
-  await expect(claims.claim(attempt(3))).resolves.toMatchObject({ kind: 'owned', generation: 3 });
+  await expect(claims.replay(attempt(3), 0)).resolves.toMatchObject({ state: 'unseen' });
+  await expect(claims.claim(bindingOf(attempt(3)), undefined)).resolves.toMatchObject({
+    kind: 'owned',
+    generation: 3,
+  });
 });
 
 test('has a freshness stage in the closed vocabulary', () => {
