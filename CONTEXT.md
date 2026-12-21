@@ -8,10 +8,12 @@
 [T4 packet validation](docs/specs/SPEC-review-packet.md), [T5 decision units](docs/specs/SPEC-decision-units.md),
 and [D1 reads](docs/specs/SPEC-github-read.md) are merged into `main`.
 The shared workflow remains fail closed and the old reviewer stays active.
-[W2 orchestration](docs/specs/SPEC-review-orchestration.md) is merged as a
-no-write rehearsal; [C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md)
-supplies its collectors' trusted roots. Its diagnostic history and separate
-publication/production-claim gates are in the W2 spec.
+[W2 orchestration](docs/specs/SPEC-review-orchestration.md) is merged;
+[C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md) supplies its
+collectors' trusted roots.
+[G1 publication](docs/specs/SPEC-review-publication.md) (#576) makes the
+action write statuses and comments; R1 stays no-write on its SHA pin until
+the live trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
 
 [M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
 category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
@@ -34,8 +36,8 @@ approved
 closes it on that replay instead of half the cap. The
 [implementation project](https://github.com/users/andrewpucci/projects/2)
 holds the full working order. Each change is accepted by a local R1
-measurement or replay before any re-pin. Publication, production claim
-storage, adoption, parity, and cutover remain separate gates.
+measurement or replay before any re-pin. The R1 live trial, adoption,
+parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
 - Issues/PRs hold task results; `tasks/plan.md` is gitignored.

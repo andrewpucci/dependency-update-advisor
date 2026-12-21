@@ -11,26 +11,11 @@ import { canonicalLicense } from './evidence/policy-signals-licenses.js';
 import { readToml } from './evidence/uv-toml.js';
 import { compareUpstreamVersions } from './evidence/upstream-version.js';
 import fs from 'node:fs/promises';
-import {
-  authenticatedFetch,
-  createEventReads,
-  createWatchReads,
-  researchFetchWithToken,
-} from './adapters.js';
-import { createRehearsalSink, type RehearsalSink } from './handoff.js';
-import {
-  holdEvent,
-  runReview,
-  type HeldEvent,
-  type PipelineInput,
-  type PipelineResult,
-} from './pipeline.js';
-import { createTestClaimStore, type ClaimStore } from './review.js';
-import { outcomeText, timingText } from './exit.js';
-import { createGithubTransport, parseRuntime, resolveWorkflow, type Runtime } from './runtime.js';
+import { runLiveReview } from './live.js';
+import { holdEvent, type HeldEvent } from './pipeline.js';
+import { parseLiveRuntime, type LiveRuntime } from './runtime.js';
 import { limit, withRunLimits } from './limits.js';
 import { JOB_TIMEOUT_ID, runAtJobTimeout } from './budget.js';
-import { createGithubSnapshotReads } from './snapshot.js';
 
 /** Distinct from 1, which Node uses when the bundle itself fails to load. */
 export const SETUP_FAILURE_EXIT_CODE = EXIT_CODE.setupFailure;
@@ -76,24 +61,42 @@ export async function selfCheck() {
 export const MAX_EVENT_BYTES = limit('startup.maxEventBytes');
 
 export type StartupDependencies = Readonly<{
-  /** The platform fetch; wrapped so only GitHub reads carry the read token. */
+  /** The platform fetch; each reader wraps it with its own credential and origin rules. */
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   /** Reads the trusted event file; at most `MAX_EVENT_BYTES`. */
   readEvent: (path: string) => Promise<string>;
   /** Monotonic milliseconds. */
   now: () => number;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds, read live. */
   evaluationTime: () => number;
-  /** Replaces the model transport; unset uses the platform fetch. */
-  model?: PipelineInput['model'];
   /**
-   * No production claim backend exists, so the default is a single-attempt in-memory store: a
-   * rehearsal cannot own an attempt across runs.
+   * Registers the handler for the cancellation signals the entry process forwards to this
+   * relaunched child (G1 requirement 9); unset, it listens on this process.
    */
-  claims?: ClaimStore;
-  /** Replaces the rehearsal sink; it must still be unable to write. */
-  sink?: RehearsalSink;
+  onSignal?: (handler: () => void) => void;
+  /** Appends to the job's step summary; unset, it appends to `GITHUB_STEP_SUMMARY`. */
+  writeStepSummary?: (text: string) => Promise<void>;
+  /** Waits before a `confirm` lag re-read; unset, a timer. */
+  delay?: (ms: number) => Promise<void>;
 }>;
+
+/** The signals the entry process forwards (src/relaunch.ts); only the first starts anything. */
+const CANCELLATION_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+function listenForCancellation(handler: () => void): void {
+  for (const signal of CANCELLATION_SIGNALS) process.on(signal, handler);
+}
+
+/** Appends to the step summary file; with none named, the write fails and the run records it. */
+function stepSummaryWriter(
+  environment: Readonly<Record<string, string | undefined>>,
+): (text: string) => Promise<void> {
+  return async (text) => {
+    const path = environment.GITHUB_STEP_SUMMARY;
+    if (!path) throw new Error('no step summary');
+    await fs.appendFile(path, text, 'utf8');
+  };
+}
 
 /**
  * Reads the event file whole into a buffer sized from its own length, one probe byte past it and
@@ -128,38 +131,11 @@ function platformDependencies(): StartupDependencies {
   };
 }
 
-function handedOffRehearsalLine(result: Extract<PipelineResult, { kind: 'handed-off' }>): string {
-  if (!result.recorded)
-    return 'dependabot-review: no-write rehearsal could not record the handoff; nothing was published.';
-  // Shared with the live lines, so both print W2's fragments the same way (G1 requirement 14).
-  return `dependabot-review: no-write rehearsal recorded ${outcomeText(result)}${timingText(result)}; nothing was published.`;
-}
-
-/** The one fixed line for a rehearsal result; no input, error text, or stack is ever echoed. */
-function rehearsalLine(result: PipelineResult): string {
-  const recorded = 'dependabot-review: no-write rehearsal recorded';
-  switch (result.kind) {
-    case 'failed':
-      return `${recorded} internal-failure at ${result.stage}; nothing was published.`;
-    case 'handed-off':
-      return handedOffRehearsalLine(result);
-    case 'skipped':
-      return `dependabot-review: event skipped (${result.reason}); nothing was published.`;
-    // The rehearsal's test store never writes, so it never returns these; they stay fixed text.
-    case 'claim-obsolete':
-      return `dependabot-review: claim stopped (obsolete: ${result.cause}); nothing was published.`;
-    case 'claim-error':
-      return `dependabot-review: claim stopped (${result.error.category} error); nothing was published.`;
-    default:
-      return `dependabot-review: no publishable handoff (${result.reason}); nothing was published.`;
-  }
-}
-
 /**
- * Runs one no-write rehearsal of the review pipeline. It reads GitHub and public sources and records
- * the intended publication in a sink that cannot write, so the exit code stays non-zero: no status
- * or comment is ever published, and the run must not be mistaken for a live review. Every message
- * is a fixed string; no input, error text, or stack is echoed.
+ * Starts one live review (G1 Task 15): it checks the bundle, parses the live runtime, and reads the
+ * event, then hands everything to the live runner, which claims, reviews, publishes, and maps the
+ * result to requirement 14's exit code and line. Every message is a fixed string; no input, error
+ * text, or stack is echoed.
  */
 export async function runStartup(
   writeError: (line: string) => void,
@@ -176,12 +152,12 @@ export async function runStartup(
   }
   // One origin for every deadline: the transport and the pipeline both measure from here.
   const jobStartedAt = dependencies.now();
-  const runtime = parseRuntime(environment);
+  const runtime = parseLiveRuntime(environment);
   if (!runtime) {
     // When every other input is valid, the job timeout input is the cause: name it, never its
     // value (code review of #494).
     const onlyJobTimeout =
-      parseRuntime({
+      parseLiveRuntime({
         ...environment,
         'INPUT_JOB-TIMEOUT-MINUTES': undefined,
         INPUT_JOB_TIMEOUT_MINUTES: String(limit(JOB_TIMEOUT_ID)),
@@ -201,62 +177,30 @@ async function review(
   writeError: (line: string) => void,
   environment: Readonly<Record<string, string | undefined>>,
   dependencies: StartupDependencies,
-  runtime: Runtime,
+  runtime: LiveRuntime,
   jobStartedAt: number,
 ): Promise<number> {
+  const eventPath = environment.GITHUB_EVENT_PATH;
+  const eventName = environment.GITHUB_EVENT_NAME;
+  // The parsed event is held for verification alone, never in a local of this frame (L11, item 11).
+  let event: HeldEvent;
   try {
-    const eventPath = environment.GITHUB_EVENT_PATH;
-    const eventName = environment.GITHUB_EVENT_NAME;
-    // The parsed event is held for verification alone, never in a local of this frame (L11, item 11).
-    let event: HeldEvent;
-    try {
-      if (!eventPath || !eventName) throw new Error('no event');
-      event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
-    } catch {
-      writeError('dependabot-review: event unavailable; no review ran.');
-      return SETUP_FAILURE_EXIT_CODE;
-    }
-    const transport = createGithubTransport({
-      token: runtime.githubToken,
-      fetch: dependencies.fetch,
-      now: dependencies.now,
-      startedAt: jobStartedAt,
-    });
-    const workflow = await resolveWorkflow(runtime, transport);
-    if (!workflow) {
-      writeError('dependabot-review: workflow could not be verified; no review ran.');
-      return SETUP_FAILURE_EXIT_CODE;
-    }
-    // The sink is built without the App token, so nothing here can publish.
-    const sink = dependencies.sink ?? createRehearsalSink(null);
-    if (!sink) throw new Error('sink');
-    const claims = dependencies.claims ?? createTestClaimStore();
-    const result = await runReview({
-      event: holdEvent({
-        eventName,
-        payload: event.take(),
-        expected: { repository: runtime.repository, workflow },
-      }),
-      repository: runtime.repository,
-      llmApiKey: runtime.llmApiKey,
-      eventReads: createEventReads(transport, claims),
-      watchReads: createWatchReads(transport),
-      snapshotReads: createGithubSnapshotReads(transport),
-      claims,
-      sink,
-      githubFetch: authenticatedFetch(runtime.githubToken, dependencies.fetch),
-      publicFetch: researchFetchWithToken(runtime.githubToken, dependencies.fetch),
-      model: dependencies.model,
-      now: dependencies.now,
-      jobStartedAt,
-      evaluationTime: dependencies.evaluationTime(),
-      wallNow: dependencies.evaluationTime,
-    });
-    writeError(rehearsalLine(result));
+    if (!eventPath || !eventName) throw new Error('no event');
+    event = holdEvent(JSON.parse(await dependencies.readEvent(eventPath)));
   } catch {
-    writeError(
-      'dependabot-review: no-write rehearsal recorded internal-failure at unclassified; nothing was published.',
-    );
+    writeError('dependabot-review: event unavailable; no review ran.');
+    return SETUP_FAILURE_EXIT_CODE;
   }
-  return SETUP_FAILURE_EXIT_CODE;
+  return runLiveReview({
+    runtime,
+    event: { name: eventName, payload: event },
+    fetch: dependencies.fetch,
+    now: dependencies.now,
+    jobStartedAt,
+    wallNow: dependencies.evaluationTime,
+    onSignal: dependencies.onSignal ?? listenForCancellation,
+    writeError,
+    writeStepSummary: dependencies.writeStepSummary ?? stepSummaryWriter(environment),
+    ...(dependencies.delay ? { delay: dependencies.delay } : {}),
+  });
 }

@@ -7,6 +7,9 @@ inputs:
   app-token:
     description: GitHub App token for managed comments and commit statuses.
     required: true
+  app-slug:
+    description: The app-token step's app-slug output, naming the App that publishes.
+    required: true
   llm-api-key:
     description: API key for the configured language-model provider.
     required: true

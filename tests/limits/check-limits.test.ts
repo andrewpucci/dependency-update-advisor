@@ -1102,15 +1102,18 @@ test('the workflow input states its own rules', async () => {
 test('the workflow input quotes the log lines startup writes, as the action writes them', async () => {
   const { readGuide } = await import('../../scripts/limits/budget-guide.js');
   const { runStartup } = await import('../../src/startup.js');
-  // A valid action environment, copied from src/startup.test.ts.
+  // A valid action environment, copied from src/startup.test.ts, live inputs included.
   const valid = {
     INPUT_GITHUB_TOKEN: 'read-token',
     INPUT_APP_TOKEN: 'app-token',
+    INPUT_APP_SLUG: 'example-reviewer',
     INPUT_LLM_API_KEY: '',
     INPUT_CI_WORKFLOW: '.github/workflows/ci.yml',
     INPUT_JOB_TIMEOUT_MINUTES: '18',
     GITHUB_REPOSITORY: 'example/consumer',
     GITHUB_REPOSITORY_ID: '101',
+    GITHUB_RUN_ID: '501',
+    GITHUB_RUN_ATTEMPT: '1',
   };
   const capture = async (environment: Record<string, string>) => {
     const lines: string[] = [];

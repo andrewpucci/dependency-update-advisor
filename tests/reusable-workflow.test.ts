@@ -51,6 +51,16 @@ test('R1 trigger permits only workflow_call', () => {
 
 const JOB_TIMEOUT = 'workflow.dependabotReview.review.timeoutMinutes';
 const JOB_TIMEOUT_INPUT = '${{ inputs.job_timeout_minutes }}';
+/**
+ * G1 requirement 1: one group per consumer repository and PR, or per source run when the event has
+ * no PR association. A later run waits in the queue instead of replacing a pending one.
+ */
+const CONCURRENCY = {
+  group:
+    'dependabot-review-${{ github.repository_id }}-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.id }}',
+  'cancel-in-progress': false,
+  queue: 'max',
+};
 const JOB_TIMEOUT_DESCRIPTION =
   'Minutes before GitHub cancels the review job; the review gets this less the app-token step.';
 
@@ -136,6 +146,7 @@ test('R5 uses the exact privileged review job shape', () => {
         name: 'Dependabot review',
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': JOB_TIMEOUT_INPUT,
+        concurrency: CONCURRENCY,
         steps: [
           {
             id: 'app-token',
@@ -154,6 +165,7 @@ test('R5 uses the exact privileged review job shape', () => {
             with: {
               'github-token': '${{ github.token }}',
               'app-token': '${{ steps.app-token.outputs.token }}',
+              'app-slug': '${{ steps.app-token.outputs.app-slug }}',
               'llm-api-key': '${{ secrets.llm_api_key }}',
               'ci-workflow': '${{ inputs.ci_workflow }}',
               'job-timeout-minutes': JOB_TIMEOUT_INPUT,
@@ -165,7 +177,7 @@ test('R5 uses the exact privileged review job shape', () => {
   });
 });
 
-test('R10 bounds execution without concurrency or ignored failures', () => {
+test('R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure', () => {
   const workflow = parseWorkflow().toJS() as {
     concurrency?: unknown;
     jobs: {
@@ -207,8 +219,10 @@ test('R10 bounds execution without concurrency or ignored failures', () => {
   expect(limit('workflow.dependabotReview.review.steps.1.timeoutMinutes')).toBe(limit(JOB_TIMEOUT));
   expect(limit('job.budget')).toBe((limit(JOB_TIMEOUT) - appToken) * 60_000);
   expect(limit('job.budget')).toBe(1_080_000);
+  // Only the job holds a group: at workflow level it would key the caller's whole run, and at step
+  // level it would leave the claim's read-then-write unserialized.
   expect(workflow.concurrency).toBeUndefined();
-  expect(review.concurrency).toBeUndefined();
+  expect(review.concurrency).toEqual(CONCURRENCY);
   expect(review['continue-on-error']).toBeUndefined();
   for (const step of review.steps) {
     expect(step.concurrency).toBeUndefined();
@@ -258,11 +272,17 @@ test('R9 permits only the declared expressions and no if key', () => {
   const workflow = parseWorkflow().toJS();
   expect(expressionsIn(workflow)).toEqual([
     { path: 'jobs.review.timeout-minutes', value: 'inputs.job_timeout_minutes' },
+    { path: 'jobs.review.concurrency.group', value: 'github.repository_id' },
+    {
+      path: 'jobs.review.concurrency.group',
+      value: 'github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.id',
+    },
     { path: 'jobs.review.steps.0.with.client-id', value: 'secrets.review_app_client_id' },
     { path: 'jobs.review.steps.0.with.private-key', value: 'secrets.review_app_private_key' },
     { path: 'jobs.review.steps.1.timeout-minutes', value: 'inputs.job_timeout_minutes' },
     { path: 'jobs.review.steps.1.with.github-token', value: 'github.token' },
     { path: 'jobs.review.steps.1.with.app-token', value: 'steps.app-token.outputs.token' },
+    { path: 'jobs.review.steps.1.with.app-slug', value: 'steps.app-token.outputs.app-slug' },
     { path: 'jobs.review.steps.1.with.llm-api-key', value: 'secrets.llm_api_key' },
     { path: 'jobs.review.steps.1.with.ci-workflow', value: 'inputs.ci_workflow' },
     { path: 'jobs.review.steps.1.with.job-timeout-minutes', value: 'inputs.job_timeout_minutes' },

@@ -3186,7 +3186,7 @@ export const DEFINITIONS = [
         "The runner kills the job at its timeout-minutes, timed from the job's start, so the pipeline's deadlines must finish inside that wall-clock limit less the time before the review step.",
       effect:
         'The runner cancels the job when the timeout passes; the pipeline derives its job budget from this value less the app-token step, so its deadlines are set to end before it.',
-      test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
+      test: 'tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure',
     },
     "approved by the user on 2026-11-30 (SPEC-limit-register, Job Timeout Input Amendment J2, #385), which made the reusable-workflow input the user admitted as configuration on 2026-11-17 (section 5, Resolved) the job's timeout; the default rose from 18 to 21 on 2026-12-19, the smallest whole number of minutes at which the publication reserve leaves the slowest case one model call of analysis time (G1 choice 10, #282)",
   ),
@@ -3201,7 +3201,7 @@ export const DEFINITIONS = [
         "Keeps the review step's timeout from cutting the review short of the job timeout the adopter set.",
       effect:
         'The runner cancels the step when the timeout passes; the job timeout, timed from an earlier start, passes first.',
-      test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
+      test: 'tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure',
     },
   ),
   {
@@ -3220,7 +3220,7 @@ export const DEFINITIONS = [
     },
     effect:
       'Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.',
-    test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
+    test: 'tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure',
   },
   {
     id: 'appToken.retryWaitMs',
@@ -3238,7 +3238,7 @@ export const DEFINITIONS = [
     },
     effect:
       'Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.',
-    test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
+    test: 'tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure',
   },
   derived(
     'workflow.dependabotReview.review.steps.0.timeoutMinutes',
@@ -3251,7 +3251,7 @@ export const DEFINITIONS = [
         'The runner kills the app-token step at its timeout-minutes, so a stalled token request cannot spend the job timeout the review step needs.',
       effect:
         'The runner cancels the step when the timeout passes; the job fails before the review starts, which fails closed.',
-      test: 'tests/reusable-workflow.test.ts > R10 bounds execution without concurrency or ignored failures',
+      test: 'tests/reusable-workflow.test.ts > R10 bounds execution, serializes each PR in one waiting queue, and ignores no failure',
     },
   ),
   // Job timing, from budget.ts.

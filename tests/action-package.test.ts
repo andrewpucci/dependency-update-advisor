@@ -42,6 +42,11 @@ test('declares the complete reviewer action interface and committed node24 bundl
         description: 'GitHub App token for managed comments and commit statuses.',
         required: true,
       },
+      // G1 requirement 3: the App the claim store and publisher verify before any write.
+      'app-slug': {
+        description: "The app-token step's app-slug output, naming the App that publishes.",
+        required: true,
+      },
       'llm-api-key': {
         description: 'API key for the configured language-model provider.',
         required: true,
@@ -70,6 +75,7 @@ test('declares the complete reviewer action interface and committed node24 bundl
   expect(workflow.jobs.review.steps[1]?.with).toEqual({
     'github-token': '${{ github.token }}',
     'app-token': '${{ steps.app-token.outputs.token }}',
+    'app-slug': '${{ steps.app-token.outputs.app-slug }}',
     'llm-api-key': '${{ secrets.llm_api_key }}',
     'ci-workflow': '${{ inputs.ci_workflow }}',
     'job-timeout-minutes': '${{ inputs.job_timeout_minutes }}',
