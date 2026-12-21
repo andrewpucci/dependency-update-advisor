@@ -5,6 +5,7 @@ import {
   sameIdentity,
   utcTimestamp,
   type RepositoryIdentity,
+  type ReviewBinding,
   type ReviewIdentity,
 } from './event.js';
 import { limit } from './limits.js';
@@ -40,6 +41,21 @@ export type GithubClaimStore = ClaimStore &
      */
     replayed: () => ReplayAnswer | null;
   }>;
+/**
+ * The claim a pending write for this binding and reviewer run makes. The store compares claims by
+ * value, so the live runner can name the claim before `claim` returns (G1 requirement 9).
+ */
+export function ownedClaimFor(
+  binding: Pick<ReviewBinding, 'identity' | 'runAttempt'>,
+  reviewer: ReviewerRun | undefined,
+): OwnedClaim {
+  return Object.freeze({
+    kind: 'owned',
+    identity: Object.freeze([...binding.identity]) as ReviewIdentity,
+    owner: reviewer ? `${reviewer.runId}/${reviewer.runAttempt}` : '',
+    generation: binding.runAttempt,
+  });
+}
 /** What a replay read found for this exact attempt: no record, its `pending`, or a terminal state. */
 export type ReplayAnswer = 'unseen' | 'claimed' | 'success' | 'failure';
 type GithubClaimStoreDependencies = Readonly<{
@@ -51,8 +67,12 @@ type GithubClaimStoreDependencies = Readonly<{
   repository: RepositoryIdentity;
   /** The app-token step's `app-slug` output. */
   appSlug: string;
-  /** Waits before `confirm`'s one lag re-read. */
-  delay: (ms: number) => Promise<void>;
+  /**
+   * Waits before `confirm`'s one lag re-read. `cut` means a cancellation signal ended the wait: that
+   * read ends as an error and does not count as a completed check, so the always-run attempt's
+   * deciding read keeps its own re-read (G1 requirement 9).
+   */
+  delay: (ms: number) => Promise<void | 'cut'>;
 }>;
 
 /** One commit status as the claim store reads it (G1 requirement 4). */
@@ -243,7 +263,8 @@ export function createGithubClaimStore(
     let result = await confirmOnce(claim, targetUrl);
     // Only the first read after a pending write that may have landed waits out one list lag.
     if (result.kind === 'not-found' && !confirmedSincePending) {
-      await dependencies.delay(limit('publication.confirmLagMs'));
+      if ((await dependencies.delay(limit('publication.confirmLagMs'))) === 'cut')
+        return { kind: 'error', identity };
       result = await confirmOnce(claim, targetUrl);
     }
     if (result.kind !== 'error') confirmedSincePending = true;
@@ -256,13 +277,8 @@ export function createGithubClaimStore(
     binding: Parameters<ClaimStore['claim']>[0],
     reviewer: ReviewerRun | undefined,
   ): Promise<ClaimResult> => {
-    const identity = Object.freeze([...binding.identity]) as ReviewIdentity;
-    const owned: OwnedClaim = Object.freeze({
-      kind: 'owned',
-      identity,
-      owner: reviewer ? `${reviewer.runId}/${reviewer.runAttempt}` : '',
-      generation: binding.runAttempt,
-    });
+    const owned = ownedClaimFor(binding, reviewer);
+    const identity = owned.identity;
     const targetUrl = reviewer
       ? reviewerTargetUrl(repository, reviewer.runId, reviewer.runAttempt)
       : '';

@@ -119,6 +119,11 @@ function recordedLine(recorded: RecordedFacts): string {
   return `${PREFIX} published ${outcomeText(recorded.review, recorded.failedAt)}${timingText(recorded.review)}; status ${recorded.state}`;
 }
 
+/** The one extra line T3 requires: the numeric IDs of duplicate managed comments, nothing else. */
+export function duplicateCommentsLine(ids: readonly number[]): string {
+  return `${PREFIX} duplicate managed comments ${ids.join(', ')}.`;
+}
+
 const lostExit = (): Exit => ({
   code: EXIT_CODE.lost,
   line: `${PREFIX} another writer changed this review's status; nothing more was published.`,

@@ -23,7 +23,11 @@ export type PublisherDependencies = Readonly<{
   claims: Pick<ClaimStore, 'read' | 'confirm' | 'complete' | 'abandon'>;
   /** Writes the job's step summary; a throw is a failed write. */
   writeStepSummary: (text: string) => Promise<void>;
+  /** Told as each publication stage starts, so a cancellation can name it (G1 requirement 14). */
+  onStage?: (stage: PublicationStage) => void;
 }>;
+/** The publication stages of requirement 14's cancelled line, in the order they run. */
+export type PublicationStage = 'comment' | 'summary' | 'terminal';
 
 export type PublicationRequest = Readonly<{
   binding: ReviewBinding;
@@ -89,6 +93,7 @@ export async function publishReview(
   let comment: CommentResult | null = null;
   let summary: PublicationResult['summary'] = null;
   if (handoff.handoff.comment === 'eligible' && handoff.body !== null) {
+    deps.onStage?.('comment');
     comment = await publishManagedComment(
       {
         binding,
@@ -114,8 +119,10 @@ export async function publishReview(
       await deps.claims.abandon(claim);
       return done(comment, null, null);
     }
-    if (comment.kind === 'recorded' && handoff.summary !== undefined)
+    if (comment.kind === 'recorded' && handoff.summary !== undefined) {
+      deps.onStage?.('summary');
       summary = await writeSummary(handoff.summary, deps.writeStepSummary);
+    }
   }
 
   // A failed summary write is a comment-publication failure: `failure`, never `success`.
@@ -125,6 +132,7 @@ export async function publishReview(
     shareExhausted = true;
     return done(comment, summary, null);
   }
+  deps.onStage?.('terminal');
   const status = await publishExecutionStatus(
     {
       binding,

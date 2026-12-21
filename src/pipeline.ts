@@ -77,6 +77,11 @@ export type PipelineInput = Readonly<{
    * step that fails only omits what it would have found.
    */
   preConfig?: (signal: AbortSignal) => Promise<PreConfigResult>;
+  /**
+   * Ends the run's work once it fires: the live runner's first cancellation signal (G1 requirement
+   * 9). Only work after the claim has any to end.
+   */
+  abort?: AbortSignal;
   sink: RehearsalSink;
   /** Authenticated fetch for the consumer repository; the only holder of the read token. */
   githubFetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -316,6 +321,8 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   let staleCause: PublicationObsoleteCause | undefined;
   /** Ends every request of this attempt, including ones already in flight. */
   const attempt = new AbortController();
+  if (input.abort?.aborted) attempt.abort();
+  else input.abort?.addEventListener('abort', () => attempt.abort(), { once: true });
   /** Ownership alone is a cheap read, so it is checked before each request and on a timer. */
   const owns = async (): Promise<boolean> => {
     const owner = await input.claims.read(claim);

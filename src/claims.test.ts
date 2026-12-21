@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { createGithubClaimStore } from './claims.js';
+import { createGithubClaimStore, ownedClaimFor } from './claims.js';
 import { ReadFailure, type ReviewBinding, type ReviewIdentity } from './event.js';
 import {
   buildRegister,
@@ -94,8 +94,11 @@ function fakeGithub(
     app?: GithubRead;
     bot?: GithubRead;
     list?: (page: number) => StatusListRead | undefined;
+    /** How many lag waits a cancellation signal cuts, from the first; a cut wait moves no clock. */
+    cutDelays?: number;
   } = {},
 ) {
+  let cuts = options.cutDelays ?? 0;
   const log: string[] = [];
   const listedAt: number[] = [];
   const created: StatusRequest[] = [];
@@ -217,6 +220,11 @@ function fakeGithub(
     repository: REPOSITORY,
     appSlug: SLUG,
     delay: async (ms) => {
+      if (cuts > 0) {
+        cuts -= 1;
+        log.push(`cut ${ms}`);
+        return 'cut';
+      }
       log.push(`delay ${ms}`);
       clock += ms;
     },
@@ -455,6 +463,26 @@ test('fails the claim when the record is still missing after the one lag re-read
     error: { category: 'post-write', field: 'ownership', publication: 'confirmed' },
   });
   expect(github.log.filter((entry) => entry.startsWith('delay'))).toHaveLength(1);
+});
+
+test('a cut lag wait ends that read and leaves the next confirm its own re-read', async () => {
+  // A signal during the post-pending check's lag wait (G1 requirement 9): the check stops without
+  // its re-read, and the always-run attempt's deciding read still waits out the lag once.
+  const github = fakeGithub({ landing: 'lagged', cutDelays: 1 });
+  await github.store.replay(IDENTITY, SOURCE_STARTED_MS);
+  await expect(github.store.claim(binding(), REVIEWER)).resolves.toMatchObject({
+    kind: 'status-error',
+    error: { category: 'post-write', field: 'ownership' },
+  });
+  const lag = limit('publication.confirmLagMs');
+  expect(github.log.slice(-2)).toEqual(['list 1', `cut ${lag}`]);
+  const claim = ownedClaimFor(binding(), REVIEWER);
+  await expect(github.store.confirm(claim)).resolves.toEqual({
+    kind: 'owned',
+    identity: IDENTITY,
+    state: 'pending',
+  });
+  expect(github.log.slice(-3)).toEqual(['list 1', `delay ${lag}`, 'list 1']);
 });
 
 test('does not re-read a later confirm that finds no record of this run', async () => {

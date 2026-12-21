@@ -39369,6 +39369,8 @@ async function runReview(input) {
 	let staleCause;
 	/** Ends every request of this attempt, including ones already in flight. */
 	const attempt = new AbortController();
+	if (input.abort?.aborted) attempt.abort();
+	else input.abort?.addEventListener("abort", () => attempt.abort(), { once: true });
 	/** Ownership alone is a cheap read, so it is checked before each request and on a timer. */
 	const owns = async () => {
 		const owner = await input.claims.read(claim);

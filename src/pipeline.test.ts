@@ -2456,3 +2456,38 @@ test("hands off only the pre-config step's indicator, never the rest of its resu
   expect(result.preConfig).toEqual({ previousCommentIsStale: true });
   expect(Object.isFrozen(result.preConfig)).toBe(true);
 });
+
+test.each([
+  ['already fired', true],
+  ['fired after the claim', false],
+])("ends the run's work when the caller's abort signal has %s", async (_name, early) => {
+  const { input } = await setup({ evidence: 'changes' });
+  const caller = new AbortController();
+  if (early) caller.abort();
+  let seen: boolean | undefined;
+  await runReview({
+    ...input,
+    abort: caller.signal,
+    preConfig: async (signal) => {
+      caller.abort();
+      seen = signal.aborted;
+      return {};
+    },
+  });
+  expect(seen).toBe(true);
+});
+
+test('leaves the run going while the abort signal stays unfired', async () => {
+  const { input } = await setup({ evidence: 'changes' });
+  let seen: boolean | undefined;
+  const result = await runReview({
+    ...input,
+    abort: new AbortController().signal,
+    preConfig: async (signal) => {
+      seen = signal.aborted;
+      return {};
+    },
+  });
+  expect(seen).toBe(false);
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});

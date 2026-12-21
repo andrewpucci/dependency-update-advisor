@@ -513,3 +513,32 @@ test("the attempt's reads and write are sent past the job window through the rea
     `POST /repos/example/consumer/statuses/${HEAD}`,
   ]);
 });
+
+test('tells each publication stage as it starts, in order', async () => {
+  const stages: string[] = [];
+  const fake = fakePublication();
+  const claims = createTestClaimStore();
+  const claim = (await claims.claim(BINDING, REVIEWER)) as OwnedClaim;
+  await publishReview(
+    {
+      binding: BINDING,
+      reviewer: REVIEWER,
+      claim,
+      publisher: PUBLISHER,
+      pending: PENDING as PublicationRequest['pending'],
+      handoff: handoffOf('complete', 'success', 'eligible', { summary: 'full review' }),
+    },
+    {
+      transport: fake.transport,
+      claims,
+      writeStepSummary: async () => {
+        stages.push(`summary written after ${fake.log.length} requests`);
+      },
+      onStage: (stage) => stages.push(stage),
+    },
+  );
+  expect(stages[0]).toBe('comment');
+  expect(stages.slice(1, 3)).toEqual(['summary', expect.stringMatching(/^summary written/u)]);
+  expect(stages[3]).toBe('terminal');
+  expect(stages).toHaveLength(4);
+});
