@@ -2166,3 +2166,29 @@ test('the watch covers pending work at the default timeout and keeps its quota a
       expect(limit('research.githubQuota.reserve'), String(minutes)).toBe(78);
     });
 });
+
+test("publication's comment collection fits the analysis-phase slack, and the stale-comment discovery fits the heap", () => {
+  // G1 planning duty 4 (#282): after analysis and beside the packet, publication holds T3's whole
+  // comment collection, which T3 copies, at the evidence parse rate, with the step summary and the
+  // comment body as UTF-16. No register term is added while that fits the slack the packet leaves.
+  const heap = limit('runner.heapBytes');
+  const collection =
+    limit('publication.commentListPages') *
+    limit('publication.commentList.maxResponseBytes') *
+    limit('runner.heapBytesPerEvidenceByte');
+  const publication =
+    collection + 2 * limit('github.stepSummary.maxBytes') + 2 * limit('comment.maxBodyCodeUnits');
+  const slack =
+    heap -
+    limit('analysis.replyHeapBytes') -
+    limit('runner.unitExpansionHeapBytes') -
+    limit('packet.bytes') * limit('runner.heapBytesPerPacketByte');
+  expect(publication).toBeLessThan(slack);
+  // The discovery runs before the evidence phase and keeps only T2's indicator, so its collection
+  // is released before any evidence read starts and has the whole heap. The slack is always below
+  // the heap, so the check above fails first; this states the spec's claim rather than adding a
+  // separate guard. What keeps the collection released is the pipeline keeping only the indicator
+  // (src/pipeline.test.ts > hands off only the pre-config step's indicator, never the rest of its
+  // result).
+  expect(collection).toBeLessThan(heap);
+});

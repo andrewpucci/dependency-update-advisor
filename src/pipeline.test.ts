@@ -2440,3 +2440,19 @@ test('runs no pre-config step for a claim that does not succeed, and the rehears
   const rehearsal = await runReview((await setup()).input);
   expect(rehearsal).not.toHaveProperty('preConfig');
 });
+
+test("hands off only the pre-config step's indicator, never the rest of its result", async () => {
+  // G1 planning duty 4: the discovery keeps only what T2's indicator needs, so its comment
+  // collection is released before evidence reads start.
+  const { input } = await setup();
+  const comments = Array.from({ length: 100 }, (_, index) => ({ id: index, body: 'x'.repeat(64) }));
+  const result = await runReview({
+    ...input,
+    preConfig: (async () => ({ previousCommentIsStale: true, comments })) as unknown as NonNullable<
+      PipelineInput['preConfig']
+    >,
+  });
+  if (result.kind !== 'handed-off') throw new Error(result.kind);
+  expect(result.preConfig).toEqual({ previousCommentIsStale: true });
+  expect(Object.isFrozen(result.preConfig)).toBe(true);
+});
