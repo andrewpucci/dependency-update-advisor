@@ -65,6 +65,8 @@ type PublicationTransportDependencies = Readonly<{
    * transport is made late in the run, and a window counted from then would outlast the runner.
    */
   startedAt: number;
+  /** The share's request count in place of the register's; the runner's tests inject a smaller one. */
+  maxRequests?: number;
 }>;
 
 /** The ladder's sizes: each the one above divided by its smallest prime factor, down to 1. */
@@ -148,7 +150,7 @@ export function createPublicationTransport(
     const limits = publicationLimits();
     const timeout = timeoutMs(limits.requestTimeoutMs);
     if (
-      used.requests >= limits.maxRequests ||
+      used.requests >= (dependencies.maxRequests ?? limits.maxRequests) ||
       used.bytes >= limits.maxTotalBytes ||
       timeout === null
     )

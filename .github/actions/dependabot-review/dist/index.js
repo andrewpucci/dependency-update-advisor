@@ -39474,18 +39474,22 @@ async function runReview(input) {
 		watching = false;
 		clearTimeout(watchTimer);
 	}
+	let finalCheckError = false;
 	if (outcome.kind === "stale" && staleCause === void 0) {
 		const named = await reverifyReviewBinding(binding, input.eventReads).catch(() => null);
 		if (named?.kind === "obsolete") staleCause = named.cause;
-		else outcome = {
-			kind: "internal-failure",
-			stage: "freshness",
-			freshness: named?.kind === "error" ? freshnessDetail(named) : {
-				field: "binding",
-				reason: named ? "mismatch" : "unknown"
-			},
-			body: null
-		};
+		else {
+			finalCheckError = true;
+			outcome = {
+				kind: "internal-failure",
+				stage: "freshness",
+				freshness: named?.kind === "error" ? freshnessDetail(named) : {
+					field: "binding",
+					reason: named ? "mismatch" : "unknown"
+				},
+				body: null
+			};
+		}
 	}
 	if (outcome.kind !== "stale") {
 		const final = await stillCurrent().catch(() => unverified({
@@ -39508,10 +39512,12 @@ async function runReview(input) {
 			reason: "ownership"
 		};
 		const result = handedOff(input.sink, outcome, handoff.handoff, staleCause);
-		return preConfig && result.kind === "handed-off" ? {
+		if (result.kind !== "handed-off") return result;
+		return {
 			...result,
-			preConfig
-		} : result;
+			...preConfig ? { preConfig } : {},
+			...finalCheckError ? { finalCheckError: true } : {}
+		};
 	} catch {
 		return {
 			kind: "failed",

@@ -156,6 +156,11 @@ type HandedOff = Readonly<{
   kind: 'handed-off';
   /** What the pre-config step found, present only when one ran. */
   preConfig?: PreConfigResult;
+  /**
+   * Set when the final check after a causeless stale outcome found the binding fresh or failed: G1
+   * requirement 14 counts both as an error result after pending, not a recorded failure.
+   */
+  finalCheckError?: true;
   handoff: ReviewHandoff;
   /** A comment-ready body, only for a complete or accurately rendered incomplete review. */
   body: string | null;
@@ -443,10 +448,12 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   // A stale outcome whose source names no cause, such as D1's session open, runs T1's final check
   // to name it: obsolete supplies the cause; fresh means D1 and T1 disagree, an error; an error
   // stays an error (G1 requirement 14).
+  let finalCheckError = false;
   if (outcome.kind === 'stale' && staleCause === undefined) {
     const named = await reverifyReviewBinding(binding, input.eventReads).catch(() => null);
     if (named?.kind === 'obsolete') staleCause = named.cause;
-    else
+    else {
+      finalCheckError = true;
       outcome = {
         kind: 'internal-failure',
         stage: 'freshness',
@@ -456,6 +463,7 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
             : { field: 'binding', reason: named ? 'mismatch' : 'unknown' },
         body: null,
       };
+    }
   }
   // A result is only publishable if the attempt is still the owner's, on the same PR head. A
   // freshness read that fails is a failure to verify, not proof the head moved.
@@ -479,7 +487,12 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     });
     if (handoff.kind !== 'ready') return { kind: 'not-eligible', reason: 'ownership' };
     const result = handedOff(input.sink, outcome, handoff.handoff, staleCause);
-    return preConfig && result.kind === 'handed-off' ? { ...result, preConfig } : result;
+    if (result.kind !== 'handed-off') return result;
+    return {
+      ...result,
+      ...(preConfig ? { preConfig } : {}),
+      ...(finalCheckError ? { finalCheckError: true } : {}),
+    };
   } catch {
     return { kind: 'failed', outcome: 'internal-failure', stage: 'handoff' };
   }

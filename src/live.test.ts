@@ -1,10 +1,30 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { BASE, HEAD, NEXT, eventFile, mockGithub } from '../tests/parity/startup-github.js';
 import { upstreamScenario } from '../tests/parity/upstream.js';
 import { EXIT_CODE } from './format.js';
-import { runLiveReview, type LiveDependencies } from './live.js';
+import {
+  buildRegister as buildRegisterAt,
+  definitionsOf,
+  limit,
+  REGISTER,
+  withRunLimits,
+  type LimitDefinition,
+} from './limits.js';
+import { runLiveReview, type LiveDependencies, type SpentShares } from './live.js';
+import * as pipelineModule from './pipeline.js';
 import { holdEvent } from './pipeline.js';
+import * as publicationModule from './publication.js';
 import type { LiveRuntime } from './runtime.js';
+
+vi.mock('./pipeline.js', async (original) => {
+  const actual = await original<typeof import('./pipeline.js')>();
+  return { ...actual, runReview: vi.fn(actual.runReview) };
+});
+
+vi.mock('./publication.js', async (original) => {
+  const actual = await original<typeof import('./publication.js')>();
+  return { ...actual, publishReview: vi.fn(actual.publishReview) };
+});
 
 const SLUG = 'example-reviewer';
 const APP_ID = 7;
@@ -40,6 +60,8 @@ type Intercept = (request: Sent, body: unknown) => Response | Promise<Response> 
 function liveGithub(
   options: {
     intercept?: Intercept;
+    /** Awaited before the fake answers a request it does not intercept, to hold it open. */
+    hold?: (request: Sent) => Promise<void> | undefined;
     statuses?: Status[];
     comments?: Comment[];
     github?: Parameters<typeof mockGithub>[0];
@@ -66,6 +88,7 @@ function liveGithub(
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     const intercepted = options.intercept?.(request, body);
     if (intercepted) return intercepted;
+    await options.hold?.(request);
     const app = request.token === APP_TOKEN;
     const key = `${request.method} ${request.path}`;
     if (parsed.origin === ORIGIN) {
@@ -80,7 +103,18 @@ function liveGithub(
         request.path === `${REPO}/statuses/${HEAD}` ||
         request.path.startsWith(`${REPO}/issues/`);
       if (appRoute && !app) return new Response(null, { status: 403 });
-      if (key === `GET ${REPO}/commits/${HEAD}/statuses`) return Response.json(statuses);
+      if (key === `GET ${REPO}/commits/${HEAD}/statuses`) {
+        // Newest first, paged as GitHub does, with a Link header naming the next page.
+        const size = Number(parsed.searchParams.get('per_page') ?? 30);
+        const page = Number(parsed.searchParams.get('page') ?? 1);
+        const next =
+          page * size < statuses.length
+            ? `<${ORIGIN}/repositories/101/commits/${HEAD}/statuses?per_page=${size}&page=${page + 1}>; rel="next"`
+            : null;
+        return Response.json(statuses.slice((page - 1) * size, page * size), {
+          headers: next ? { link: next } : {},
+        });
+      }
       if (key === `POST ${REPO}/statuses/${HEAD}`) {
         const record: Status = {
           id: 600 + statuses.length + 1,
@@ -91,7 +125,18 @@ function liveGithub(
         statuses.unshift(record);
         return Response.json(record, { status: 201 });
       }
-      if (key === `GET ${REPO}/issues/42/comments`) return Response.json(comments);
+      if (key === `GET ${REPO}/issues/42/comments`) {
+        // Pages as GitHub does, with a Link header naming the next page.
+        const size = Number(parsed.searchParams.get('per_page') ?? 30);
+        const page = Number(parsed.searchParams.get('page') ?? 1);
+        const link = (rel: string, target: number) =>
+          `<${ORIGIN}/repositories/101/issues/42/comments?per_page=${size}&page=${target}>; rel="${rel}"`;
+        const relations = [link('first', 1)];
+        if (page * size < comments.length) relations.push(link('next', page + 1));
+        return Response.json(comments.slice((page - 1) * size, page * size), {
+          headers: { link: relations.join(', ') },
+        });
+      }
       if (key === `POST ${REPO}/issues/42/comments`) {
         const comment: Comment = {
           id: 800 + comments.length + 1,
@@ -248,9 +293,20 @@ test('a second signal starts no second attempt', async () => {
       return undefined;
     },
   });
-  const { code } = await live(github, { signal: (fire) => (send = fire) });
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
   expect(code).toBe(EXIT_CODE.cancelled);
+  expect(stderr).toEqual(['dependabot-review: job cancelled at comment; status failure.']);
   expect(states(github)).toEqual(['pending', 'failure']);
+  // One deciding read sequence and one failure write. After the comment write the status list is
+  // read five times: T3's post-write ownership check and T2's gate before the main path's refused
+  // terminal write, then the attempt's deciding read and T2's gate before and after its one POST.
+  // A second attempt adds a deciding read even though it writes nothing.
+  const commentAt = github.sent.findIndex(
+    ({ method, path }) => method === 'POST' && path === `${REPO}/issues/42/comments`,
+  );
+  const after = github.sent.slice(commentAt + 1).map(({ method, path }) => `${method} ${path}`);
+  expect(after.filter((entry) => entry === `POST ${REPO}/statuses/${HEAD}`)).toHaveLength(1);
+  expect(after.filter((entry) => entry === `GET ${REPO}/commits/${HEAD}/statuses`)).toHaveLength(5);
 });
 
 test('no failure after a confirmed success, even when a signal follows', async () => {
@@ -431,6 +487,15 @@ test('a rejected comment write records failure, and the line names the comment s
   ]);
   expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(states(github)).toEqual(['pending', 'failure']);
+  // The main path's failure landed: after it only T2's own check follows, no deciding read.
+  const failureAt = github.sent.findLastIndex(
+    ({ method, path }) => method === 'POST' && path === `${REPO}/statuses/${HEAD}`,
+  );
+  expect(github.sent.slice(failureAt + 1).map(({ path }) => path)).toEqual([
+    `${REPO}/actions/runs/401`,
+    `${REPO}/pulls/42`,
+    `${REPO}/commits/${HEAD}/statuses`,
+  ]);
 });
 
 test("comment write fails, then T2's gate before failure finds the PR merged: the after-pending row", async () => {
@@ -557,7 +622,7 @@ test('sends the App token only on the allowed set while research and the model a
     ).toBe(true);
 });
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** A managed comment this App left for an earlier head. */
 const previousComment = (head: string): Comment => ({
   id: 790,
@@ -583,6 +648,25 @@ test('a previous comment for an older head puts the stale suffix on the failure 
   });
   // The pending write carries no suffix: discovery runs after it.
   expect(github.statuses[1]?.description).toBe('Review in progress (CI run 401, attempt 1)');
+});
+
+test('discovery walks the page ladder past maximum-length comments to an older-head comment', async () => {
+  // Two maximum-length comments of control characters put any page holding both over the response
+  // bound, so only the ladder reaches the managed comment behind them (G1 requirement 13).
+  const heavy = (id: number): Comment => ({
+    id,
+    body: '\u0001'.repeat(limit('github.comment.maxBodyBytes')),
+    user: { id: 9, login: 'someone', type: 'User' },
+    issue_url: `${ORIGIN}${REPO}/issues/42`,
+  });
+  const github = liveGithub({
+    comments: [heavy(701), heavy(702), previousComment(NEXT)],
+    intercept: rejectComment,
+  });
+  await live(github);
+  expect(github.statuses[0]?.description).toBe(
+    'Review unavailable or incomplete. Previous comment is stale (CI run 401, attempt 1)',
+  );
 });
 
 test('a previous comment for this head adds no stale suffix', async () => {
@@ -675,4 +759,669 @@ test('the attempt decides only once an in-flight pending write settles, listed o
   expect(stderr).toEqual(['dependabot-review: job cancelled at pending; status failure.']);
   expect(code).toBe(EXIT_CODE.cancelled);
   expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+const realRunReview = (await vi.importActual<typeof import('./pipeline.js')>('./pipeline.js'))
+  .runReview;
+const realPublishReview = (
+  await vi.importActual<typeof import('./publication.js')>('./publication.js')
+).publishReview;
+
+test('D1 obsolete with a fresh or failing final check: the after-pending line at freshness, after one attempt', async () => {
+  // The pipeline marks both cases finalCheckError (its own rows build them); the runner must route
+  // the mark to the error row instead of publishing the hand-off as a recorded failure.
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async (input) => {
+    const result = await realRunReview(input);
+    return { ...result, finalCheckError: true } as typeof result;
+  });
+  const github = liveGithub();
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at freshness; failure status recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending', 'failure']);
+  expect(github.comments).toHaveLength(0);
+});
+
+test('a throw escaping the pipeline after the pending write: unclassified, after one attempt', async () => {
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async (input) => {
+    await realRunReview(input);
+    throw new Error('private detail');
+  });
+  const github = liveGithub();
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at unclassified; failure status recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test('a throw escaping the pipeline before the pending write: the before-pending row, no write', async () => {
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async () => {
+    throw new Error('private detail');
+  });
+  const github = liveGithub();
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: no publishable handoff (unclassified); nothing was published.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorBeforePending);
+  expect(github.statuses).toHaveLength(0);
+});
+
+test('a throw escaping the publisher after a confirmed success: the success stands, no attempt', async () => {
+  vi.mocked(publicationModule.publishReview).mockImplementationOnce(async (...args) => {
+    await realPublishReview(...args);
+    throw new Error('private detail');
+  });
+  const github = liveGithub();
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: published complete; analysis 0 calls, max split depth 0; status success; recheck failed at terminal.',
+  ]);
+  expect(code).toBe(EXIT_CODE.recheckFailed);
+  expect(states(github)).toEqual(['pending', 'success']);
+});
+
+test('each read draws on its own share, at exact counts on a full run and an obsolete one', async () => {
+  // The GitHub freshness share: workflow resolution (2), T1's run, PR, and comparison (3), the check
+  // after the claim (2), and the checks before research, before the model, and the final one
+  // (3 x 2). Publication's share: the App and bot-user reads (2), the replay read (1), the pending
+  // gate (2), the pending write (1), the post-pending check (3), the discovery (1), T3's list (1),
+  // T3's gates (6), the comment write (1), T2's gates (6), and the terminal write (1). A stray read,
+  // such as a check point or the bot-user read on the freshness share, moves both counts.
+  const spent: SpentShares[] = [];
+  await live(liveGithub(), { observe: (value) => spent.push(value) });
+  expect(spent[0]?.github.freshness.requests).toBe(13);
+  expect(spent[0]?.github.watch.requests).toBe(0);
+  expect(spent[0]?.publication.requests).toBe(25);
+  // Head moved from the discovery on: the check after the claim finds it, and nothing follows.
+  const moved: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) =>
+      isPr(request) && listedComments(moved)
+        ? pullRequest({ head: { sha: NEXT, repo: FULL } })
+        : undefined,
+  });
+  await live(moved, { observe: (value) => spent.push(value) });
+  expect(spent[1]?.github.freshness.requests).toBe(7);
+  expect(spent[1]?.github.snapshot.requests).toBe(0);
+  expect(spent[1]?.publication.requests).toBe(10);
+});
+
+test("publication's share runs out before the comment: no further write, its exit row, freshness untouched", async () => {
+  // Register sizes over-reserve every legal path, so the share is injected smaller: 14 requests
+  // end inside T3's gate before the comment write. The attempt draws on the same share and is
+  // refused, so the failure status is not recorded.
+  const github = liveGithub();
+  const spent: SpentShares[] = [];
+  const { code, stderr } = await live(github, {
+    publicationRequests: 14,
+    observe: (value) => spent.push(value),
+  });
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at comment; failure status not recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending']);
+  expect(github.sent.filter(({ method }) => method !== 'GET')).toHaveLength(1);
+  expect(spent[0]?.publication.requests).toBe(14);
+  // The pipeline's freshness share spends what it spends on a full run.
+  expect(spent[0]?.github.freshness.requests).toBe(13);
+});
+
+test("each of requirement 7's check points makes its reads in order, ownership included", async () => {
+  // Before pending the ownership read is in-process (no request); after it, a status-list read.
+  // Evidence reads are left out; D1's session PR reads stay, between the pipeline's checks. Gate
+  // reads come from publication's share, the pipeline's checks from its freshness share.
+  const github = liveGithub();
+  await live(github);
+  const evidence = /\/git\/|\/files$|dependency-graph|\/commits\/main$|consumer$/u;
+  const run = 'GET /runs';
+  const pr = 'GET /pr';
+  const list = 'app GET /statuses';
+  const log = github.sent
+    .filter(({ path }) => !evidence.test(path))
+    .map(({ method, path, token }) => {
+      const short = path
+        .replace(`${REPO}/actions/runs/401`, '/runs')
+        .replace(`${REPO}/pulls/42`, '/pr')
+        .replace(`${REPO}/commits/${HEAD}/statuses`, '/statuses')
+        .replace(`${REPO}/statuses/${HEAD}`, '/status')
+        .replace(`${REPO}/issues/42/comments`, '/comments')
+        .replace(REPO, '');
+      return `${token === APP_TOKEN ? 'app ' : ''}${method} ${short}`;
+    });
+  expect(log).toEqual([
+    // Workflow resolution and T1's verification.
+    'GET /actions/workflows/ci.yml',
+    'GET /actions/workflows/301',
+    run,
+    pr,
+    // The App identity reads, the replay read, then T1's comparison.
+    'app GET /apps/example-reviewer',
+    'GET /users/example-reviewer[bot]',
+    list,
+    `GET /compare/${BASE}...${HEAD}`,
+    // T2's gate before pending: freshness, and the in-process ownership read.
+    run,
+    pr,
+    'app POST /status',
+    // The check right after pending.
+    run,
+    pr,
+    list,
+    // Discovery, then the pipeline's check after the claim.
+    'app GET /comments',
+    run,
+    pr,
+    // The snapshot (left out), then D1's session.
+    pr,
+    pr,
+    pr,
+    pr,
+    pr,
+    pr,
+    pr,
+    // The checks before research and before the model, and the final check.
+    run,
+    pr,
+    run,
+    pr,
+    run,
+    pr,
+    // T3: the listing, its gate, the comment write, and the check after it.
+    'app GET /comments',
+    run,
+    pr,
+    list,
+    'app POST /comments',
+    run,
+    pr,
+    list,
+    // T2's gate, the success write, and the check after it.
+    run,
+    pr,
+    list,
+    'app POST /status',
+    run,
+    pr,
+    list,
+  ]);
+});
+
+test("head moved after the pipeline's final check: T3's gate stops the comment, and the final check spent the pipeline's share", async () => {
+  // The move shows from T3's listing on, after the final check and before T3's gate. A final
+  // check folded into T3's gate would leave the pipeline's freshness share short of 13.
+  const listings = (github: ReturnType<typeof liveGithub>) =>
+    github.sent.filter(({ path }) => path === `${REPO}/issues/42/comments`).length;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) =>
+      isPr(request) && listings(github) >= 2
+        ? pullRequest({ head: { sha: NEXT, repo: FULL } })
+        : undefined,
+  });
+  const spent: SpentShares[] = [];
+  const { code, stderr } = await live(github, { observe: (value) => spent.push(value) });
+  expect(stderr).toEqual([
+    'dependabot-review: run obsolete (head-moved); nothing more was published.',
+  ]);
+  expect(code).toBe(0);
+  expect(states(github)).toEqual(['pending']);
+  expect(
+    github.sent.some(
+      ({ method, path }) => method === 'POST' && path === `${REPO}/issues/42/comments`,
+    ),
+  ).toBe(false);
+  expect(spent[0]?.github.freshness.requests).toBe(13);
+});
+
+const BOT = { id: BOT_ID, login: `${SLUG}[bot]`, type: 'Bot' };
+const isStatusWrite = (request: Sent, body: unknown, state: string) =>
+  request.method === 'POST' &&
+  request.path === `${REPO}/statuses/${HEAD}` &&
+  (body as { state: string }).state === state;
+const isStatusList = (request: Sent) =>
+  request.method === 'GET' && request.path === `${REPO}/commits/${HEAD}/statuses`;
+const writes = (github: ReturnType<typeof liveGithub>) =>
+  github.sent
+    .filter(({ method }) => method !== 'GET')
+    .map(({ method, path }) => `${method} ${path}`);
+/** The record GitHub keeps for a status write, as the fake stores one. */
+const landed = (id: number, body: unknown, at: string) =>
+  ({ id, ...(body as object), creator: BOT, created_at: at }) as unknown as Status;
+
+test.each([
+  ['the App read fails', `/apps/${SLUG}`, () => new Response(null, { status: 500 })],
+  ['the App slug differs', `/apps/${SLUG}`, () => Response.json({ id: APP_ID, slug: 'other-app' })],
+  ['the bot-user read fails', `/users/${SLUG}[bot]`, () => new Response(null, { status: 500 })],
+  [
+    'the bot login differs',
+    `/users/${SLUG}[bot]`,
+    () => Response.json({ ...BOT, login: 'other[bot]' }),
+  ],
+  ['the bot type differs', `/users/${SLUG}[bot]`, () => Response.json({ ...BOT, type: 'User' })],
+] as const)('%s: no write, and the job fails before pending', async (_name, path, answer) => {
+  const github = liveGithub({
+    intercept: (request) => (request.path === path ? answer() : undefined),
+  });
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: no publishable handoff (verification); nothing was published.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorBeforePending);
+  expect(writes(github)).toEqual([]);
+});
+
+test.each([
+  ['rejected', () => new Response(null, { status: 422 })],
+  ['uncertain, and it did not land', () => Promise.reject(new TypeError('fetch failed'))],
+] as const)(
+  'pending write %s: the attempt finds no record, and nothing more is written',
+  async (_name, answer) => {
+    const github = liveGithub({
+      intercept: (request, body) =>
+        isStatusWrite(request, body, 'pending') ? answer() : undefined,
+    });
+    const { code, stderr } = await live(github);
+    expect(stderr).toEqual([
+      'dependabot-review: publication failed at pending; failure status not recorded.',
+    ]);
+    expect(code).toBe(EXIT_CODE.errorAfterPending);
+    expect(writes(github)).toEqual([`POST ${REPO}/statuses/${HEAD}`]);
+    expect(github.statuses).toHaveLength(0);
+  },
+);
+
+test('pending write uncertain but it landed: the attempt finds it and writes failure', async () => {
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request, body) => {
+      if (!isStatusWrite(request, body, 'pending')) return undefined;
+      github.statuses.unshift(landed(601, body, '2026-12-20T10:40:00Z'));
+      return Promise.reject(new TypeError('fetch failed'));
+    },
+  });
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at pending; failure status recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test.each([
+  ['fails', () => new Response(null, { status: 500 })],
+  ['is malformed', () => Response.json({})],
+  ['does not list the record, before or after the lag', () => Response.json([])],
+] as const)(
+  'the status-list read right after pending %s: an ownership error, never lost, and no failure write',
+  async (_name, answer) => {
+    // Every later list read answers the same, so the attempt's deciding read cannot confirm either.
+    const github: ReturnType<typeof liveGithub> = liveGithub({
+      intercept: (request) =>
+        isStatusList(request) && github.statuses.length > 0 ? answer() : undefined,
+    });
+    const { code, stderr } = await live(github);
+    expect(stderr).toEqual([
+      'dependabot-review: publication failed at pending; failure status not recorded.',
+    ]);
+    expect(code).toBe(EXIT_CODE.errorAfterPending);
+    expect(states(github)).toEqual(['pending']);
+  },
+);
+
+test.each([
+  [
+    'a newer record of another identity',
+    { description: 'Review in progress (CI run 401, attempt 2)' },
+  ],
+  [
+    'a newer record of this identity with another target URL',
+    { target_url: 'https://github.com/example/consumer/actions/runs/999/attempts/1' },
+  ],
+] as const)(
+  'lost at the check right after pending, to %s: no further write, the exclusion line',
+  async (_name, change) => {
+    let inserted = false;
+    const github: ReturnType<typeof liveGithub> = liveGithub({
+      intercept: (request) => {
+        if (!inserted && isStatusList(request) && github.statuses.length === 1) {
+          inserted = true;
+          github.statuses.unshift({
+            ...github.statuses[0]!,
+            id: 699,
+            ...change,
+            created_at: '2026-12-20T10:59:00Z',
+          });
+        }
+        return undefined;
+      },
+    });
+    const { code, stderr } = await live(github);
+    expect(stderr).toEqual([
+      "dependabot-review: another writer changed this review's status; nothing more was published.",
+    ]);
+    expect(code).toBe(EXIT_CODE.lost);
+    expect(writes(github)).toEqual([`POST ${REPO}/statuses/${HEAD}`]);
+  },
+);
+
+test.each([
+  [
+    'head moved at the check right after pending',
+    (github: ReturnType<typeof liveGithub>, request: Sent) =>
+      isPr(request) && github.statuses.length > 0
+        ? pullRequest({ head: { sha: NEXT, repo: FULL } })
+        : undefined,
+    0,
+    'run obsolete (head-moved); nothing more was published.',
+  ],
+  [
+    'a newer CI attempt during the run',
+    (github: ReturnType<typeof liveGithub>, request: Sent) =>
+      request.path === `${REPO}/actions/runs/401` && github.statuses.length > 0
+        ? Response.json({ ...JSON.parse(eventFile).workflow_run, run_attempt: 2 })
+        : undefined,
+    0,
+    'run obsolete (newer-attempt); nothing more was published.',
+  ],
+  [
+    'retargeted and head moved at once',
+    (github: ReturnType<typeof liveGithub>, request: Sent) =>
+      isPr(request) && listedComments(github)
+        ? pullRequest({
+            head: { sha: NEXT, repo: FULL },
+            base: { ref: 'develop', sha: BASE, repo: FULL },
+          })
+        : undefined,
+    0,
+    'run obsolete (head-moved); nothing more was published.',
+  ],
+  [
+    "head moved from D1's session on",
+    (github: ReturnType<typeof liveGithub>, request: Sent) =>
+      isPr(request) && github.sent.some(({ path }) => path.includes('/git/trees/'))
+        ? pullRequest({ head: { sha: NEXT, repo: FULL } })
+        : undefined,
+    0,
+    'run obsolete (head-moved); nothing more was published.',
+  ],
+  [
+    "retargeted from D1's session on",
+    (github: ReturnType<typeof liveGithub>, request: Sent) =>
+      isPr(request) && github.sent.some(({ path }) => path.includes('/git/trees/'))
+        ? pullRequest({ base: { ref: 'develop', sha: BASE, repo: FULL } })
+        : undefined,
+    EXIT_CODE.obsoleteNeedsAttempt,
+    'run obsolete (retargeted); start a new CI attempt.',
+  ],
+] as const)('%s: no further write, and its exit', async (_name, answer, code, line) => {
+  // A passing cause wins over retargeted when both hold (G1 requirement 14).
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) => answer(github, request),
+  });
+  const result = await live(github);
+  expect(result.stderr).toEqual([`dependabot-review: ${line}`]);
+  expect(result.code).toBe(code);
+  expect(writes(github)).toEqual([`POST ${REPO}/statuses/${HEAD}`]);
+});
+
+test('success write fails: the failure status follows, and the after-pending row at terminal', async () => {
+  const github = liveGithub({
+    intercept: (request, body) =>
+      isStatusWrite(request, body, 'success') ? new Response(null, { status: 500 }) : undefined,
+  });
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at terminal; failure status recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test('past the job window with no signal, the attempt still records the failure', async () => {
+  // The comment write fails as the clock passes the window: the main path's failure write is
+  // refused by the window, so only the exempt attempt can record it.
+  let clock = 0;
+  const github = liveGithub({
+    intercept: ({ method, path }) => {
+      if (method !== 'POST' || path !== `${REPO}/issues/42/comments`) return undefined;
+      clock = limit('job.window') + 1;
+      return new Response(null, { status: 500 });
+    },
+  });
+  const { code, stderr } = await live(github, { now: () => clock });
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at comment; failure status recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test('a signal past the job window still gets its attempt', async () => {
+  let clock = 0;
+  let send: () => void = () => undefined;
+  const github = liveGithub({
+    intercept: ({ method, path }) => {
+      if (method === 'POST' && path === `${REPO}/issues/42/comments`) {
+        clock = limit('job.window') + 1;
+        send();
+      }
+      return undefined;
+    },
+  });
+  const { code, stderr } = await live(github, {
+    now: () => clock,
+    signal: (fire) => (send = fire),
+  });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at comment; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test.each([
+  ['in flight, listed only once it settles', true],
+  ['landed but not acknowledged', false],
+] as const)(
+  'signal while the success write is %s: the attempt finds success and writes no failure',
+  async (_name, held) => {
+    let send: () => void = () => undefined;
+    const github: ReturnType<typeof liveGithub> = liveGithub({
+      intercept: (request, body) => {
+        if (!isStatusWrite(request, body, 'success')) return undefined;
+        send();
+        if (!held) {
+          github.statuses.unshift(landed(650, body, '2026-12-20T10:41:00Z'));
+          return new Response(null, { status: 502 });
+        }
+        return (async () => {
+          await pause(50);
+          const record = landed(650, body, '2026-12-20T10:41:00Z');
+          github.statuses.unshift(record);
+          return Response.json(record, { status: 201 });
+        })();
+      },
+    });
+    const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+    expect(stderr).toEqual(['dependabot-review: job cancelled at terminal; status success.']);
+    expect(code).toBe(EXIT_CODE.cancelled);
+    expect(states(github)).toEqual(['pending', 'success']);
+  },
+);
+
+/** Task 9's cutoff layout: 100 records of another identity in the span fill page 1. */
+const cutoffLayout = (): Status[] => {
+  const record = (id: number, attempt: number, at: string): Status => ({
+    id,
+    state: 'pending',
+    context: 'dependabot-review',
+    description: `Review in progress (CI run 401, attempt ${attempt})`,
+    target_url: 'https://github.com/example/consumer/actions/runs/500/attempts/1',
+    creator: BOT,
+    created_at: at,
+  });
+  const minute = (index: number) => String(59 - Math.floor(index / 3)).padStart(2, '0');
+  return [
+    ...Array.from({ length: 100 }, (_, index) =>
+      record(700 + index, 2, `2026-12-20T10:${minute(index)}:00Z`),
+    ),
+    // This identity's earlier pending: after the source attempt started, before this run.
+    record(690, 1, '2026-12-20T10:20:00Z'),
+    record(680, 1, '2026-12-20T09:00:00Z'),
+  ];
+};
+
+test('a rerun finds an earlier pending on page 2, dated before this run started: claimed, no write', async () => {
+  const definitions = definitionsOf(REGISTER).map((definition): LimitDefinition =>
+    definition.id === 'publication.claimReadPages' ? { ...definition, value: 2 } : definition,
+  );
+  const github = liveGithub({ statuses: cutoffLayout() });
+  const { code, stderr } = await withRunLimits(
+    { definitions, register: buildRegisterAt(definitions) },
+    () => live(github),
+  );
+  expect(stderr).toEqual([
+    'dependabot-review: review claimed by an earlier attempt; start a new CI attempt.',
+  ]);
+  expect(code).toBe(EXIT_CODE.duplicateClaimed);
+  expect(writes(github)).toEqual([]);
+  expect(github.sent.filter(isStatusList)).toHaveLength(2);
+});
+
+test('the replay read reaches its page bound first: an error before pending, never unseen', async () => {
+  const github = liveGithub({ statuses: cutoffLayout() });
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: no publishable handoff (verification); nothing was published.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorBeforePending);
+  expect(writes(github)).toEqual([]);
+});
+
+test('the record shows only after a second lag delay: both the check and the deciding read stay errors', async () => {
+  // The check after pending waits out one lag and still misses the record; the attempt's deciding
+  // read, not the first since pending, must not wait again. An extra re-read in either finds it.
+  let delays = 0;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) =>
+      isStatusList(request) && github.statuses.length > 0 && delays < 2
+        ? Response.json([])
+        : undefined,
+  });
+  const { code, stderr } = await live(github, {
+    delay: async () => {
+      delays += 1;
+    },
+  });
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at pending; failure status not recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(delays).toBe(1);
+  expect(states(github)).toEqual(['pending']);
+});
+
+test('signal during the lag re-read: the cut wait leaves the deciding read its own re-read', async () => {
+  // The record is listed only once the deciding read's lag delay has begun; a once-per-process
+  // re-read flag, set by the cut wait, would skip that re-read and write nothing.
+  let send: () => void = () => undefined;
+  let delays = 0;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) =>
+      isStatusList(request) && github.statuses.length > 0 && delays < 2
+        ? Response.json([])
+        : undefined,
+  });
+  const { code, stderr } = await live(github, {
+    signal: (fire) => (send = fire),
+    delay: async () => {
+      delays += 1;
+      if (delays === 1) {
+        send();
+        await pause(30);
+      }
+    },
+  });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at pending; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test('signal while pending is in flight, with a lagged first read: the attempt re-reads and writes failure', async () => {
+  let send: () => void = () => undefined;
+  let delays = 0;
+  let held = false;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request, body) => {
+      if (isStatusList(request) && github.statuses.length > 0 && delays < 1)
+        return Response.json([]);
+      if (held || !isStatusWrite(request, body, 'pending')) return undefined;
+      held = true;
+      send();
+      return (async () => {
+        await pause(50);
+        const record = landed(601, body, '2026-12-20T10:40:00Z');
+        github.statuses.unshift(record);
+        return Response.json(record, { status: 201 });
+      })();
+    },
+  });
+  const { code, stderr } = await live(github, {
+    signal: (fire) => (send = fire),
+    delay: async () => {
+      delays += 1;
+    },
+  });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at pending; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(delays).toBe(1);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test("signal while T3's gate read is held open: released fresh and owned, still no comment, one failure", async () => {
+  // Without the main path's latch the released gate would let the comment through.
+  let send: () => void = () => undefined;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    hold: (request) => {
+      const listings = github.sent.filter(
+        ({ path }) => path === `${REPO}/issues/42/comments`,
+      ).length;
+      if (listings !== 2 || request.path !== `${REPO}/actions/runs/401`) return undefined;
+      send();
+      return pause(20);
+    },
+  });
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at comment; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(writes(github).filter((entry) => entry.endsWith('/comments'))).toEqual([]);
+  expect(states(github)).toEqual(['pending', 'failure']);
+});
+
+test("SIGINT, then SIGTERM while the attempt's failure write is held, then that write fails: one attempt", async () => {
+  // The run's promise settles only after the attempt does; the log is read once all work drains.
+  let send: () => void = () => undefined;
+  let failures = 0;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request, body) => {
+      if (request.method === 'POST' && request.path === `${REPO}/issues/42/comments`) send();
+      if (!isStatusWrite(request, body, 'failure')) return undefined;
+      failures += 1;
+      return (async () => {
+        await pause(20);
+        send();
+        await pause(20);
+        return new Response(null, { status: 500 });
+      })();
+    },
+  });
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+  const settled = github.sent.length;
+  await pause(60);
+  expect(github.sent).toHaveLength(settled);
+  expect(stderr).toEqual(['dependabot-review: job cancelled at comment; status not recorded.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(failures).toBe(1);
+  expect(states(github)).toEqual(['pending']);
 });

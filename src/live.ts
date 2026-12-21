@@ -55,6 +55,14 @@ export type LiveDependencies = Readonly<{
   writeStepSummary: (text: string) => Promise<void>;
   /** Waits before a `confirm` lag re-read; defaults to a timer. */
   delay?: (ms: number) => Promise<void>;
+  /** Publication's share in requests in place of the register's, which over-reserves every path. */
+  publicationRequests?: number;
+  /** Told each share's spend once the run ends, so a test can pin it; production passes none. */
+  observe?: (spent: SpentShares) => void;
+}>;
+export type SpentShares = Readonly<{
+  github: ReturnType<ReturnType<typeof createGithubTransport>['spent']>;
+  publication: ReturnType<PublicationTransport['spent']>;
 }>;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -92,6 +100,9 @@ export async function runLiveReview(dependencies: LiveDependencies): Promise<num
     fetch,
     now,
     startedAt: jobStartedAt,
+    ...(dependencies.publicationRequests === undefined
+      ? {}
+      : { maxRequests: dependencies.publicationRequests }),
   });
 
   // What the run has seen, gathered as it goes.
@@ -296,6 +307,9 @@ export async function runLiveReview(dependencies: LiveDependencies): Promise<num
         : { end: { kind: 'error-before-pending', reason: 'unclassified' } };
     }
     if (result.kind === 'handed-off') handoff = result;
+    // D1 and the final check disagreed, or the final check failed: an error, not a recorded failure.
+    if (result.kind === 'handed-off' && result.finalCheckError)
+      return { errorAfterPending: 'freshness', end: AFTER_PENDING };
     if (result.kind === 'handed-off' && result.outcome !== 'stale') return publish(result);
     return pipelineFacts(result, store.replayed());
   };
@@ -350,6 +364,7 @@ export async function runLiveReview(dependencies: LiveDependencies): Promise<num
     ...(attemptRecorded ? { attemptRecorded: true } : {}),
   };
   const exit = exitFor(facts);
+  dependencies.observe?.({ github: github.spent(), publication: publication.spent() });
   dependencies.writeError(exit.line);
   for (const line of extraLines) dependencies.writeError(line);
   return exit.code;

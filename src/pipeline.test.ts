@@ -1831,7 +1831,55 @@ test("fails a moved head only the evidence session saw, when T1's final check fi
     outcome: 'internal-failure',
     detail: { field: 'binding', reason: 'mismatch' },
     handoff: { stage: 'freshness' },
+    finalCheckError: true,
   });
+});
+
+test("fails a moved head only the evidence session saw, when T1's final check errors", async () => {
+  // G1 requirement 14: the final check's own error after a causeless stale outcome is an error.
+  const healthy = (await setup()).input.githubFetch;
+  let sessionSawMove = false;
+  const moved = async (url: string, init: RequestInit) => {
+    if (new URL(url).pathname.endsWith('/pulls/42')) {
+      sessionSawMove = true;
+      const response = await healthy(url, init);
+      const body = (await response.json()) as { head: { sha: string } };
+      return Response.json({ ...body, head: { ...body.head, sha: NEXT } });
+    }
+    return healthy(url, init);
+  };
+  const { input } = await setup({ githubFetch: moved });
+  const readPullRequest: typeof input.eventReads.readPullRequest = async (repository, number) => {
+    if (sessionSawMove) throw new ReadFailure('timeout');
+    return input.eventReads.readPullRequest(repository, number);
+  };
+  await expect(
+    runReview({ ...input, eventReads: { ...input.eventReads, readPullRequest } }),
+  ).resolves.toMatchObject({
+    kind: 'handed-off',
+    outcome: 'internal-failure',
+    detail: { field: 'pullRequest', reason: 'timeout' },
+    handoff: { stage: 'freshness' },
+    finalCheckError: true,
+  });
+});
+
+test('marks no final-check error on an ordinary freshness failure', async () => {
+  // A freshness read failing before the model is W2's recorded failure, not an error result.
+  const { input } = await setup();
+  let reads = 0;
+  const readRun: typeof input.eventReads.readRun = async (...args) => {
+    reads += 1;
+    if (reads === 2) throw new ReadFailure('timeout');
+    return input.eventReads.readRun(...args);
+  };
+  const result = await runReview({ ...input, eventReads: { ...input.eventReads, readRun } });
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'internal-failure',
+    handoff: { stage: 'freshness' },
+  });
+  expect(result).not.toHaveProperty('finalCheckError');
 });
 
 test('starts no further request once ownership is lost during collection', async () => {
