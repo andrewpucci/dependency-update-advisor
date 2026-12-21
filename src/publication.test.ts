@@ -47,6 +47,8 @@ type FakeOptions = {
   spentRequests?: number;
   /** Requests the share spends when the comment write is sent, beyond the write itself. */
   spendOnComment?: number;
+  /** Runs when the comment write is sent, before it is answered. */
+  onComment?: () => Promise<void>;
 };
 
 function fakePublication(options: FakeOptions = {}) {
@@ -125,6 +127,7 @@ function fakePublication(options: FakeOptions = {}) {
       }),
     createComment: async (request) => {
       commentSent = true;
+      await options.onComment?.();
       used.requests += options.spendOnComment ?? 0;
       spend('create comment', undefined);
       if (options.comment === 'throw') throw new Error('transport');
@@ -176,11 +179,11 @@ function handoffOf(
 
 async function publication(
   handoff: PipelineHandoff,
-  options: FakeOptions = {},
+  options: FakeOptions | ((claims: ReturnType<typeof createTestClaimStore>) => FakeOptions) = {},
   writeStepSummary: PublisherDependencies['writeStepSummary'] = async () => undefined,
 ) {
-  const fake = fakePublication(options);
   const claims = createTestClaimStore();
+  const fake = fakePublication(typeof options === 'function' ? options(claims) : options);
   const claim = (await claims.claim(BINDING, REVIEWER)) as OwnedClaim;
   expect(claim.kind).toBe('owned');
   const request: PublicationRequest = {
@@ -368,5 +371,23 @@ test('fails closed before the next write once the share is spent, and never send
     comment: { kind: 'error', category: 'write' },
     status: null,
     shareExhausted: true,
+  });
+});
+
+test('sends no status once the claim is confirmed lost after the comment write', async () => {
+  const { result, log } = await publication(COMPLETE(), (claims) => ({
+    // A newer attempt of the same source run takes the claim while the write is in flight.
+    onComment: async () => {
+      await claims.claim(
+        { ...BINDING, runAttempt: 2, identity: [101, 301, 401, 2, 42, HEAD] },
+        REVIEWER,
+      );
+    },
+  }));
+  expect(log).toContain('create comment');
+  expect(log.filter((entry) => entry.startsWith('create ')).length).toBe(1);
+  expect(result).toMatchObject({
+    comment: { kind: 'obsolete', cause: 'lost', mutation: 'confirmed' },
+    status: null,
   });
 });
