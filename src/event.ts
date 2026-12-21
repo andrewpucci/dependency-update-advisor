@@ -117,7 +117,8 @@ const TIMESTAMP_SECONDS_LENGTH = 'YYYY-MM-DDTHH:MM:SS'.length;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 
 /** An ISO 8601 UTC timestamp as GitHub writes it, in epoch milliseconds; null otherwise. */
-function utcTimestamp(value: unknown): number | null {
+/** A whole-second UTC timestamp as GitHub writes it, in epoch milliseconds, or null. */
+export function utcTimestamp(value: unknown): number | null {
   if (typeof value !== 'string' || !UTC_TIMESTAMP.test(value)) return null;
   const ms = Date.parse(value);
   // A calendar date that does not exist, such as 30 February, does not survive the round trip.

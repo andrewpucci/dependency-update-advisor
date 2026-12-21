@@ -162,6 +162,11 @@ function rehearsalLine(result: PipelineResult): string {
       return handedOffRehearsalLine(result);
     case 'skipped':
       return `dependabot-review: event skipped (${result.reason}); nothing was published.`;
+    // The rehearsal's test store never writes, so it never returns these; they stay fixed text.
+    case 'claim-obsolete':
+      return `dependabot-review: claim stopped (obsolete: ${result.cause}); nothing was published.`;
+    case 'claim-error':
+      return `dependabot-review: claim stopped (${result.error.category} error); nothing was published.`;
     default:
       return `dependabot-review: no publishable handoff (${result.reason}); nothing was published.`;
   }

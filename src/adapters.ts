@@ -1,6 +1,6 @@
-import { ReadFailure, type EventReads } from './event.js';
+import { ReadFailure, type EventReads, type ReviewIdentity } from './event.js';
 import type { GithubRead, GithubTransport } from './runtime.js';
-import type { ClaimStore } from './review.js';
+import type { ClaimStore, OwnedClaim } from './review.js';
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -23,6 +23,32 @@ export function createEventReads(transport: GithubTransport, claims: ClaimStore)
       value(transport.readComparison(repository, base, head)),
     readReplay: (identity, sourceAttemptStartedAtMs) =>
       claims.replay(identity, sourceAttemptStartedAtMs),
+  };
+}
+
+/** The claim could not be read; T2's and T3's gates report it as an ownership error. */
+export class OwnershipReadError extends Error {
+  constructor() {
+    super('ownership unavailable');
+  }
+}
+
+/**
+ * T2's and T3's `readOwnership` (G1's Code Style). Before the pending write is dispatched it answers
+ * in-process, since no record exists yet; afterward it reads the records with `confirm`.
+ */
+export function createOwnershipReader(
+  claims: Pick<ClaimStore, 'read' | 'confirm'>,
+  claim: OwnedClaim,
+  dispatched: () => boolean,
+): (
+  identity: ReviewIdentity,
+) => Promise<Readonly<{ identity: ReviewIdentity; state: 'owned' | 'lost' }>> {
+  return async (_identity) => {
+    const read = dispatched() ? await claims.confirm(claim) : await claims.read(claim);
+    if (read.kind === 'owned') return Object.freeze({ identity: claim.identity, state: 'owned' });
+    if (read.kind === 'lost') return Object.freeze({ identity: claim.identity, state: 'lost' });
+    throw new OwnershipReadError();
   };
 }
 

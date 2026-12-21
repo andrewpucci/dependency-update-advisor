@@ -183,6 +183,15 @@ async function checkGate(value: unknown, deps: StatusDependencies): Promise<Gate
   return { kind: 'error', category: 'ownership', field: 'ownership' };
 }
 
+/** T2's target URL: this reviewer run's attempt, which G1's `confirm` matches its own record by. */
+export function reviewerTargetUrl(
+  repository: Readonly<{ owner: string; name: string }>,
+  runId: number,
+  runAttempt: number,
+): string {
+  return `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${runId}/attempts/${runAttempt}`;
+}
+
 function requestFor(input: Input, binding: ReviewBinding): StatusRequest {
   const repository = Object.freeze({
     id: binding.repository.id,
@@ -195,7 +204,7 @@ function requestFor(input: Input, binding: ReviewBinding): StatusRequest {
     sha: binding.headSha.toLowerCase(),
     state: input.state,
     context: 'dependabot-review',
-    target_url: `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${input.reviewer.runId}/attempts/${input.reviewer.runAttempt}`,
+    target_url: reviewerTargetUrl(repository, input.reviewer.runId, input.reviewer.runAttempt),
     description: claimDescription(input.state, input.stale, binding.runId, binding.runAttempt),
   });
 }

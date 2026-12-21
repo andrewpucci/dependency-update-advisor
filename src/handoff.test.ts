@@ -3,10 +3,11 @@ import { expect, test } from 'vite-plus/test';
 import { createRehearsalSink, createReviewHandoff } from './handoff.js';
 import { createTestClaimStore } from './review.js';
 import { limit } from './limits.js';
+import { bindingOf } from '../tests/support/claims.js';
 
 test('keeps a fresh failure status-only and refuses a usable app token', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   await expect(createReviewHandoff(claims, claimed, 'invalid-config')).resolves.toMatchObject({
     kind: 'ready',
@@ -17,7 +18,7 @@ test('keeps a fresh failure status-only and refuses a usable app token', async (
 
 test('keeps a fixed internal-failure stage in the bounded rehearsal trace', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, 'internal-failure', {
     body: false,
@@ -36,7 +37,7 @@ test('keeps a fixed internal-failure stage in the bounded rehearsal trace', asyn
 
 test('maps an invalid internal-failure stage to the fixed catch-all', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, 'internal-failure', {
     body: false,
@@ -52,8 +53,11 @@ test('maps an invalid internal-failure stage to the fixed catch-all', async () =
 
 test('records only bounded redacted intent and rejects a lost claim', async () => {
   const claims = createTestClaimStore();
-  const first = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
-  const replacement = await claims.claim([101, 301, 402, 1, 42, 'b'.repeat(40)]);
+  const first = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
+  const replacement = await claims.claim(
+    bindingOf([101, 301, 402, 1, 42, 'b'.repeat(40)]),
+    undefined,
+  );
   if (first.kind !== 'owned' || replacement.kind !== 'owned') throw new Error('fixture must own');
   await expect(createReviewHandoff(claims, first, 'complete')).resolves.toEqual({ kind: 'stale' });
   const result = await createReviewHandoff(claims, replacement, 'complete');
@@ -79,7 +83,7 @@ test('bounds the rehearsal trace at 32 records and refuses the next', async () =
   const claims = createTestClaimStore();
   const sink = createRehearsalSink(null);
   if (!sink) throw new Error('expected sink');
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, 'complete');
   if (result.kind !== 'ready') throw new Error('expected handoff');
@@ -90,7 +94,7 @@ test('bounds the rehearsal trace at 32 records and refuses the next', async () =
 
 test('records whether a body exists and which sources gave no usable evidence', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const gaps = [{ source: 'npm', reason: 'budget' }] as const;
   const result = await createReviewHandoff(claims, claimed, 'incomplete-evidence', {
@@ -119,7 +123,7 @@ test('records whether a body exists and which sources gave no usable evidence', 
 
 test('records a step summary by its size and digest only, and no record without one', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const summary = '## Non-blocking follow-ups\n\n- Recheck é before merging.';
   const result = await createReviewHandoff(claims, claimed, 'complete', {
@@ -147,7 +151,7 @@ test('records a step summary by its size and digest only, and no record without 
 
 test('keeps a named packet cap out of the handoff and the rehearsal trace', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'b'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'b'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const gaps = [
     {
@@ -183,7 +187,7 @@ test('keeps a named packet cap out of the handoff and the rehearsal trace', asyn
 
 test('records bounded counts when packet fitting drops optional evidence', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, 'complete', {
     body: true,
@@ -207,7 +211,7 @@ test('records bounded counts when packet fitting drops optional evidence', async
 
 test('defaults to no body and no gaps, and keeps every gap it is given', async () => {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const plain = await createReviewHandoff(claims, claimed, 'stale');
   if (plain.kind !== 'ready') throw new Error('expected handoff');
@@ -230,7 +234,7 @@ test('defaults to no body and no gaps, and keeps every gap it is given', async (
 
 async function internalFailureHandoff(stage: 'assessment' | 'freshness' | 'snapshot') {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 42, 'a'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 42, 'a'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, 'internal-failure', {
     body: false,
@@ -264,7 +268,7 @@ test('records the detail only for a freshness internal failure', async () => {
   const detail = { field: 'run', reason: 'budget' } as const;
   sink.record(await internalFailureHandoff('snapshot'), detail);
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 43, 'b'.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 43, 'b'.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const complete = await createReviewHandoff(claims, claimed, 'complete', {
     body: true,
@@ -326,7 +330,7 @@ test('refuses an assessment reason on any other stage or outcome', async () => {
 
 async function handoffOf(kind: 'model-unavailable' | 'complete', head: string) {
   const claims = createTestClaimStore();
-  const claimed = await claims.claim([101, 301, 401, 1, 44, head.repeat(40)]);
+  const claimed = await claims.claim(bindingOf([101, 301, 401, 1, 44, head.repeat(40)]), undefined);
   if (claimed.kind !== 'owned') throw new Error('fixture must own');
   const result = await createReviewHandoff(claims, claimed, kind, {
     body: false,

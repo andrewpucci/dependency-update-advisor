@@ -11,6 +11,7 @@ import { createGithubTransport, w2GithubLimits } from './runtime.js';
 import { createGithubSnapshotReads } from './snapshot.js';
 import { createTestClaimStore } from './review.js';
 import { ReadFailure } from './event.js';
+import { bindingOf } from '../tests/support/claims.js';
 
 const repository = { id: 101, owner: 'example', name: 'consumer' };
 
@@ -53,7 +54,7 @@ test('reports replay state from the claim store', async () => {
   const identity = [101, 301, 401, 1, 42, 'a'.repeat(40)] as const;
   const startedAt = Date.parse('2026-12-20T10:00:00Z');
   await expect(reads.readReplay(identity, startedAt)).resolves.toMatchObject({ state: 'unseen' });
-  await claims.claim(identity);
+  await claims.claim(bindingOf(identity), undefined);
   await expect(reads.readReplay(identity, startedAt)).resolves.toMatchObject({ state: 'claimed' });
 });
 

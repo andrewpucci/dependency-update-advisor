@@ -1,4 +1,9 @@
-import type { ReviewIdentity as EventReviewIdentity, VerificationError } from './event.js';
+import type {
+  ReviewBinding,
+  ReviewIdentity as EventReviewIdentity,
+  VerificationError,
+} from './event.js';
+import type { ExecutionState, PublicationObsoleteCause, StatusResult } from './status.js';
 import type { MistralCategory } from './analysis/mistral.js';
 import { EVIDENCE_REASONS, type EvidenceReason } from './schema.js';
 
@@ -124,7 +129,28 @@ export type OwnedClaim = Readonly<{
   owner: string;
   generation: number;
 }>;
-export type ClaimResult = OwnedClaim | Readonly<{ kind: 'duplicate'; identity: ReviewIdentity }>;
+/** This reviewer run and attempt: the claim's owner and its status's target URL (G1 requirement 6). */
+export type ReviewerRun = Readonly<{ runId: number; runAttempt: number }>;
+export type ClaimResult =
+  | OwnedClaim
+  | Readonly<{ kind: 'duplicate'; identity: ReviewIdentity }>
+  /** T2 found the binding obsolete or the claim lost, before the pending write or after it landed. */
+  | Readonly<{
+      kind: 'obsolete';
+      identity: ReviewIdentity;
+      cause: PublicationObsoleteCause;
+      publication: 'not-attempted' | 'confirmed';
+    }>
+  /** T2's gate, write, or post-write error on the pending write; the job fails. */
+  | Readonly<{
+      kind: 'status-error';
+      identity: ReviewIdentity;
+      error: Extract<StatusResult, { kind: 'error' }>;
+    }>;
+/** G1 requirement 6's remote ownership read; every case it cannot decide is an error. */
+export type ConfirmResult =
+  | Readonly<{ kind: 'owned'; identity: ReviewIdentity; state: ExecutionState }>
+  | Readonly<{ kind: 'lost' | 'error'; identity: ReviewIdentity }>;
 export type ClaimState =
   | OwnedClaim
   | Readonly<{
@@ -142,8 +168,15 @@ export type ClaimStore = Readonly<{
    * start is the cutoff of G1 requirement 4's status scan, which the store keeps for `confirm`.
    */
   replay: (identity: ReviewIdentity, sourceAttemptStartedAtMs: number) => Promise<ReplayState>;
-  claim: (identity: ReviewIdentity) => Promise<ClaimResult>;
+  /**
+   * Claims the binding's identity. The production store makes it T2's pending write; a missing
+   * reviewer run is T2's input error, so nothing is written.
+   */
+  claim: (binding: ReviewBinding, reviewer: ReviewerRun | undefined) => Promise<ClaimResult>;
+  /** In-process: no request. `owned` until this process completes or abandons the claim. */
   read: (claim: OwnedClaim) => Promise<ClaimState>;
+  /** The remote ownership read of T2's and T3's check points after the pending write. */
+  confirm: (claim: OwnedClaim) => Promise<ConfirmResult>;
   abandon: (claim: OwnedClaim) => Promise<void>;
   complete: (claim: OwnedClaim) => Promise<void>;
 }>;
@@ -215,8 +248,8 @@ export function createTestClaimStore(): ClaimStore {
         state: !record ? 'unseen' : record.state === 'completed' ? 'completed' : 'claimed',
       };
     },
-    claim: async (value) => {
-      const identity = copyIdentity(value);
+    claim: async (binding, _reviewer) => {
+      const identity = copyIdentity(binding.identity);
       const key = identityKey(identity);
       if (records.has(key)) return { kind: 'duplicate', identity };
       const group = ownerKey(identity);
@@ -233,6 +266,12 @@ export function createTestClaimStore(): ClaimStore {
       return { kind: 'owned', identity, owner, generation };
     },
     read,
+    confirm: async (claim) => {
+      const state = await read(claim);
+      const identity = copyIdentity(claim.identity);
+      if (state.kind === 'lost') return { kind: 'lost', identity };
+      return { kind: 'owned', identity, state: state.kind === 'owned' ? 'pending' : 'success' };
+    },
     abandon: async (claim) => {
       const record = records.get(identityKey(claim.identity));
       if (record?.owner === claim.owner && record.generation === claim.generation)

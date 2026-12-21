@@ -3337,7 +3337,7 @@ export const DEFINITIONS = [
     },
     effect:
       'The claim store reads at most this many status-list pages for one replay or confirm read; reaching it is a replay or ownership error (G1 requirement 4). It sizes limit:publication.maxRequests.',
-    test: 'none: the claim store that reads it is wired in a later G1 task (#570), whose test pins the page bound; until then it sizes limit:publication.maxRequests, pinned by src/publication-transport.test.ts > refuses the publication request past its share without sending it',
+    test: 'src/claims.test.ts > fails the replay read on %s, never unseen',
   },
   {
     id: 'publication.commentPageSize',

@@ -32,8 +32,10 @@ import {
   type InternalFailureStage,
   type ModelUnavailableReason,
   type OwnedClaim,
+  type ReviewerRun,
   type ReviewOutcomeKind,
 } from './review.js';
+import type { PublicationObsoleteCause, StatusResult } from './status.js';
 import { withTrustedSnapshot, type SnapshotReads } from './snapshot.js';
 
 /**
@@ -57,6 +59,8 @@ export type PipelineInput = Readonly<{
   eventReads: EventReads;
   snapshotReads: SnapshotReads;
   claims: ClaimStore;
+  /** This reviewer run and attempt, for the pending write; the rehearsal's test store ignores it. */
+  reviewer?: ReviewerRun;
   sink: RehearsalSink;
   /** Authenticated fetch for the consumer repository; the only holder of the read token. */
   githubFetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -83,6 +87,14 @@ export type PipelineInput = Readonly<{
 }>;
 export type PipelineResult =
   | Readonly<{ kind: 'skipped'; reason: 'ineligible' | 'obsolete' | 'duplicate' }>
+  /** T2 stopped the pending write as obsolete or lost (G1 requirement 14 maps it by cause). */
+  | Readonly<{
+      kind: 'claim-obsolete';
+      cause: PublicationObsoleteCause;
+      publication: 'not-attempted' | 'confirmed';
+    }>
+  /** T2's gate, write, or post-write error on the pending write; the job fails. */
+  | Readonly<{ kind: 'claim-error'; error: Extract<StatusResult, { kind: 'error' }> }>
   /** Identity could not be verified or ownership was never held or was lost: nothing is publishable. */
   | Readonly<{ kind: 'not-eligible'; reason: 'verification' | 'ownership' }>
   /** The no-write sink failed after a valid handoff was built; it is not publishable. */
@@ -258,8 +270,11 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   if (verified.kind === 'error') return { kind: 'not-eligible', reason: 'verification' };
   const binding = verified.binding;
 
-  const claimed = await input.claims.claim(binding.identity);
+  const claimed = await input.claims.claim(binding, input.reviewer);
   if (claimed.kind === 'duplicate') return { kind: 'skipped', reason: 'duplicate' };
+  if (claimed.kind === 'obsolete')
+    return { kind: 'claim-obsolete', cause: claimed.cause, publication: claimed.publication };
+  if (claimed.kind === 'status-error') return { kind: 'claim-error', error: claimed.error };
   const claim: OwnedClaim = claimed;
 
   let state: Freshness = 'current';

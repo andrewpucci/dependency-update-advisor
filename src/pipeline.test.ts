@@ -24,7 +24,9 @@ import {
   ASSESSMENT_FAILURE_REASONS,
   MODEL_FAILURE_CATEGORIES,
   createTestClaimStore,
+  type ClaimStore,
 } from './review.js';
+import { bindingOf } from '../tests/support/claims.js';
 
 /** The allowance for the pipeline tests that render a group near the comment limit. */
 const LARGE = { timeout: limit('tests.largeInventoryRenderTimeoutMs') };
@@ -431,7 +433,7 @@ test('offers nothing when a later attempt replaces this owner before the handoff
           (await claims.replay([101, 301, 401, 1, 42, HEAD], 0)).state === 'claimed'
         ) {
           replaced = true;
-          await claims.claim([101, 301, 402, 1, 42, NEXT]);
+          await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
         }
         return value;
       },
@@ -701,7 +703,7 @@ test('drops completed assessment timing when snapshot active check loses ownersh
   const claims = createTestClaimStore();
   const timing = { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 };
   vi.mocked(assessmentModule.reviewPacket).mockImplementationOnce(async () => {
-    await claims.claim([101, 301, 402, 1, 42, NEXT]);
+    await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
     return {
       kind: 'internal-failure',
@@ -846,6 +848,70 @@ test('skips a concurrent duplicate claim that replay could not see', async () =>
   expect(racing.sink.traces()).toEqual([]);
 });
 
+test.each([
+  [
+    'obsolete before its pending write',
+    {
+      kind: 'obsolete',
+      identity: [101, 301, 401, 1, 42, HEAD],
+      cause: 'newer-attempt',
+      publication: 'not-attempted',
+    },
+    { kind: 'claim-obsolete', cause: 'newer-attempt', publication: 'not-attempted' },
+  ],
+  [
+    'lost after its pending write landed',
+    {
+      kind: 'obsolete',
+      identity: [101, 301, 401, 1, 42, HEAD],
+      cause: 'lost',
+      publication: 'confirmed',
+    },
+    { kind: 'claim-obsolete', cause: 'lost', publication: 'confirmed' },
+  ],
+  [
+    'a status-write error',
+    {
+      kind: 'status-error',
+      identity: [101, 301, 401, 1, 42, HEAD],
+      error: {
+        kind: 'error',
+        category: 'write',
+        field: 'status',
+        publication: 'unknown',
+        diagnostic: 'timeout',
+      },
+    },
+    {
+      kind: 'claim-error',
+      error: {
+        kind: 'error',
+        category: 'write',
+        field: 'status',
+        publication: 'unknown',
+        diagnostic: 'timeout',
+      },
+    },
+  ],
+] as const)(
+  'stops at a claim T2 reports %s, with nothing handed off',
+  async (_name, result, expected) => {
+    // G1 Task 9: the pipeline carries the claim's cause and T2 error to the exit mapping.
+    const store = createTestClaimStore();
+    const claim = vi.fn<ClaimStore['claim']>(
+      async () => result as Awaited<ReturnType<ClaimStore['claim']>>,
+    );
+    const { input, sink } = await setup({ claims: { ...store, claim } });
+    const reviewer = { runId: 501, runAttempt: 2 };
+    await expect(runReview({ ...input, reviewer })).resolves.toEqual(expected);
+    expect(claim).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: 401, runAttempt: 1 }),
+      reviewer,
+    );
+    expect(sink.traces()).toEqual([]);
+  },
+);
+
 test('renders a failed file listing as incomplete evidence in the body, never as complete', async () => {
   const healthy = (await setup()).input.githubFetch;
   const unavailableFiles = async (url: string, init: RequestInit) =>
@@ -885,7 +951,7 @@ test('stops before research and the model when ownership ends during evidence co
     githubFetch: async (url, init) => {
       if (!replaced) {
         replaced = true;
-        await claims.claim([101, 301, 402, 1, 42, NEXT]);
+        await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
       }
       return base(url, init);
     },
@@ -906,7 +972,7 @@ test('stops before the model when ownership ends during research', async () => {
     publicFetch: async (url, init) => {
       if (!replaced) {
         replaced = true;
-        await claims.claim([101, 301, 402, 1, 42, NEXT]);
+        await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
       }
       return base(url, init);
     },
@@ -1510,7 +1576,7 @@ test('checks ownership every OWNERSHIP_WATCH_MS while a request is pending', asy
     await pendingFetch;
     // Ownership moves before any check runs, so the first check is the one that aborts. A check
     // at any shorter interval, including one that divides the register interval, aborts too early.
-    await claims.claim([101, 301, 402, 1, 42, NEXT]);
+    await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
     await vi.advanceTimersByTimeAsync(interval - 1);
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -1727,7 +1793,7 @@ test('starts no further request once ownership is lost during collection', async
     githubFetch: async (url, init) => {
       if (!replaced) {
         replaced = true;
-        await claims.claim([101, 301, 402, 1, 42, NEXT]);
+        await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
       }
       return base(url, init);
     },
@@ -1757,7 +1823,7 @@ test('aborts a request that is still pending when ownership is lost', async () =
   });
   await pendingFetch;
   expect(signal?.aborted).toBe(false);
-  await claims.claim([101, 301, 402, 1, 42, NEXT]);
+  await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
   await expect(running).resolves.toEqual({ kind: 'not-eligible', reason: 'ownership' });
   expect(signal?.aborted).toBe(true);
 });
@@ -1946,7 +2012,7 @@ test('starts no further public request once ownership is lost during a registry 
     publicFetch: async (url, init) => {
       if (!replaced) {
         replaced = true;
-        await claims.claim([101, 301, 402, 1, 42, NEXT]);
+        await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
       }
       return base(url, init);
     },

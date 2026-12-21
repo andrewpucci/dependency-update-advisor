@@ -2535,7 +2535,7 @@ const DEFINITIONS = [
 			measured: "2026-12-20"
 		},
 		effect: "The claim store reads at most this many status-list pages for one replay or confirm read; reaching it is a replay or ownership error (G1 requirement 4). It sizes limit:publication.maxRequests.",
-		test: "none: the claim store that reads it is wired in a later G1 task (#570), whose test pins the page bound; until then it sizes limit:publication.maxRequests, pinned by src/publication-transport.test.ts > refuses the publication request past its share without sending it"
+		test: "src/claims.test.ts > fails the replay read on %s, never unseen"
 	},
 	{
 		id: "publication.commentPageSize",
@@ -14128,6 +14128,7 @@ var ReadFailure = class extends Error {
 const TIMESTAMP_SECONDS_LENGTH = 19;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 /** An ISO 8601 UTC timestamp as GitHub writes it, in epoch milliseconds; null otherwise. */
+/** A whole-second UTC timestamp as GitHub writes it, in epoch milliseconds, or null. */
 function utcTimestamp$1(value) {
 	if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return null;
 	const ms = Date.parse(value);
@@ -27072,8 +27073,8 @@ function createTestClaimStore() {
 				state: !record ? "unseen" : record.state === "completed" ? "completed" : "claimed"
 			};
 		},
-		claim: async (value) => {
-			const identity = copyIdentity(value);
+		claim: async (binding, _reviewer) => {
+			const identity = copyIdentity(binding.identity);
 			const key = identityKey(identity);
 			if (records.has(key)) return {
 				kind: "duplicate",
@@ -27103,6 +27104,19 @@ function createTestClaimStore() {
 			};
 		},
 		read,
+		confirm: async (claim) => {
+			const state = await read(claim);
+			const identity = copyIdentity(claim.identity);
+			if (state.kind === "lost") return {
+				kind: "lost",
+				identity
+			};
+			return {
+				kind: "owned",
+				identity,
+				state: state.kind === "owned" ? "pending" : "success"
+			};
+		},
 		abandon: async (claim) => {
 			const record = records.get(identityKey(claim.identity));
 			if (record?.owner === claim.owner && record.generation === claim.generation) record.state = "lost";
@@ -39225,10 +39239,19 @@ async function runReview(input) {
 		reason: "verification"
 	};
 	const binding = verified.binding;
-	const claimed = await input.claims.claim(binding.identity);
+	const claimed = await input.claims.claim(binding, input.reviewer);
 	if (claimed.kind === "duplicate") return {
 		kind: "skipped",
 		reason: "duplicate"
+	};
+	if (claimed.kind === "obsolete") return {
+		kind: "claim-obsolete",
+		cause: claimed.cause,
+		publication: claimed.publication
+	};
+	if (claimed.kind === "status-error") return {
+		kind: "claim-error",
+		error: claimed.error
 	};
 	const claim = claimed;
 	let state = "current";
@@ -39849,6 +39872,8 @@ function rehearsalLine(result) {
 		case "failed": return `${recorded} internal-failure at ${result.stage}; nothing was published.`;
 		case "handed-off": return handedOffRehearsalLine(result);
 		case "skipped": return `dependabot-review: event skipped (${result.reason}); nothing was published.`;
+		case "claim-obsolete": return `dependabot-review: claim stopped (obsolete: ${result.cause}); nothing was published.`;
+		case "claim-error": return `dependabot-review: claim stopped (${result.error.category} error); nothing was published.`;
 		default: return `dependabot-review: no publishable handoff (${result.reason}); nothing was published.`;
 	}
 }
