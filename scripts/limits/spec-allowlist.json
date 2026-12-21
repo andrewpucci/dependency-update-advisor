@@ -493,7 +493,7 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "about 6% from 128 to 160, as the session share's does.",
+    "line": "6% to 7% from 128 to 160. The uv W2 cap's maximum is 1 M below the other W2",
     "values": [128, 160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
@@ -505,7 +505,13 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "change default at 160. 34 tests fail. Every failure but one pins the old",
+    "line": "change default at 160; the failures are listed on #583. They pin the old",
+    "values": [160],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "default or a value derived from it, use 160 as an example setting above the",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
@@ -547,6 +553,12 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
+    "line": "defaults before the config is read. At 160 it falls by 2,097,152 bytes,",
+    "values": [160, 2097152],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
     "line": "- **Analysis CPU.** On the cost curve, 160 changes take about 29 s on a",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
@@ -579,6 +591,18 @@
     "file": "docs/specs/SPEC-limit-register.md",
     "line": "995,456 at 128, just under today's cap, and 1,244,320 at 160, over it.",
     "values": [128, 160],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "`limit:runner.maxEvidenceRetainedBytes`, even with `packetChanges: 128`.",
+    "values": [128],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "`packetChanges: 128` restores the old maxima. For the byte shares and",
+    "values": [128],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
   {
@@ -619,7 +643,7 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "about 248. At 256, 511 reads of 6,781 work units each pass",
+    "line": "default of 247. At 256, 511 reads of 6,781 work units each pass",
     "values": [256],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
@@ -673,7 +697,7 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "covers tests that use 160 as an example adopter setting. It may raise a",
+    "line": "covers tests that use 160 as an example adopter setting; a replacement",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
@@ -703,6 +727,12 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
+    "line": "the K4 case: with `packetChanges: 128` set, a byte share at the old joint",
+    "values": [128],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
     "line": "- A default above 160 (K5).",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
@@ -710,6 +740,12 @@
   {
     "file": "docs/specs/SPEC-limit-register.md",
     "line": "1. **160 now, or K5 instead?** The recommendation is 160 now, with K5",
+    "values": [160],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "the change count ran out, PRs of 129 to 160 changes will still fail",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   },
@@ -728,6 +764,12 @@
   {
     "file": "docs/specs/SPEC-limit-register.md",
     "line": "revision addresses them: it lowers the proposal to 160, rebuilds K2 from",
+    "values": [160],
+    "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "- **2026-12-20, second fresh-context review** of the 160 revision. It found",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; a draft awaiting approval, so the register still holds today's values"
   }

@@ -3299,15 +3299,18 @@ On 2026-12-21 (UTC) the live R1 reviewer rejected Dependabot PR #579 whole as
 changes, over `limit:packet.changes`, so no unit was assessed. Grouped PRs
 of that size are ordinary in this repository (see Change default evidence),
 and a reviewer that rejects them gives no review at all. This amendment
-changes the shared default, so these PRs get reviewed without each consumer
-configuring a value. Each consumer's own config stays its own decision.
+changes the shared default, so these PRs reach the model and the comment
+instead of being rejected whole, without each consumer configuring a value.
+Whether they then end with a complete review depends on the rest of the
+evidence (Change default open questions, item 2). Each consumer's own config
+stays its own decision.
 
 ### Change default decision for review
 
 1. Raise the default of `limits.coverage.packetChanges`
    (`limit:packet.changes`) from 128 to 160 (K1). 160 is the largest round
    value at which every guarantee in force today still holds, apart from
-   the one cost named in K4.
+   the source-context reservation named in K4.
 2. Leave `limit:analysis.maxCalls` at its default (K2).
 3. Raise `limit:research.maxJsonEntries` from 1,000,000 to 1,250,000, so its
    stated basis holds at the new default (K3).
@@ -3376,13 +3379,16 @@ no problem at any of them.
 | Hard maximum of `limit:w2.npm.maxRetainedBytes` (and the other W2s) |  63.3 M |  58.8 M |  45.1 M |
 
 M is 10^6 bytes. The hard maxima of the other evidence byte shares fall by
-about 6% from 128 to 160, as the session share's does.
+6% to 7% from 128 to 160. The uv W2 cap's maximum is 1 M below the other W2
+caps' at each default.
 
 **The test suite at 160.** The suite was run in a scratch copy with only the
-change default at 160. 34 tests fail. Every failure but one pins the old
-default or a value derived from it. The exception is the source-context cap
-test (K4). The decision digest test at the change cap and the job timeout
-floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
+change default at 160; the failures are listed on #583. They pin the old
+default or a value derived from it, use 160 as an example setting above the
+default, or exceed a test-only constant. The exception is the source-context
+cap test (K4). The decision digest test at the change cap and the job timeout
+floor test (Job Timeout Input Amendment, J2) both pass. The digest test fails
+above 162 and the J2 test above 172.
 
 ### Change default current behavior
 
@@ -3391,7 +3397,7 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
   maximum, `limit:packet.changesMax`, was derived under D1(b).
 - T4 rejects a packet over the setting with `budget` on changes and never
   trims it, so the whole PR goes unreviewed.
-- 35 other register entries derive from it and follow it (section 5, Q1),
+- Other register entries derive from it and follow it (section 5, Q1),
   among them the packet floor, the unit expansion heap, the signals request
   ceilings, `limit:analysis.maxCallsMax` and `limit:context.maxDependencies`.
 - Two `safety` entries scale a measured rate per member by the setting in
@@ -3418,12 +3424,17 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
   - **The publish-time work cap.** `limit:research.maxWork` covers every
     read the publish-time request share allows, 2 × changes, as the
     Publish-Time Token Charge Amendment's H6 check requires. It holds up to
-    about 248. The share is
+    a default of 247. The share is
     `limit:evidence.allocation.signals.readers.publishTimes.maxRequests`.
 - **Heap.** `limit:packet.changesMax` is unchanged at 558, since none of its
   three terms depends on the default. `limit:packet.bytes` stays about 6.1
   times `limit:packet.floorBytes`. The expansion heap series measured 128
   and 192, so 160 is inside it.
+- **The relaunch heap.** `limit:runner.relaunchHeapBytes` is sized at the
+  defaults before the config is read. At 160 it falls by 2,097,152 bytes,
+  because `limit:runner.offHeapBytes` rises by about 2.24 MB. That lowers
+  the joint maximum `limit:runner.maxEvidenceRetainedBytes` by 76,343 bytes
+  even for a consumer who sets `packetChanges` (K4).
 - **Analysis CPU.** On the cost curve, 160 changes take about 29 s on a
   runner 10 times slower (19 s at 128), within `limit:analysis.maxAnalysisMs`.
 - **Findings.** At #276's rate of 192 findings for 105 members, 160 members
@@ -3436,13 +3447,16 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
 
 - On npm, decision units run close to one per change, and #579's 17 calls
   are ⌈131 ÷ 8⌉ at `limit:analysis.maxUnits`. At 160 a PR needs ⌈160 ÷ 8⌉ =
-  20 calls with no split. That leaves 12 of the cap for truncation splits.
+  20 calls with no split. That leaves 12 calls of the cap for truncation
+  splits, about 6 splits of first-level batches.
 - **Time.** Analysis may run until the caller deadline less
   `limit:analysis.publicationReserveMs`. At the default job timeout that is
   about 808 s after the job starts: `limit:job.window` less
   `limit:job.freshnessAllowance` and the reserve.
-  - **At #579's pace** (about 48 s a wave, analysis starting about 83 s in),
-    20 calls take 10 waves and end about 570 s in. The full cap of 32
+  - **At #579's pace** (about 48 s a wave), 20 calls take 10 waves and end
+    about 570 s in. That takes the 83 s outside the waves as the start of
+    analysis, measured from the start of the review step; it also holds
+    post-analysis work, so the estimate is conservative. The full cap of 32
     calls takes 16 waves and would end about 860 s in, a little past the
     cutoff.
   - **When evidence uses its whole deadline,** analysis still gets
@@ -3451,11 +3465,14 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
 
   So at 160 the split-free need fits at the default job timeout. The
   analysis deadline and the call cap bind at about the same point. A larger
-  default would only turn `call_budget` stops into `deadline` stops.
+  `maxCalls` default would only turn `call_budget` stops into `deadline`
+  stops.
 
-- At M1's slowest replies of 101 s, 533.5 s holds only 5 waves, or 10 calls.
-  If live replies slow toward that, a PR of 81 or more units ends with units
-  unassessed at any change default, and the review fails closed. Queued
+- At M1's slowest replies of 101 s, 533.5 s holds only 5 waves, or 10 calls,
+  when evidence uses its whole deadline; the 725 s left at #579's pace holds
+  7 waves, or 14 calls. If live replies slow toward that, a PR of more than
+  80 to 112 units ends with units unassessed at any change default, and the
+  review fails closed. Queued
   units end `unattempted`; calls in flight at the cutoff end `unavailable`
   with category `deadline`.
 
@@ -3472,6 +3489,9 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
 - 1,250,000 is still far below where harm begins, which the same reason
   puts near 18 million (JSON copying at a quarter of the evidence deadline
   on a runner 10 times slower).
+- By the same reason, the cap also bounds TOML entries in upstream
+  `pyproject.toml` reads and license-expression tokens, so those loosen by
+  the same factor, still far below the harm point.
 - Its boundary test moves to the new value.
 
 ### K4. What the new default costs
@@ -3480,8 +3500,21 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
   evidence): the evidence deadline, every evidence byte share and W2
   retained cap, concurrency from 8 to 7, and completion tokens. A consumer
   who set one of these above its new maximum, but no higher than its old
-  one, gets a `limits` config failure after the re-pin, even though they
-  never touched `packetChanges`.
+  one, gets a `limits` config failure after the re-pin. Leaving
+  `packetChanges` unset is enough to be affected.
+- **A consumer who set `packetChanges` is also reached, narrowly.** Section
+  5 says a default change reaches only consumers who left that setting
+  unset. The relaunch heap (K1) is sized at the defaults, so the joint
+  maximum of the evidence byte shares and W2 retained caps falls by 76,343
+  bytes for every consumer.
+  - A config within that margin of the joint maximum, such as a byte share
+    set to the maximum the guide prints, fails with `limits` on
+    `limit:runner.maxEvidenceRetainedBytes`, even with `packetChanges: 128`.
+  - For the evidence deadline, concurrency and completion tokens, setting
+    `packetChanges: 128` restores the old maxima. For the byte shares and
+    W2 retained caps it doesn't; the consumer lowers the share.
+  - This is a conflict with section 5 that the maintainer accepts by
+    approving this amendment, and K6 amends section 5 to name it.
 - **The decision digest on PRs of about 145 to 160 units.** The #412 replay's
   required body was 63,477 code units for 105 units, about 605 a unit. At
   that rate the normal comment passes `limit:comment.maxBodyCodeUnits` at
@@ -3497,12 +3530,14 @@ floor test (Job Timeout Input Amendment, J2) both pass. At 192, both fail.
   ids, an empty context reserves more than that cap above about 149
   dependencies. Since `limit:context.maxDependencies` follows the change
   setting, a context of 150 to 160 such dependencies is refused with
-  `budget` before any read. Real ids are much shorter than the cap, and
-  excerpts are opt-in.
+  `budget` before any read. That is a `context-failure`, so the review ends
+  `incomplete-evidence` with no comment. Real ids are much shorter than the
+  cap, and excerpts are opt-in.
   - The context cap test in `src/context.test.ts` (it admits a context of
     exactly the cap and drops the fact one byte past it) is restated at
-    the largest dependency count the cap admits. The worst case at the
-    change default is pinned as refused with `budget`.
+    the largest dependency count the cap admits, 149. That is the one test
+    whose input this amendment shrinks. The worst case at the change
+    default is pinned as refused with `budget`.
 - **Model cost.** A PR of 129 to 160 changes now spends model calls, up to
   the call cap, where today it spends none.
 
@@ -3519,8 +3554,8 @@ approved guarantees, and each needs its own decision:
 2. **J2's floor** fails above 172. Options: amend J2 so the floor case also
    lowers `packetChanges`, or add a change term to
    `limit:job.timeoutMinMinutes`.
-3. **The publish-time work cap** is smaller than the request share above
-   about 248. At 256, 511 reads of 6,781 work units each pass
+3. **The publish-time work cap** is smaller than the request share above a
+   default of 247. At 256, 511 reads of 6,781 work units each pass
    `limit:research.maxWork`, and H6's check cannot run. That needs H6
    re-specified or the work cap amended.
 4. **The source-context reservation** (K4) grows with every extra change.
@@ -3546,13 +3581,19 @@ maxima. That is a separate amendment, and this one does not depend on it.
     notes name every change to a configurable limit's default".
   - **D1(b).** "The default of `limit:packet.changes` is unchanged" gains a
     note that this amendment later raised it.
+  - **Adopter settings win.** "A change to a repository default reaches only
+    adopters who left that setting unset" gains an exception: a default
+    that moves the relaunch heap moves every consumer's joint evidence
+    maximum (K4).
 - Register text that states a value at the old default is restated at 160.
   No formula changes:
   - `limit:runner.unitExpansionHeapBytes` (its count of relationship
     limits);
   - the four signals reader request ceilings and the metadata byte share;
   - `limit:research.maxAttempts` and `limit:research.maxRetainedBytes`;
-  - `limit:context.maxDependencies`;
+  - `limit:context.maxDependencies`, and the effect of
+    `limit:context.maxSourceContextBytes`, whose stated margin under the
+    cap no longer holds (K4);
   - `limit:packet.findings`'s reason (K1);
   - `limit:packet.floorBytes` (its shape sizes) and section 5's Packet floor
     text;
@@ -3569,12 +3610,17 @@ maxima. That is a separate amendment, and this one does not depend on it.
   distinct proofs`, concurrency 8, 240 calls, the envelope snapshots in
   `src/budget.test.ts`, the schema and guide drift tests, the
   publish-time CPU literals, and test names that state a count. It also
-  covers tests that use 160 as an example adopter setting. It may raise a
+  covers tests that use 160 as an example adopter setting; a replacement
+  example stays strictly above the new default. It may raise a
   test-only constant, such as `advisoryTestLimits` or a test's byte totals,
   or a test timeout, stating why. It may not shrink a test's input or drop
   a boundary case.
-- The release notes for the re-pin name the new defaults and each lowered
-  hard maximum (section 5).
+- `scripts/limits/spec-allowlist.json`: this amendment's entries are
+  restated as a record of an approved change once it lands, and lines whose
+  values move are updated.
+- The release notes for the re-pin name the new defaults, each lowered hard
+  maximum, and the K4 note for consumers who set `packetChanges`
+  (section 5).
 
 ### Change default success criteria
 
@@ -3585,7 +3631,8 @@ maxima. That is a separate amendment, and this one does not depend on it.
 3. The worst-case decision digest at the change default fits the comment.
    A job timeout at the floor, with the evidence deadline and model timeout
    low and `packetChanges` unset, passes. The publish-time CPU check (H6)
-   runs at the default and passes.
+   runs at the default and passes, at the default and the longest evidence
+   deadline.
 4. The npm registry reader counts exactly 1,250,000 entries and refuses one
    more.
 5. At the widest ids, an empty source context at the change default is
@@ -3600,8 +3647,13 @@ maxima. That is a separate amendment, and this one does not depend on it.
      `callDurationsMs`, `maxSplitDepth` and the outcome. Where a comment or
      step summary was rendered, it also gives which one and its size.
    - It contains no payload, model text, excerpt or credential.
-   - A complete review or a published comment is not required.
-8. Release notes name the new defaults and each lowered hard maximum.
+   - The run renders a body, the normal comment or the decision digest; it
+     does not end `render-size` or `internal-failure`. A complete review or
+     a published comment is not required.
+8. Release notes name the new defaults, each lowered hard maximum, and
+   the K4 note for consumers who set `packetChanges`. A config test shows
+   the K4 case: with `packetChanges: 128` set, a byte share at the old joint
+   maximum fails with `limits` and one at the new joint maximum passes.
 9. Unchanged: `limit:packet.changesMax` and its formula, every other
    setting's default, `limit:packet.findings`, the comment contract, and
    T4's whole-packet rejection above the setting.
@@ -3634,8 +3686,11 @@ Verification on the implementation revision: `npm test -- --run`,
 1. **160 now, or K5 instead?** The recommendation is 160 now, with K5
    tracked as its own amendment if the maintainer wants more headroom.
 2. **Why did #579's live run end `incomplete-evidence`** with a ready packet
-   and all calls returned? This doesn't block the amendment, but criterion
-   7 records the outcome.
+   and all calls returned? If a fixed research share that doesn't scale with
+   the change count ran out, PRs of 129 to 160 changes will still fail
+   closed, now after spending model calls. The recommendation is to
+   diagnose it from the #583 record before approval; criterion 7 records
+   the outcome either way.
 
 ### Change default review record
 
@@ -3650,3 +3705,11 @@ Verification on the implementation revision: `npm test -- --run`,
   reservation, the test categories, restatement gaps and wording. This
   revision addresses them: it lowers the proposal to 160, rebuilds K2 from
   #579's live timings, amends section 5, and lists the tests.
+
+- **2026-12-20, second fresh-context review** of the 160 revision. It found
+  one blocking issue: the default change also lowers the joint evidence
+  maximum for consumers who set `packetChanges`, against section 5's
+  "Adopter settings win". It found ten non-blocking issues, among them the
+  outcome of #579's run, register text missed in K6, the H6 boundary (247,
+  not 248) and wording. This revision states the conflict in K1, K4 and K6,
+  adds it to criterion 8, and fixes the others.
