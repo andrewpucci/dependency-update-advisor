@@ -264,7 +264,9 @@ test('the reads: the empty packument, every crafted point, then each live packum
   await expect(async () => {
     for await (const _read of probeReads('/nonexistent-probe-directory')) void _read;
   }).rejects.toThrow();
-});
+  // It counts and reads every crafted point, about 1 s alone and 2.6 s in CI: the default 5 s
+  // timed out under a loaded runner.
+}, 30_000);
 
 test('the reader returns a time for every crafted shape, in both chunk sizes', async () => {
   for (const shape of [...TOKEN_DENSE_SHAPES, ...BYTE_HEAVY_SHAPES])
