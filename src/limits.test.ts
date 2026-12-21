@@ -1031,6 +1031,17 @@ test('an external checked date one day past UTC today is rejected', () => {
   expect(externalProblems([external({ checked: '2026-11-22' })], '2026-11-22', [])).toEqual([]);
 });
 
+test('every measured command that runs an npm script names a package.json script', () => {
+  // A measured value is reproducible only if its command exists; a measured command that names no
+  // npm script (a gh call or a test run) is checked by review instead.
+  const missing = [...REGISTER.values()].flatMap(({ id, basis }) => {
+    if (basis.kind !== 'measured') return [];
+    const script = /^npm run ([\w:-]+)/.exec(basis.command)?.[1];
+    return script === undefined || PACKAGE_SCRIPTS.includes(script) ? [] : [`${id}: ${script}`];
+  });
+  expect(missing).toEqual([]);
+});
+
 test('a probe command must be npm run of a package.json script with no arguments', () => {
   const probe = (command: string) =>
     external({ probe: { command, repositoryType: 'private, user-owned, github.com' } });

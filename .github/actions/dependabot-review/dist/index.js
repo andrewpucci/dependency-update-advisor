@@ -4984,6 +4984,33 @@ const DEFINITIONS = [
 		test: "tests/probe-publication/run.test.ts > the register write cap covers the longest run"
 	},
 	{
+		id: "probe.responseSize.fieldChars",
+		value: 65536,
+		unit: "count",
+		protects: "Writes the PR body and commit message the watch reads carry at their platform maximum, so the probe measures the largest PR and run responses GitHub returns.",
+		basis: {
+			kind: "safety",
+			reason: "G1 Task 3's capture (#564): GitHub accepted a PR body of 65,536 characters and refused a 262,144-byte body with 422, and cut a run's head_commit.message to about 65,536 bytes even from a 4 MiB commit message. A longer field is not stored whole, so it cannot make a larger PR or run response."
+		},
+		effect: "The probe's corpus command prints each character class this many characters long, for the PR bodies and commit messages prepared by hand.",
+		test: "tests/probe-response-size/core.test.ts > the corpus fields are fieldChars characters in every class"
+	},
+	{
+		id: "probe.responseSize.writeIntervalMs",
+		value: 1e3,
+		unit: "milliseconds",
+		protects: "Keeps the probe's comment creates and deletes under GitHub's secondary rate limits, so a run is not cut short or flagged as abuse.",
+		basis: {
+			kind: "external",
+			url: "https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#pause-between-mutative-requests",
+			checked: "2026-12-19",
+			platformValue: 1e3,
+			margin: "none: GitHub's guidance is to wait at least one second between POST, PATCH, PUT, or DELETE requests, and the probe waits exactly that"
+		},
+		effect: "The probe waits this long before every comment create or delete after its first, and sends them one at a time.",
+		test: "tests/probe-response-size/run.test.ts > comment writes wait for the full pause between them"
+	},
+	{
 		id: "probe.batching.maxRequests",
 		value: 1500,
 		unit: "count",

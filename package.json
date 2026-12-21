@@ -16,6 +16,7 @@
     "probe:publication": "node scripts/probe-publication/run.ts",
     "probe:osv-latency": "node scripts/probe-research-timing/run.ts osv",
     "probe:upstream-throughput": "node scripts/probe-research-timing/run.ts upstream",
+    "probe:response-size": "node scripts/probe-response-size/run.ts",
     "probe:runner-memory": "node scripts/probe-runner-memory/run.ts",
     "probe:runtime-baseline": "node scripts/probe-runtime-baseline/run.ts",
     "probe:token-length": "node scripts/probe-token-length/run.ts",
