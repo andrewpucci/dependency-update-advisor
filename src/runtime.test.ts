@@ -774,6 +774,24 @@ test('limits.evidenceBytes.snapshot below its default: the snapshot bytes stop a
 
 const WATCH_REPOSITORY = Object.freeze({ id: 101, owner: 'example', name: 'consumer' });
 
+test("the watch share runs to the job window, past the snapshot's own time bound", async () => {
+  // The watch runs while evidence and the model work, long after the snapshot's bound has passed.
+  let clock = limit('github.totalTimeoutMs');
+  const transport = createGithubTransport({
+    token: 'read-token',
+    now: () => clock,
+    startedAt: 0,
+    fetch: async () => new Response('{}'),
+  });
+  expect(limit('github.totalTimeoutMs')).toBeLessThan(jobWindowMs());
+  await expect(transport.watch.readRun(repo, 401)).resolves.toMatchObject({ kind: 'available' });
+  clock = jobWindowMs();
+  await expect(transport.watch.readRun(repo, 401)).resolves.toEqual({
+    kind: 'unavailable',
+    reason: 'budget',
+  });
+});
+
 test("the watch share is its own: refused past its size, apart from the checkpoints' share", async () => {
   // G1 requirement 15: the watch's reads never spend the checkpoints' freshness share, and its own
   // share refuses a read past freshness.watch.maxRequests without sending it.

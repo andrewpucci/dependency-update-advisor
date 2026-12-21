@@ -157,7 +157,9 @@ function fakePublication(options: FakeOptions = {}) {
         },
       };
     },
-    spent: () => ({ ...used }),
+    exhausted: () =>
+      used.requests >= publicationLimits().maxRequests ||
+      used.bytes >= publicationLimits().maxTotalBytes,
   };
   return { transport, log, statuses };
 }
@@ -309,6 +311,31 @@ test('a failed step-summary write makes the status failure, never success', asyn
   expect(log).not.toContain('create success');
   expect(result).toMatchObject({
     comment: { kind: 'recorded' },
+    summary: 'failed',
+    status: { kind: 'published', receipt: { state: 'failure' } },
+  });
+});
+
+test('a step summary over its limit is not written, and the status is failure', async () => {
+  // At the limit it is written; one byte over, the write is never called (G1 Testing Strategy).
+  const max = limit('github.stepSummary.maxBytes');
+  const written: number[] = [];
+  const write = async (text: string) => {
+    written.push(Buffer.byteLength(text));
+  };
+  const atLimit = await publication(
+    handoffOf('complete', 'success', 'eligible', { summary: 'x'.repeat(max) }),
+    {},
+    write,
+  );
+  expect(atLimit.result).toMatchObject({ summary: 'written' });
+  const over = await publication(
+    handoffOf('complete', 'success', 'eligible', { summary: 'x'.repeat(max + 1) }),
+    {},
+    write,
+  );
+  expect(written).toEqual([max]);
+  expect(over.result).toMatchObject({
     summary: 'failed',
     status: { kind: 'published', receipt: { state: 'failure' } },
   });

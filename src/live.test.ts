@@ -50,7 +50,11 @@ type Sent = Readonly<{ origin: string; method: string; path: string; token: stri
 type Status = Record<string, unknown> & { id: number; state: string; description: string };
 type Comment = Record<string, unknown> & { id: number; body: string };
 /** Answers a request before the fake does, or returns undefined to let it answer. */
-type Intercept = (request: Sent, body: unknown) => Response | Promise<Response> | undefined;
+type Intercept = (
+  request: Sent,
+  body: unknown,
+  init: RequestInit,
+) => Response | Promise<Response> | undefined;
 
 /**
  * T1's and the snapshot's fake GitHub (the startup fixture), plus the App identity reads, the head's
@@ -86,7 +90,7 @@ function liveGithub(
     };
     sent.push(request);
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
-    const intercepted = options.intercept?.(request, body);
+    const intercepted = options.intercept?.(request, body, init);
     if (intercepted) return intercepted;
     await options.hold?.(request);
     const app = request.token === APP_TOKEN;
@@ -1435,4 +1439,179 @@ test("SIGINT, then SIGTERM while the attempt's failure write is held, then that 
   expect(code).toBe(EXIT_CODE.cancelled);
   expect(failures).toBe(1);
   expect(states(github)).toEqual(['pending']);
+});
+
+test('signal during analysis: the evidence work stops, and the cancelled line names analysis', async () => {
+  // The signal lands at the snapshot's first tree read. The aborted pipeline sends no evidence
+  // read after it, even once the attempt and the drain are over.
+  let send: () => void = () => undefined;
+  let signalledAt = -1;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) => {
+      if (signalledAt < 0 && request.path.includes('/git/trees/')) {
+        signalledAt = github.sent.length;
+        send();
+      }
+      return undefined;
+    },
+  });
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+  await pause(60);
+  expect(stderr).toEqual(['dependabot-review: job cancelled at analysis; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(states(github)).toEqual(['pending', 'failure']);
+  const evidence = /\/git\/|\/files$|dependency-graph/u;
+  expect(github.sent.slice(signalledAt).filter(({ path }) => evidence.test(path))).toEqual([]);
+});
+
+test('signal while the step summary is written: the cancelled line names summary', async () => {
+  // The fixture's review has no summary; the real hand-off gains one, as a model review has.
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async (input) => ({
+    ...(await realRunReview(input)),
+    summary: 'Review summary',
+  }));
+  let send: () => void = () => undefined;
+  const github = liveGithub();
+  const { code, stderr } = await live(github, {
+    signal: (fire) => (send = fire),
+    writeStepSummary: async () => {
+      send();
+      await pause(10);
+    },
+  });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at summary; status failure.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+});
+
+test("the attempt's deciding read finds another writer: the exclusion line, and no failure write", async () => {
+  let send: () => void = () => undefined;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: ({ method, path }) => {
+      if (method === 'POST' && path === `${REPO}/issues/42/comments`) {
+        github.statuses.unshift({
+          ...github.statuses[0]!,
+          id: 699,
+          description: 'Review in progress (CI run 401, attempt 2)',
+          created_at: '2026-12-20T10:59:00Z',
+        });
+        send();
+      }
+      return undefined;
+    },
+  });
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+  expect(stderr).toEqual([
+    "dependabot-review: another writer changed this review's status; nothing more was published.",
+  ]);
+  expect(code).toBe(EXIT_CODE.lost);
+  expect(writes(github).filter((entry) => entry.endsWith(`/statuses/${HEAD}`))).toHaveLength(1);
+});
+
+test("the attempt's requests end with the cancel grace, not the request timeout", async () => {
+  // The failure write hangs until its request is cut. The clock stands 20 ms before the grace
+  // ends, so the transport cuts it then; at the full request timeout the test would time out.
+  let clock = 1_000;
+  let send: () => void = () => undefined;
+  const github = liveGithub({
+    intercept: (request, body, init) => {
+      if (request.method === 'POST' && request.path === `${REPO}/issues/42/comments`) {
+        send();
+        clock += limit('runner.cancelGraceMs') - 20;
+      }
+      if (!isStatusWrite(request, body, 'failure')) return undefined;
+      return new Promise<Response>((_resolve, reject) =>
+        init.signal?.addEventListener('abort', () => reject(new DOMException('cut', 'AbortError'))),
+      );
+    },
+  });
+  const started = Date.now();
+  const { code, stderr } = await live(github, {
+    now: () => clock,
+    signal: (fire) => (send = fire),
+  });
+  expect(Date.now() - started).toBeLessThan(2_000);
+  expect(stderr).toEqual(['dependabot-review: job cancelled at comment; status not recorded.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(states(github)).toEqual(['pending']);
+}, 4_000);
+
+test("the attempt's failure carries the stale suffix when the previous comment is for an older head", async () => {
+  let send: () => void = () => undefined;
+  const github = liveGithub({
+    comments: [previousComment(NEXT)],
+    intercept: ({ method, path }) => {
+      if (['POST', 'PATCH'].includes(method) && path.includes('/comments')) send();
+      return undefined;
+    },
+  });
+  const { code } = await live(github, { signal: (fire) => (send = fire) });
+  expect(code).toBe(EXIT_CODE.cancelled);
+  expect(github.statuses[0]).toMatchObject({
+    state: 'failure',
+    description:
+      'Review unavailable or incomplete. Previous comment is stale (CI run 401, attempt 1)',
+  });
+});
+
+test('two managed comments: the duplicate IDs line follows the after-pending line', async () => {
+  const github = liveGithub({
+    comments: [previousComment(NEXT), { ...previousComment(NEXT), id: 791 }],
+  });
+  const { code, stderr } = await live(github);
+  expect(stderr).toEqual([
+    'dependabot-review: published complete at comment; analysis 0 calls, max split depth 0; status failure.',
+    'dependabot-review: duplicate managed comments 790, 791.',
+  ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
+});
+
+test.each([
+  ['ownership', { kind: 'not-eligible', reason: 'ownership' }],
+  ['handoff', { kind: 'failed', reason: 'handoff' }],
+] as const)(
+  'the pipeline ends unpublished at %s after pending: that stage on the after-pending line, after one attempt',
+  async (stage, ending) => {
+    vi.mocked(pipelineModule.runReview).mockImplementationOnce(async (input) => {
+      await realRunReview(input);
+      return ending as unknown as Awaited<ReturnType<typeof realRunReview>>;
+    });
+    const github = liveGithub();
+    const { code, stderr } = await live(github);
+    expect(stderr).toEqual([
+      `dependabot-review: publication failed at ${stage}; failure status recorded.`,
+    ]);
+    expect(code).toBe(EXIT_CODE.errorAfterPending);
+    expect(states(github)).toEqual(['pending', 'failure']);
+  },
+);
+
+test("publication's share runs out in T2's gate after the comment: the after-pending line at terminal", async () => {
+  // 18 requests end with T3's check after the comment write, so the publisher writes no terminal
+  // status; the attempt draws on the same share and is refused too.
+  const github = liveGithub();
+  const { code, stderr } = await live(github, { publicationRequests: 18 });
+  expect(stderr).toEqual([
+    'dependabot-review: publication failed at terminal; failure status not recorded.',
+  ]);
+  expect(code).toBe(EXIT_CODE.errorAfterPending);
+  expect(github.comments).toHaveLength(1);
+  expect(states(github)).toEqual(['pending']);
+});
+
+test('the step summary write fails: the recorded line names the summary stage', async () => {
+  vi.mocked(pipelineModule.runReview).mockImplementationOnce(async (input) => ({
+    ...(await realRunReview(input)),
+    summary: 'Review summary',
+  }));
+  const github = liveGithub();
+  const { code, stderr } = await live(github, {
+    writeStepSummary: async () => {
+      throw new Error('disk full');
+    },
+  });
+  expect(stderr).toEqual([
+    'dependabot-review: published complete at summary; analysis 0 calls, max split depth 0; status failure.',
+  ]);
+  expect(code).toBe(EXIT_CODE.recordedFailure);
+  expect(states(github)).toEqual(['pending', 'failure']);
 });

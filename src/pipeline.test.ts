@@ -2284,6 +2284,64 @@ test('stops a run when a newer CI attempt queues behind it, and skips the older 
   ).resolves.toEqual({ kind: 'skipped', reason: 'obsolete' });
 });
 
+test('the watch stops when evaluation ends: no check starts after the run returns', async () => {
+  const watch = watchOver();
+  const { input } = await setup({ evidence: 'changes' });
+  const result = await withValues(FAST_WATCH, () =>
+    runReview({
+      ...input,
+      watchReads: watch.reads,
+      model: gatedModel(input, () => until(() => watch.counts.checks >= 1)),
+    }),
+  );
+  expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+  const atEnd = watch.counts.checks;
+  await withValues(FAST_WATCH, () => pause(30));
+  expect(watch.counts.checks).toBe(atEnd);
+});
+
+test("the checks and the final check read from the freshness share, never the watch's", async () => {
+  // With no watch check allowed, a complete run and a causeless stale one leave the watch unread.
+  const watch = watchOver();
+  const { input } = await setup({ evidence: 'changes' });
+  await expect(
+    withValues({ ...FAST_WATCH, 'freshness.watchChecks': 0 }, () =>
+      runReview({ ...input, watchReads: watch.reads }),
+    ),
+  ).resolves.toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+  expect(watch.counts.reads).toBe(0);
+  // D1's session sees the head move and T1's final check names the cause, from its own share.
+  const healthy = (await setup()).input.githubFetch;
+  let sessionSawMove = false;
+  const moved = async (url: string, init: RequestInit) => {
+    if (new URL(url).pathname.endsWith('/pulls/42')) {
+      sessionSawMove = true;
+      const response = await healthy(url, init);
+      const body = (await response.json()) as { head: { sha: string } };
+      return Response.json({ ...body, head: { ...body.head, sha: NEXT } });
+    }
+    return healthy(url, init);
+  };
+  const stale = await setup({ githubFetch: moved });
+  const readPullRequest: typeof stale.input.eventReads.readPullRequest = async (repo, number) => {
+    const pr = (await stale.input.eventReads.readPullRequest(repo, number)) as {
+      head: { sha: string };
+    };
+    return sessionSawMove ? { ...pr, head: { ...pr.head, sha: NEXT } } : pr;
+  };
+  const unread = watchOver();
+  await expect(
+    withValues({ ...FAST_WATCH, 'freshness.watchChecks': 0 }, () =>
+      runReview({
+        ...stale.input,
+        eventReads: { ...stale.input.eventReads, readPullRequest },
+        watchReads: unread.reads,
+      }),
+    ),
+  ).resolves.toMatchObject({ kind: 'handed-off', outcome: 'stale', cause: 'head-moved' });
+  expect(unread.counts.reads).toBe(0);
+});
+
 test('the watch attempts exactly freshness.watchChecks checks while work stays pending', async () => {
   const watch = watchOver();
   const { input } = await setup({ evidence: 'changes' });

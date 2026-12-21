@@ -622,3 +622,56 @@ test('complete and abandon settle the in-process claim without a request', async
   await expect(github.store.read(claim)).resolves.toMatchObject({ kind: 'lost' });
   expect(github.log).toHaveLength(requests);
 });
+
+test('replay reaches a record created exactly when the source attempt started', async () => {
+  // The scan ends only at a record created before the cutoff, never at one created at it.
+  const github = fakeGithub({
+    statuses: [status({ seconds: 0 }), status({ seconds: -1, runAttempt: 2 })],
+  });
+  await expect(github.store.replay(IDENTITY, SOURCE_STARTED_MS)).resolves.toMatchObject({
+    state: 'claimed',
+  });
+});
+
+test('a record whose state is not the one its description names carries no claim', async () => {
+  // A success record with a pending description is no claim of this run, so replay sees none.
+  const github = fakeGithub({ statuses: [{ ...status(), state: 'success' }] });
+  await expect(github.store.replay(IDENTITY, SOURCE_STARTED_MS)).resolves.toMatchObject({
+    state: 'unseen',
+  });
+});
+
+test('a failed read after pending leaves the next confirm its lag re-read', async () => {
+  // The claim's post-pending read fails; the record is listed only after one lag. Only a read that
+  // completed counts as the first since pending, so the next confirm still waits and finds it.
+  let failNext = false;
+  const github = fakeGithub({
+    landing: 'lagged',
+    list: () => {
+      if (!failNext) return undefined;
+      failNext = false;
+      return { kind: 'unavailable', reason: 'timeout' };
+    },
+  });
+  await expect(github.store.replay(IDENTITY, SOURCE_STARTED_MS)).resolves.toMatchObject({
+    state: 'unseen',
+  });
+  // Before pending the claim's ownership read is in-process, so the first list read it makes is
+  // the one after the pending write.
+  failNext = true;
+  await expect(github.store.claim(binding(), REVIEWER)).resolves.toMatchObject({
+    kind: 'status-error',
+  });
+  await expect(github.store.confirm(ownedClaimFor(binding(), REVIEWER))).resolves.toEqual({
+    kind: 'owned',
+    identity: IDENTITY,
+    state: 'pending',
+  });
+  expect(github.log.filter((entry) => entry.startsWith('delay'))).toHaveLength(1);
+});
+
+test('replay refuses an identity for another repository', async () => {
+  const github = fakeGithub({ statuses: [status()] });
+  const other = Object.freeze([102, ...IDENTITY.slice(1)]) as ReviewIdentity;
+  await expect(github.store.replay(other, SOURCE_STARTED_MS)).rejects.toBeInstanceOf(ReadFailure);
+});

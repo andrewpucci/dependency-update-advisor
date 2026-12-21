@@ -47,6 +47,8 @@ export type PublicationTransport = Readonly<{
   freshnessReads: FreshnessReads;
   /** The requests and response bytes spent from the share so far. */
   spent: () => Readonly<{ requests: number; bytes: number }>;
+  /** Whether the share is spent, at this transport's own size: no further request would be sent. */
+  exhausted: () => boolean;
   /**
    * Starts G1 requirement 9's always-run attempt: from now on no request is refused or cut by the
    * job window, and each runs under the lesser of the request timeout and the cancel grace left.
@@ -67,6 +69,8 @@ type PublicationTransportDependencies = Readonly<{
   startedAt: number;
   /** The share's request count in place of the register's; the runner's tests inject a smaller one. */
   maxRequests?: number;
+  /** The share's bytes in place of the register's, which every legal path fits; tests inject less. */
+  maxTotalBytes?: number;
 }>;
 
 /** The ladder's sizes: each the one above divided by its smallest prime factor, down to 1. */
@@ -124,6 +128,14 @@ export function createPublicationTransport(
   dependencies: PublicationTransportDependencies,
 ): PublicationTransport {
   const used = { requests: 0, bytes: 0 };
+  /** The share's size: the register's, or what the caller injected. */
+  const share = () => {
+    const limits = publicationLimits();
+    return {
+      requests: dependencies.maxRequests ?? limits.maxRequests,
+      bytes: dependencies.maxTotalBytes ?? limits.maxTotalBytes,
+    };
+  };
   const started = dependencies.startedAt;
   let attemptGraceEndsAt: (() => number | undefined) | undefined;
 
@@ -149,11 +161,7 @@ export function createPublicationTransport(
   ): Promise<Sent> => {
     const limits = publicationLimits();
     const timeout = timeoutMs(limits.requestTimeoutMs);
-    if (
-      used.requests >= (dependencies.maxRequests ?? limits.maxRequests) ||
-      used.bytes >= limits.maxTotalBytes ||
-      timeout === null
-    )
+    if (used.requests >= share().requests || used.bytes >= share().bytes || timeout === null)
       return { kind: 'refused' };
     used.requests += 1;
     const controller = new AbortController();
@@ -172,7 +180,7 @@ export function createPublicationTransport(
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal,
       });
-      const left = limits.maxTotalBytes - used.bytes;
+      const left = share().bytes - used.bytes;
       const read = await boundedBody(response, Math.min(bound, left), controller.signal);
       // The bytes read up to the cut stay charged, even for a body that is refused.
       used.bytes += read.size;
@@ -361,6 +369,7 @@ export function createPublicationTransport(
         ),
     }),
     spent: () => Object.freeze({ ...used }),
+    exhausted: () => used.requests >= share().requests || used.bytes >= share().bytes,
     beginAttempt: (graceEndsAt) => {
       attemptGraceEndsAt = graceEndsAt;
     },

@@ -249,6 +249,55 @@ test.each([
   },
 );
 
+test("a comment page cut by the share's bytes ends the listing as budget, never resent smaller", async () => {
+  // Only a page over its own response bound walks the ladder; the share running out is final.
+  const three = [comment(1), comment(2), comment(3)];
+  const { sent, fetch } = fakeGithub(commentPages(three));
+  const transport = createPublicationTransport({
+    appToken: 'app-token',
+    githubToken: 'read-token',
+    fetch,
+    now: () => 0,
+    startedAt: 0,
+    maxTotalBytes: 40,
+  });
+  await expect(transport.listComments({ repository: REPOSITORY, pullNumber: 42 })).resolves.toEqual(
+    {
+      complete: false,
+      reason: 'budget',
+    },
+  );
+  expect(sent).toHaveLength(1);
+});
+
+test("a write whose response is cut by the share's bytes is refused, not an unreadable answer", async () => {
+  // An answer over its own bound is status 0; one cut because the share ran out is a refusal,
+  // which the publisher reads as the share being spent.
+  const { fetch } = fakeGithub(
+    () => new Response(JSON.stringify({ id: 1, body: 'x'.repeat(100) }), { status: 201 }),
+  );
+  const transport = createPublicationTransport({
+    appToken: 'app-token',
+    githubToken: 'read-token',
+    fetch,
+    now: () => 0,
+    startedAt: 0,
+    maxTotalBytes: 40,
+  });
+  await expect(
+    transport.createComment({ repository: REPOSITORY, pullNumber: 42, body: 'b' }),
+  ).rejects.toThrow('refused');
+  expect(transport.exhausted()).toBe(true);
+});
+
+test('a comment page with more items than it asked for is malformed', async () => {
+  const many = Array.from({ length: 101 }, (_, index) => comment(index + 1));
+  const { fetch } = fakeGithub(() => new Response(JSON.stringify(many), { status: 200 }));
+  await expect(
+    transportFor(fetch).listComments({ repository: REPOSITORY, pullNumber: 42 }),
+  ).resolves.toEqual({ complete: false, reason: 'malformed' });
+});
+
 test('refuses the publication request past its share without sending it', async () => {
   // G1 requirement 13: publication is a reader of its own. Exhausting its share leaves the
   // pipeline's freshness share, in its own transport, untouched.

@@ -1,5 +1,4 @@
 import { createOwnershipReader } from './adapters.js';
-import { publicationLimits } from './budget.js';
 import type { PublisherIdentity } from './claims.js';
 import { publishManagedComment, type CommentResult } from './comments.js';
 import type { ReviewBinding } from './event.js';
@@ -18,7 +17,7 @@ export type PublisherDependencies = Readonly<{
     | 'createComment'
     | 'updateComment'
     | 'freshnessReads'
-    | 'spent'
+    | 'exhausted'
   >;
   claims: Pick<ClaimStore, 'read' | 'confirm' | 'complete' | 'abandon'>;
   /** Writes the job's step summary; a throw is a failed write. */
@@ -65,11 +64,7 @@ export async function publishReview(
 ): Promise<PublicationResult> {
   const { binding, reviewer, claim, handoff } = request;
   let shareExhausted = false;
-  const spent = (): boolean => {
-    const used = deps.transport.spent();
-    const limits = publicationLimits();
-    return used.requests >= limits.maxRequests || used.bytes >= limits.maxTotalBytes;
-  };
+  const spent = (): boolean => deps.transport.exhausted();
   /** Refuses a write the share no longer covers before it reaches the transport. */
   const guarded =
     <A, R>(write: (value: A) => Promise<R>) =>
