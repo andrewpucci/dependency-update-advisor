@@ -28,16 +28,14 @@ status and remaining integration gates.
 
 ## Next action
 
-[#412](https://github.com/andrewpucci/dependency-update-advisor/issues/412)
-stays open: after the link and finding compaction (#551), the R1 replay's
-required brief is below the #348 baseline but over half the comment cap. The
-approved
-[closure basis revision](docs/specs/SPEC-comment-experience.md#closure-basis-revision-412)
-closes it on that replay instead of half the cap. The
+Run the R1 live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+Each change is accepted by a local R1 measurement or replay before any re-pin;
+the user waived it for the live re-pin on 2026-12-20, because the trial's
+success case checks a real comment on that revision. The
 [implementation project](https://github.com/users/andrewpucci/projects/2)
-holds the full working order. Each change is accepted by a local R1
-measurement or replay before any re-pin. The R1 live trial, adoption,
-parity, and cutover remain separate gates.
+holds the full working order. Adoption, parity, and cutover remain separate
+gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
 - Issues/PRs hold task results; `tasks/plan.md` is gitignored.
