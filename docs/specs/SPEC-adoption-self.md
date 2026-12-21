@@ -36,6 +36,11 @@ GitHub App token.
   Ask-first change that reopens that review.
 - No `policy` section: shared default verdict rules apply, recorded as the
   explicit policy choice. `context.sourceRoots` stays `["src"]`.
+- `limits.coverage.packetChanges` is raised above the default of
+  `limit:packet.changes` (user decision 2026-12-21, #288); the value is in
+  `.github/dependabot-review.json`. The default rejected grouped Dependabot PR
+  #579, whose 131 changes a local no-write run reviewed within the default
+  `limit:analysis.maxCalls`. Every other limit stays at its register default.
 - The Dependabot schedule and ecosystems already in `.github/dependabot.yml`
   are retained: npm and GitHub Actions, both at `/`, weekly on Tuesday at 09:00
   America/Los_Angeles. R1 reviews and records the rationale and changes no value.
@@ -128,6 +133,8 @@ The caller's filename may not equal the reusable workflow's
 Keep the caller declarative: full-SHA `uses`, explicit minimum `permissions`,
 three mapped secrets, no checkout, artifact, or cache, and no expression in
 `ci_workflow`.
+
+The live config adds the `limits.coverage.packetChanges` decision above.
 
 ```json
 {

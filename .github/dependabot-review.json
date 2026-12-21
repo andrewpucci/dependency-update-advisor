@@ -7,5 +7,10 @@
   "context": {
     "sourceRoots": ["src"],
     "sendSourceExcerptsToModel": false
+  },
+  "limits": {
+    "coverage": {
+      "packetChanges": 256
+    }
   }
 }
