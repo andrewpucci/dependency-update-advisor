@@ -379,6 +379,12 @@ By convention, specs are value-free: they cite a register entry as
   maintainer's request, and has had no fresh-context review: it charges each
   publish-time read, parser token and decoded byte at its measured cost, in
   whole millionths of a work unit, against the same cap.
+  A [change default amendment](SPEC-limit-register.md#change-default-amendment)
+  ([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583))
+  is a draft, not approved: it raises the default of
+  `limits.coverage.packetChanges`, with the two `safety` caps whose reasons
+  scale by it, so grouped Dependabot PRs such as #579 are reviewed without
+  consumer configuration. `limit:analysis.maxCalls` keeps its default.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution
   for O1 #23; renderer implementation is pending overall review and merge.
   No desktop or narrow preview yet includes the policy guide link.
