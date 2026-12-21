@@ -699,7 +699,7 @@ test('fails closed on an unreadable or malformed event without echoing it', asyn
 test('fails closed when the workflow cannot be verified', async () => {
   const github = liveGithub();
   const base = github.fetch;
-  const { stderr } = await start(
+  const { stderr, code } = await start(
     github,
     {},
     {
@@ -710,6 +710,9 @@ test('fails closed when the workflow cannot be verified', async () => {
     },
   );
   expect(stderr).toEqual(['dependabot-review: workflow could not be verified; no review ran.']);
+  // The job fails, and nothing was written: no claim is made for an unverified workflow.
+  expect(code).toBe(SETUP_FAILURE_EXIT_CODE);
+  expect(github.sent.filter(({ method }) => method !== 'GET')).toEqual([]);
 });
 
 test('reports an unexpected failure as an unclassified fixed stage with no error text', async () => {
@@ -927,10 +930,10 @@ test('the review runs with the job window of a lowered job timeout input', async
 test('startup refuses its workflow read past the window of a lowered job timeout input', async () => {
   // The event read takes longer than the lowered window but less than the default one.
   const late = (loweredWindow + limit('job.window')) / 2;
-  const at = (minutes: string) => {
+  const at = async (minutes: string) => {
     const clock = { now: 0 };
     const github = liveGithub();
-    return start(
+    const result = await start(
       github,
       { INPUT_JOB_TIMEOUT_MINUTES: minutes },
       {
@@ -941,11 +944,14 @@ test('startup refuses its workflow read past the window of a lowered job timeout
         },
       },
     );
+    return { ...result, writes: github.sent.filter(({ method }) => method !== 'GET') };
   };
   const lowered = await at(String(LOWERED_JOB_TIMEOUT));
   expect(lowered.stderr).toEqual([
     'dependabot-review: workflow could not be verified; no review ran.',
   ]);
+  expect(lowered.code).toBe(SETUP_FAILURE_EXIT_CODE);
+  expect(lowered.writes).toEqual([]);
   const unchanged = await at(String(limit('workflow.dependabotReview.review.timeoutMinutes')));
   expect(unchanged.stderr).not.toContain(
     'dependabot-review: workflow could not be verified; no review ran.',
