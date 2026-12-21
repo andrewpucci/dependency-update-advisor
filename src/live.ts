@@ -32,7 +32,7 @@ import { createPublicationTransport, type PublicationTransport } from './publica
 import type { ClaimStore, OwnedClaim, ReviewerRun } from './review.js';
 import { createGithubTransport, resolveWorkflow, type LiveRuntime } from './runtime.js';
 import { createGithubSnapshotReads } from './snapshot.js';
-import type { ExecutionState, StatusResult } from './status.js';
+import { acknowledged, type ExecutionState, type StatusResult } from './status.js';
 
 export type LiveDependencies = Readonly<{
   runtime: LiveRuntime;
@@ -153,7 +153,13 @@ export async function runLiveReview(dependencies: LiveDependencies): Promise<num
         pendingSent = true;
         stage = 'pending';
       } else terminalSent = request.state;
-      return mainWrite(publication.createStatus)(request);
+      const sent = mainWrite(publication.createStatus)(request);
+      if (request.state === 'pending') return sent;
+      // Acknowledged as written: no always-run attempt follows, even before T2's check returns.
+      return sent.then((response) => {
+        if (acknowledged(response, request)) terminalConfirmed = true;
+        return response;
+      });
     },
     createComment: mainWrite(publication.createComment),
     updateComment: mainWrite(publication.updateComment),

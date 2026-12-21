@@ -309,26 +309,29 @@ test('a second signal starts no second attempt', async () => {
   expect(after.filter((entry) => entry === `GET ${REPO}/commits/${HEAD}/statuses`)).toHaveLength(5);
 });
 
-test('no failure after a confirmed success, even when a signal follows', async () => {
+test('signal during the check after a confirmed success: no attempt, no failure, the job fails as cancelled', async () => {
+  // The success write was acknowledged, so the attempt must not run: no failure write and no
+  // deciding read (one would find success and write nothing, so only the request log shows it).
   let send: () => void = () => undefined;
-  let successes = 0;
-  const github = liveGithub({
-    intercept: ({ method, path }, body) => {
-      if (
-        method === 'POST' &&
-        path === `${REPO}/statuses/${HEAD}` &&
-        (body as { state: string }).state === 'success'
-      )
-        successes += 1;
+  const github: ReturnType<typeof liveGithub> = liveGithub({
+    intercept: (request) => {
+      if (isPr(request) && states(github).at(-1) === 'success') send();
       return undefined;
     },
   });
-  const run = live(github, { signal: (fire) => (send = fire) });
-  const { code } = await run;
-  send();
-  expect(code).toBe(0);
-  expect(successes).toBe(1);
+  const { code, stderr } = await live(github, { signal: (fire) => (send = fire) });
+  expect(stderr).toEqual(['dependabot-review: job cancelled at terminal; status success.']);
+  expect(code).toBe(EXIT_CODE.cancelled);
   expect(states(github)).toEqual(['pending', 'success']);
+  const successAt = github.sent.findLastIndex(
+    ({ method, path }) => method === 'POST' && path === `${REPO}/statuses/${HEAD}`,
+  );
+  // The signal lands at T2's PR read; the ownership read after it, and any deciding read, are
+  // never sent.
+  expect(github.sent.slice(successAt + 1).map(({ path }) => path)).toEqual([
+    `${REPO}/actions/runs/401`,
+    `${REPO}/pulls/42`,
+  ]);
 });
 
 test('a rerun after a completed failure writes nothing and fails with the new-CI-attempt line', async () => {
@@ -1335,14 +1338,22 @@ test('signal during the lag re-read: the cut wait leaves the deciding read its o
   });
   const { code, stderr } = await live(github, {
     signal: (fire) => (send = fire),
+    // The first lag wait ends by itself 30 ms after the signal; cut, it sends no re-read.
     delay: async () => {
       delays += 1;
-      if (delays === 1) {
-        send();
-        await pause(30);
-      }
+      if (delays !== 1) return;
+      send();
+      await pause(30);
     },
   });
+  await pause(60);
+  // After pending: the check's first read (its wait then cut), the deciding read and its lag
+  // re-read, and T2's gate reads before and after the failure write. A re-read once the cut
+  // wait ends would add one.
+  const pendingAt = github.sent.findIndex(
+    ({ method, path }) => method === 'POST' && path === `${REPO}/statuses/${HEAD}`,
+  );
+  expect(github.sent.slice(pendingAt + 1).filter(isStatusList)).toHaveLength(5);
   expect(stderr).toEqual(['dependabot-review: job cancelled at pending; status failure.']);
   expect(code).toBe(EXIT_CODE.cancelled);
   expect(states(github)).toEqual(['pending', 'failure']);

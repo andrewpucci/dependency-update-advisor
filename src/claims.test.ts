@@ -545,6 +545,9 @@ test("confirm with this run's record not listed and another identity newest is a
   const github = fakeGithub();
   const claim = await claimed(github);
   github.hideOwn(Number.POSITIVE_INFINITY);
+  // Two App records of other identities: the older one is reached after the newest, where only
+  // this run's own record may report lost.
+  github.prepend(status({ runAttempt: 3, seconds: 150 }));
   github.prepend(status({ runAttempt: 2, seconds: 200 }));
   await expect(github.store.confirm(claim)).resolves.toEqual({ kind: 'error', identity: IDENTITY });
 });

@@ -209,7 +209,8 @@ function requestFor(input: Input, binding: ReviewBinding): StatusRequest {
   });
 }
 
-function acknowledged(value: unknown, request: StatusRequest): StatusReceipt | null {
+/** The receipt for a write GitHub acknowledged as this request, or null. */
+export function acknowledged(value: unknown, request: StatusRequest): StatusReceipt | null {
   if (!record(value) || value.status !== HTTP_STATUS.created || !record(value.data)) return null;
   const data = value.data;
   if (

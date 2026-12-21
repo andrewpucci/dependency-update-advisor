@@ -221,6 +221,34 @@ test('reads a status list page and says whether another follows', async () => {
   });
 });
 
+test.each([
+  ['a Link part that does not parse', 'not a link'],
+  [
+    'a next page on another origin',
+    `<https://example.com/repositories/101/commits/${HEAD}/statuses?per_page=100&page=2>; rel="next"`,
+  ],
+  [
+    'a next page at another size',
+    `<${ORIGIN}/repositories/101/commits/${HEAD}/statuses?per_page=30&page=2>; rel="next"`,
+  ],
+  [
+    'a next page that is not the following one',
+    `<${ORIGIN}/repositories/101/commits/${HEAD}/statuses?per_page=100&page=5>; rel="next"`,
+  ],
+])(
+  'reads a status page with %s as malformed, never as the end of the list',
+  async (_name, link) => {
+    // Read as the end, a truncated list could let replay report unseen (G1 requirement 4).
+    const { fetch } = fakeGithub(
+      () => new Response(JSON.stringify([{ id: 1 }]), { status: 200, headers: { link } }),
+    );
+    await expect(transportFor(fetch).listStatuses(REPOSITORY, HEAD, 1)).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'malformed',
+    });
+  },
+);
+
 test('refuses the publication request past its share without sending it', async () => {
   // G1 requirement 13: publication is a reader of its own. Exhausting its share leaves the
   // pipeline's freshness share, in its own transport, untouched.
