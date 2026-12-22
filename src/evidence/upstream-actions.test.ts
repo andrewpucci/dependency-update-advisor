@@ -1,6 +1,8 @@
 import { expect, test } from 'vite-plus/test';
 import { collectActionResearch } from './upstream-actions.js';
 import { createUpstreamReader } from './upstream-read.js';
+import { researchShares } from '../budget.js';
+import { limit } from '../limits.js';
 import type { PacketChange, ActionsSide } from '../schema.js';
 import { collectAdvisoryActions } from '../../tests/parity/advisories.js';
 import { enrichUpstream } from './upstream.js';
@@ -503,5 +505,86 @@ test('moving a selected version tag preserves an independent exact-SHA compariso
       reasons: ['conflict'],
     }),
   );
+  opened.reader.close();
+});
+
+// A pinned Action whose release list is past the candidate cap can't be mapped to a version, but
+// its comparison is still exact evidence, so the refused list must not use up the shared requests.
+test('an Action with more releases than the candidate cap still gets its comparison', async () => {
+  const cap = limit('research.maxTagCandidates');
+  const base = 'b'.repeat(40);
+  const calls: string[] = [];
+  const opened = createUpstreamReader(
+    {
+      ...limits,
+      maxTagCandidates: cap,
+      maxResponseBytes: 500_000,
+      maxRequests: researchShares({
+        direct: 1,
+        transitive: 0,
+        added: 0,
+        removed: 0,
+        eligible: { malware: 0, publishTimes: 0, registry: 0, metadata: 0, upstream: 1 },
+      }).upstream.maxRequests,
+    },
+    {
+      now: () => 0,
+      fetch: async (url) => {
+        calls.push(url);
+        const u = new URL(url),
+          path = u.pathname.replace('/repos/fixture/action', '');
+        if (!path) return Response.json({ id: 101, private: false, full_name: 'fixture/action' });
+        if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
+        if (path === `/compare/${base}...${sha}`)
+          return Response.json({
+            base_commit: { sha: base },
+            merge_base_commit: { sha: base },
+            status: 'ahead',
+            ahead_by: 1,
+            behind_by: 0,
+            total_commits: 1,
+            commits: [{ sha, commit: { message: 'Change' } }],
+            files: [{ filename: 'index.js', patch: '+change' }],
+          });
+        const tag = path.split('/git/ref/tags/')[1];
+        if (tag)
+          return Response.json({
+            ref: 'refs/tags/' + tag,
+            object: { type: 'commit', sha: 'd'.repeat(40) },
+          });
+        if (path !== '/releases') return Response.json({}, { status: 404 });
+        const perPage = Number(u.searchParams.get('per_page')),
+          page = Number(u.searchParams.get('page')),
+          start = (page - 1) * perPage;
+        const items = Array.from({ length: Math.min(perPage, cap + 1 - start) }, (_, i) => ({
+          id: start + i + 1,
+          tag_name: `v1.0.${start + i}`,
+          draft: false,
+          published_at: '2026-10-01T00:00:00Z',
+          name: `v1.0.${start + i}`,
+          body: 'Notes.',
+          html_url: `https://github.com/fixture/action/releases/tag/v1.0.${start + i}`,
+        }));
+        const next = `https://api.github.com/repositories/101/releases?per_page=${perPage}&page=${page + 1}`;
+        return Response.json(
+          items,
+          start + perPage > cap ? {} : { headers: { link: `<${next}>; rel="next"` } },
+        );
+      },
+    },
+  );
+  if (opened.kind !== 'ready') throw new Error('reader');
+  const { change } = fixture();
+  const update = {
+    ...change,
+    kind: 'update',
+    from: { ...(change.to as ActionsSide), ref: base },
+  } as PacketChange;
+  const result = await collectActionResearch(update, opened.reader);
+  expect(result.research).toMatchObject({ status: 'available', reasons: [] });
+  expect(
+    result.research.attempts.filter((a) => a.stage === 'mapping').map((a) => a.reasons),
+  ).toEqual([['budget'], ['budget']]);
+  expect(calls.filter((url) => url.includes('/git/ref/tags/'))).toEqual([]);
   opened.reader.close();
 });

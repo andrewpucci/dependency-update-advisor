@@ -99,13 +99,18 @@ export async function matchingReleases(
 ) {
   const matches: { version: string; tag: string; data: Readonly<Record<string, unknown>> }[] = [];
   const seen = new Set<string>();
-  let candidates = 0;
+  const items: unknown[] = [];
   await forEachRelease(reader, repository, async (item) => {
     reader.spend(1);
-    requireUpstream(++candidates <= reader.limits.maxTagCandidates, 'budget');
+    requireUpstream(items.length < reader.limits.maxTagCandidates, 'budget');
+    items.push(item);
+  });
+  // Each release costs a tag read, so none is sent until the whole list fits the cap: a refused
+  // list must leave the reader's requests to the comparison and to later members.
+  for (const item of items) {
     const match = await releaseAtCommit(repository, sha, item, seen, tags, reader);
     if (match) matches.push(match);
-  });
+  }
   return matches;
 }
 async function mapping(

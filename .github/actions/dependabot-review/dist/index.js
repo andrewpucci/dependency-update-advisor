@@ -24146,13 +24146,16 @@ async function releaseAtCommit(repository, sha, item, seen, tags, reader) {
 async function matchingReleases(repository, sha, tags, reader) {
 	const matches = [];
 	const seen = /* @__PURE__ */ new Set();
-	let candidates = 0;
+	const items = [];
 	await forEachRelease(reader, repository, async (item) => {
 		reader.spend(1);
-		requireUpstream(++candidates <= reader.limits.maxTagCandidates, "budget");
+		requireUpstream(items.length < reader.limits.maxTagCandidates, "budget");
+		items.push(item);
+	});
+	for (const item of items) {
 		const match = await releaseAtCommit(repository, sha, item, seen, tags, reader);
 		if (match) matches.push(match);
-	});
+	}
 	return matches;
 }
 async function mapping(instance, side, observed, tags, reader) {
