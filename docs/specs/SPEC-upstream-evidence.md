@@ -1269,11 +1269,11 @@ answered ones. Approving it approves that reading.
 
 - The comparison row fix in
   [PR #587](https://github.com/andrewpucci/dependency-update-advisor/pull/587).
-- A paging fix, not yet written. GitHub's `Link` header names the next page
-  `/repositories/<id>/…`; the upstream reader expects `/repos/<owner>/<name>/…`
-  and refuses it as `conflict`. Checked 2026-12-21 against the release lists of
-  five public repositories. Comparisons use the same check, so one longer than
-  a page would be `failed` under rule 2.
+- The paging fix in
+  [PR #589](https://github.com/andrewpucci/dependency-update-advisor/pull/589).
+  Without it, the upstream reader refuses GitHub's next-page links as
+  `conflict`, so a comparison longer than a page would be `failed` under
+  rule 2.
 
 ### Success criteria
 
