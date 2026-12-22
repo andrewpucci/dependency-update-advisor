@@ -556,8 +556,9 @@ reads fit their bounds, are
    that re-pins first gets no review and no status until the permission is
    accepted. [Adoption setup](../adoption-setup.md) lists Pull requests with
    its purpose (the managed comment on the pull request), removes it from
-   the permissions not to add, and tells an existing installation to approve
-   the new permission before re-pinning.
+   the permissions not to add, makes the install step's final review allow
+   Issues, Pull requests and Commit statuses as write-capable, and tells an
+   existing installation to approve the new permission before re-pinning.
 4. **Caller unchanged.** The caller's `GITHUB_TOKEN` permissions, secrets and
    trigger do not change. The only consumer change is the App permission in
    item 3 and the re-pin.
@@ -614,9 +615,10 @@ differ:
   `permission-pull-requests`" and "set `permission-pull-requests` to
   `read`".
 - `docs/adoption-setup.md` lists Issues, Pull requests and Commit statuses,
-  each Read and write with its purpose; Pull requests is no longer among the
-  permissions not to add; and the setup tells an existing installation to
-  approve the new permission before the caller is re-pinned.
+  each Read and write with its own purpose; Pull requests is no longer among
+  the permissions not to add; the install step's final permission review
+  names all three as the write-capable ones; and the setup tells an existing
+  installation to approve the new permission before the caller is re-pinned.
 - On R1, after its App accepts the permission and the caller is re-pinned,
   a rerun of the trial's success case posts the managed comment. This is
   #288's success case, not a test of this change, and it is recorded there.
