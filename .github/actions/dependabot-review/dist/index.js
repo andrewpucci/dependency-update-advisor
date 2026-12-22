@@ -19441,7 +19441,12 @@ function githubTarget(value) {
 	if (["compare", "releases"].includes(String(value.resource))) requireUpstream((value.resource === "compare" ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(value.perPage), "unsupported");
 	return value;
 }
-function githubNext(link, original) {
+/**
+* Whether a paged read's link header names the next page, which must be `original` one page on.
+* GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+* its own repository read reported; a link by name is accepted too.
+*/
+function githubNext(link, original, repository, id) {
 	if (!link || !/rel="next"/u.test(link)) return false;
 	const matches = [...link.matchAll(/<([^>]+)>;\s*rel="next"/gu)];
 	requireUpstream(matches.length === 1, "conflict");
@@ -19449,7 +19454,9 @@ function githubNext(link, original) {
 	expected.searchParams.set("page", String(Number(expected.searchParams.get("page")) + 1));
 	next.searchParams.sort();
 	expected.searchParams.sort();
-	requireUpstream(next.href === expected.href, "conflict");
+	const byName = GITHUB_API_ORIGIN + "/repos/" + repository + "/";
+	const byId = id === void 0 ? null : expected.href.replace(byName, GITHUB_API_ORIGIN + "/repositories/" + id + "/");
+	requireUpstream(next.href === expected.href || next.href === byId, "conflict");
 	return true;
 }
 function upstreamGithubUrl(t) {
@@ -19577,6 +19584,8 @@ var Reader = class {
 	retained = 0;
 	effort = 0;
 	nextPages = /* @__PURE__ */ new Map();
+	/** Each repository's id, by lowercased name, as its own repository read reported it. */
+	repositoryIds = /* @__PURE__ */ new Map();
 	pages = 0;
 	/** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
 	graphqlSpent = false;
@@ -19637,6 +19646,7 @@ var Reader = class {
 		this.failures.clear();
 		this.npmRetained.clear();
 		this.nextPages.clear();
+		this.repositoryIds.clear();
 	}
 	spend(amount) {
 		requireUpstream(Number.isSafeInteger(amount) && amount >= 0);
@@ -19826,7 +19836,9 @@ var Reader = class {
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
 		requireUpstream(isPlainObject(data));
-		this.nextPages.set(url, githubNext(response.headers.get("link"), url));
+		const name = t.repository.toLowerCase();
+		if (t.resource === "repository" && Number.isSafeInteger(data.id)) this.repositoryIds.set(name, Number(data.id));
+		if (t.page !== void 0) this.nextPages.set(url, githubNext(response.headers.get("link"), url, t.repository, this.repositoryIds.get(name)));
 		if (t.resource !== "ref") this.remember(url, data);
 		return data;
 	}

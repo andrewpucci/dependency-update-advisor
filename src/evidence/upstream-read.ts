@@ -310,7 +310,17 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
     );
   return value as unknown as GithubUpstreamTarget;
 }
-function githubNext(link: string | null, original: string) {
+/**
+ * Whether a paged read's link header names the next page, which must be `original` one page on.
+ * GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+ * its own repository read reported; a link by name is accepted too.
+ */
+function githubNext(
+  link: string | null,
+  original: string,
+  repository: string,
+  id: number | undefined,
+) {
   if (!link || !/rel="next"/u.test(link)) return false;
   const matches = [...link.matchAll(/<([^>]+)>;\s*rel="next"/gu)];
   requireUpstream(matches.length === 1, 'conflict');
@@ -319,7 +329,12 @@ function githubNext(link: string | null, original: string) {
   expected.searchParams.set('page', String(Number(expected.searchParams.get('page')) + 1));
   next.searchParams.sort();
   expected.searchParams.sort();
-  requireUpstream(next.href === expected.href, 'conflict');
+  const byName = GITHUB_API_ORIGIN + '/repos/' + repository + '/';
+  const byId =
+    id === undefined
+      ? null
+      : expected.href.replace(byName, GITHUB_API_ORIGIN + '/repositories/' + id + '/');
+  requireUpstream(next.href === expected.href || next.href === byId, 'conflict');
   return true;
 }
 export function upstreamGithubUrl(t: GithubUpstreamTarget) {
@@ -481,6 +496,8 @@ class Reader {
   private retained = 0;
   private effort = 0;
   private readonly nextPages = new Map<string, boolean>();
+  /** Each repository's id, by lowercased name, as its own repository read reported it. */
+  private readonly repositoryIds = new Map<string, number>();
   private pages = 0;
   /** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
   private graphqlSpent = false;
@@ -543,6 +560,7 @@ class Reader {
     this.failures.clear();
     this.npmRetained.clear();
     this.nextPages.clear();
+    this.repositoryIds.clear();
   }
   spend(amount: number) {
     requireUpstream(Number.isSafeInteger(amount) && amount >= 0);
@@ -770,7 +788,15 @@ class Reader {
     );
     const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
     requireUpstream(isPlainObject(data));
-    this.nextPages.set(url, githubNext(response.headers.get('link'), url));
+    const name = t.repository.toLowerCase();
+    if (t.resource === 'repository' && Number.isSafeInteger(data.id))
+      this.repositoryIds.set(name, Number(data.id));
+    // GitHub also pages a large commit's file list, which no unpaged read here uses.
+    if (t.page !== undefined)
+      this.nextPages.set(
+        url,
+        githubNext(response.headers.get('link'), url, t.repository, this.repositoryIds.get(name)),
+      );
     if (t.resource !== 'ref') this.remember(url, data);
     return data;
   }

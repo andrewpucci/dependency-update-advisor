@@ -121,7 +121,7 @@ function releaseListing(count: number) {
       fetch: async (url) => {
         const u = new URL(url),
           path = u.pathname.replace('/repos/fixture/orbit', '');
-        if (!path) return Response.json({ private: false, full_name: 'fixture/orbit' });
+        if (!path) return Response.json({ id: 101, private: false, full_name: 'fixture/orbit' });
         if (path !== '/releases') return Response.json({}, { status: 404 });
         const perPage = Number(u.searchParams.get('per_page'));
         const page = Number(u.searchParams.get('page'));
@@ -131,8 +131,8 @@ function releaseListing(count: number) {
           (_, i) => release(start + i),
         );
         if (start + perPage >= count) return Response.json(items);
-        const next = new URL(url);
-        next.searchParams.set('page', String(page + 1));
+        // GitHub names the next page by repository id.
+        const next = `https://api.github.com/repositories/101/releases?per_page=${perPage}&page=${page + 1}`;
         return Response.json(items, { headers: { link: `<${next}>; rel="next"` } });
       },
     },
