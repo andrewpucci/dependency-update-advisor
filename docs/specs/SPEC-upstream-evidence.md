@@ -1166,7 +1166,7 @@ upstream gap and 4 had none:
 
 | What the lookup found                                       | Changes |
 | ----------------------------------------------------------- | ------- |
-| No published release under the names this spec allows        | 74      |
+| No published release under the names this spec allows       | 74      |
 | A tag, but its manifest has another name or version         | 49      |
 | The right release, but its notes are longer than an excerpt | 1       |
 | No answer: timeout, rate limit, budget, or refused response | 0       |
