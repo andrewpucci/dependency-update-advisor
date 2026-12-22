@@ -434,6 +434,73 @@ in issue #14 or its PR. Keep revision-specific results out of durable specs;
 distinguish CI merge revisions from PR heads. Documentation checks do not
 verify the collector or packet amendment.
 
+## Unchanged Overrides Amendment
+
+**Status: draft, 2026-12-21.** Not approved for planning. It is approved
+separately from the
+[Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment);
+the R1 live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+needs both.
+
+### Problem
+
+N1 marks a root `unsupported` when its manifest has an `overrides` field,
+whatever the field says. That is a required inventory gap, so every npm review
+in such a repository ends `incomplete-evidence`. This repository's own manifest
+has one override, so none of its npm updates can get a successful review.
+
+N1 inventories installed instances from the lockfile's `packages` table, where
+npm has already applied the overrides. Their exact versions and sources are
+there to read. What N1 can't read from the lockfile is the override itself:
+checked 2026-12-21, this repository's lock root entry doesn't record it.
+
+### Contract
+
+1. A root whose base and head manifests both have `overrides`, with deeply
+   equal JSON values, gets no gap for that field. Object key order doesn't
+   matter.
+2. A root whose `overrides` differ between the two sides, including a field
+   added or removed, keeps the `unsupported` gap. So does a value that isn't
+   an object, or a side whose manifest couldn't be read. A changed
+   resolution-affecting field stays a visible gap.
+3. `workspaces`, `peerDependenciesMeta`, `bundleDependencies`, and
+   `bundledDependencies` keep their gap, with or without `overrides`.
+4. Every other check stays: manifest and lock-root declarations must agree,
+   and each instance needs an exact version and source.
+5. [N2](SPEC-npm-relationships.md) doesn't use an edge into a package that any
+   override key names, at any nesting depth, to prove a relationship. Such a
+   member stays standalone. A key's version selector is ignored, so the rule
+   covers every version of that name.
+
+An addition or removal of a whole root has no second manifest to compare, so
+rule 2 applies and the gap stays.
+
+### Text this changes
+
+- "Manifest and Lockfile Contract" above: `overrides` leaves the list of
+  layouts with `unsupported` coverage when rule 1 holds.
+- [SPEC-npm-relationships](SPEC-npm-relationships.md): its `overrides`
+  exclusion narrows to the edges in rule 5.
+
+### Success criteria
+
+- Equal overrides on both sides give complete npm coverage; the same fixture
+  has a gap on `main`.
+- A changed value, an added field, a removed field, a non-object value, and an
+  unreadable side each keep the gap.
+- Each other field in rule 3 keeps the gap when `overrides` is also present.
+- An overridden package's instance keeps its exact version in the inventory,
+  and an edge into it proves no relationship.
+
+### Evidence
+
+Diagnosis run, 2026-12-21, on
+[#579](https://github.com/andrewpucci/dependency-update-advisor/pull/579) with
+nothing published: ignoring the field changed npm coverage from `partial` to
+`complete`. Decision units and model calls did not change. That run did not
+apply rules 2 or 5.
+
 ## Boundaries and Approval
 
 - **Always:** Use immutable D1 evidence; preserve nullable sides, declaration

@@ -1142,3 +1142,165 @@ can reverse any of them in review.
    measured case shows the commit messages are not enough.
    - **Decided 2026-12-12: not now, as recommended.** The boundaries keep
      it Ask first.
+
+## Answered Release Lookup Amendment
+
+**Status: draft, 2026-12-21.** Not approved for planning. It changes what
+complete upstream coverage means, which this spec leaves Ask first. It is
+approved separately from the
+[Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment);
+the R1 live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+needs both.
+
+### Problem
+
+A review succeeds only when every changed npm and uv package has complete
+upstream evidence. In practice that means published notes, tied to that exact
+package, short enough to keep whole. Many packages can never meet that, and
+rerunning doesn't help.
+
+[#579](https://github.com/andrewpucci/dependency-update-advisor/pull/579)
+shows it. In a diagnosis run on 2026-12-21, 124 resolved changes had an
+upstream gap and 4 had none:
+
+| What the lookup found                                       | Changes |
+| ----------------------------------------------------------- | ------- |
+| No published release under the names this spec allows        | 74      |
+| A tag, but its manifest has another name or version         | 49      |
+| The right release, but its notes are longer than an excerpt | 1       |
+| No answer: timeout, rate limit, budget, or refused response | 0       |
+
+The counts cover the release and comparison lookups, the only ones that can
+produce complete evidence. Each got an answer, yet the status says the review
+failed, the same as if GitHub had been down. The later in-range stage did stop
+on its release cap for many changes, but it can only add partial context. The
+run published nothing and used a local copy with both prerequisites below and
+the `overrides` gap ignored.
+
+### Contract
+
+The rule: **a required lookup that got no answer blocks a successful review; an
+answer of "no usable notes" doesn't.** The gap stays visible either way.
+
+1. Each npm and uv change gets one upstream disposition, set where the lookup
+   happens:
+
+   | Disposition | Meaning                                                                                                                  | Blocks success |
+   | ----------- | ------------------------------------------------------------------------------------------------------------------------ | -------------- |
+   | `reviewed`  | Upstream evidence is `available`, as today.                                                                              | No             |
+   | `clipped`   | The exact release was proven and its notes read in full; only the kept excerpt is shortened to `limit:packet.textBytes`. | No             |
+   | `none`      | Every allowed tag was looked up, and none exists or none has a published release with notes.                             | No             |
+   | `unlinked`  | A tag exists, but the manifest at its commit doesn't prove it is this package and version.                               | No             |
+   | `failed`    | Anything else.                                                                                                           | Yes            |
+
+2. `failed` is the default. It covers `timeout`, `rate_limit`, `permission`,
+   `budget`, `malformed`, and `unknown`; a tag that moved between reads; a
+   release whose identity contradicts its tag; incomplete pages; unreadable
+   registry metadata; and a package whose repository is missing, renamed, or
+   not on public GitHub. A packet without a disposition counts as `failed`.
+3. One failure is enough. If any lookup that decides the disposition failed,
+   the result is `failed`, even when another candidate gave a clear answer.
+4. Only the registry metadata, target release, and comparison stages decide.
+   The in-range and changelog stages can only add partial context, so their
+   failures are recorded but don't change the disposition. When the target
+   release is `reviewed` or `clipped`, a later comparison can't undo that.
+5. The disposition can't be inferred from today's reason codes. `conflict`
+   means both a different manifest and a moved tag, and `truncated` means both
+   a shortened excerpt and an incomplete response. The code that detects each
+   case sets it.
+6. The change keeps its `partial` or `unavailable` status, reasons, sources,
+   and attempts. It is still an evidence gap, so the `incompleteEvidence`
+   verdict still limits the recommendation; by default that is
+   `merge_with_followups`. No release text is attributed to an `unlinked`
+   package.
+7. A review with only `clipped`, `none`, and `unlinked` gaps can publish
+   `success`. Its comment must not say plain "Complete": it says the lookups
+   finished and how many packages have no reviewed notes. Each such package
+   says which case applies, and its next action is to read the project's own
+   notes, not to rerun CI.
+8. The status and the comment use one shared check, so they can't disagree.
+
+Nothing else relaxes. Vulnerability, malware, install-script, and inventory
+gaps, unresolved units, and every Actions gap block success as before.
+
+### Relation to the "Never" boundary
+
+This spec says never to "imply an unavailable source was reviewed, or lower
+T4/fail-secure gates". Rules 6 and 7 keep the first part. The second needs the
+user's decision: success becomes reachable for packages whose notes nobody
+read. The amendment keeps the gate against failed lookups and removes it for
+answered ones. Approving it approves that reading.
+
+### Alternatives considered
+
+- **Better lookups only.** Most of these packages have an npm provenance
+  attestation that names a build commit, and that commit usually carries a tag
+  with notes. Using it would add real evidence. It can't be the whole fix: on
+  #579, 37 changes have notes longer than an excerpt and 2 have no notes at
+  all.
+- **Require notes for direct dependencies only.** #579's three direct
+  updates still fail, each for a different reason: long notes, no
+  attestation, and no release.
+- **Make upstream evidence optional.** Simpler, but a rate limit or an outage
+  would then look like a finished review, and the verdict limit in rule 6
+  would go away.
+- **Keep the rule as it is.** Grouped npm updates in this repository would
+  keep failing, and the live trial's success case would need a hand-picked PR.
+
+### Text this changes
+
+- This spec: "Packet Projection and Coverage" and the two boundaries above.
+- [SPEC-shared-review](SPEC-shared-review.md) requirement 5: `failure` for
+  required evidence applies to a `failed` disposition.
+- [SPEC-execution-status](SPEC-execution-status.md),
+  [SPEC-review-orchestration](SPEC-review-orchestration.md), and
+  [SPEC-decision-units](SPEC-decision-units.md): "incomplete required
+  evidence" and "required gap" get the same meaning where they decide the
+  status.
+- [SPEC-decision-brief](SPEC-decision-brief.md): the evidence line and next
+  actions in rule 7.
+- [SPEC-review-config](SPEC-review-config.md): no config field changes a
+  disposition. Local policy still can't turn `failed` into success.
+- [SPEC-review-packet](SPEC-review-packet.md): the upstream entry carries the
+  disposition. This is a packet contract change.
+
+### Prerequisites
+
+- The comparison row fix in
+  [PR #587](https://github.com/andrewpucci/dependency-update-advisor/pull/587).
+- A paging fix, not yet written. GitHub's `Link` header names the next page
+  `/repositories/<id>/…`; the upstream reader expects `/repos/<owner>/<name>/…`
+  and refuses it as `conflict`. Checked 2026-12-21 against the release lists of
+  five public repositories. Comparisons use the same check, so one longer than
+  a page would be `failed` under rule 2.
+
+### Success criteria
+
+- Fixtures for `reviewed`, `clipped`, `none`, and `unlinked` can each reach
+  `success`; on `main`, only `reviewed` does.
+- Each cause in rule 2 has a fixture that ends in `failure`, as does a mix of
+  one failed and one answered candidate.
+- A manifest mismatch and a moved tag, both `conflict` today, end differently.
+- A failed in-range or changelog stage alone doesn't block success.
+- For each non-blocking case, the comment names the package and the case, and
+  never says plain "Complete".
+- Verdicts are the same as on `main` for every existing fixture.
+- A no-write run of #579 with both amendments and both prerequisites reaches
+  model analysis with no blocking evidence gap. This doesn't promise a
+  successful review: that also needs every unit assessed by the model.
+
+### Deferred
+
+- **Attestation and `gitHead` lookups.** Worth their own amendment: they add
+  an endpoint and requests. Their data must be called registry-reported until
+  signatures are verified.
+- Longer excerpts, new tag naming rules, following renamed repositories, and
+  hosts other than GitHub.
+- Actions references. No Actions gap was measured here.
+
+### Open question
+
+Rule 2 blocks a package with no public GitHub repository, because the reader
+can't tell a missing link from a wrong one. No change in #579 is in that case.
+If it turns out to be common, it would fail those reviews on every run.
