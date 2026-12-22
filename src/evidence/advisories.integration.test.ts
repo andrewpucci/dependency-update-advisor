@@ -442,6 +442,38 @@ test.each([false, true])(
   },
 );
 
+test.each([
+  ['no version, as GitHub writes it', 'pkg:npm/fixture-anchor', 1],
+  ['another package', 'pkg:npm/unrelated', 0],
+])('a removed comparison row whose link has %s', async (_name, link, findings) => {
+  const row = {
+    manifest: 'package-lock.json',
+    change_type: 'removed',
+    ecosystem: 'npm',
+    name: 'fixture-anchor',
+    version: '1.1.0',
+    package_url: link,
+    vulnerabilities: [
+      {
+        severity: 'high',
+        advisory_ghsa_id: syntheticAdvisory.ghsa_id,
+        advisory_url: syntheticAdvisory.html_url,
+        advisory_summary: syntheticAdvisory.summary,
+      },
+    ],
+  };
+  const f = await collectAdvisoryNpm('empty', 1, [row], { reverse: true });
+  const reader = createAdvisoryReader(advisoryTestLimits, {
+    now: () => 0,
+    fetch: viaAdvisoryHttp(async () => Response.json([])),
+  });
+  if (reader.kind !== 'ready') throw new Error('reader');
+  const out = await enrichAdvisories(f.input, { reader });
+  reader.close();
+  if (out.kind !== 'enriched') throw new Error('enrichment');
+  expect(out.findings).toHaveLength(findings);
+});
+
 test('actual N1 removals, declarations, and unchanged versions never create a missing-side claim', async () => {
   for (const options of [{ reverse: true }, { declaration: true }, {}]) {
     const f = await collectAdvisoryNpm('empty', 'reverse' in options ? 1 : 0, undefined, options);

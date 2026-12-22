@@ -765,6 +765,100 @@ test('ambiguous comparison rows stay unattributed without an inventory gap', asy
   accepted(result);
 });
 
+/** A row as GitHub's dependency comparison writes it; a removed row's link has no version. */
+function comparisonRow(change: 'added' | 'removed', name: string, version: string, link?: string) {
+  const purl = `pkg:npm/${name.replace('@', '%40')}`;
+  return {
+    change_type: change,
+    manifest: 'package-lock.json',
+    ecosystem: 'npm',
+    name,
+    version,
+    package_url: link ?? (change === 'added' ? `${purl}@${version}` : purl),
+  };
+}
+async function withRows(f: ReturnType<typeof fixture>, records: Record<string, unknown>[]) {
+  const read = f.session.readComparison;
+  Object.assign(f.session, { readComparison: async () => ({ ...(await read()), records }) });
+  return inventory(await collectNpmInventory(f.input, { session: f.session }));
+}
+
+test("GitHub's removed rows, whose links have no version, corroborate the base side", async () => {
+  const f = fixture();
+  for (const side of ['base', 'head'] as const)
+    lock(f, side).packages['node_modules/@scope/tool'] = pkg(
+      side === 'base' ? '2.0.0' : '2.1.0',
+      '@scope/tool',
+    );
+  const result = await withRows(f, [
+    comparisonRow('removed', 'widget', '1.0.0'),
+    comparisonRow('added', 'widget', '1.5.0'),
+    comparisonRow('removed', '@scope/tool', '2.0.0'),
+    comparisonRow('added', '@scope/tool', '2.1.0'),
+  ]);
+  expect(result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  expect(result.gaps).toEqual([]);
+  expect(result.comparison).toMatchObject({ status: 'available', reasons: [], recordCount: 4 });
+  expect(result.comparison.sourceIds).toHaveLength(4);
+  accepted(result);
+});
+
+test.each([
+  ['a removed row linking another package', 'removed', '1.0.0', 'pkg:npm/other'],
+  ['a removed row linking another version', 'removed', '1.0.0', 'pkg:npm/widget@9.9.9'],
+  ['a removed row with an empty version', 'removed', '1.0.0', 'pkg:npm/widget@'],
+  ['an added row whose link has no version', 'added', '1.5.0', 'pkg:npm/widget'],
+  ['a removed row for a version not in the lockfile', 'removed', '1.0.1', 'pkg:npm/widget'],
+] as const)('%s is still a conflict', async (_name, change, version, link) => {
+  const result = await withRows(fixture(), [comparisonRow(change, 'widget', version, link)]);
+  expect(result.gaps).toEqual([{ root: '.', side: null, path: null, reason: 'conflict' }]);
+  expect(result.coverage.reasons).toContain('conflict');
+  expect(result.comparison.sourceIds).toEqual([]);
+});
+
+/** Installs `real` in the slot of `widget`, as npm writes an alias in the lockfile. */
+function aliased() {
+  const f = fixture();
+  for (const side of ['base', 'head'] as const) {
+    const manifest = { dependencies: { widget: 'npm:real@^1' } };
+    f.files[`${side}:package.json`] = structuredClone(manifest);
+    lock(f, side).packages[''] = structuredClone(manifest);
+    lock(f, side).packages['node_modules/widget'] = {
+      ...pkg(side === 'base' ? '1.0.0' : '1.5.0', 'real'),
+      name: 'real',
+    };
+  }
+  return f;
+}
+
+test('rows that name an aliased package by its alias stay unattributed without a gap', async () => {
+  const result = await withRows(aliased(), [
+    comparisonRow('removed', 'widget', '1.0.0'),
+    comparisonRow('added', 'widget', '1.5.0'),
+  ]);
+  expect(result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  expect(result.gaps).toEqual([]);
+  // The rows link a different package, `widget`, so they corroborate nothing about `real`.
+  expect(result.comparison).toMatchObject({
+    status: 'partial',
+    reasons: ['conflict'],
+    sourceIds: [],
+  });
+  expect(result.sources.filter((s) => s.kind === 'comparison')).toEqual([]);
+  accepted(result);
+});
+
+test.each([
+  ['version', { version: '1.6.0' }],
+  ['manifest root', { manifest: 'nested/package-lock.json' }],
+  ['side', { change_type: 'removed' }],
+])("an alias row with another %s than the lockfile's is a conflict", async (_name, changed) => {
+  const row = { ...comparisonRow('added', 'widget', '1.5.0'), ...changed };
+  const result = await withRows(aliased(), [row]);
+  expect(result.gaps).toMatchObject([{ reason: 'conflict' }]);
+  expect(result.comparison.sourceIds).toEqual([]);
+});
+
 function jsonEntries(value: unknown): number {
   if (!value || typeof value !== 'object') return 0;
   const children = Object.values(value);

@@ -14,6 +14,7 @@ import type {
 import {
   byCodeUnit,
   capStopResult,
+  comparisonUrlMatches,
   freeze,
   isEvidencePath,
   isPlainObject,
@@ -643,14 +644,17 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
   const root = rootOf(row.manifest);
   const revision = row.change_type === 'added' ? 'head' : 'base';
   const side = revision === 'head' ? 'to' : 'from';
-  const matches = state.changes.filter(
+  const sameVersion = state.changes.filter(
     (c) =>
       c.ecosystem === 'npm' &&
       !('basis' in c) &&
       c[side]?.root === root &&
-      c[side]?.name === row.name &&
       c[side]?.version === row.version,
   );
+  const matches = sameVersion.filter((c) => (c[side] as NpmSide).name === row.name);
+  // GitHub names an aliased package by its alias, so the row's link names a different package.
+  const alias = (c: PacketChange) => slotName((c[side] as NpmSide).lockPath) === row.name;
+  if (!matches.length && sameVersion.some(alias)) return null;
   // GitHub reports one row per name@version, so duplicate installs leave the row unattributable.
   if (matches.length > 1) return null;
   need(matches.length === 1, 'conflict');
@@ -659,7 +663,8 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
   need('source' in instance && instance.source.kind === 'registry', 'unsupported');
   if (row.package_url !== undefined) {
     need(safeText(row.package_url));
-    need(decodeURIComponent(row.package_url) === `pkg:npm/${row.name}@${row.version}`, 'conflict');
+    const named = { ecosystem: 'npm', name: row.name, version: row.version } as const;
+    need(comparisonUrlMatches(row.package_url, named, revision === 'base'), 'conflict');
   }
   const id = 'npm:comparison:' + hash([c.id, revision]);
   if (!state.sources.some((s) => s.id === id))
