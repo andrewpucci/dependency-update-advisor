@@ -31,11 +31,11 @@ status and remaining integration gates.
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
 its success case waits on the draft
-[comment permission amendment](docs/specs/SPEC-reusable-workflow.md#pull-request-comment-permission-amendment).
-Each change is accepted by a local R1 measurement or replay before any re-pin;
-the user waived it for the live re-pin on 2026-12-20. The
-[implementation project](https://github.com/users/andrewpucci/projects/2)
-holds the working order. Adoption, parity, and cutover remain separate gates.
+[comment permission amendment](docs/specs/SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
+and the undiagnosed `incomplete-evidence` result on #288. A local R1
+measurement or replay accepts each change before any re-pin (waived once,
+2026-12-20). [Working order](https://github.com/users/andrewpucci/projects/2).
+Adoption, parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
 - Issues/PRs hold task results; `tasks/plan.md` is gitignored.

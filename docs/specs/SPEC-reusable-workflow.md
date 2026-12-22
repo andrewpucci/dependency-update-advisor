@@ -564,19 +564,41 @@ reads fit their bounds, are
    item 3 and the re-pin.
 5. **What the token can newly do.** GitHub's
    [App permissions data](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
-   lists, under Pull requests write: editing a pull request's title, body
-   and state; updating its branch; requesting reviewers; creating,
-   submitting and dismissing reviews, including approvals; and review
-   comments. Merging needs Contents write, which the token does not have.
-   An App's approving review can count toward a required-approval rule, so
-   a leaked token could approve a consumer's pull request. This amendment
-   accepts that risk because the token's exposure does not change:
-   requirement 7 keeps the private key in the token step and the token in
-   the reviewer step only; the token is revoked when the job ends; W2 keeps
-   it away from evidence collectors and the model adapter; and the
-   publisher's transport (`src/publication-transport.ts`) sends App-token
-   requests only as `GET`, `POST` and `PATCH` to its status, comment and App
-   routes. No reviewer code calls a pull-request write route.
+   lists these under Pull requests write, among others:
+   - opening pull requests, editing their title, body and state, and
+     updating their branches;
+   - requesting reviewers and Copilot reviews;
+   - creating, submitting and dismissing reviews, including approvals, and
+     writing review comments;
+   - editing and deleting conversation comments on a pull request, including
+     other people's, and changing its labels, assignees and lock.
+
+   Merging needs Contents write, which the token does not have. But an App's
+   approving review may count toward a required-approval rule, so a leaked
+   token might approve a consumer's pull request, and an approval on one with
+   auto-merge already enabled could lead to a merge.
+
+6. **Why that risk is accepted.** The token's exposure does not change.
+   Requirement 7 keeps the private key in the token step and the token in
+   the reviewer step only. The token is revoked when the job ends. W2 does
+   not pass it to evidence collectors or the model adapter. The publisher's
+   transport (`src/publication-transport.ts`) sends App-token requests only
+   to its status, comment and App routes: it calls no `/pulls` write route,
+   and no Pull requests write route other than comment create and update.
+   Two checks back this: the transport's method type allows only `GET`,
+   `POST` and `PATCH`, and `src/publication-transport.test.ts` ("sends the
+   App token only for its requests, and only to the fixed origin") pins the
+   credential, method and URL of the calls it makes. A new transport method
+   needs adding to that test. W2's separation is by not passing the value,
+   not by isolation: the token stays in the reviewer's environment for the
+   whole process, as it does today.
+7. **Re-pin gate.** [CONTEXT](../../CONTEXT.md) requires a local R1 measurement
+   or replay before any re-pin. The maintainer waived it for the live re-pin on
+   2026-12-20, because the trial's success case checks a real comment on that
+   revision. Neither check can observe an App permission, so this amendment
+   proposes waiving the gate for the re-pin that ships it. The waiver is the
+   maintainer's decision, separate from approving the amendment, and is not
+   given yet.
 
 **Text this amends,** each of which applies this amendment where they
 differ:
@@ -585,7 +607,11 @@ differ:
   `permission-*` keys; "both `permission-*` inputs are mandatory" in the
   **App token** bullet, which becomes all three; requirement 8; and Success
   Criterion 3, whose two-permission token is W1 #25's historical evidence.
-  R1's live rerun is the evidence for the three-permission token.
+  A comment posted by R1's live rerun shows that Pull requests write is
+  enough, not that the token holds nothing more; requirement 8's exact test
+  covers that. Also the **Action inputs** bullet's "the App token cannot read
+  pulls, runs, or contents": it can now read pulls, but not runs or contents,
+  so `github-token` is still needed.
 - [Shared-review requirement 4](SPEC-shared-review.md#requirements):
   the App token adds `Pull requests: write`, because GitHub checks that
   permission for a comment on a pull request.
@@ -612,8 +638,8 @@ differ:
   `permission-pull-requests` is removed or set to `read`. The app-token-scope
   test's name says three permissions, not two. The R8 row of the mutation
   table in [Testing Strategy](#testing-strategy) adds "drop
-  `permission-pull-requests`" and "set `permission-pull-requests` to
-  `read`".
+  `permission-pull-requests`", "set `permission-pull-requests` to `read`"
+  and "set `permission-issues` to `read`".
 - `docs/adoption-setup.md` lists Issues, Pull requests and Commit statuses,
   each Read and write with its own purpose; Pull requests is no longer among
   the permissions not to add; the install step's final permission review
@@ -628,11 +654,13 @@ differ:
 - Narrowing `permission-issues` to `read` or dropping it. The second
   reproduction suggests Pull requests `write` with Issues `read` is enough
   for a comment, but no source tested a comment with Pull requests `write`
-  and no Issues permission, and the App never comments on issues. A
-  commenter on discussion #207488 was refused setting labels on a pull
-  request with Issues `write` and Pull requests `read`, and succeeded with
-  Pull requests `write`, which points the same way. Narrowing
-  needs its own evidence.
+  and no Issues permission, and the App never comments on issues. For
+  labels, a commenter on discussion #207488 was refused with Issues `write`
+  and Pull requests `read`, and succeeded with only Pull requests `write`
+  declared, which leaves Issues at none. Narrowing needs its own evidence
+  for comments.
+- Clearing the App token from the reviewer's environment once startup has
+  read it. This is defense in depth and predates this amendment.
 - Naming the failing comment check on the exit line. A diagnostic like
   `comment: write` would have made this cause visible from R1's run. It is
   a separate change to the exit contract in
