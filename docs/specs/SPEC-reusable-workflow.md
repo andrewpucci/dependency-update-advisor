@@ -508,10 +508,10 @@ planning or implementation.
 wrote both commit statuses and then failed at the comment stage on a
 Dependabot pull request. The run's token had `Issues: write` and
 `Commit statuses: write`, and no Pull requests permission. Requirement 8 and
-[shared-review requirement 4](SPEC-shared-review.md#requirements) chose
-`Issues: write` for the managed comment because GitHub's
-[create-comment reference](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)
-says an App installation token needs at least one of `Issues: write` or
+[shared-review requirement 4](SPEC-shared-review.md#requirements) give the
+managed comment `Issues: write`, which is consistent with GitHub's
+[create-comment reference](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment):
+it says an App installation token needs at least one of `Issues: write` or
 `Pull requests: write`. GitHub's runtime does not behave that way on a pull
 request:
 
@@ -531,8 +531,9 @@ request:
 
 The reviewer's exit line names only the comment stage, not which comment
 check failed, so R1's run is consistent with this cause but does not by
-itself prove it. The comment-list and status reads it makes were checked
-against their bounds and fit.
+itself prove it. The run, and the check that its comment-list and status
+reads fit their bounds, are
+[recorded on #288](https://github.com/andrewpucci/dependency-update-advisor/issues/288#issuecomment-7934785041).
 
 **The change.**
 
@@ -546,16 +547,35 @@ against their bounds and fit.
    `write`, which is the combination this amendment ships. Narrowing Issues
    is deferred (below).
 3. **Consumer App setup.** A consumer's App needs **Pull requests: Read and
-   write** in addition to its current two permissions, and its installation
-   must accept the new permission. A token request that names a permission
-   the installation lacks fails at the app-token step, before the reviewer
-   starts, so a consumer that re-pins first gets no review and no status
-   until the permission is accepted. [Adoption setup](../adoption-setup.md)
-   lists the three permissions and drops Pull requests from its list of
-   permissions not to add.
+   write** in addition to Issues and Commit statuses, and its installation
+   must accept the new permission. The pinned
+   [`create-github-app-token` README](https://github.com/actions/create-github-app-token/blob/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc/README.md)
+   says a requested permission the installation does not have "will result
+   in an error", and that an account administrator must approve permissions
+   an App adds after installation. W1 has no always-run step, so a consumer
+   that re-pins first gets no review and no status until the permission is
+   accepted. [Adoption setup](../adoption-setup.md) lists Pull requests with
+   its purpose (the managed comment on the pull request), removes it from
+   the permissions not to add, and tells an existing installation to approve
+   the new permission before re-pinning.
 4. **Caller unchanged.** The caller's `GITHUB_TOKEN` permissions, secrets and
    trigger do not change. The only consumer change is the App permission in
    item 3 and the re-pin.
+5. **What the token can newly do.** GitHub's
+   [App permissions data](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
+   lists, under Pull requests write: editing a pull request's title, body
+   and state; updating its branch; requesting reviewers; creating,
+   submitting and dismissing reviews, including approvals; and review
+   comments. Merging needs Contents write, which the token does not have.
+   An App's approving review can count toward a required-approval rule, so
+   a leaked token could approve a consumer's pull request. This amendment
+   accepts that risk because the token's exposure does not change:
+   requirement 7 keeps the private key in the token step and the token in
+   the reviewer step only; the token is revoked when the job ends; W2 keeps
+   it away from evidence collectors and the model adapter; and the
+   publisher's transport (`src/publication-transport.ts`) sends App-token
+   requests only as `GET`, `POST` and `PATCH` to its status, comment and App
+   routes. No reviewer code calls a pull-request write route.
 
 **Text this amends,** each of which applies this amendment where they
 differ:
@@ -572,7 +592,8 @@ differ:
   already approved `Issues: write` permission. No broader publication
   permission ... is proposed").
 - [G1's objective](SPEC-review-publication.md#objective) and its
-  restatement in the [capability map](README.md)'s review-publication entry
+  restatement in the [capability map](README.md#spec-index)'s
+  review-publication entry
   ("with no new service, secret, App permission, or ... caller change"): the
   claim backend still needs none; the comment write needs this one.
 - [R1 Assumption 3](SPEC-adoption-self.md#assumptions-to-verify-during-inventory)
@@ -587,9 +608,15 @@ differ:
 
 - `tests/reusable-workflow.test.ts` expects the three `permission-*` keys,
   in both the exact-shape and the app-token-scope tests. Both fail when
-  `permission-pull-requests` is removed or set to `read`.
+  `permission-pull-requests` is removed or set to `read`. The app-token-scope
+  test's name says three permissions, not two. The R8 row of the mutation
+  table in [Testing Strategy](#testing-strategy) adds "drop
+  `permission-pull-requests`" and "set `permission-pull-requests` to
+  `read`".
 - `docs/adoption-setup.md` lists Issues, Pull requests and Commit statuses,
-  each Read and write.
+  each Read and write with its purpose; Pull requests is no longer among the
+  permissions not to add; and the setup tells an existing installation to
+  approve the new permission before the caller is re-pinned.
 - On R1, after its App accepts the permission and the caller is re-pinned,
   a rerun of the trial's success case posts the managed comment. This is
   #288's success case, not a test of this change, and it is recorded there.
@@ -597,13 +624,17 @@ differ:
 **Deferred.**
 
 - Narrowing `permission-issues` to `read` or dropping it. The second
-  reproduction suggests Pull requests `write` with Issues `read` is enough,
-  but no source tested Pull requests `write` with no Issues permission, and
-  the App never comments on issues. Narrowing needs its own evidence.
+  reproduction suggests Pull requests `write` with Issues `read` is enough
+  for a comment, but no source tested a comment with Pull requests `write`
+  and no Issues permission, and the App never comments on issues. A
+  commenter on discussion #207488 was refused setting labels on a pull
+  request with Issues `write` and Pull requests `read`, and succeeded with
+  Pull requests `write`, which points the same way. Narrowing
+  needs its own evidence.
 - Naming the failing comment check on the exit line. A diagnostic like
   `comment: write` would have made this cause visible from R1's run. It is
   a separate change to the exit contract in
-  [G1](SPEC-review-publication.md).
+  [G1](SPEC-review-publication.md#requirements).
 
 ## Handoff: not delivered by W1
 
