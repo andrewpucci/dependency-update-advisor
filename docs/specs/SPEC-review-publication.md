@@ -75,7 +75,9 @@ and the managed comment in the order T2 and T3 already define, rechecking
 freshness and ownership before and after every write. It also supplies the
 production `ClaimStore` that T1 and W2 require, built from GitHub state the
 reviewer already writes, with no new service, secret, App permission, or
-consumer caller change.
+consumer caller change. (The comment write does need one more App permission:
+[W1's amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment),
+#585.)
 
 The users are consumer maintainers, who see one advisory status and one
 managed comment per current PR head, and the R1 live trial, which needs a

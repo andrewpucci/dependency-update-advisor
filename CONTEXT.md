@@ -30,7 +30,7 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its success case waits on the draft
+its success case waits on a re-pin to the
 [comment permission amendment](docs/specs/SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
 and the undiagnosed `incomplete-evidence` result on #288. A local R1
 measurement or replay accepts each change before any re-pin (waived once,

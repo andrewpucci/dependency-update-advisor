@@ -400,10 +400,9 @@ By convention, specs are value-free: they cite a register entry as
   entry, named secrets, minimum permissions, `$/` action resolution, and no PR
   checkout, artifact, or cache. Transport, pagination, identity, and claim
   obligations that other specs assign to W1 are handed to W2 #26.
-  A draft
+  The approved
   [pull-request comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
-  (#288) would add `Pull requests: write` to the App token; it is not
-  approved.
+  (#585) adds `Pull requests: write` to the App token.
 - [Review orchestration](SPEC-review-orchestration.md) — approved for planning
   supporting contract for W2 #26 in `shared-review`, after the user approved
   its capability map and specification on 2026-11-08. It scopes the no-write,
@@ -459,7 +458,8 @@ By convention, specs are value-free: they cite a register entry as
   in `shared-review`, the gate for the R1 live trial. It specifies the
   publisher and a production claim store built on a per-PR Actions
   concurrency group and the `dependabot-review` status record, with no new
-  service, secret, App permission, or caller change. It amends
+  service, secret, or caller change; its comment write needs W1's
+  `Pull requests: write` amendment (#585). It amends
   shared-review, A1, W1, W2, T1, T2, T3, and the limit register.
 - [Advisory complexity review](SPEC-complexity-review.md) — user-requested
   supporting repository tooling contract; implemented and merged into `main`
