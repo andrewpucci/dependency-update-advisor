@@ -208,13 +208,16 @@ For Actions, use `published_at` from an attributable, non-draft
 [GitHub release](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name)
 for the recorded ref. Floating tags such as `v5` usually have no release of
 their own. In that case, use a non-draft release whose tag S2 proves
-resolves to the same commit as the recorded ref. When several qualify, use
-the earliest `published_at` and record the selected tag. Do not use
-`created_at`, tagger/commit time, the latest release, or a repository-root
-release for an unproven component. No attributable release means unchecked
-publish time; a SHA without an S2 mapping has no release publication time.
-Absent an equivalent supported deprecation marker, Actions deprecation is
-explicitly unsupported and unchecked.
+resolves to the same commit as the recorded ref and that names the mapped
+version. S2 finds those tags in the [repository's tag
+list](SPEC-upstream-evidence.md#tag-list-contract). When several qualify, use
+the earliest `published_at` and record the selected tag; if any of their
+releases can't be read, the publish time is unchecked. Do not use `created_at`,
+tagger/commit time, the latest release, or a repository-root release for an
+unproven component. No attributable release means unchecked publish time; a SHA
+without an S2 mapping has no release publication time. Absent an equivalent
+supported deprecation marker, Actions deprecation is explicitly unsupported and
+unchecked.
 
 Validate timestamps with explicit timezone and finite safe millisecond
 conversion. A future timestamp relative to the supplied evaluation time is

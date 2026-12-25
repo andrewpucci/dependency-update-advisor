@@ -1,8 +1,6 @@
 import type { PacketChange, ActionsSide, EvidenceReason } from '../schema.js';
-import { isPlainObject } from './common.js';
 import {
   requireUpstream,
-  upstreamText,
   UpstreamFailure,
   upstreamFailureReason,
   type UpstreamReader,
@@ -19,7 +17,7 @@ import {
   type ResearchAttempt,
 } from './upstream-github.js';
 import { compareUpstreamVersions } from './upstream-version.js';
-import { forEachRelease, readTagList } from './upstream-releases.js';
+import { readTagList } from './upstream-releases.js';
 
 export type ActionMappingDraft = Readonly<{
   tag: string;
@@ -33,8 +31,6 @@ export type ActionMappingDraft = Readonly<{
 }>;
 type ActionsChange = Extract<PacketChange, { ecosystem: 'actions' }>;
 type ObservedRef = { sha: string; namespace: string | null };
-/** Release-enumeration tag reads the publish time shares; proof rechecks stay fresh. */
-type TagReads = Map<string, Awaited<ReturnType<typeof resolveUpstreamRef>>>;
 export async function observeRef(
   repository: string,
   instance: ActionsSide,
@@ -66,58 +62,6 @@ export async function recheck(repository: string, observed: ObservedRef, reader:
     reader,
   );
   requireUpstream(collision.status === 'unavailable' && collision.reason === 'missing', 'conflict');
-}
-type ListedRelease = { version: string; tag: string; data: Readonly<Record<string, unknown>> };
-/** The published releases with one concrete version each, checked before any tag is read. */
-function versionedReleases(repository: string, items: readonly unknown[]): ListedRelease[] {
-  const listed = new Map<string, ListedRelease>();
-  for (const item of items) {
-    requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-    if (item.draft === true) continue;
-    const tag = item.tag_name,
-      version = tag.replace(/^v/u, '');
-    if (compareUpstreamVersions('npm', version, version) !== 0) continue;
-    requireUpstream(!listed.has(tag), 'conflict');
-    releaseIdentity(item, repository, tag);
-    listed.set(tag, { version, tag, data: item });
-  }
-  return [...listed.values()];
-}
-/**
- * The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
- * list fits the candidate cap and the reader can afford it.
- */
-export async function matchingReleases(
-  repository: string,
-  sha: string,
-  tags: TagReads,
-  reader: UpstreamReader,
-) {
-  const items: unknown[] = [];
-  await forEachRelease(reader, repository, async (item) => {
-    reader.spend(1);
-    requireUpstream(items.length < reader.limits.maxTagCandidates, 'budget');
-    items.push(item);
-  });
-  const releases = versionedReleases(repository, items);
-  const key = (tag: string) => repository + '\n' + tag;
-  const unread = releases
-    .filter((r) => !tags.has(key(r.tag)))
-    .map((r) => ({ kind: 'github', repository, resource: 'ref', ref: 'tags/' + r.tag }));
-  requireUpstream(reader.affords?.(unread) ?? true, 'budget');
-  const matches: ListedRelease[] = [];
-  for (const release of releases) {
-    const resolved =
-      tags.get(key(release.tag)) ??
-      (await resolveUpstreamRef(repository, 'tags/' + release.tag, reader));
-    tags.set(key(release.tag), resolved);
-    requireUpstream(
-      resolved.status === 'available',
-      resolved.status === 'unavailable' ? resolved.reason : 'unknown',
-    );
-    if (resolved.sha === sha) matches.push(release);
-  }
-  return matches;
 }
 /** A tag that names one full version, with or without a leading `v`, at the recorded commit. */
 export type VersionTag = Readonly<{ tag: string; version: string }>;

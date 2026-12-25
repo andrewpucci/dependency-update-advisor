@@ -24247,53 +24247,6 @@ async function recheck(repository, observed, reader) {
 	const collision = await resolveUpstreamRef(repository, opposite + observed.namespace.slice(observed.namespace.indexOf("/") + 1), reader);
 	requireUpstream(collision.status === "unavailable" && collision.reason === "missing", "conflict");
 }
-/** The published releases with one concrete version each, checked before any tag is read. */
-function versionedReleases(repository, items) {
-	const listed = /* @__PURE__ */ new Map();
-	for (const item of items) {
-		requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-		if (item.draft === true) continue;
-		const tag = item.tag_name, version = tag.replace(/^v/u, "");
-		if (compareUpstreamVersions("npm", version, version) !== 0) continue;
-		requireUpstream(!listed.has(tag), "conflict");
-		releaseIdentity(item, repository, tag);
-		listed.set(tag, {
-			version,
-			tag,
-			data: item
-		});
-	}
-	return [...listed.values()];
-}
-/**
-* The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
-* list fits the candidate cap and the reader can afford it.
-*/
-async function matchingReleases(repository, sha, tags, reader) {
-	const items = [];
-	await forEachRelease(reader, repository, async (item) => {
-		reader.spend(1);
-		requireUpstream(items.length < reader.limits.maxTagCandidates, "budget");
-		items.push(item);
-	});
-	const releases = versionedReleases(repository, items);
-	const key = (tag) => repository + "\n" + tag;
-	const unread = releases.filter((r) => !tags.has(key(r.tag))).map((r) => ({
-		kind: "github",
-		repository,
-		resource: "ref",
-		ref: "tags/" + r.tag
-	}));
-	requireUpstream(reader.affords?.(unread) ?? true, "budget");
-	const matches = [];
-	for (const release of releases) {
-		const resolved = tags.get(key(release.tag)) ?? await resolveUpstreamRef(repository, "tags/" + release.tag, reader);
-		tags.set(key(release.tag), resolved);
-		requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
-		if (resolved.sha === sha) matches.push(release);
-	}
-	return matches;
-}
 /**
 * The version tags the repository's whole tag list gives for `sha`, `v` tags first. They are
 * candidates only: `proveTag` must read the one that is used.
@@ -26908,24 +26861,28 @@ async function releaseTime(input, change, reader) {
 	requireUpstream(instance.action === repository, "unsupported");
 	await publicRepository(repository, reader);
 	const observed = await observeRef(repository, instance, reader);
-	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader);
-	requireUpstream(releases.length > 0, "missing");
-	requireUpstream(releases.some((r) => r.version === target.version), "conflict");
-	const dated = releases.map((release) => {
+	const tags = (await versionTags(repository, observed.sha, reader)).filter(({ version }) => version === target.version);
+	requireUpstream(tags.length > 0, "conflict");
+	const dated = [];
+	for (const { tag } of tags) {
+		const release = await readTagRelease(repository, tag, reader);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		if (release.kind === "none") continue;
 		const publishedAt = publishTimestamp(release.data.published_at, input.evaluationTime);
 		requireUpstream(publishedAt !== null, "conflict");
-		return {
-			...release,
-			publishedAt
-		};
-	});
+		dated.push({
+			tag,
+			publishedAt,
+			url: release.identity.url
+		});
+	}
+	requireUpstream(dated.length > 0, "missing");
 	dated.sort((a, b) => a.publishedAt - b.publishedAt || byCodeUnit$1(a.tag, b.tag));
 	const selected = dated[0];
-	const proof = await resolveUpstreamRef(repository, "tags/" + selected.tag, reader);
-	requireUpstream(proof.status === "available" && proof.sha === observed.sha, "conflict");
+	await proveTag(repository, selected.tag, observed.sha, reader);
 	await recheck(repository, observed, reader);
 	return {
-		url: releaseIdentity(selected.data, repository, selected.tag).url,
+		url: selected.url,
 		publishedAt: selected.publishedAt,
 		selectedTag: selected.tag,
 		commit: observed.sha
