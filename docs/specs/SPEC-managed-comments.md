@@ -53,8 +53,10 @@ fresh and owned. A complete `do_not_merge` brief can accompany execution success
   `main`. T3 must not treat that source as completed workflow integration.
 - [W1 #25](https://github.com/andrewpucci/dependency-update-advisor/issues/25)
   supplies the repository-scoped installation
-  token with the already approved `Issues: write` permission. No broader
-  publication permission or token access for analysis is proposed.
+  token with the approved `Issues: write` and, since
+  [#585](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment),
+  `Pull requests: write` permissions. No broader publication permission or
+  token access for analysis is proposed.
 - [W2 #26](https://github.com/andrewpucci/dependency-update-advisor/issues/26)
   supplies exclusive durable ownership, trusted App identity, confirmed
   pending status, and the publication-ready result for this exact binding.
