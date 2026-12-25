@@ -24378,7 +24378,7 @@ async function compareActionFallback(change, observed, mappings, research, reade
 		await finalRefChecks(change, observed, mappings, research, reader);
 	}
 }
-/** The commit each side's ref names, or why it couldn't be read. */
+/** The commit each side's ref names; `refOf` throws why a side's couldn't be read. */
 async function observeSides(change, reader) {
 	const observed = /* @__PURE__ */ new Map();
 	const unobserved = /* @__PURE__ */ new Map();
@@ -24392,9 +24392,14 @@ async function observeSides(change, reader) {
 			unobserved.set(side, error);
 		}
 	}
+	const refOf = (side) => {
+		const ref = observed.get(side);
+		if (!ref) throw unobserved.get(side);
+		return ref;
+	};
 	return {
 		observed,
-		unobserved
+		refOf
 	};
 }
 async function collectActionResearch(change, reader) {
@@ -24411,15 +24416,13 @@ async function collectActionResearch(change, reader) {
 	};
 	const sideErrors = [];
 	const tags = /* @__PURE__ */ new Map();
-	const { observed, unobserved } = await observeSides(change, reader);
+	const { observed, refOf } = await observeSides(change, reader);
 	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
 	for (const side of ["base", "head"]) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		try {
-			const ref = observed.get(side);
-			if (!ref) throw unobserved.get(side);
-			const mapped = await mapping(instance, side, ref, tags, reader);
+			const mapped = await mapping(instance, side, refOf(side), tags, reader);
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,

@@ -327,7 +327,7 @@ async function compareActionFallback(
     await finalRefChecks(change, observed, mappings, research, reader);
   }
 }
-/** The commit each side's ref names, or why it couldn't be read. */
+/** The commit each side's ref names; `refOf` throws why a side's couldn't be read. */
 async function observeSides(change: ActionsChange, reader: UpstreamReader) {
   const observed = new Map<'base' | 'head', ObservedRef>();
   const unobserved = new Map<'base' | 'head', unknown>();
@@ -344,7 +344,12 @@ async function observeSides(change: ActionsChange, reader: UpstreamReader) {
       unobserved.set(side, error);
     }
   }
-  return { observed, unobserved };
+  const refOf = (side: 'base' | 'head') => {
+    const ref = observed.get(side);
+    if (!ref) throw unobserved.get(side);
+    return ref;
+  };
+  return { observed, refOf };
 }
 export async function collectActionResearch(
   change: PacketChange,
@@ -365,16 +370,14 @@ export async function collectActionResearch(
   const sideErrors: EvidenceReason[] = [];
   const tags: TagReads = new Map();
   // Both refs are read before any release tag, so the tags can't use the requests they need.
-  const { observed, unobserved } = await observeSides(change, reader);
+  const { observed, refOf } = await observeSides(change, reader);
   // The comparison is exact evidence even when no version is found, so its request is kept.
   reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
   for (const side of ['base', 'head'] as const) {
     const instance = side === 'base' ? change.from : change.to;
     if (!instance) continue;
     try {
-      const ref = observed.get(side);
-      if (!ref) throw unobserved.get(side);
-      const mapped = await mapping(instance, side, ref, tags, reader);
+      const mapped = await mapping(instance, side, refOf(side), tags, reader);
       mappings.push(mapped.draft);
       attempts.push({
         side,
