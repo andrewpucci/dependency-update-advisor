@@ -85,15 +85,13 @@ function versionedReleases(repository: string, items: readonly unknown[]): Liste
 }
 /**
  * The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
- * list fits the candidate cap and the reader can afford every tag plus `reserve`, the requests the
- * caller still needs to use a match. A list refused here leaves them to the comparison.
+ * list fits the candidate cap and the reader can afford it.
  */
 export async function matchingReleases(
   repository: string,
   sha: string,
   tags: TagReads,
   reader: UpstreamReader,
-  reserve: number,
 ) {
   const items: unknown[] = [];
   await forEachRelease(reader, repository, async (item) => {
@@ -103,8 +101,10 @@ export async function matchingReleases(
   });
   const releases = versionedReleases(repository, items);
   const key = (tag: string) => repository + '\n' + tag;
-  const unread = releases.filter((r) => !tags.has(key(r.tag))).length;
-  requireUpstream(unread + reserve <= (reader.requestsLeft?.() ?? Infinity), 'budget');
+  const unread = releases
+    .filter((r) => !tags.has(key(r.tag)))
+    .map((r) => ({ kind: 'github', repository, resource: 'ref', ref: 'tags/' + r.tag }));
+  requireUpstream(reader.affords?.(unread) ?? true, 'budget');
   const matches: ListedRelease[] = [];
   for (const release of releases) {
     const resolved =
@@ -119,29 +119,16 @@ export async function matchingReleases(
   }
   return matches;
 }
-/** What one `recheck` of a ref costs: a full commit SHA can't move, so it is never read again. */
-export const recheckRequests = (instance: ActionsSide) => (instance.refKind === 'sha' ? 0 : 2);
-/** The requests a change still needs after `side`'s tag reads for every side to end mapped. */
-function mappingReserve(change: ActionsChange, side: 'base' | 'head'): number {
-  const confirm = (instance: ActionsSide) => 1 + recheckRequests(instance);
-  const current = side === 'base' ? change.from! : change.to!;
-  let requests = confirm(current);
-  if (side === 'base' && change.to)
-    requests += (change.to.refKind === 'sha' ? 1 : 2) + confirm(change.to);
-  for (const instance of [change.from, change.to]) if (instance) requests += confirm(instance);
-  return requests;
-}
 async function mapping(
   instance: ActionsSide,
   side: 'base' | 'head',
   observed: ObservedRef,
   tags: TagReads,
   reader: UpstreamReader,
-  reserve: number,
 ) {
   const repository = instance.action.split('/').slice(0, 2).join('/');
   requireUpstream(instance.action === repository, 'unsupported');
-  const releases = await matchingReleases(repository, observed.sha, tags, reader, reserve);
+  const releases = await matchingReleases(repository, observed.sha, tags, reader);
   const versions = new Set(releases.map((r) => r.version));
   requireUpstream(versions.size === 1, versions.size ? 'conflict' : 'missing');
   const selected = releases[0];
@@ -309,6 +296,14 @@ async function finalRefChecks(
     await finalMappingCheck(change, side, mappings, research, reader);
   }
 }
+/** Both sides' commits, when an exact comparison between them is possible. */
+function comparableRefs(change: ActionsChange, observed: Map<'base' | 'head', ObservedRef>) {
+  const from = observed.get('base'),
+    to = observed.get('head');
+  return from && to && change.from && change.to && change.from.action === change.to.action
+    ? { from, to, base: change.from, head: change.to }
+    : null;
+}
 async function compareActionFallback(
   change: ActionsChange,
   observed: Map<'base' | 'head', ObservedRef>,
@@ -316,21 +311,13 @@ async function compareActionFallback(
   research: UpstreamResearch,
   reader: UpstreamReader,
 ) {
-  const from = observed.get('base'),
-    to = observed.get('head');
-  if (
-    research.status !== 'available' &&
-    from &&
-    to &&
-    change.from &&
-    change.to &&
-    change.from.action === change.to.action
-  ) {
-    const repository = change.to.action.split('/').slice(0, 2).join('/');
+  const refs = comparableRefs(change, observed);
+  if (research.status !== 'available' && refs) {
+    const repository = refs.head.action.split('/').slice(0, 2).join('/');
     const compared = await collectExactComparison(
       repository,
-      { sha: from.sha, value: change.from.ref },
-      { sha: to.sha, value: change.to.ref },
+      { sha: refs.from.sha, value: refs.base.ref },
+      { sha: refs.to.sha, value: refs.head.ref },
       reader,
     );
     research.sources.push(...compared.sources);
@@ -358,16 +345,29 @@ export async function collectActionResearch(
   if (change.ecosystem !== 'actions') return { research, mappings };
   const observed = new Map<'base' | 'head', ObservedRef>();
   const sideErrors: EvidenceReason[] = [];
+  const unobserved = new Map<'base' | 'head', unknown>();
   const tags: TagReads = new Map();
+  // Both refs are read before any release tag, so the tags can't use the requests they need.
   for (const side of ['base', 'head'] as const) {
     const instance = side === 'base' ? change.from : change.to;
     if (!instance) continue;
     try {
       const repository = instance.action.split('/').slice(0, 2).join('/');
       await publicRepository(repository, reader);
-      const ref = await observeRef(repository, instance, reader);
-      observed.set(side, ref);
-      const mapped = await mapping(instance, side, ref, tags, reader, mappingReserve(change, side));
+      observed.set(side, await observeRef(repository, instance, reader));
+    } catch (error) {
+      unobserved.set(side, error);
+    }
+  }
+  // The comparison is exact evidence even when no version is found, so its request is kept.
+  reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
+  for (const side of ['base', 'head'] as const) {
+    const instance = side === 'base' ? change.from : change.to;
+    if (!instance) continue;
+    try {
+      const ref = observed.get(side);
+      if (!ref) throw unobserved.get(side);
+      const mapped = await mapping(instance, side, ref, tags, reader);
       mappings.push(mapped.draft);
       attempts.push({
         side,
@@ -394,6 +394,7 @@ export async function collectActionResearch(
       });
     }
   }
+  reader.hold?.(0);
   await finalRefChecks(change, observed, mappings, research, reader);
   await compareActionFallback(change, observed, mappings, research, reader);
   if (research.status === 'unavailable')

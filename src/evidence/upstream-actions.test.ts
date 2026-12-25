@@ -1,8 +1,9 @@
 import { expect, test } from 'vite-plus/test';
-import { collectActionResearch } from './upstream-actions.js';
+import { collectActionResearch, matchingReleases } from './upstream-actions.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { researchShares } from '../budget.js';
 import { limit } from '../limits.js';
+import { createResearchCache } from './research-cache.js';
 import type { PacketChange, ActionsSide } from '../schema.js';
 import { collectAdvisoryActions } from '../../tests/parity/advisories.js';
 import { enrichUpstream } from './upstream.js';
@@ -512,104 +513,130 @@ test('moving a selected version tag preserves an independent exact-SHA compariso
 // comparison is still exact evidence, so the refused list must not use up the shared requests.
 const releaseCap = limit('research.maxTagCandidates');
 const pinnedBase = 'b'.repeat(40);
-function branchSides(side: ActionsSide, branches: Record<string, string>) {
-  const [from, to] = Object.keys(branches).map((ref) => ({ ...side, ref, refKind: 'branch' }));
-  return { from, to };
-}
-/** An update between two pinned commits, at the request share of a review with only this change. */
-async function pinnedUpdate(
-  releases: number,
-  body = 10,
-  tagged: Record<string, string> = {},
-  branches: Record<string, string> = {},
-) {
+type PinnedOptions = {
+  releases: number;
+  /** Bytes in each release's notes. */
+  body?: number;
+  /** The commit of each release tag that isn't unrelated to the update. */
+  tagged?: Record<string, string>;
+  /** Refs the update moves between, in place of two commits. */
+  refs?: { kind: 'tag' | 'branch'; shas: Record<string, string> };
+  annotated?: boolean;
+  /** How many direct Actions updates the review has, which sets the request share. */
+  direct?: number;
+};
+const upstreamShare = (direct: number) =>
+  researchShares({
+    direct,
+    transitive: 0,
+    added: 0,
+    removed: 0,
+    eligible: { malware: 0, publishTimes: 0, registry: 0, metadata: 0, upstream: direct },
+  }).upstream.maxRequests;
+/** One update of an Action, read as a review does: with its request share and the run's cache. */
+function pinnedReview(options: PinnedOptions) {
+  const { releases, body = 10, tagged = {}, refs, annotated = false, direct = 1 } = options;
   const calls: string[] = [];
-  const opened = createUpstreamReader(
-    {
-      ...limits,
-      maxTagCandidates: releaseCap,
-      maxResponseBytes: 1 << 20,
-      maxTotalBytes: 10_000_000,
-      maxRetainedBytes: 10_000_000,
-      maxWork: 10_000_000,
-      maxRequests: researchShares({
-        direct: 1,
-        transitive: 0,
-        added: 0,
-        removed: 0,
-        eligible: { malware: 0, publishTimes: 0, registry: 0, metadata: 0, upstream: 1 },
-      }).upstream.maxRequests,
-    },
-    {
-      now: () => 0,
-      fetch: async (url) => {
-        calls.push(url);
-        const u = new URL(url),
-          path = u.pathname.replace('/repos/fixture/action', '');
-        if (!path) return Response.json({ id: 101, private: false, full_name: 'fixture/action' });
-        if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
-        if (path === `/compare/${pinnedBase}...${sha}`)
-          return Response.json({
-            base_commit: { sha: pinnedBase },
-            merge_base_commit: { sha: pinnedBase },
-            status: 'ahead',
-            ahead_by: 1,
-            behind_by: 0,
-            total_commits: 1,
-            commits: [{ sha, commit: { message: 'Change' } }],
-            files: [{ filename: 'index.js', patch: '+change' }],
-          });
-        const branch = path.split('/git/ref/heads/')[1];
-        if (branches[branch])
-          return Response.json({
-            ref: 'refs/heads/' + branch,
-            object: { type: 'commit', sha: branches[branch] },
-          });
-        const tag = path.split('/git/ref/tags/')[1];
-        if (tag && !branches[tag])
-          return Response.json({
-            ref: 'refs/tags/' + tag,
-            object: { type: 'commit', sha: tagged[tag] ?? 'd'.repeat(40) },
-          });
-        if (path !== '/releases') return Response.json({}, { status: 404 });
-        const perPage = Number(u.searchParams.get('per_page')),
-          page = Number(u.searchParams.get('page')),
-          start = (page - 1) * perPage;
-        const items = Array.from(
-          { length: Math.min(perPage, Math.max(0, releases - start)) },
-          (_, i) => ({
-            id: start + i + 1,
-            tag_name: `v1.0.${start + i}`,
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            name: `v1.0.${start + i}`,
-            body: 'x'.repeat(body),
-            html_url: `https://github.com/fixture/action/releases/tag/v1.0.${start + i}`,
-          }),
-        );
-        const next = `https://api.github.com/repositories/101/releases?per_page=${perPage}&page=${page + 1}`;
-        return Response.json(
-          items,
-          start + perPage >= releases ? {} : { headers: { link: `<${next}>; rel="next"` } },
-        );
+  const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
+  const commitOf = (tag: string) => tagged[tag] ?? 'd'.repeat(40);
+  const reader = (maxRequests: number) => {
+    const opened = createUpstreamReader(
+      {
+        ...limits,
+        maxTagCandidates: releaseCap,
+        maxResponseBytes: 1 << 20,
+        maxTotalBytes: 10_000_000,
+        maxRetainedBytes: 10_000_000,
+        maxWork: 10_000_000,
+        maxRequests,
       },
-    },
-  );
-  if (opened.kind !== 'ready') throw new Error('reader');
+      {
+        now: () => 0,
+        cache,
+        fetch: async (url) => {
+          calls.push(url);
+          const u = new URL(url),
+            path = u.pathname.replace('/repos/fixture/action', '');
+          if (!path) return Response.json({ id: 101, private: false, full_name: 'fixture/action' });
+          if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
+          if (path === `/compare/${pinnedBase}...${sha}`)
+            return Response.json({
+              base_commit: { sha: pinnedBase },
+              merge_base_commit: { sha: pinnedBase },
+              status: 'ahead',
+              ahead_by: 1,
+              behind_by: 0,
+              total_commits: 1,
+              commits: [{ sha, commit: { message: 'Change' } }],
+              files: [{ filename: 'index.js', patch: '+change' }],
+            });
+          if (path.startsWith('/git/tags/')) {
+            const object = path.split('/')[3];
+            const tag = `v1.0.${Number(object.slice(0, 8))}`;
+            return Response.json({ sha: object, object: { type: 'commit', sha: commitOf(tag) } });
+          }
+          const [, namespace, name] = /^\/git\/ref\/(heads|tags)\/(.+)$/u.exec(path) ?? [];
+          if (refs?.shas[name] && namespace === (refs.kind === 'tag' ? 'tags' : 'heads'))
+            return Response.json({
+              ref: `refs/${namespace}/${name}`,
+              object: { type: 'commit', sha: refs.shas[name] },
+            });
+          if (namespace === 'tags' && name.startsWith('v1.0.'))
+            return Response.json({
+              ref: 'refs/tags/' + name,
+              object: annotated
+                ? { type: 'tag', sha: name.split('.')[2].padStart(8, '0') + 'e'.repeat(32) }
+                : { type: 'commit', sha: commitOf(name) },
+            });
+          if (path !== '/releases') return Response.json({}, { status: 404 });
+          const perPage = Number(u.searchParams.get('per_page')),
+            page = Number(u.searchParams.get('page')),
+            start = (page - 1) * perPage;
+          const items = Array.from(
+            { length: Math.min(perPage, Math.max(0, releases - start)) },
+            (_, i) => ({
+              id: start + i + 1,
+              tag_name: `v1.0.${start + i}`,
+              draft: false,
+              published_at: '2026-10-01T00:00:00Z',
+              name: `v1.0.${start + i}`,
+              body: 'x'.repeat(body),
+              html_url: `https://github.com/fixture/action/releases/tag/v1.0.${start + i}`,
+            }),
+          );
+          const next = `https://api.github.com/repositories/101/releases?per_page=${perPage}&page=${page + 1}`;
+          return Response.json(
+            items,
+            start + perPage >= releases ? {} : { headers: { link: `<${next}>; rel="next"` } },
+          );
+        },
+      },
+    );
+    if (opened.kind !== 'ready') throw new Error('reader');
+    return opened.reader;
+  };
   const { change } = fixture();
-  const update = {
-    ...change,
-    kind: 'update',
-    from: { ...(change.to as ActionsSide), ref: pinnedBase },
-    ...(Object.keys(branches).length && branchSides(change.to as ActionsSide, branches)),
-  } as PacketChange;
-  const result = await collectActionResearch(update, opened.reader);
-  const left = opened.reader.requestsLeft?.();
-  opened.reader.close();
-  return { ...result, left, tagReads: calls.filter((url) => url.includes('/git/ref/tags/')) };
+  const to = change.to as ActionsSide;
+  const [from, head] = refs
+    ? Object.keys(refs.shas).map((ref) => ({ ...to, ref, refKind: refs.kind }))
+    : [{ ...to, ref: pinnedBase }, to];
+  return {
+    change: { ...change, kind: 'update', from, to: head } as PacketChange,
+    reader,
+    upstream: reader(upstreamShare(direct)),
+    calls,
+    releaseTagReads: () => calls.filter((url) => url.includes('/git/ref/tags/v1.0.')),
+  };
 }
+async function pinnedUpdate(options: PinnedOptions) {
+  const review = pinnedReview(options);
+  const result = await collectActionResearch(review.change, review.upstream);
+  review.upstream.close();
+  return { ...result, tagReads: review.releaseTagReads() };
+}
+const bothTagged = { 'v1.0.0': pinnedBase, 'v1.0.1': sha };
 test.each([
-  { releases: 9, body: 10 },
+  { releases: 11, body: 10 },
   { releases: 60, body: 10 },
   { releases: 60, body: 20_000 },
   { releases: releaseCap, body: 10 },
@@ -617,7 +644,7 @@ test.each([
 ])(
   'an Action with $releases releases of $body bytes still gets its comparison',
   async ({ releases, body }) => {
-    const { research, tagReads } = await pinnedUpdate(releases, body);
+    const { research, tagReads } = await pinnedUpdate({ releases, body });
     expect(research).toMatchObject({ status: 'available', reasons: [] });
     expect(research.attempts.filter((a) => a.stage === 'mapping').map((a) => a.reasons)).toEqual([
       ['budget'],
@@ -627,22 +654,58 @@ test.each([
   },
 );
 
-// A branch is read again after its tags and at the end, so its update leaves room for fewer tags.
-test('an update between branches keeps the requests its rechecks and comparison need', async () => {
-  const { research, tagReads } = await pinnedUpdate(4, 10, {}, { one: pinnedBase, two: sha });
-  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
-  expect(tagReads.filter((url) => url.includes('/v1.0.'))).toEqual([]);
+// Rereading a tag costs nothing in a review, so only the first read of each counts. These are the
+// longest lists that fit: refusing one would lose a version mapping.
+const longestLists: (PinnedOptions & { from: string })[] = [
+  { from: 'commits', releases: 10 },
+  { from: 'tags', releases: 8, refs: { kind: 'tag', shas: { v4: pinnedBase, v5: sha } } },
+  { from: 'branches', releases: 8, refs: { kind: 'branch', shas: { one: pinnedBase, two: sha } } },
+];
+test.each(longestLists)('an update between $from maps both sides', async ({ releases, refs }) => {
+  const result = await pinnedUpdate({ releases, refs, tagged: bothTagged });
+  expect(result.mappings.map((m) => m.side)).toEqual(['base', 'head']);
+  expect(result.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+  const longer = await pinnedUpdate({ releases: releases + 1, refs, tagged: bothTagged });
+  expect(longer.mappings).toEqual([]);
+  expect(longer.research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  expect(longer.tagReads).toEqual([]);
 });
 
-// The largest lists the share can cover: refusing one of these would lose a version mapping.
-test.each([
-  { releases: 7, sides: ['base', 'head'], left: 0 },
-  { releases: 8, sides: ['head'], left: 1 },
-])('an Action with $releases releases maps $sides', async ({ releases, sides, left }) => {
-  const result = await pinnedUpdate(releases, 10, { 'v1.0.0': pinnedBase, 'v1.0.1': sha });
-  expect(result.mappings.map((m) => m.side)).toEqual(sides);
-  expect(result.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
-  expect(result.left).toBe(left);
+// An annotated tag takes a second read, which isn't known until the first one answers.
+test('annotated tags that use up the share still leave the comparison', async () => {
+  const { research, mappings, tagReads } = await pinnedUpdate({
+    releases: 30,
+    annotated: true,
+    direct: 6,
+    tagged: bothTagged,
+  });
+  expect(tagReads.length).toBeGreaterThan(0);
+  expect(mappings).toEqual([]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+});
+
+test('tags already read in this run cost a later change and a later stage nothing', async () => {
+  const review = pinnedReview({ releases: 30, direct: 5, tagged: bothTagged });
+  await collectActionResearch(review.change, review.upstream);
+  const live = review.calls.length;
+  const second = await collectActionResearch(review.change, review.upstream);
+  expect(second.mappings.map((m) => m.side)).toEqual(['base', 'head']);
+  // Publish times are read by a reader with a share of its own, smaller than this list.
+  const signals = review.reader(16);
+  const matches = await matchingReleases('fixture/action', sha, new Map(), signals);
+  expect(matches.map((m) => m.tag)).toEqual(['v1.0.1']);
+  expect(review.calls).toHaveLength(live);
+  review.upstream.close();
+  signals.close();
+});
+
+test('a release list that names one tag twice is a conflict', async () => {
+  const { change, reader, calls } = fixture('fixture/action', sha, false, ['v1.2.3', 'v1.2.3']);
+  const result = await collectActionResearch(change, reader);
+  expect(result.mappings).toEqual([]);
+  expect(result.research.reasons).toContain('conflict');
+  expect(calls.filter((url) => url.includes('/git/ref/tags/'))).toEqual([]);
+  reader.close();
 });
 
 test('exactly as many releases as the candidate cap are read when the share covers them', async () => {

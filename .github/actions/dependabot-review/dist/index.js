@@ -19321,6 +19321,8 @@ function interpretNpmLifecycle(change, input) {
 
 // src/evidence/upstream-read.ts
 /** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
+/** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
+const JSON_ACCEPT = "application/json";
 const BYTE_WORK_WEIGHT = limit("research.byteWorkWeight");
 /**
 * The work `bytes` decoded manifest or reused cached bytes cost: a byte costs far less CPU than a
@@ -19582,6 +19584,8 @@ function targetUrl(t) {
 var Reader = class {
 	limits;
 	requests = 0;
+	/** Requests kept for a later read; see `UpstreamReader.hold`. */
+	held = 0;
 	bytes = 0;
 	work = { entries: 0 };
 	clock;
@@ -19716,12 +19720,22 @@ var Reader = class {
 		requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
-	requestsLeft() {
-		return Math.max(0, this.limits.maxRequests - this.requests);
+	hold(requests) {
+		this.held = requests;
+	}
+	affords(targets) {
+		return targets.filter((target) => !this.answeredByRun(target)).length <= this.limits.maxRequests - this.requests - this.held;
+	}
+	answeredByRun(target) {
+		const cache = this.deps.cache;
+		if (!cache) return false;
+		const url = targetUrl(githubTarget(target));
+		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
 	}
 	charge() {
 		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
+		requireUpstream(this.requests + this.held < this.limits.maxRequests, "budget");
 		this.requests++;
 	}
 	async body(response, aborted, cached) {
@@ -19800,7 +19814,7 @@ var Reader = class {
 		this.dispatch(url);
 		return await boundedGet(this.deps, {
 			url,
-			accept: "application/json",
+			accept: JSON_ACCEPT,
 			timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
 			signal: init.signal ?? void 0,
 			charge: () => this.charge()
@@ -19930,7 +19944,7 @@ var Reader = class {
 			...signal ? { signal } : {}
 		}, {
 			url: GITHUB_GRAPHQL_URL,
-			accept: "application/json",
+			accept: JSON_ACCEPT,
 			json: {
 				query: tagExistenceQuery(batch.length),
 				variables: tagExistenceVariables(batch)
@@ -20048,7 +20062,8 @@ function createUpstreamReader(value, deps) {
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
-				requestsLeft: () => reader.requestsLeft(),
+				hold: (requests) => reader.hold(requests),
+				affords: (targets) => reader.affords(targets),
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -24168,10 +24183,9 @@ function versionedReleases(repository, items) {
 }
 /**
 * The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
-* list fits the candidate cap and the reader can afford every tag plus `reserve`, the requests the
-* caller still needs to use a match. A list refused here leaves them to the comparison.
+* list fits the candidate cap and the reader can afford it.
 */
-async function matchingReleases(repository, sha, tags, reader, reserve) {
+async function matchingReleases(repository, sha, tags, reader) {
 	const items = [];
 	await forEachRelease(reader, repository, async (item) => {
 		reader.spend(1);
@@ -24180,8 +24194,13 @@ async function matchingReleases(repository, sha, tags, reader, reserve) {
 	});
 	const releases = versionedReleases(repository, items);
 	const key = (tag) => repository + "\n" + tag;
-	const unread = releases.filter((r) => !tags.has(key(r.tag))).length;
-	requireUpstream(unread + reserve <= (reader.requestsLeft?.() ?? Infinity), "budget");
+	const unread = releases.filter((r) => !tags.has(key(r.tag))).map((r) => ({
+		kind: "github",
+		repository,
+		resource: "ref",
+		ref: "tags/" + r.tag
+	}));
+	requireUpstream(reader.affords?.(unread) ?? true, "budget");
 	const matches = [];
 	for (const release of releases) {
 		const resolved = tags.get(key(release.tag)) ?? await resolveUpstreamRef(repository, "tags/" + release.tag, reader);
@@ -24191,20 +24210,10 @@ async function matchingReleases(repository, sha, tags, reader, reserve) {
 	}
 	return matches;
 }
-/** What one `recheck` of a ref costs: a full commit SHA can't move, so it is never read again. */
-const recheckRequests = (instance) => instance.refKind === "sha" ? 0 : 2;
-/** The requests a change still needs after `side`'s tag reads for every side to end mapped. */
-function mappingReserve(change, side) {
-	const confirm = (instance) => 1 + recheckRequests(instance);
-	let requests = confirm(side === "base" ? change.from : change.to);
-	if (side === "base" && change.to) requests += (change.to.refKind === "sha" ? 1 : 2) + confirm(change.to);
-	for (const instance of [change.from, change.to]) if (instance) requests += confirm(instance);
-	return requests;
-}
-async function mapping(instance, side, observed, tags, reader, reserve) {
+async function mapping(instance, side, observed, tags, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
-	const releases = await matchingReleases(repository, observed.sha, tags, reader, reserve);
+	const releases = await matchingReleases(repository, observed.sha, tags, reader);
 	const versions = new Set(releases.map((r) => r.version));
 	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
 	const selected = releases[0];
@@ -24341,16 +24350,26 @@ async function finalRefChecks(change, observed, mappings, research, reader) {
 		await finalMappingCheck(change, side, mappings, research, reader);
 	}
 }
-async function compareActionFallback(change, observed, mappings, research, reader) {
+/** Both sides' commits, when an exact comparison between them is possible. */
+function comparableRefs(change, observed) {
 	const from = observed.get("base"), to = observed.get("head");
-	if (research.status !== "available" && from && to && change.from && change.to && change.from.action === change.to.action) {
-		const repository = change.to.action.split("/").slice(0, 2).join("/");
+	return from && to && change.from && change.to && change.from.action === change.to.action ? {
+		from,
+		to,
+		base: change.from,
+		head: change.to
+	} : null;
+}
+async function compareActionFallback(change, observed, mappings, research, reader) {
+	const refs = comparableRefs(change, observed);
+	if (research.status !== "available" && refs) {
+		const repository = refs.head.action.split("/").slice(0, 2).join("/");
 		const compared = await collectExactComparison(repository, {
-			sha: from.sha,
-			value: change.from.ref
+			sha: refs.from.sha,
+			value: refs.base.ref
 		}, {
-			sha: to.sha,
-			value: change.to.ref
+			sha: refs.to.sha,
+			value: refs.head.ref
 		}, reader);
 		research.sources.push(...compared.sources);
 		research.attempts.push(...compared.attempts);
@@ -24373,6 +24392,7 @@ async function collectActionResearch(change, reader) {
 	};
 	const observed = /* @__PURE__ */ new Map();
 	const sideErrors = [];
+	const unobserved = /* @__PURE__ */ new Map();
 	const tags = /* @__PURE__ */ new Map();
 	for (const side of ["base", "head"]) {
 		const instance = side === "base" ? change.from : change.to;
@@ -24380,9 +24400,19 @@ async function collectActionResearch(change, reader) {
 		try {
 			const repository = instance.action.split("/").slice(0, 2).join("/");
 			await publicRepository(repository, reader);
-			const ref = await observeRef(repository, instance, reader);
-			observed.set(side, ref);
-			const mapped = await mapping(instance, side, ref, tags, reader, mappingReserve(change, side));
+			observed.set(side, await observeRef(repository, instance, reader));
+		} catch (error) {
+			unobserved.set(side, error);
+		}
+	}
+	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
+	for (const side of ["base", "head"]) {
+		const instance = side === "base" ? change.from : change.to;
+		if (!instance) continue;
+		try {
+			const ref = observed.get(side);
+			if (!ref) throw unobserved.get(side);
+			const mapped = await mapping(instance, side, ref, tags, reader);
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,
@@ -24409,6 +24439,7 @@ async function collectActionResearch(change, reader) {
 			});
 		}
 	}
+	reader.hold?.(0);
 	await finalRefChecks(change, observed, mappings, research, reader);
 	await compareActionFallback(change, observed, mappings, research, reader);
 	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])];
@@ -26661,7 +26692,7 @@ async function releaseTime(input, change, reader) {
 	requireUpstream(instance.action === repository, "unsupported");
 	await publicRepository(repository, reader);
 	const observed = await observeRef(repository, instance, reader);
-	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader, 1 + recheckRequests(instance));
+	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader);
 	requireUpstream(releases.length > 0, "missing");
 	requireUpstream(releases.some((r) => r.version === target.version), "conflict");
 	const dated = releases.map((release) => {

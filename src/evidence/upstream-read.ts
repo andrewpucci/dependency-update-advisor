@@ -15,6 +15,8 @@ import { HTTP_STATUS } from '../format.js';
 import { tagQueryBatches } from './batches.js';
 
 /** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
+/** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
+const JSON_ACCEPT = 'application/json';
 const BYTE_WORK_WEIGHT = limit('research.byteWorkWeight');
 /**
  * The work `bytes` decoded manifest or reused cached bytes cost: a byte costs far less CPU than a
@@ -126,8 +128,16 @@ export type UpstreamReader = Readonly<{
   spend: (amount: number) => void;
   /** The reason this reader refuses all further reads, or null while it can still read. */
   stopped?: () => EvidenceReason | null;
-  /** How many more requests `maxRequests` allows. */
-  requestsLeft?: () => number;
+  /**
+   * Keeps the last `requests` requests for a later read, until called again with 0. A live read that
+   * would use one is refused with `budget`, but the reader isn't stopped.
+   */
+  hold?: (requests: number) => void;
+  /**
+   * Whether the requests not held cover one live request for each target the run cache can't answer.
+   * It is a lower bound: a target can cost more, as an annotated tag does.
+   */
+  affords?: (targets: readonly unknown[]) => boolean;
   /**
    * Diagnostics: the cumulative limit whose exhaustion set a `budget` stop, such as `maxWork` or
    * `npm.maxRetainedBytes` for the nested registry reader, or null.
@@ -499,6 +509,8 @@ function targetUrl(t: UpstreamTarget) {
 }
 class Reader {
   private requests = 0;
+  /** Requests kept for a later read; see `UpstreamReader.hold`. */
+  private held = 0;
   private bytes = 0;
   private work = { entries: 0 };
   private readonly clock: BoundedClock;
@@ -641,12 +653,23 @@ class Reader {
     requireUpstream(!this.blocked.has(new URL(url).origin), 'rate_limit');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
   }
-  requestsLeft() {
-    return Math.max(0, this.limits.maxRequests - this.requests);
+  hold(requests: number) {
+    this.held = requests;
+  }
+  affords(targets: readonly unknown[]) {
+    const live = targets.filter((target) => !this.answeredByRun(target)).length;
+    return live <= this.limits.maxRequests - this.requests - this.held;
+  }
+  private answeredByRun(target: unknown) {
+    const cache = this.deps.cache;
+    if (!cache) return false;
+    const url = targetUrl(githubTarget(target));
+    return cache.lookup(cache.key('GET', url, { accept: JSON_ACCEPT })) !== undefined;
   }
   private charge() {
     if (this.requests >= this.limits.maxRequests) this.exhaust('maxRequests');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
+    requireUpstream(this.requests + this.held < this.limits.maxRequests, 'budget');
     this.requests++;
   }
   private async body(response: Response, aborted: Promise<never>, cached: boolean) {
@@ -738,7 +761,7 @@ class Reader {
       this.deps,
       {
         url,
-        accept: 'application/json',
+        accept: JSON_ACCEPT,
         timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
         signal: init.signal ?? undefined,
         charge: () => this.charge(),
@@ -904,7 +927,7 @@ class Reader {
       { fetch, now, ...(signal ? { signal } : {}) },
       {
         url: GITHUB_GRAPHQL_URL,
-        accept: 'application/json',
+        accept: JSON_ACCEPT,
         json: {
           query: tagExistenceQuery(batch.length),
           variables: tagExistenceVariables(batch),
@@ -1035,7 +1058,8 @@ export function createUpstreamReader(
         close: () => reader.close(),
         spend: (amount: number) => reader.spend(amount),
         stopped: () => reader.stopReason(),
-        requestsLeft: () => reader.requestsLeft(),
+        hold: (requests: number) => reader.hold(requests),
+        affords: (targets: readonly unknown[]) => reader.affords(targets),
         stopLimit: () => reader.stopLimit(),
         ...(deps.existence ? { existence: deps.existence } : {}),
       }),
