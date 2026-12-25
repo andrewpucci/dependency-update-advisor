@@ -113,8 +113,9 @@ By convention, specs are value-free: they cite a register entry as
   lookup still blocks a successful review, and an answered one without usable
   notes no longer does. An
   [Actions tag list amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
-  is a draft, 2026-12-25: find an Action's version from its repository's tag
-  list instead of reading the tag of every release.
+  is approved for planning, 2026-12-25, and not implemented: find an Action's
+  version from its repository's tag list instead of reading the tag of every
+  release.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
@@ -271,7 +272,8 @@ By convention, specs are value-free: they cite a register entry as
   counts structure instead of formatting; implemented on `issue-151`, pending
   review and merge. A
   [self repository reference amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
-  is a draft, 2026-12-25: read `uses: $/path` as a local reference.
+  is approved for planning, 2026-12-25, and not implemented: read
+  `uses: $/path` as a local reference.
 - [uv evidence](SPEC-uv-evidence.md) — approved for planning.
 - [Tested uv metadata](SPEC-uv-metadata.md) — U1 #17 and #152–#159
   implemented on `issue-17`, pending review and merge. The user approved the

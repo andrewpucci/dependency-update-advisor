@@ -1474,9 +1474,13 @@ already follow them.
 
 ## Actions Tag List Amendment
 
-**Status: draft, 2026-12-25.** Not approved for planning. It is approved
-separately from the
-[Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment).
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-24 and revised
+2026-12-25 after two fresh-context reviews. The maintainer approved it in review
+of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593),
+including [what approving it accepts](#tag-list-what-approving-this-accepts).
+The plan needs its own approval, and nothing here is implemented yet. The
+[Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
+was approved separately.
 
 ### Tag list: problem
 
@@ -1704,6 +1708,7 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   proposed one.
   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
   tracks how the share is divided. Its rate is an approved value that comes
-  from a measurement over many pull requests, so this draft doesn't change it.
+  from a measurement over many pull requests, so this amendment doesn't
+  change it.
 - Versions for subpath actions, such as `github/codeql-action/init`. They have
   no version today, so they still fail.

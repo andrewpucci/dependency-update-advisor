@@ -581,9 +581,12 @@ specification change runs `npm run lint:md`, `npm run format:check`, and
 
 ## Self Repository Reference Amendment
 
-**Status: draft, 2026-12-25.** Not approved for planning. It is approved
-separately from the
-[Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment).
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-24 and revised
+2026-12-25 after two fresh-context reviews. The maintainer approved it in review
+of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593).
+The plan needs its own approval, and nothing here is implemented yet. The
+[Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
+was approved separately.
 
 ### Self references: problem
 
