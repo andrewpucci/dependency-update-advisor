@@ -14,6 +14,7 @@ import type {
 import {
   byCodeUnit,
   capStopResult,
+  comparisonUrlMatches,
   freeze,
   isEvidencePath,
   isPlainObject,
@@ -643,24 +644,33 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
   const root = rootOf(row.manifest);
   const revision = row.change_type === 'added' ? 'head' : 'base';
   const side = revision === 'head' ? 'to' : 'from';
-  const matches = state.changes.filter(
+  // The link is checked first: a row that stays unattributed must still name its own package.
+  if (row.package_url !== undefined) {
+    need(safeText(row.package_url));
+    const named = { ecosystem: 'npm', name: row.name, version: row.version } as const;
+    need(comparisonUrlMatches(row.package_url, named, revision === 'base'), 'conflict');
+  }
+  const sameVersion = state.changes.filter(
     (c) =>
       c.ecosystem === 'npm' &&
       !('basis' in c) &&
       c[side]?.root === root &&
-      c[side]?.name === row.name &&
       c[side]?.version === row.version,
   );
-  // GitHub reports one row per name@version, so duplicate installs leave the row unattributable.
-  if (matches.length > 1) return null;
-  need(matches.length === 1, 'conflict');
-  const c = matches[0],
-    instance = c[side]!;
-  need('source' in instance && instance.source.kind === 'registry', 'unsupported');
-  if (row.package_url !== undefined) {
-    need(safeText(row.package_url));
-    need(decodeURIComponent(row.package_url) === `pkg:npm/${row.name}@${row.version}`, 'conflict');
-  }
+  const npmSide = (c: PacketChange) => c[side] as NpmSide;
+  // GitHub lists an install under its slot, so an aliased package's row links a different package.
+  const listed = sameVersion.filter((c) => slotName(npmSide(c).lockPath) === row.name);
+  const installs = listed.length ? listed : sameVersion;
+  const matches = installs.filter((c) => npmSide(c).name === row.name);
+  const described = matches.length ? matches : listed;
+  need(described.length, 'conflict');
+  need(
+    described.every((c) => npmSide(c).source.kind === 'registry'),
+    'unsupported',
+  );
+  // Only aliases match, or GitHub's one row per name@version covers several installs.
+  if (matches.length !== 1) return null;
+  const c = matches[0];
   const id = 'npm:comparison:' + hash([c.id, revision]);
   if (!state.sources.some((s) => s.id === id))
     state.sources.push({

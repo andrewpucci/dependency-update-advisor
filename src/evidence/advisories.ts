@@ -18,6 +18,7 @@ import {
 } from '../schema.js';
 import type { Finding } from '../policy.js';
 import {
+  comparisonUrlMatches,
   enrichmentBytes,
   freeze,
   isPlainObject,
@@ -247,11 +248,8 @@ function appendComparisonRecords(
 ) {
   if (row.package_url !== undefined) {
     advisoryCheck(advisoryText(row.package_url), 'conflict');
-    const ecosystem = { npm: 'npm', pip: 'pypi', actions: 'github' }[target.ecosystem];
-    advisoryCheck(
-      decodeURIComponent(row.package_url) === `pkg:${ecosystem}/${target.name}@${target.version}`,
-      'conflict',
-    );
+    const removed = row.change_type === 'removed';
+    advisoryCheck(comparisonUrlMatches(row.package_url, target, removed), 'conflict');
   }
   advisoryCheck(Array.isArray(row.vulnerabilities));
   for (const value of row.vulnerabilities) records.push(comparisonAdvisory(value));
