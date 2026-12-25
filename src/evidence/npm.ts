@@ -657,19 +657,20 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
       c[side]?.root === root &&
       c[side]?.version === row.version,
   );
-  const registry = (c: PacketChange) => (c[side] as NpmSide).source.kind === 'registry';
-  const matches = sameVersion.filter((c) => (c[side] as NpmSide).name === row.name);
-  if (!matches.length) {
-    // GitHub names an aliased package by its alias, so the row's link names a different package.
-    const aliases = sameVersion.filter((c) => slotName((c[side] as NpmSide).lockPath) === row.name);
-    need(aliases.length, 'conflict');
-    need(aliases.every(registry), 'unsupported');
-    return null;
-  }
-  // GitHub reports one row per name@version, so duplicate installs leave the row unattributable.
-  if (matches.length > 1) return null;
+  const npmSide = (c: PacketChange) => c[side] as NpmSide;
+  // GitHub lists an install under its slot, so an aliased package's row links a different package.
+  const listed = sameVersion.filter((c) => slotName(npmSide(c).lockPath) === row.name);
+  const installs = listed.length ? listed : sameVersion;
+  const matches = installs.filter((c) => npmSide(c).name === row.name);
+  const described = matches.length ? matches : listed;
+  need(described.length, 'conflict');
+  need(
+    described.every((c) => npmSide(c).source.kind === 'registry'),
+    'unsupported',
+  );
+  // Only aliases match, or GitHub's one row per name@version covers several installs.
+  if (matches.length !== 1) return null;
   const c = matches[0];
-  need(registry(c), 'unsupported');
   const id = 'npm:comparison:' + hash([c.id, revision]);
   if (!state.sources.some((s) => s.id === id))
     state.sources.push({

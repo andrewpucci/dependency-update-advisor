@@ -880,6 +880,78 @@ test('an alias row is unsupported when any install of the alias is not from the 
   expect(result.gaps).toHaveLength(plain.gaps.length + 1);
 });
 
+/** Installs `name` at 1.5.0 in each head slot, from git where `git` is set. */
+async function rowFor(name: string, slots: Record<string, { name: string; git?: true }>) {
+  const f = fixture();
+  for (const [slot, install] of Object.entries(slots))
+    lock(f, 'head').packages[`node_modules/${slot}`] = {
+      ...pkg('1.5.0', install.name),
+      name: install.name,
+      ...(install.git ? { resolved: `git+https://example.test/x.git#${'a'.repeat(40)}` } : {}),
+    };
+  const before = await withRows(f, []);
+  const result = await withRows(f, [comparisonRow('added', name, '1.5.0')]);
+  const source = result.sources.find((s) => s.kind === 'comparison');
+  const change = result.changes.find((c) => c.id === source?.memberIds[0]);
+  return {
+    gaps: result.gaps.length - before.gaps.length,
+    reasons: result.comparison.reasons,
+    supports: (change?.to as { lockPath?: string } | undefined)?.lockPath ?? null,
+  };
+}
+test.each([
+  [
+    'a genuine install beside an alias of the same slot name',
+    'tool',
+    { tool: { name: 'real' }, 'a/node_modules/tool': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/a/node_modules/tool' },
+  ],
+  [
+    'a genuine install beside a git alias of the same slot name',
+    'tool',
+    { tool: { name: 'real', git: true }, 'a/node_modules/tool': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/a/node_modules/tool' },
+  ],
+  [
+    'a package also installed under an alias',
+    'tool',
+    { tool: { name: 'tool' }, 'tool-cjs': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/tool' },
+  ],
+  [
+    'an alias, with the named package only in another slot',
+    'tool',
+    { tool: { name: 'real' }, other: { name: 'tool' } },
+    { gaps: 0, reasons: ['conflict'], supports: null },
+  ],
+  [
+    'a package installed only under an alias',
+    'tool',
+    { other: { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/other' },
+  ],
+  [
+    'a scoped alias',
+    '@s/tool',
+    { '@s/tool': { name: 'real' } },
+    { gaps: 0, reasons: ['conflict'], supports: null },
+  ],
+  [
+    "a scoped alias's bare name",
+    'tool',
+    { '@s/tool': { name: 'real' } },
+    { gaps: 1, reasons: ['conflict'], supports: null },
+  ],
+  [
+    'duplicate installs, one from git',
+    'tool',
+    { 'a/node_modules/tool': { name: 'tool' }, 'b/node_modules/tool': { name: 'tool', git: true } },
+    { gaps: 1, reasons: ['unsupported'], supports: null },
+  ],
+] as const)('a comparison row for %s', async (_name, name, slots, expected) => {
+  expect(await rowFor(name, slots)).toEqual(expected);
+});
+
 test('a row for a package that is not from the registry is unsupported', async () => {
   const f = fixture();
   Object.assign(lock(f, 'head').packages['node_modules/widget'] as object, {

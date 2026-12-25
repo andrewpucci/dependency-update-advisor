@@ -33023,17 +33023,14 @@ function comparisonMatch(state, row) {
 		need$2(comparisonUrlMatches(row.package_url, named, revision === "base"), "conflict");
 	}
 	const sameVersion = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.version === row.version);
-	const registry = (c) => c[side].source.kind === "registry";
-	const matches = sameVersion.filter((c) => c[side].name === row.name);
-	if (!matches.length) {
-		const aliases = sameVersion.filter((c) => slotName(c[side].lockPath) === row.name);
-		need$2(aliases.length, "conflict");
-		need$2(aliases.every(registry), "unsupported");
-		return null;
-	}
-	if (matches.length > 1) return null;
+	const npmSide = (c) => c[side];
+	const listed = sameVersion.filter((c) => slotName(npmSide(c).lockPath) === row.name);
+	const matches = (listed.length ? listed : sameVersion).filter((c) => npmSide(c).name === row.name);
+	const described = matches.length ? matches : listed;
+	need$2(described.length, "conflict");
+	need$2(described.every((c) => npmSide(c).source.kind === "registry"), "unsupported");
+	if (matches.length !== 1) return null;
 	const c = matches[0];
-	need$2(registry(c), "unsupported");
 	const id = "npm:comparison:" + hash([c.id, revision]);
 	if (!state.sources.some((s) => s.id === id)) state.sources.push({
 		id,
