@@ -1,11 +1,11 @@
 # Spec: S2 Upstream Range Evidence
 
-Status: approved for execution, 2026-11-07. Supporting contract for
-`shared-review` in [the capability map](README.md), scoped to [issue #20:
-S2](https://github.com/andrewpucci/dependency-update-advisor/issues/20). This
-supplies research to the existing npm, Actions, and uv modules; it adds no
-capability-map module or dependency direction. Specification, planning, and
-execution approval remain separate gates.
+Status: approved for execution, 2026-11-07. Supporting contract for `shared-review`
+in [the capability map](README.md), scoped to
+[issue #20: S2](https://github.com/andrewpucci/dependency-update-advisor/issues/20).
+This supplies research to the existing npm, Actions, and uv modules; it adds
+no capability-map module or dependency direction. Specification, planning,
+and execution approval remain separate gates.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
@@ -358,17 +358,17 @@ CI merge SHA from the PR head. No build command exists yet; packaging is A1.
 
 Implemented locations:
 
-```text src/evidence/upstream.ts                 → validation, enrichment,
-fallback handoff src/evidence/upstream-read.ts            → bounded fixed-host
-reads and attribution src/evidence/upstream-github.ts          → immutable
-manifests, releases, comparisons src/evidence/upstream-actions.ts         →
-exact ref resolution and S1 version mappings src/evidence/upstream-range.ts
-→ contextual range and changelog fallbacks src/evidence/upstream-version.ts
-→ strict ecosystem version ordering src/evidence/upstream*.test.ts           →
-source, range, mapping, and failure fixtures
-src/evidence/upstream.integration.test.ts → real collector/S1/T4/T5/C3
-integration tests/parity/upstream.ts                 → synthetic shared
-scenarios docs/specs/SPEC-upstream-evidence.md      → this supporting contract
+```text
+src/evidence/upstream.ts                 → validation, enrichment, fallback handoff
+src/evidence/upstream-read.ts            → bounded fixed-host reads and attribution
+src/evidence/upstream-github.ts          → immutable manifests, releases, comparisons
+src/evidence/upstream-actions.ts         → exact ref resolution and S1 version mappings
+src/evidence/upstream-range.ts           → contextual range and changelog fallbacks
+src/evidence/upstream-version.ts         → strict ecosystem version ordering
+src/evidence/upstream*.test.ts           → source, range, mapping, and failure fixtures
+src/evidence/upstream.integration.test.ts → real collector/S1/T4/T5/C3 integration
+tests/parity/upstream.ts                 → synthetic shared scenarios
+docs/specs/SPEC-upstream-evidence.md      → this supporting contract
 ```
 
 Keep pure identity/range/projection logic apart from transport. Follow existing
@@ -1227,7 +1227,8 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    that applies decides the disposition:
    1. A target tag has the outcome "notes" and they are kept whole: `reviewed`.
    2. The comparison is complete and kept whole: `reviewed`.
-   3. Either was read in full but its excerpt is shortened: `clipped`.
+   3. The notes, or a complete comparison, were read but the excerpt is
+      shortened: `clipped`.
    4. Any deciding lookup failed: `failed`. The deciding lookups are the
       registry metadata of every side the change has, the target's repository
       and tags, and, when a comparison is needed, the old version's tags and
@@ -1258,8 +1259,10 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
 
    The last `limited` case is the
    [file-list overflow route](#compare-file-list-overflow-amendment). It is
-   this review's own cap, but a rerun gives the same answer. Its comparison
-   stays `partial`, with the notes that amendment requires.
+   this review's own cap, but a rerun gives the same answer. Its
+   comparison stays `partial`, with the notes that amendment requires. A first
+   page refused only for its size doesn't count as a missing page there, as long
+   as every commit message was read.
 
 5. The registry metadata, target release, and comparison stages decide. The
    in-range and changelog stages only add partial context, so nothing that
