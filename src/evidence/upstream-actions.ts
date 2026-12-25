@@ -371,7 +371,7 @@ export async function collectActionResearch(
   const tags: TagReads = new Map();
   // Both refs are read before any release tag, so the tags can't use the requests they need.
   const { observed, refOf } = await observeSides(change, reader);
-  // The comparison is exact evidence even when no version is found, so its request is kept.
+  // The comparison is exact evidence even when no version is found, so its first request is kept.
   reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
   for (const side of ['base', 'head'] as const) {
     const instance = side === 'base' ? change.from : change.to;

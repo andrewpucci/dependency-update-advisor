@@ -3,6 +3,7 @@ import { collectActionResearch, matchingReleases } from './upstream-actions.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { researchShares } from '../budget.js';
 import { limit } from '../limits.js';
+import { forEachRelease } from './upstream-releases.js';
 import { createResearchCache } from './research-cache.js';
 import type { PacketChange, ActionsSide } from '../schema.js';
 import { collectAdvisoryActions } from '../../tests/parity/advisories.js';
@@ -556,8 +557,10 @@ function pinnedReview(options: PinnedOptions) {
         fetch: async (url) => {
           calls.push(url);
           const u = new URL(url),
-            path = u.pathname.replace('/repos/fixture/action', '');
-          if (!path) return Response.json({ id: 101, private: false, full_name: 'fixture/action' });
+            repository = u.pathname.split('/').slice(2, 4).join('/'),
+            id = repository === 'fixture/action' ? 101 : 202,
+            path = u.pathname.replace('/repos/' + repository, '');
+          if (!path) return Response.json({ id, private: false, full_name: repository });
           if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
           if (path === `/compare/${pinnedBase}...${sha}`)
             return Response.json({
@@ -601,10 +604,10 @@ function pinnedReview(options: PinnedOptions) {
               published_at: '2026-10-01T00:00:00Z',
               name: `v1.0.${start + i}`,
               body: 'x'.repeat(body),
-              html_url: `https://github.com/fixture/action/releases/tag/v1.0.${start + i}`,
+              html_url: `https://github.com/${repository}/releases/tag/v1.0.${start + i}`,
             }),
           );
-          const next = `https://api.github.com/repositories/101/releases?per_page=${perPage}&page=${page + 1}`;
+          const next = `https://api.github.com/repositories/${id}/releases?per_page=${perPage}&page=${page + 1}`;
           return Response.json(
             items,
             start + perPage >= releases ? {} : { headers: { link: `<${next}>; rel="next"` } },
@@ -697,6 +700,82 @@ test('tags already read in this run cost a later change and a later stage nothin
   expect(review.calls).toHaveLength(live);
   review.upstream.close();
   signals.close();
+});
+
+// The first change reads every tag, and the second's two commits are the last requests of the share.
+test('a cached list is still read when no request is left', async () => {
+  const review = pinnedReview({
+    releases: 15,
+    direct: 2,
+    tagged: bothTagged,
+    refs: { kind: 'tag', shas: { v4: pinnedBase, v5: sha } },
+  });
+  const addition = { ...review.change, kind: 'addition', from: null } as PacketChange;
+  await collectActionResearch(addition, review.upstream);
+  const update = pinnedReview({ releases: 0 }).change;
+  const result = await collectActionResearch(update, review.upstream);
+  expect(review.calls).toHaveLength(upstreamShare(2));
+  expect(result.mappings.map((m) => m.side)).toEqual(['base', 'head']);
+  expect(result.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+  review.upstream.close();
+});
+
+test('an addition has no comparison, so its tags may use the whole share', async () => {
+  const review = pinnedReview({ releases: 12, tagged: bothTagged });
+  const addition = { ...review.change, kind: 'addition', from: null } as PacketChange;
+  const result = await collectActionResearch(addition, review.upstream);
+  expect(review.calls).toHaveLength(upstreamShare(1));
+  expect(result.mappings.map((m) => m.side)).toEqual(['head']);
+  review.upstream.close();
+});
+
+test('an update to another repository is never compared across the two', async () => {
+  const review = pinnedReview({ releases: 2 });
+  const from = { ...(review.change.from as ActionsSide), action: 'fixture/other' };
+  const moved = { ...review.change, from } as PacketChange;
+  const { research } = await collectActionResearch(moved, review.upstream);
+  expect(research.status).toBe('unavailable');
+  expect(research.attempts.map((a) => a.reasons)).toEqual([['missing'], ['missing']]);
+  expect(review.calls.filter((url) => url.includes('/compare/'))).toEqual([]);
+  review.upstream.close();
+});
+
+test('each side reports why its own ref could not be read', async () => {
+  const { change, reader } = fixture();
+  const to = change.to as ActionsSide;
+  const update = {
+    ...change,
+    kind: 'update',
+    from: { ...to, ref: pinnedBase },
+    to: { ...to, ref: 'abc' },
+  } as PacketChange;
+  const { research } = await collectActionResearch(update, reader);
+  expect(research.attempts.map((a) => [a.side, a.reasons])).toEqual([
+    ['base', ['missing']],
+    ['head', ['unsupported']],
+  ]);
+  reader.close();
+});
+
+test('a release list refused for the held request is not retried in smaller pages', async () => {
+  const { change, reader, calls } = fixture();
+  reader.hold?.(limits.maxRequests);
+  let reads = 0;
+  const counted = {
+    ...reader,
+    read: (target: unknown) => {
+      reads++;
+      return reader.read(target);
+    },
+  };
+  await expect(forEachRelease(counted, 'fixture/action', async () => {})).rejects.toMatchObject({
+    reason: 'budget',
+  });
+  expect(reads).toBe(1);
+  expect(calls).toEqual([]);
+  reader.hold?.(0);
+  expect((await collectActionResearch(change, reader)).mappings).toHaveLength(1);
+  reader.close();
 });
 
 test('a release list that names one tag twice is a conflict', async () => {

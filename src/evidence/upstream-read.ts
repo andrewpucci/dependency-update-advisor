@@ -14,9 +14,9 @@ import { limit } from '../limits.js';
 import { HTTP_STATUS } from '../format.js';
 import { tagQueryBatches } from './batches.js';
 
-/** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 /** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
 const JSON_ACCEPT = 'application/json';
+/** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 const BYTE_WORK_WEIGHT = limit('research.byteWorkWeight');
 /**
  * The work `bytes` decoded manifest or reused cached bytes cost: a byte costs far less CPU than a
@@ -80,7 +80,7 @@ export type UpstreamTarget = MetadataTarget | GithubUpstreamTarget;
  * The per-read limit that refused one read with `budget` without stopping the reader: its response
  * was over the per-response cap, or it was one page past the reader's page count.
  */
-export type ReadLimit = 'maxResponseBytes' | 'maxPages';
+export type ReadLimit = 'maxResponseBytes' | 'maxPages' | 'held';
 export type UpstreamLookup = Readonly<{
   status: 'available' | 'unavailable';
   fetched: boolean;
@@ -658,7 +658,8 @@ class Reader {
   }
   affords(targets: readonly unknown[]) {
     const live = targets.filter((target) => !this.answeredByRun(target)).length;
-    return live <= this.limits.maxRequests - this.requests - this.held;
+    // Cached answers cost nothing, even once fewer requests are left than are held.
+    return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
   }
   private answeredByRun(target: unknown) {
     const cache = this.deps.cache;
@@ -669,7 +670,8 @@ class Reader {
   private charge() {
     if (this.requests >= this.limits.maxRequests) this.exhaust('maxRequests');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
-    requireUpstream(this.requests + this.held < this.limits.maxRequests, 'budget');
+    if (this.requests + this.held >= this.limits.maxRequests)
+      throw new UpstreamFailure('budget', 'held');
     this.requests++;
   }
   private async body(response: Response, aborted: Promise<never>, cached: boolean) {

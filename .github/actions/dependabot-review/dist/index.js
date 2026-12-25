@@ -19320,9 +19320,9 @@ function interpretNpmLifecycle(change, input) {
 }
 
 // src/evidence/upstream-read.ts
-/** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 /** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
 const JSON_ACCEPT = "application/json";
+/** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 const BYTE_WORK_WEIGHT = limit("research.byteWorkWeight");
 /**
 * The work `bytes` decoded manifest or reused cached bytes cost: a byte costs far less CPU than a
@@ -19724,7 +19724,8 @@ var Reader = class {
 		this.held = requests;
 	}
 	affords(targets) {
-		return targets.filter((target) => !this.answeredByRun(target)).length <= this.limits.maxRequests - this.requests - this.held;
+		const live = targets.filter((target) => !this.answeredByRun(target)).length;
+		return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
 	}
 	answeredByRun(target) {
 		const cache = this.deps.cache;
@@ -19735,7 +19736,7 @@ var Reader = class {
 	charge() {
 		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
-		requireUpstream(this.requests + this.held < this.limits.maxRequests, "budget");
+		if (this.requests + this.held >= this.limits.maxRequests) throw new UpstreamFailure("budget", "held");
 		this.requests++;
 	}
 	async body(response, aborted, cached) {
@@ -21484,7 +21485,7 @@ function retryAfter(lookup, sizes, { perPage, offset }, reader, options) {
 			offset: smallest
 		};
 	}
-	if (lookup.reasons[0] !== "budget") return null;
+	if (lookup.reasons[0] !== "budget" || lookup.refusedBy === "held") return null;
 	const smaller = sizes.find((size) => size < perPage && offset % size === 0);
 	return smaller === void 0 ? null : {
 		perPage: smaller,
@@ -21494,7 +21495,7 @@ function retryAfter(lookup, sizes, { perPage, offset }, reader, options) {
 /**
 * Reads a paged GitHub resource in order, in pages that fit the per-response cap (coverage §1.6).
 * `sizes` is a divisor chain ending at 1: each size divides every larger one. A page refused with
-* `budget` while the reader can still read is too large for the cap, so it is retried at the next
+* `budget` while the reader can still read, and not for a held request, is retried at the next
 * smaller size whose page boundary falls on the offset already reached; with `skipFirst`, page 1
 * follows that option's rule instead. With `grow`, each page that claims a next page is followed at
 * the largest size whose boundary falls on the new offset, so one heavy page does not leave the
