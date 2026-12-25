@@ -21592,6 +21592,50 @@ async function forEachRelease(reader, repository, visit) {
 		return data.items.length;
 	});
 }
+function listedTag(item) {
+	requireUpstream(isPlainObject(item) && upstreamText(item.name) && isPlainObject(item.commit));
+	const { sha } = item.commit;
+	requireUpstream(typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha));
+	return {
+		name: item.name,
+		sha
+	};
+}
+/** The list only finds a tag; reading it by its exact ref costs at least one more request. */
+const EXACT_TAG_READ = 1;
+/**
+* Every tag of a repository, or a failure: a partial list proves nothing, so one bad page or a
+* repeated name refuses the whole list. Before each further page, the requests left (not counting
+* a held one) must cover every page up to the `last` one and the exact read of the tag it finds,
+* or the list ends with `budget`. A page the run already holds costs nothing.
+*/
+async function readTagList(reader, repository) {
+	const perPage = limit("github.pageSize");
+	const target = (page) => ({
+		kind: "github",
+		repository,
+		resource: "tags",
+		page,
+		perPage
+	});
+	const tags = /* @__PURE__ */ new Map();
+	for (let page = 1;; page++) {
+		const lookup = await reader.read(target(page));
+		requireUpstream(lookup.status === "available" && lookup.data, lookup.reasons[0] ?? "unknown");
+		const { items } = lookup.data;
+		requireUpstream(Array.isArray(items));
+		reader.spend(items.length);
+		for (const tag of items.map(listedTag)) {
+			requireUpstream(!tags.has(tag.name), "conflict");
+			tags.set(tag.name, tag);
+		}
+		if (!lookup.nextPage) return [...tags.values()];
+		const last = Math.max(lookup.lastPage ?? 0, page + 1);
+		requireUpstream(last <= reader.limits.maxPages, "budget");
+		const pages = Array.from({ length: last - page }, (_, i) => target(page + 1 + i));
+		requireUpstream(reader.affords?.(pages, EXACT_TAG_READ) ?? true, "budget");
+	}
+}
 
 // src/evidence/upstream-github.ts
 async function githubData(reader, target) {
@@ -24250,30 +24294,127 @@ async function matchingReleases(repository, sha, tags, reader) {
 	}
 	return matches;
 }
-async function mapping(instance, side, observed, tags, reader) {
+/**
+* The version tags the repository's whole tag list gives for `sha`, `v` tags first. They are
+* candidates only: `proveTag` must read the one that is used.
+*/
+async function versionTags(repository, sha, reader) {
+	const found = (await readTagList(reader, repository)).filter((listed) => listed.sha === sha).map(({ name }) => ({
+		tag: name,
+		version: name.replace(/^v/u, "")
+	})).filter(({ version }) => compareUpstreamVersions("npm", version, version) === 0);
+	const plain = ({ tag, version }) => Number(tag === version);
+	return found.sort((a, b) => plain(a) - plain(b));
+}
+/** Reads a tag by its exact ref, which must lead to `sha`; otherwise fails with that read's reason. */
+async function proveTag(repository, tag, sha, reader) {
+	const read = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+	if (read.status === "unavailable") throw new UpstreamFailure(read.reason);
+	requireUpstream(read.sha === sha, "conflict");
+}
+async function readTagRelease(repository, tag, reader) {
+	let data;
+	try {
+		data = await githubData(reader, {
+			repository,
+			resource: "release",
+			ref: tag
+		});
+	} catch (error) {
+		const reason = upstreamFailureReason(error);
+		return reason === "missing" ? { kind: "none" } : {
+			kind: "failed",
+			reason
+		};
+	}
+	try {
+		return {
+			kind: "published",
+			data,
+			identity: releaseIdentity(data, repository, tag)
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			reason: upstreamFailureReason(error)
+		};
+	}
+}
+/**
+* The tag that stands for the version among `tags`, which all name it, proved by its exact ref.
+* Only the change's target side reads releases, for its notes: it takes a tag known to have one.
+* The first tag is proved before any release is read, so a refused release can't cost the version.
+*/
+async function chooseTag(repository, tags, sha, isTarget, reader) {
+	const [first, ...others] = tags;
+	await proveTag(repository, first.tag, sha, reader);
+	if (!isTarget) return {
+		...first,
+		release: null
+	};
+	const release = await readTagRelease(repository, first.tag, reader);
+	if (release.kind === "published") return {
+		...first,
+		release
+	};
+	for (const other of others) {
+		const found = await readTagRelease(repository, other.tag, reader);
+		if (found.kind !== "published") continue;
+		await proveTag(repository, other.tag, sha, reader);
+		return {
+			...other,
+			release: found
+		};
+	}
+	return {
+		...first,
+		release
+	};
+}
+/** The mapping source's identity and what it says about the tag's release. */
+function mappingProof(repository, chosen) {
+	const { tag, release } = chosen;
+	if (release?.kind === "published") return {
+		...release.identity,
+		matched: "published tag " + tag,
+		note: ""
+	};
+	const url = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag);
+	const note = release === null ? " Whether the tag has a published release was not checked." : release.kind === "none" ? " No published release was found for the tag." : " The tag's release could not be read.";
+	return {
+		url,
+		title: tag,
+		matched: "tag " + tag,
+		note
+	};
+}
+/** The side whose release notes and publish time the review uses: a removal has no proposed one. */
+function targetSide(change) {
+	return change.to ? "head" : "base";
+}
+async function mapping(instance, side, observed, isTarget, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
-	const releases = await matchingReleases(repository, observed.sha, tags, reader);
-	const versions = new Set(releases.map((r) => r.version));
+	const tags = await versionTags(repository, observed.sha, reader);
+	const versions = new Set(tags.map((t) => t.version));
 	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
-	const selected = releases[0];
-	const current = await resolveUpstreamRef(repository, "tags/" + selected.tag, reader);
-	requireUpstream(current.status === "available" && current.sha === observed.sha, "conflict");
+	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
 	await recheck(repository, observed, reader);
-	const identity = releaseIdentity(selected.data, repository, selected.tag);
+	const { url, title, matched, note } = mappingProof(repository, chosen);
 	return {
 		draft: {
-			tag: selected.tag,
+			tag: chosen.tag,
 			sha: observed.sha,
 			side,
 			action: instance.action,
 			ref: instance.ref,
 			name: repository,
-			version: selected.version,
+			version: chosen.version,
 			document: {
 				kind: "metadata",
-				...identity,
-				text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching published tag ${selected.tag} and concrete version ${selected.version}.`,
+				url,
+				title,
+				text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
 				range: side === "base" ? {
 					from: instance.ref,
 					to: null
@@ -24283,20 +24424,22 @@ async function mapping(instance, side, observed, tags, reader) {
 				}
 			}
 		},
-		release: selected
+		release: chosen.release
 	};
 }
-function retainTargetRelease(change, side, mapped, research) {
-	if (change.to ? side !== "head" : side !== "base") return;
-	const target = mapped.draft.action + "@" + mapped.release.tag;
+/** Keeps the target's release notes, or records and returns why there are none. */
+function retainTargetRelease(side, { draft, release }, research) {
+	if (release === null) return;
 	try {
-		const doc = releaseDocument(mapped.release.data, mapped.draft.name, mapped.release.tag);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		requireUpstream(release.kind === "published", "missing");
+		const doc = releaseDocument(release.data, draft.name, draft.tag);
 		research.sources.push({
 			...doc,
-			text: mapped.draft.document.text + "\n" + doc.text,
+			text: draft.document.text + "\n" + doc.text,
 			range: {
 				from: null,
-				to: mapped.draft.ref
+				to: draft.ref
 			}
 		});
 		research.status = "available";
@@ -24306,13 +24449,13 @@ function retainTargetRelease(change, side, mapped, research) {
 		research.attempts.push({
 			side,
 			stage: "release",
-			target,
-			url: mapped.draft.document.url,
+			target: draft.action + "@" + draft.tag,
+			url: draft.document.url,
 			outcome: "unavailable",
 			reasons: [reason],
 			range: {
 				from: null,
-				to: mapped.draft.ref
+				to: draft.ref
 			}
 		});
 		return reason;
@@ -24354,7 +24497,7 @@ async function finalMappingCheck(change, side, mappings, research, reader) {
 	const instance = side === "base" ? change.from : change.to;
 	if (!instance) return;
 	const repository = instance.action.split("/").slice(0, 2).join("/");
-	const requiredSide = change.to ? side === "head" : side === "base";
+	const requiredSide = side === targetSide(change);
 	try {
 		await mappingTagsStable(repository, side, mappings, reader);
 	} catch (error) {
@@ -24373,7 +24516,7 @@ async function finalRefChecks(change, observed, mappings, research, reader) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		const repository = instance.action.split("/").slice(0, 2).join("/");
-		const requiredSide = change.to ? side === "head" : side === "base";
+		const requiredSide = side === targetSide(change);
 		try {
 			await recheck(repository, value, reader);
 		} catch (error) {
@@ -24418,11 +24561,14 @@ async function compareActionFallback(change, observed, mappings, research, reade
 		await finalRefChecks(change, observed, mappings, research, reader);
 	}
 }
-/** The commit each side's ref names; `refOf` throws why a side's couldn't be read. */
+/**
+* The commit each side's ref names, the proposed side's first; `refOf` throws why a side's couldn't
+* be read.
+*/
 async function observeSides(change, reader) {
 	const observed = /* @__PURE__ */ new Map();
 	const unobserved = /* @__PURE__ */ new Map();
-	for (const [side, instance] of [["base", change.from], ["head", change.to]]) {
+	for (const [side, instance] of [["head", change.to], ["base", change.from]]) {
 		if (!instance) continue;
 		try {
 			const repository = instance.action.split("/").slice(0, 2).join("/");
@@ -24455,14 +24601,14 @@ async function collectActionResearch(change, reader) {
 		mappings
 	};
 	const sideErrors = [];
-	const tags = /* @__PURE__ */ new Map();
 	const { observed, refOf } = await observeSides(change, reader);
 	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
-	for (const side of ["base", "head"]) {
+	for (const side of ["head", "base"]) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		try {
-			const mapped = await mapping(instance, side, refOf(side), tags, reader);
+			const isTarget = side === targetSide(change);
+			const mapped = await mapping(instance, side, refOf(side), isTarget, reader);
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,
@@ -24473,7 +24619,7 @@ async function collectActionResearch(change, reader) {
 				reasons: [],
 				range: mapped.draft.document.range
 			});
-			const notesFailure = retainTargetRelease(change, side, mapped, research);
+			const notesFailure = retainTargetRelease(side, mapped, research);
 			if (notesFailure) sideErrors.push(notesFailure);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);

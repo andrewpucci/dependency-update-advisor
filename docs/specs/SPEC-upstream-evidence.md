@@ -215,8 +215,10 @@ affected dispatch; do not evade them through another credential or host.
    repository. Preserve the original ref kind and value. A branch or major
    tag remains mutable even after observing its current full commit SHA;
    resolution does not make it an immutable inventory pin.
-2. Use exact tag references, bounded release/tag enumeration, and annotated
-   tag peeling to compare full commit identities. GitHub documents
+2. Find candidate tags in the repository's whole tag list, then use exact tag
+   references and annotated tag peeling to compare full commit identities, as
+   the [tag list amendment](#actions-tag-list-amendment) sets out. GitHub
+   documents
    [references](https://docs.github.com/en/rest/git/refs#get-a-reference) and
    [tag objects](https://docs.github.com/en/rest/git/tags#get-a-tag)
    separately. Bound peeling depth and reject cycles, non-commit terminals,
@@ -225,6 +227,7 @@ affected dispatch; do not evade them through another credential or host.
    resolved commit.
 3. Emit a version mapping only when attributable release/tag evidence binds
    the recorded ref's commit to one concrete release version for this action.
+   A proven tag gives that version even when it has no release.
    A SHA requires exact equality, not proximity to a release commit. Multiple
    conflicting versions, incomplete candidate enumeration, or unresolved
    tag/branch collisions remain unknown. Recheck mutable refs used in a proof
@@ -422,8 +425,9 @@ package correspondence requires an immutable static `package.json` or
 exact `vVERSION`/`VERSION` candidates; directory packages require
 `NAME@VERSION` tags and the directory's matching manifest. Dynamic Python
 metadata and unproven shared release conventions remain unsupported. Actions
-root mappings require complete bounded enumeration and a unique concrete
-SemVer release at the exact recorded ref's commit; subpath and reusable-workflow
+root mappings require the repository's complete tag list and one concrete
+SemVer version at the exact recorded ref's commit, chosen by
+[tag list rule 3](#tag-list-contract); subpath and reusable-workflow
 component mappings remain unsupported without additional correspondence.
 
 Trusted orchestration must allocate every `UpstreamLimits` field explicitly;
