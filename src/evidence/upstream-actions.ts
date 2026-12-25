@@ -327,6 +327,25 @@ async function compareActionFallback(
     await finalRefChecks(change, observed, mappings, research, reader);
   }
 }
+/** The commit each side's ref names, or why it couldn't be read. */
+async function observeSides(change: ActionsChange, reader: UpstreamReader) {
+  const observed = new Map<'base' | 'head', ObservedRef>();
+  const unobserved = new Map<'base' | 'head', unknown>();
+  for (const [side, instance] of [
+    ['base', change.from],
+    ['head', change.to],
+  ] as const) {
+    if (!instance) continue;
+    try {
+      const repository = instance.action.split('/').slice(0, 2).join('/');
+      await publicRepository(repository, reader);
+      observed.set(side, await observeRef(repository, instance, reader));
+    } catch (error) {
+      unobserved.set(side, error);
+    }
+  }
+  return { observed, unobserved };
+}
 export async function collectActionResearch(
   change: PacketChange,
   reader: UpstreamReader,
@@ -343,22 +362,10 @@ export async function collectActionResearch(
     reasons: ['unsupported'],
   };
   if (change.ecosystem !== 'actions') return { research, mappings };
-  const observed = new Map<'base' | 'head', ObservedRef>();
   const sideErrors: EvidenceReason[] = [];
-  const unobserved = new Map<'base' | 'head', unknown>();
   const tags: TagReads = new Map();
   // Both refs are read before any release tag, so the tags can't use the requests they need.
-  for (const side of ['base', 'head'] as const) {
-    const instance = side === 'base' ? change.from : change.to;
-    if (!instance) continue;
-    try {
-      const repository = instance.action.split('/').slice(0, 2).join('/');
-      await publicRepository(repository, reader);
-      observed.set(side, await observeRef(repository, instance, reader));
-    } catch (error) {
-      unobserved.set(side, error);
-    }
-  }
+  const { observed, unobserved } = await observeSides(change, reader);
   // The comparison is exact evidence even when no version is found, so its request is kept.
   reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
   for (const side of ['base', 'head'] as const) {

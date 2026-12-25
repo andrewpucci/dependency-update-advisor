@@ -24378,6 +24378,25 @@ async function compareActionFallback(change, observed, mappings, research, reade
 		await finalRefChecks(change, observed, mappings, research, reader);
 	}
 }
+/** The commit each side's ref names, or why it couldn't be read. */
+async function observeSides(change, reader) {
+	const observed = /* @__PURE__ */ new Map();
+	const unobserved = /* @__PURE__ */ new Map();
+	for (const [side, instance] of [["base", change.from], ["head", change.to]]) {
+		if (!instance) continue;
+		try {
+			const repository = instance.action.split("/").slice(0, 2).join("/");
+			await publicRepository(repository, reader);
+			observed.set(side, await observeRef(repository, instance, reader));
+		} catch (error) {
+			unobserved.set(side, error);
+		}
+	}
+	return {
+		observed,
+		unobserved
+	};
+}
 async function collectActionResearch(change, reader) {
 	const mappings = [], attempts = [];
 	const research = {
@@ -24390,21 +24409,9 @@ async function collectActionResearch(change, reader) {
 		research,
 		mappings
 	};
-	const observed = /* @__PURE__ */ new Map();
 	const sideErrors = [];
-	const unobserved = /* @__PURE__ */ new Map();
 	const tags = /* @__PURE__ */ new Map();
-	for (const side of ["base", "head"]) {
-		const instance = side === "base" ? change.from : change.to;
-		if (!instance) continue;
-		try {
-			const repository = instance.action.split("/").slice(0, 2).join("/");
-			await publicRepository(repository, reader);
-			observed.set(side, await observeRef(repository, instance, reader));
-		} catch (error) {
-			unobserved.set(side, error);
-		}
-	}
+	const { observed, unobserved } = await observeSides(change, reader);
 	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
 	for (const side of ["base", "head"]) {
 		const instance = side === "base" ? change.from : change.to;
