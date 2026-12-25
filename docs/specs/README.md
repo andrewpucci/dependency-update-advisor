@@ -109,8 +109,9 @@ By convention, specs are value-free: they cite a register entry as
   the file list, and mark the comparison partial. Its seven open questions
   are decided in the amendment. An
   [answered release lookup amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
-  is a draft, 2026-12-21: a failed lookup still blocks a successful review,
-  and a finished one that found no usable notes no longer does.
+  is a draft, 2026-12-21, revised 2026-12-24: a failed required lookup still
+  blocks a successful review, and an answered one without usable notes no
+  longer does.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
@@ -245,8 +246,8 @@ By convention, specs are value-free: they cite a register entry as
   [verification #131](https://github.com/andrewpucci/dependency-update-advisor/issues/131)
   retains separate N2, research, workflow, assessment/rendering, and cutover gates.
   An [unchanged overrides amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
-  is a draft, 2026-12-21: `overrides` equal on both sides no longer leaves
-  npm coverage incomplete.
+  is a draft, 2026-12-21, revised 2026-12-24: `overrides` equal on both sides
+  no longer leaves npm coverage incomplete.
 - [Proven npm relationships and lifecycle evidence](SPEC-npm-relationships.md) —
   implemented for N2 #15 and #133–#139 and on `main`.
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;

@@ -436,8 +436,8 @@ verify the collector or packet amendment.
 
 ## Unchanged Overrides Amendment
 
-**Status: draft, 2026-12-21.** Not approved for planning. It is approved
-separately from the
+**Status: draft, 2026-12-21, revised 2026-12-24.** Not approved for planning.
+It is approved separately from the
 [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment);
 the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
@@ -457,41 +457,82 @@ checked 2026-12-21, this repository's lock root entry doesn't record it.
 
 ### Contract
 
-1. A root whose base and head manifests both have `overrides`, with deeply
-   equal JSON values, gets no gap for that field. Object key order doesn't
-   matter.
-2. A root whose `overrides` differ between the two sides, including a field
-   added or removed, keeps the `unsupported` gap. So does a value that isn't
-   an object, or a side whose manifest couldn't be read. A changed
-   resolution-affecting field stays a visible gap.
+1. A root gets no gap for `overrides` when all of these hold:
+   - Both its base and head manifests have the field, and each value is an
+     object.
+   - The two values are equal, including the order of the keys at every
+     level. npm uses the first key that matches an edge, so the same keys in
+     another order can install something else.
+   - Every `$name` value in them refers to a package that the root manifest
+     declares, and each of the root's `dependencies`, `devDependencies`,
+     `optionalDependencies`, and `peerDependencies` has the same entry for that
+     name, or none, on both sides. npm replaces `$name` with that entry, so an
+     equal `overrides` can still change meaning when the entry changes.
+2. Otherwise a root that has `overrides` on either side keeps the
+   `unsupported` gap. That covers a changed, added, or removed field, a value
+   that isn't an object, and a `$name` the root doesn't declare. If one side's
+   manifest is missing or couldn't be read, the side that has `overrides` keeps
+   its `unsupported` gap, besides the other side's own gap.
 3. `workspaces`, `peerDependenciesMeta`, `bundleDependencies`, and
    `bundledDependencies` keep their gap, with or without `overrides`.
 4. Every other check stays: manifest and lock-root declarations must agree,
    and each instance needs an exact version and source.
-5. [N2](SPEC-npm-relationships.md) doesn't use an edge into a package that any
-   override key names, at any nesting depth, to prove a relationship. Such a
-   member stays standalone. A key's version selector is ignored, so the rule
-   covers every version of that name.
+5. [N2](SPEC-npm-relationships.md) treats an edge as an unsupported edge when
+   an override key names its dependency. So the edge proves neither a path nor
+   an absence: no proof uses it, and an anchor whose closure contains it gets
+   no `unreachable` verdict. A member reached only through such edges stays
+   standalone, and it can't be claimed that no other anchor shares it.
+   - The root's own declarations still name its direct dependencies, as today.
+     Only edges between installed packages are affected.
+   - The name to match is the edge's own: the key in the parent's
+     dependencies, which is also the installed slot. For an alias that is the
+     alias, not the package behind it, because npm matches overrides the same
+     way.
+   - Every key counts, at any depth, with its version selector ignored. The
+     special key `.` isn't a name; it sets the version for the key that
+     contains it.
+6. N1 hands N2 the set of names from rule 5 for each root, taken from both
+   sides. A root that keeps the gap still isn't complete, so N2 forms no groups
+   in it, as today.
 
 An addition or removal of a whole root has no second manifest to compare, so
 rule 2 applies and the gap stays.
+
+Rules 1 and 5 follow npm's own code: `getEdgeRule` in
+[override-set.js](https://github.com/npm/cli/blob/latest/workspaces/arborist/lib/override-set.js)
+and the `spec` getter in
+[edge.js](https://github.com/npm/cli/blob/latest/workspaces/arborist/lib/edge.js),
+both read 2026-12-24.
 
 ### Text this changes
 
 - "Manifest and Lockfile Contract" above: `overrides` leaves the list of
   layouts with `unsupported` coverage when rule 1 holds.
 - [SPEC-npm-relationships](SPEC-npm-relationships.md): its `overrides`
-  exclusion narrows to the edges in rule 5.
+  exclusion narrows to the edges in rule 5, both for proofs and in its
+  reachability amendment.
+- [SPEC-reachability-evidence](SPEC-reachability-evidence.md), condition 2 for
+  `unreachable`: an "override" edge there means an edge in rule 5.
 
 ### Success criteria
 
 - Equal overrides on both sides give complete npm coverage; the same fixture
   has a gap on `main`.
-- A changed value, an added field, a removed field, a non-object value, and an
-  unreadable side each keep the gap.
+- A changed value, a changed key order at the top level and in a nested object,
+  an added field, a removed field, and a non-object value each keep the gap.
+- With equal overrides and a `$name` value, a changed root entry for that name
+  keeps the gap, an unchanged one doesn't, and an undeclared one keeps it.
+- With one side unreadable, the readable side's own gap for `package.json` is
+  `unsupported`. The test checks that gap, not just that some gap exists.
 - Each other field in rule 3 keeps the gap when `overrides` is also present.
 - An overridden package's instance keeps its exact version in the inventory,
-  and an edge into it proves no relationship.
+  and an edge into it proves no relationship. The same holds for a name that
+  appears only in a nested key, a key with a version selector, and an alias
+  named by its slot.
+- With edges `anchor → child`, `other → mid`, and `mid → child`, where `anchor`
+  and `other` are both changed direct dependencies and an override names `mid`,
+  `other` gets no `unreachable` verdict for `child`, and `child` isn't grouped
+  under `anchor`. An implementation that only drops the edge fails this.
 
 ### Evidence
 
@@ -499,7 +540,7 @@ Diagnosis run, 2026-12-21, on
 [#579](https://github.com/andrewpucci/dependency-update-advisor/pull/579) with
 nothing published: ignoring the field changed npm coverage from `partial` to
 `complete`. Decision units and model calls did not change. That run did not
-apply rules 2 or 5.
+apply rules 2, 5, or 6, or check `$name` values.
 
 ## Boundaries and Approval
 
