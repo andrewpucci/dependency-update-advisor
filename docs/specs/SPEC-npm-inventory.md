@@ -13,6 +13,12 @@ the user approved this spec's change on 2026-11-26. It cites register
 entries as `limit:<id>` instead of stating their values, with no value
 change.
 
+Comparison row amendment
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)):
+the user approved this spec's change on 2026-12-24. It says how rows for
+removed, aliased, and duplicate packages are matched in
+[Comparison Reconciliation and Coverage](#comparison-reconciliation-and-coverage).
+
 Confirmed interview decision, 2026-10-26: represent declaration-only edits
 explicitly and allow complete inventory coverage when fully accounted for.
 Approval: after reviewing the saved draft, the user explicitly answered `yes`
