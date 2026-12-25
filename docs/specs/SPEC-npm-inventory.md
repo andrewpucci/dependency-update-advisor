@@ -436,8 +436,11 @@ verify the collector or packet amendment.
 
 ## Unchanged Overrides Amendment
 
-**Status: draft, 2026-12-21, revised 2026-12-24.** Not approved for planning.
-It is approved separately from the
+**Status: approved for planning, 2026-12-24.** Drafted 2026-12-21 and revised
+2026-12-24. The maintainer approved it in review of
+[#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588). The
+plan needs its own approval, and nothing here is implemented yet. This approval
+doesn't cover the
 [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment);
 the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
