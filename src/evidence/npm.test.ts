@@ -880,14 +880,14 @@ test('an alias row is unsupported when any install of the alias is not from the 
   expect(result.gaps).toHaveLength(plain.gaps.length + 1);
 });
 
-/** Installs `name` at 1.5.0 in each head slot, from git where `git` is set. */
-async function rowFor(name: string, slots: Record<string, { name: string; git?: true }>) {
+const fromGit = `git+https://example.test/x.git#${'a'.repeat(40)}`;
+/** Installs each named package at 1.5.0 in its head slot, from the registry unless told otherwise. */
+async function rowFor(name: string, slots: Record<string, { name: string; resolved?: string }>) {
   const f = fixture();
   for (const [slot, install] of Object.entries(slots))
     lock(f, 'head').packages[`node_modules/${slot}`] = {
       ...pkg('1.5.0', install.name),
-      name: install.name,
-      ...(install.git ? { resolved: `git+https://example.test/x.git#${'a'.repeat(40)}` } : {}),
+      ...install,
     };
   const before = await withRows(f, []);
   const result = await withRows(f, [comparisonRow('added', name, '1.5.0')]);
@@ -909,7 +909,7 @@ test.each([
   [
     'a genuine install beside a git alias of the same slot name',
     'tool',
-    { tool: { name: 'real', git: true }, 'a/node_modules/tool': { name: 'tool' } },
+    { tool: { name: 'real', resolved: fromGit }, 'a/node_modules/tool': { name: 'tool' } },
     { gaps: 0, reasons: [], supports: 'node_modules/a/node_modules/tool' },
   ],
   [
@@ -943,9 +943,18 @@ test.each([
     { gaps: 1, reasons: ['conflict'], supports: null },
   ],
   [
+    'an install from another registry host',
+    'tool',
+    { tool: { name: 'tool', resolved: 'https://registry.yarnpkg.com/tool/-/tool-1.5.0.tgz' } },
+    { gaps: 1, reasons: ['unsupported'], supports: null },
+  ],
+  [
     'duplicate installs, one from git',
     'tool',
-    { 'a/node_modules/tool': { name: 'tool' }, 'b/node_modules/tool': { name: 'tool', git: true } },
+    {
+      'a/node_modules/tool': { name: 'tool' },
+      'b/node_modules/tool': { name: 'tool', resolved: fromGit },
+    },
     { gaps: 1, reasons: ['unsupported'], supports: null },
   ],
 ] as const)('a comparison row for %s', async (_name, name, slots, expected) => {
