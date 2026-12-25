@@ -1145,10 +1145,15 @@ can reverse any of them in review.
 
 ## Answered Release Lookup Amendment
 
-**Status: draft, 2026-12-21, revised 2026-12-24.** Not approved for planning.
-It changes what complete upstream coverage means, which this spec leaves Ask
-first. It is approved separately from the
-[Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment);
+**Status: approved for planning, 2026-12-24.** Drafted 2026-12-21 and revised
+2026-12-24. The maintainer approved it in review of
+[#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588),
+with all four [decisions](#decisions-for-approval) as recommended. It changes
+what complete upstream coverage means, which this spec leaves Ask first; the
+approval covers that change. The plan needs its own approval, and nothing here
+is implemented yet. The
+[Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
+was approved separately;
 the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
 needs both.
@@ -1309,7 +1314,7 @@ an upstream gap on a change that only edits a declaration, if it blocks today.
 ### What approving this accepts
 
 This spec says never to "imply an unavailable source was reviewed, or lower
-T4/fail-secure gates". Rules 6 and 7 keep the first part. The second needs the
+T4/fail-secure gates". Rules 6 and 7 keep the first part. The second needed the
 user's decision: success becomes reachable for packages whose notes nobody
 read. The amendment keeps the gate against failed lookups and removes it for
 answered ones. Approving it approves that reading, and these results of it:
@@ -1450,8 +1455,8 @@ rather than answered:
 
 ### Decisions for approval
 
-Each is written into the rules above as recommended. The user can change any of
-them.
+The maintainer approved all four as recommended on 2026-12-24. The rules above
+already follow them.
 
 1. **Does a repository without the expected tags pass?** Recommended: yes, as
    `none`, with the wording in rule 7. Blocking it would keep #579 failing.
