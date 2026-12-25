@@ -612,7 +612,8 @@ failed on it.
    steps are paired. Changing one to the other records no dependency change and
    doesn't affect how the job's other steps pair. A change between `$/` and an
    external reference accounts for the external side, as `./` does today. That
-   includes today's pairing gap when the job's other steps have no `id`.
+   includes today's pairing gap when the changed step, or another external step
+   in the job, has no `id` that is unique on both sides.
 4. Nothing behind the path is read, as for `./`. A changed `action.yml` keeps
    its `unsupported` gap.
 
@@ -627,13 +628,18 @@ failed on it.
   is unchanged, no change is recorded. If it is updated, one paired `update` is.
   Both have complete coverage. An implementation that compares the two paths as
   written fails both.
+- Changing `$/a/b` to `a/b@v1` in a job whose steps have no `id` keeps today's
+  pairing gap. An implementation that drops the prefix and compares bare paths
+  fails.
 - An update to another action in the same file as a `$/` step stays a paired
   `update` with its exact refs.
 
 ### Self references: text this changes
 
 - The "Local `./` reference" row in
-  [Inputs and Immutable Reads](#inputs-and-immutable-reads) covers `$/` too.
+  [YAML and Reference Contract](#yaml-and-reference-contract) covers `$/` too.
 - [Occurrence Reconciliation and Determinism](#occurrence-reconciliation-and-determinism)
   item 2: when steps pair by index, `./path` and `$/path` with the same path
   count as the same.
+- [SPEC-actions-evidence](SPEC-actions-evidence.md): the unchanged local
+  references it ignores include `$/`.
