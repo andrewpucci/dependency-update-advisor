@@ -1384,10 +1384,29 @@ describe('GitHub next-page links', () => {
       releases,
       next(`${API}/repos/fixture/orbit/releases?per_page=100&page=2`),
     ],
+    [
+      'a link with its parameters in another order',
+      releases,
+      next(`${API}/repositories/101/releases?page=2&per_page=100`),
+    ],
   ])('%s reports its next page', async (_, target, link) => {
     const { reader } = linked(link);
     await reader.read(repository());
     expect(await reader.read(target)).toMatchObject({ status: 'available', nextPage: true });
+  });
+
+  test.each([
+    'rel=next',
+    'REL="next"',
+    'rel="Next"',
+    'rel="next last"',
+    'title="a, b; rel=prev"; rel="next"',
+  ])('a link written with %s reports its next page', async (relation) => {
+    const { reader } = linked(
+      `<${API}/repositories/101/releases?per_page=100&page=2>; ${relation}`,
+    );
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: true });
   });
 
   test.each([
@@ -1407,6 +1426,35 @@ describe('GitHub next-page links', () => {
       status: 'unavailable',
       reasons: ['conflict'],
     });
+  });
+
+  const pageTwo = `${API}/repositories/101/releases?per_page=100&page=2`;
+  test.each([
+    ['two next relations', `${next(pageTwo)}, ${next(pageTwo)}`],
+    ['no readable link', 'next page: 2'],
+    ['a readable link before an unreadable one', `<${API}/x>; rel="first", ${pageTwo}; rel="next"`],
+    ['a relation in single quotes', `<${pageTwo}>; rel='next'`],
+    ['no relation', `<${pageTwo}>`],
+    ['a next target that is no URL', next('/page/2')],
+  ])('a link header with %s is a conflict', async (_, link) => {
+    const { reader } = linked(link);
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({
+      status: 'unavailable',
+      reasons: ['conflict'],
+    });
+  });
+
+  test.each([
+    ['no value', ' '],
+    [
+      'only other relations',
+      `<https://docs.example/x>; rel="deprecation"; type="text/html", <${API}/y>; rel="prev"`,
+    ],
+  ])('a link header with %s is the last page', async (_, link) => {
+    const { reader } = linked(link);
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: false });
   });
 
   test('a next link by id is a conflict until the repository was read with a numeric id', async () => {

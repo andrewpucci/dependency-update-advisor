@@ -310,10 +310,30 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
     );
   return value as unknown as GithubUpstreamTarget;
 }
+const LINK_VALUE =
+  /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
+const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
+/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
+function nextTargets(header: string): string[] | null {
+  const targets: string[] = [];
+  LINK_VALUE.lastIndex = 0;
+  while (LINK_VALUE.lastIndex < header.length) {
+    const value = LINK_VALUE.exec(header);
+    if (!value) return null;
+    const relation = [...value[2].matchAll(LINK_PARAMETER)].find(
+      ([, name]) => name.toLowerCase() === 'rel',
+    );
+    const names = relation?.[2] ?? relation?.[3];
+    if (!names) return null;
+    if (names.toLowerCase().split(/\s+/u).includes('next')) targets.push(value[1]);
+  }
+  return targets;
+}
 /**
  * Whether a paged read's link header names the next page, which must be `original` one page on.
  * GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
- * its own repository read reported; a link by name is accepted too.
+ * its own repository read reported; a link by name is accepted too. A header that can't be read is
+ * a conflict, because taking it as the last page would pass a partial list off as whole.
  */
 function githubNext(
   link: string | null,
@@ -321,10 +341,12 @@ function githubNext(
   repository: string,
   id: number | undefined,
 ) {
-  if (!link || !/rel="next"/u.test(link)) return false;
-  const matches = [...link.matchAll(/<([^>]+)>;\s*rel="next"/gu)];
-  requireUpstream(matches.length === 1, 'conflict');
-  const next = new URL(matches[0][1]),
+  if (!link?.trim()) return false;
+  const targets = nextTargets(link);
+  requireUpstream(targets !== null && targets.length <= 1, 'conflict');
+  if (!targets.length) return false;
+  requireUpstream(URL.canParse(targets[0]), 'conflict');
+  const next = new URL(targets[0]),
     expected = new URL(original);
   expected.searchParams.set('page', String(Number(expected.searchParams.get('page')) + 1));
   next.searchParams.sort();
