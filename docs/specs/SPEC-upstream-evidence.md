@@ -1471,3 +1471,135 @@ already follow them.
    a package fails on every run, as it does today. Reading more labels would
    fix most of that. It changes which links are trusted, so it needs its own
    amendment.
+
+## Actions Tag List Amendment
+
+**Status: draft, 2026-12-24.** Not approved for planning. It is approved
+separately from the
+[Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment).
+
+### Tag list: problem
+
+To name the version behind an Action's commit, the reviewer lists the
+repository's releases and then reads the tag of every one with a full version.
+Ordinary Actions have dozens: on 2026-12-24, `actions/create-github-app-token`
+had 76 and `actions/github-script` had 44. The upstream request share for one
+update is far smaller, and it grows by only a few requests per update.
+
+So the reviewer stops before it reads any tag, and the version stays unknown.
+Without it, the vulnerability and malware lookups can't run. Both are required,
+so the review fails, and rerunning doesn't help. On `main` that happened to all
+six Actions tried below, alone and as a group.
+
+### Tag list: contract
+
+1. **Find the tags.** Read the repository's
+   [tag list](https://docs.github.com/en/rest/repos/repos#list-repository-tags)
+   once per run and repository, in pages of up to `limit:github.pageSize`,
+   within the request share. Each entry gives a tag name and a commit. The
+   candidates are the tags whose commit is exactly the recorded ref's commit
+   and whose name is one full version, with or without a leading `v`.
+2. **An incomplete list proves nothing.** If a page fails, is refused, or is
+   malformed, or the list repeats a tag name, the version is unknown, with that
+   reason. `limit:research.maxTagCandidates` now counts the candidates from
+   rule 1, not every release.
+3. **Choose the version.**
+   - No candidate: unknown, `missing`.
+   - One candidate: that tag's version.
+   - Several: only those with a published release count, as today. If they name
+     one version, it's that one. Otherwise the version is unknown: `conflict`
+     for several versions, `missing` for none.
+4. **Prove the choice.** The list only finds candidates. The chosen tag is then
+   read by its exact ref and peeled, as today, and must lead to the recorded
+   commit. The rechecks stay as they are.
+5. **A version doesn't need a release.** One proven tag is enough, because
+   "release/tag evidence" in
+   [Actions Ref-to-Version Discovery](#actions-ref-to-version-discovery)
+   already allows it. The code today demands a release, so an update from a tag
+   that never had one fails. The mapping's source then says it rests on the tag
+   alone.
+6. **Read a release only where it's used.** That is the target's release, for
+   its notes and publish time, and the releases that rule 3 compares. A target
+   without a release has no notes, so the comparison is tried, as today. Its
+   publish time stays unchecked.
+
+Subpath actions and reusable workflows keep today's rule: the repository's root
+versions don't name them.
+
+### Tag list: what approving this accepts
+
+- **GitHub's docs don't say that an annotated tag's entry holds the commit it
+  leads to.** It did for every tag checked below. If GitHub returned something
+  else, the tag wouldn't match and the version would be unknown. The exact read
+  in rule 4 still guards against a wrong match.
+- **A version can now rest on a tag alone.** Whoever can push to the Action's
+  repository controls its tags. The same people control its releases, so this
+  trusts nobody new.
+- **Tags moved onto one commit leave the version unknown.** An attacker who
+  repoints many version tags gets that result, and the review fails, as today.
+
+### Tag list: evidence
+
+Checked 2026-12-24 against public GitHub, with nothing published.
+
+- **The list matches git.** For ten Actions, every tag's commit was the same as
+  in `git ls-remote`, annotated tags included. Eight fit on one page. The
+  largest, `github/codeql-action`, had 613 tags, 427 of them annotated, on seven
+  pages.
+- **Six Actions, one update each.** A throwaway prototype found both versions
+  for all six when each was reviewed alone, using 7 to 9 requests. `main` found
+  none.
+- **The same six as one group.** The prototype found both versions for five.
+  The sixth ran out of requests on its new version.
+- **#590.** With both amendments prototyped, an evidence-only run had release
+  notes, vulnerabilities, and malware all `available`, in 10 research requests.
+  It didn't call the model, so it doesn't show that the review would succeed.
+
+### Tag list: alternatives considered
+
+- **Raise the request share.** Reading every tag would take about 80 requests
+  for one Action, and more with each release it publishes.
+- **[List matching references](https://docs.github.com/en/rest/git/refs#list-matching-references).**
+  One request returned every tag for the nine Actions tried. But an annotated
+  tag's entry names the tag object, not its commit, so each needs another read.
+- **Trust the version comment beside the pin.** The pull request supplies it,
+  so it proves nothing.
+- **GraphQL.** It could return the same data, but using it for more than tag
+  existence is Ask first, and it needs a token.
+
+### Tag list: success criteria
+
+- A repository with more releases than the request share gives both versions of
+  an update within the share for one update. It fails on `main`.
+- Lightweight and annotated tags each give a version.
+- An implementation that trusts the list without the exact read fails a fixture
+  where the two disagree.
+- A match on the second page is found. A failed second page gives an unknown
+  version, even when the first page had a match.
+- Each case in rule 3 has a fixture, including a floating `v3` beside `v3.5.0`,
+  which gives 3.5.0.
+- A base tag without a release gives a version. A target tag without one gives
+  a version, no notes, a comparison, and an unchecked publish time.
+- Both sides of an update, and two updates in one repository, share one list
+  read.
+- An evidence-only run of #590, or another Actions update if it has closed, has
+  no required gap.
+
+### Tag list: text this changes
+
+- "Actions Ref-to-Version Discovery" item 2: "bounded release/tag enumeration"
+  is the list in rule 1.
+- [SPEC-policy-signals](SPEC-policy-signals.md): the same-commit releases it
+  picks the earliest from are found through this list.
+- The register text of `limit:research.maxTagCandidates`, whose value stays.
+
+### Tag list: deferred
+
+- **Large groups.** An update needs 7 to 9 requests, and the share grows by
+  less than that per update, so a group of about six or more can still run
+  short, and fewer if their tags are annotated.
+  [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
+  tracks how the share is divided. Its rate is an approved value that comes
+  from a measurement over many pull requests, so this draft doesn't change it.
+- Versions for subpath actions, such as `github/codeql-action/init`. They have
+  no version today, so they still fail.

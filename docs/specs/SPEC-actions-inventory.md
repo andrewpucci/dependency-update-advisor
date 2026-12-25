@@ -578,3 +578,52 @@ Verification for the eventual change: `npm run check`, `npm run lint`,
 `npm run format:check`, and `npx vp test run` on one recorded revision. This
 specification change runs `npm run lint:md`, `npm run format:check`, and
 `git diff --check`.
+
+## Self Repository Reference Amendment
+
+**Status: draft, 2026-12-24.** Not approved for planning. It is approved
+separately from the
+[Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment).
+
+### Self references: problem
+
+GitHub accepts `uses: $/path` for an action or reusable workflow in the same
+repository as the file that names it. Its
+[workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+(read 2026-12-24) recommends this form over `./path`. X1 doesn't know it. It
+looks for an `@ref`, finds none, and records a `malformed` gap, so no change to
+that workflow can get a successful review.
+
+This repository's own reusable workflow has such a line, as its
+[spec](SPEC-reusable-workflow.md) requires. The first live review of
+[#590](https://github.com/andrewpucci/dependency-update-advisor/pull/590)
+failed on it.
+
+### Self references: contract
+
+1. A step-level or job-level `uses` that starts with `$/` is a recognized local
+   reference, like `./`. It makes no external dependency record.
+2. The path after `$/` follows the same rules as after `./`: no empty, `.`, or
+   `..` segment, no backslash, and no colon. It also has no `@`, because GitHub
+   says a `$/` reference must not carry a ref. A path that breaks a rule is
+   `malformed`, as today.
+3. Changing `./path` to `$/path`, or back, is local to local, so it records no
+   dependency change. A change between `$/` and an external reference accounts
+   for the external side, as `./` does today.
+4. Nothing behind the path is read, as for `./`. A changed `action.yml` keeps
+   its `unsupported` gap.
+
+### Self references: success criteria
+
+- A workflow with a valid `$/` step and one with a valid `$/` job each give
+  complete Actions coverage. Both have a `malformed` gap on `main`.
+- `$/`, `$/../x`, `$/a//b`, and `$/a@v1` are each `malformed`. So is `$x/a`,
+  which isn't this form.
+- Each transition in rule 3 has a fixture.
+- An update to another action in the same file as a `$/` step stays a paired
+  `update` with its exact refs.
+
+### Self references: text this changes
+
+The "Local `./` reference" row in
+[Inputs and Immutable Reads](#inputs-and-immutable-reads) covers `$/` too.
