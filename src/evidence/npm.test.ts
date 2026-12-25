@@ -767,7 +767,7 @@ test('ambiguous comparison rows stay unattributed without an inventory gap', asy
 
 /** A row as GitHub's dependency comparison writes it; a removed row's link has no version. */
 function comparisonRow(change: 'added' | 'removed', name: string, version: string, link?: string) {
-  const purl = `pkg:npm/${name.replace('@', '%40')}`;
+  const purl = `pkg:npm/${name.replaceAll('@', '%40')}`;
   return {
     change_type: change,
     manifest: 'package-lock.json',
