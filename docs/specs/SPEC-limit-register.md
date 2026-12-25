@@ -3280,3 +3280,468 @@ fresh-context review before approval. The maintainer merged the first
 revision on 2026-12-12 (PR #533) and asked that its open questions be settled
 by recommendation (see Token charge decisions); that merge and request are not
 a review.
+
+## Change Default Amendment
+
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-20. The
+maintainer approved the 160 default, with the costs in K4, in review of
+[#584](https://github.com/andrewpucci/dependency-update-advisor/pull/584). A
+higher default (K5) isn't approved. The plan needs its own approval, and
+nothing here is implemented yet. Tracked in
+[#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583),
+under the R1 live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+Effort tier: L. It changes the default of an adopter setting and one `safety`
+entry, amends two sentences of section 5, and changes the published schema,
+`docs/budget-guide.md`, and the tests that pin the old default. Section 5 lets
+a default change, with release notes; section 6 makes the `safety` change
+Ask-first. The approval covers both.
+
+On 2026-12-21 (UTC) the live R1 reviewer rejected Dependabot PR #579 whole as
+`incomplete-evidence`. #579 groups three npm development updates into 131
+changes, over `limit:packet.changes`, so no unit was assessed. Grouped PRs of
+that size are ordinary in this repository (see Change default evidence), and a
+reviewer that rejects them gives no review at all. This amendment changes the
+shared default, so these PRs reach the model and the comment instead of being
+rejected whole, without each consumer configuring a value. Whether they then
+end with a complete review depends on the rest of the evidence (Change default
+resolved questions, item 2). Each consumer's own config stays its own decision.
+
+### Change default decision
+
+1. Raise the default of `limits.coverage.packetChanges`
+   (`limit:packet.changes`) from 128 to 160 (K1). 160 is the largest round
+   value at which every guarantee in force today still holds, apart from
+   the source-context reservation named in K4.
+2. Leave `limit:analysis.maxCalls` at its default (K2).
+3. Raise `limit:research.maxJsonEntries` from 1,000,000 to 1,250,000, so its
+   stated basis holds at the new default (K3).
+4. Accept the costs in K4.
+
+160 covers every grouped PR measured here, but the largest has 157 changes, so
+only 3 to spare. The next slightly larger group would be rejected again. A
+higher default, such as 256, breaks four approved guarantees and needs its own
+amendment of each (K5). The maintainer took 160 on 2026-12-25; K5 stays a
+separate decision.
+
+### Change default evidence
+
+**Grouped Dependabot PRs in this repository.** These are counted with T4's
+npm rule (`resolved` and `declared` in `src/evidence/npm.ts`), applied
+offline to each Dependabot PR head and its parent:
+
+- one change per lockfile path whose package instance (name, version,
+  source) differs, two when the name changes;
+- plus one per `package.json` dependency whose specifiers changed.
+
+This gives #579's 131 exactly. PRs with 42 or fewer changes are left out.
+
+| PR   | Date       | Changes |
+| ---- | ---------- | ------: |
+| #91  | 2026-10-21 |      94 |
+| #115 | 2026-10-25 |     144 |
+| #120 | 2026-10-26 |     157 |
+| #194 | 2026-11-07 |     112 |
+| #276 | 2026-11-10 |     106 |
+| #437 | 2026-11-25 |     115 |
+| #554 | 2026-12-15 |     108 |
+| #579 | 2026-12-21 |     131 |
+
+Three of the eight are over 128: #115, #120 and #579.
+
+**Live timing on #579.** With R1's config set to 256 changes, a live run on
+#579 (recorded on #583) made 17 calls. All of them returned, none split, and
+the review step took about 519 s. M2 runs calls in waves of
+`limit:analysis.maxConcurrentCalls` and waits for the whole wave. #579's
+waves took 436 s in all, about 48 s each, and the longest took 66 s. That
+leaves about 83 s for everything else.
+
+That run ended `incomplete-evidence`, published no comment, and had at most 136
+units. The reasons were found later (Change default resolved questions, item
+2).
+
+A second live run on #579, on 2026-12-25 and also at 256 changes, published its
+comment. It again ended `incomplete-evidence`, with all 131 updates assessed.
+It made 17 calls, none split, and the review step took about 573 s. Its waves
+were slower: 492 s in all, about 55 s each, and 73 s at most, which leaves
+about 82 s for everything else. The two runs are the only live timings at this
+size.
+
+M1's live measurement, replies of 58 to 101 s ([Mistral
+transport](SPEC-mistral-transport.md)), was taken under an older contract and
+is slower.
+
+**The register at three change defaults.** The register was evaluated at
+each change default, with every other setting at its default, by a scratch
+script over `buildRegister` and `settingProblems`. `settingProblems` reports
+no problem at any of them.
+
+| Register value                                                      |     128 |     160 |     256 |
+| ------------------------------------------------------------------- | ------: | ------: | ------: |
+| `limit:packet.bytes`                                                | 131.3 M | 127.0 M | 114.0 M |
+| `limit:packet.floorBytes`                                           |  16.7 M |  20.9 M |  33.4 M |
+| `limit:runner.unitExpansionHeapBytes`                               | 110.3 M | 156.5 M | 339.6 M |
+| `limit:packet.changesMax`                                           |     558 |     558 |     558 |
+| `limit:analysis.maxCallsMax`                                        |     240 |     300 |     480 |
+| Hard maximum of `limit:evidence.envelope.totalTimeoutMs` (ms)       | 424,916 | 411,177 | 369,958 |
+| Hard maximum of `limit:analysis.maxConcurrentCalls`                 |       8 |       7 |       7 |
+| Hard maximum of `limit:analysis.completionTokens`                   |  66,679 |  65,238 |  60,439 |
+| Hard maximum of `limit:evidence.allocation.session.maxTotalBytes`   |  73.9 M |  69.3 M |  55.7 M |
+| Hard maximum of `limit:w2.npm.maxRetainedBytes` (and the other W2s) |  63.3 M |  58.8 M |  45.1 M |
+
+M is 10^6 bytes. The hard maxima of the other evidence byte shares fall by
+6% to 7% from 128 to 160. The uv W2 cap's maximum is 1 M below the other W2
+caps' at each default.
+
+**The test suite at 160.** The suite was run in a scratch copy with only the
+change default at 160; the failures are listed on #583. They pin the old
+default or a value derived from it, use 160 as an example setting above the
+default, or exceed a test-only constant. The exception is the source-context
+cap test (K4). The decision digest test at the change cap and the job timeout
+floor test (Job Timeout Input Amendment, J2) both pass. The digest test fails
+above 162 and the J2 test above 172.
+
+### Change default current behavior
+
+- `limit:packet.changes` is a `configured` entry with default 128. It was
+  admitted as adopter configuration under L11 Q27(a) and D1(a). Its hard
+  maximum, `limit:packet.changesMax`, was derived under D1(b).
+- T4 rejects a packet over the setting with `budget` on changes and never
+  trims it, so the whole PR goes unreviewed.
+- Other register entries derive from it and follow it (section 5, Q1),
+  among them the packet floor, the unit expansion heap, the signals request
+  ceilings, `limit:analysis.maxCallsMax` and `limit:context.maxDependencies`.
+- Two `safety` entries scale a measured rate per member by the setting in
+  their reasons, without following it. They are `limit:packet.findings` and
+  `limit:research.maxJsonEntries`.
+
+### K1. The change default
+
+`limit:packet.changes` defaults to 160.
+
+- **Coverage.** Every grouped PR in the evidence fits. The largest, #120,
+  has 3 changes to spare.
+- **The guarantees that set the ceiling.** Each holds at 160 and fails
+  above the value given here:
+  - **The worst-case decision digest fits the comment.** This takes the
+    widest digest line at the change cap and the largest head, about
+    23,863 + 391 × n code units against `limit:comment.maxBodyCodeUnits`.
+    It holds up to about 162 (`src/reporting.test.ts`). The
+    `limit:analysis.followupBytes` reason states it.
+  - **J2's floor.** A job timeout at `limit:job.timeoutFloorMinutes`, with
+    the evidence deadline and model timeout set low, always passes. There,
+    `limit:packet.changesMax` is 172, so an unset change default above 172
+    would fail the config (`src/config.limits.test.ts`).
+  - **The publish-time work cap.** `limit:research.maxWork` covers every
+    read the publish-time request share allows, 2 × changes, as the
+    Publish-Time Token Charge Amendment's H6 check requires. It holds up to
+    a default of 247. The share is
+    `limit:evidence.allocation.signals.readers.publishTimes.maxRequests`.
+- **Heap.** `limit:packet.changesMax` is unchanged at 558, since none of its
+  three terms depends on the default. `limit:packet.bytes` stays about 6.1
+  times `limit:packet.floorBytes`. The expansion heap series measured 128
+  and 192, so 160 is inside it.
+- **The relaunch heap.** `limit:runner.relaunchHeapBytes` is sized at the
+  defaults before the config is read. At 160 it falls by 2,097,152 bytes,
+  because `limit:runner.offHeapBytes` rises by about 2.24 MB. That lowers
+  the joint maximum `limit:runner.maxEvidenceRetainedBytes` by 76,343 bytes
+  even for a consumer who sets `packetChanges` (K4).
+- **Analysis CPU.** On the cost curve, 160 changes take about 29 s on a
+  runner 10 times slower (19 s at 128), within `limit:analysis.maxAnalysisMs`.
+- **Findings.** At #276's rate of 192 findings for 105 members, 160 members
+  give about 293. `limit:packet.findings` leaves about 1.75 times that, so
+  its value stays and only its reason is restated.
+
+### K2. The call cap stays
+
+`limit:analysis.maxCalls` keeps its default.
+
+- On npm, decision units run close to one per change, and #579's 17 calls
+  are ⌈131 ÷ 8⌉ at `limit:analysis.maxUnits`. At 160 a PR needs ⌈160 ÷ 8⌉ =
+  20 calls with no split. That leaves 12 calls of the cap for truncation
+  splits, about 6 splits of first-level batches.
+- **Time.** Analysis may run until the caller deadline less
+  `limit:analysis.publicationReserveMs`. At the default job timeout that is
+  about 808 s after the job starts: `limit:job.window` less
+  `limit:job.freshnessAllowance` and the reserve.
+  - **At #579's pace** (about 48 s a wave), 20 calls take 10 waves and end
+    about 570 s in. That takes the 83 s outside the waves as the start of
+    analysis, measured from the start of the review step; it also holds
+    post-analysis work, so the estimate is conservative. The full cap of 32
+    calls takes 16 waves and would end about 860 s in, a little past the
+    cutoff.
+  - **At the second run's pace** (about 55 s a wave), 20 calls end about 628 s
+    in, still inside the cutoff. The full cap would end about 956 s in.
+  - **When evidence uses its whole deadline,** analysis still gets
+    `limit:analysis.maxAnalysisMs`, 533.5 s. That holds 11 waves, or 22
+    calls, at the first run's pace, but only 9 waves, or 18 calls, at the
+    second's. A PR of more than about 144 units would then end with some units
+    unassessed, and the review fails closed. In the second run, everything
+    outside the waves took about 82 s, so it was far from that case.
+
+  So at 160 the split-free need fits at the default job timeout, unless
+  evidence uses its whole deadline and replies are as slow as in the second
+  run. The analysis deadline and the call cap bind at about the same point. A
+  larger `maxCalls` default would only turn `call_budget` stops into `deadline`
+  stops.
+
+- At M1's slowest replies of 101 s, 533.5 s holds only 5 waves, or 10 calls,
+  when evidence uses its whole deadline; the 725 s left after #579's other work
+  holds 7 waves, or 14 calls. If live replies slow toward that, a PR of more
+  than 80 to 112 units ends with units unassessed at any change default, and
+  the review fails closed. Queued units end `unattempted`; calls in flight at
+  the cutoff end `unavailable` with category `deadline`.
+
+### K3. The JSON entry cap follows
+
+`limit:research.maxJsonEntries` becomes 1,250,000.
+
+- Its reason sets the largest legitimate use at `limit:packet.changes`
+  members, at #462's highest rate of 7,777 entries per member. That gives
+  995,456 at 128, just under today's cap, and 1,244,320 at 160, over it.
+- In practice the upstream byte ceiling stops reading at about 62 members,
+  so today's cap doesn't bind. Its stated basis would no longer hold,
+  though.
+- 1,250,000 is still far below where harm begins, which the same reason
+  puts near 18 million (JSON copying at a quarter of the evidence deadline
+  on a runner 10 times slower).
+- By the same reason, the cap also bounds TOML entries in upstream
+  `pyproject.toml` reads and license-expression tokens, so those loosen by
+  the same factor, still far below the harm point.
+- Its boundary test moves to the new value.
+
+### K4. What the new default costs
+
+- **Other settings' hard maxima fall** (the register table in Change default
+  evidence): the evidence deadline, every evidence byte share and W2
+  retained cap, concurrency from 8 to 7, and completion tokens. A consumer
+  who set one of these above its new maximum, but no higher than its old
+  one, gets a `limits` config failure after the re-pin. Leaving
+  `packetChanges` unset is enough to be affected.
+- **A consumer who set `packetChanges` is also reached, narrowly.** Section
+  5 says a default change reaches only consumers who left that setting
+  unset. The relaunch heap (K1) is sized at the defaults, so the joint
+  maximum of the evidence byte shares and W2 retained caps falls by 76,343
+  bytes for every consumer.
+  - A config within that margin of the joint maximum, such as a byte share
+    set to the maximum the guide prints, fails with `limits` on
+    `limit:runner.maxEvidenceRetainedBytes`, even with `packetChanges: 128`.
+  - For the evidence deadline, concurrency and completion tokens, setting
+    `packetChanges: 128` restores the old maxima. For the byte shares and
+    W2 retained caps it doesn't; the consumer lowers the share.
+  - This is a conflict with section 5 that the maintainer accepts by
+    approving this amendment, and K6 amends section 5 to name it.
+- **The decision digest on PRs of about 145 to 160 units.** The #412 replay's
+  required body was 63,477 code units for 105 units, about 605 a unit. At that
+  rate the normal comment passes `limit:comment.maxBodyCodeUnits` at about 144
+  units. The comment on #579 on 2026-12-25 was smaller, about 54,800 characters
+  for 131 units, or 418 a unit. At that rate 160 units still fit.
+  - Above that, the comment becomes the decision digest, and the full review
+    goes to the step summary
+    ([comment capacity](SPEC-comment-experience.md#comment-capacity-amendment),
+    item 5 as amended by B1; [publication](SPEC-review-publication.md),
+    item 11). That is a less readable comment, not a failure.
+  - #412 stays open, and no comment contract changes.
+- **The source-context reservation.** When a consumer opts in to source
+  context, its cap is `limit:packet.contextBytes`. At the widest dependency
+  ids, an empty context reserves more than that cap above about 149
+  dependencies. Since `limit:context.maxDependencies` follows the change
+  setting, a context of 150 to 160 such dependencies is refused with
+  `budget` before any read. That is a `context-failure`, so the review ends
+  `incomplete-evidence` with no comment. Real ids are much shorter than the
+  cap, and excerpts are opt-in.
+  - The context cap test in `src/context.test.ts` (it admits a context of
+    exactly the cap and drops the fact one byte past it) is restated at
+    the largest dependency count the cap admits, 149. That is the one test
+    whose input this amendment shrinks. The worst case at the change
+    default is pinned as refused with `budget`.
+- **Model cost.** A PR of 129 to 160 changes now spends model calls, up to
+  the call cap, where today it spends none. Until the amendments in Change
+  default resolved questions, item 2, are built, one like #579 spends them and
+  still ends `incomplete-evidence`.
+
+### K5. A higher default, such as 256
+
+256 would give about 1.6 times headroom over #120. Above 160 it breaks four
+approved guarantees, and each needs its own decision:
+
+1. **The worst-case decision digest** passes the comment limit above about
+   162 changes. At 256 the worst case is about 124,000 code units. Realistic
+   ids give about 54,000, which fits. Options: amend the
+   `limit:analysis.followupBytes` guarantee to realistic ids, or compact the
+   digest.
+2. **J2's floor** fails above 172. Options: amend J2 so the floor case also
+   lowers `packetChanges`, or add a change term to
+   `limit:job.timeoutMinMinutes`.
+3. **The publish-time work cap** is smaller than the request share above a
+   default of 247. At 256, 511 reads of 6,781 work units each pass
+   `limit:research.maxWork`, and H6's check cannot run. That needs H6
+   re-specified or the work cap amended.
+4. **The source-context reservation** (K4) grows with every extra change.
+
+It also needs `limit:packet.findings` raised (468 findings at #276's rate,
+against 512), a larger `limit:research.maxJsonEntries`, and either a longer
+default job timeout or acceptance of `deadline` stops. At #579's pace, 32
+split-free calls take about 770 s of waves against about 725 s of analysis
+time. The release notes would also name larger drops in the other hard
+maxima. That is a separate amendment, and this one does not depend on it.
+
+### K6. Register, section 5, guide, schema, tests and release notes
+
+- `limit:packet.changes`: value and default 160. Its basis keeps the D1
+  history and adds this amendment's approval. Its `tradeoff` is unchanged.
+- `limit:research.maxJsonEntries`: the new value, with its reason restated
+  at 160.
+- Section 5 is amended in two places:
+  - **Retained evidence.** "The upstream share is the one exception to
+    'default equals today's value'" now also names this change. The
+    admission rule ("the default equals today's value") applied when a
+    limit became a setting; later default changes follow the rule "Release
+    notes name every change to a configurable limit's default".
+  - **D1(b).** "The default of `limit:packet.changes` is unchanged" gains a
+    note that this amendment later raised it.
+  - **Adopter settings win.** "A change to a repository default reaches only
+    adopters who left that setting unset" gains an exception: a default
+    that moves the relaunch heap moves every consumer's joint evidence
+    maximum (K4).
+- Register text that states a value at the old default is restated at 160.
+  No formula changes:
+  - `limit:runner.unitExpansionHeapBytes` (its count of relationship
+    limits);
+  - the four signals reader request ceilings and the metadata byte share;
+  - `limit:research.maxAttempts` and `limit:research.maxRetainedBytes`;
+  - `limit:context.maxDependencies`, and the effect of
+    `limit:context.maxSourceContextBytes`, whose stated margin under the
+    cap no longer holds (K4);
+  - `limit:packet.findings`'s reason (K1);
+  - `limit:packet.floorBytes` (its shape sizes) and section 5's Packet floor
+    text;
+  - the follow-up notes in `limit:analysis.followupBytes` and
+    `limit:github.stepSummary.maxBytes`.
+
+  The decision brief spec's step-summary note is restated the same way. A
+  recorded measurement taken at 128 stays as recorded.
+
+- `schemas/review-config-v1.json`: the `packetChanges` default becomes 160.
+- `docs/budget-guide.md` is regenerated (`npm run limits:guide`).
+- **Tests.** The plan updates tests that pin the old default or a value
+  derived from it. That covers change counts of 126 to 129, `accepts 256
+  distinct proofs`, concurrency 8, 240 calls, the envelope snapshots in
+  `src/budget.test.ts`, the schema and guide drift tests, the
+  publish-time CPU literals, and test names that state a count. It also
+  covers tests that use 160 as an example adopter setting; a replacement
+  example stays strictly above the new default. It may raise a
+  test-only constant, such as `advisoryTestLimits` or a test's byte totals,
+  or a test timeout, stating why. It may not shrink a test's input or drop
+  a boundary case.
+- `scripts/limits/spec-allowlist.json`: this amendment's entries are
+  restated as a record of an approved change once it lands, and lines whose
+  values move are updated.
+- The release notes for the re-pin name the new defaults, each lowered hard
+  maximum, and the K4 note for consumers who set `packetChanges`
+  (section 5).
+
+### Change default success criteria
+
+1. With `limits.coverage.packetChanges` unset, a packet of 160 changes
+   passes T4, and one of 161 is rejected with `budget` on changes. A config
+   that sets 128 still rejects 129.
+2. `npm run check:limits` passes. `limit:packet.changesMax` is 558.
+3. The worst-case decision digest at the change default fits the comment.
+   A job timeout at the floor, with the evidence deadline and model timeout
+   low and `packetChanges` unset, passes. The publish-time CPU check (H6)
+   runs at the default and passes, at the default and the longest evidence
+   deadline.
+4. The npm registry reader counts exactly 1,250,000 entries and refuses one
+   more.
+5. At the widest ids, an empty source context at the change default is
+   refused with `budget`, and one at the largest dependency count the cap
+   admits is accepted (K4).
+6. The schema default, the generated guide and the register agree.
+7. Before the R1 re-pin, a local no-write R1 run on the candidate revision,
+   on a Dependabot PR with more than 128 and at most 160 changes, shows the
+   packet accepted with the change setting unset and the model calls made.
+   #579 at its head qualifies.
+   - The sanitized record on #583 gives the calls attempted and completed,
+     `callDurationsMs`, `maxSplitDepth` and the outcome. Where a comment or
+     step summary was rendered, it also gives which one and its size.
+   - It contains no payload, model text, excerpt or credential.
+   - The run renders a body, the normal comment or the decision digest; it
+     does not end `render-size` or `internal-failure`. A complete review or
+     a published comment is not required.
+8. Release notes name the new defaults, each lowered hard maximum, and
+   the K4 note for consumers who set `packetChanges`. A config test shows
+   the K4 case: with `packetChanges: 128` set, a byte share at the old joint
+   maximum fails with `limits` and one at the new joint maximum passes.
+9. Unchanged: `limit:packet.changesMax` and its formula, every other
+   setting's default, `limit:packet.findings`, the comment contract, and
+   T4's whole-packet rejection above the setting.
+
+Verification on the implementation revision: `npm test -- --run`,
+`npm run check`, `npm run lint`, `npm run format:check`,
+`npm run check:limits`, and `npm run build`, then confirm the tree is clean.
+
+### Change default boundaries
+
+- **Always:** keep T4's whole-packet rejection above the setting. Keep the
+  default within `limit:packet.changesMax`. State each changed value with
+  its basis.
+- **Ask first:** any change to `limit:analysis.maxCalls`, the job timeout
+  default, `limit:analysis.maxConcurrentCalls`, or a register value this
+  amendment doesn't name. Any change to a guarantee listed in K1.
+- **Never:** clamp a consumer's setting. Raise `limit:packet.changesMax` or
+  extrapolate a measured series. Shrink a test's input to make it pass.
+
+### Change default out of scope
+
+- Each consumer's own `limits` config, R1's included.
+- A default above 160 (K5).
+- The default of `job_timeout_minutes`, which G1 approved (choice 10).
+- Concurrency, which would shorten analysis at the cost of packet heap.
+- Further comment compaction under #412.
+
+### Change default resolved questions
+
+1. **160 now, or K5 instead?** 160 now (maintainer, 2026-12-25). K5 needs its
+   own amendment if more headroom is wanted.
+2. **Why did #579's live run end `incomplete-evidence`** with a ready packet
+   and all calls returned? A diagnosis run on 2026-12-21 found two causes, and
+   neither is the change cap:
+   - npm inventory was partial because of an unchanged `overrides` field. The
+     [Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
+     covers it.
+   - 124 of the 128 resolved changes had an upstream gap although every lookup
+     got an answer. The
+     [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
+     covers it.
+
+   Both are approved for planning and not implemented. Until they are, a PR like
+   #579 still fails closed at any change default. How requests are shared in
+   large groups is tracked in
+   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
+
+### Change default review record
+
+- **2026-12-20, first fresh-context review** of a draft that proposed 256.
+  It found five blocking issues:
+  - the worst-case digest, J2's floor and the publish-time work cap all
+    break above 160 (K1, K5);
+  - the call-time argument rested on bounds, not on #579's timings;
+  - the section 5 sentences in K6 were not amended.
+
+  It also found nine non-blocking issues, among them the source-context
+  reservation, the test categories, restatement gaps and wording. This
+  revision addresses them: it lowers the proposal to 160, rebuilds K2 from
+  #579's live timings, amends section 5, and lists the tests.
+
+- **2026-12-20, second fresh-context review** of the 160 revision. It found
+  one blocking issue: the default change also lowers the joint evidence
+  maximum for consumers who set `packetChanges`, against section 5's
+  "Adopter settings win". It found ten non-blocking issues, among them the
+  outcome of #579's run, register text missed in K6, the H6 boundary (247,
+  not 248) and wording. This revision states the conflict in K1, K4 and K6,
+  adds it to criterion 8, and fixes the others.
+- **2026-12-25, approval.** The maintainer approved 160. The approval commit
+  then added the second live run on #579 (Change default evidence, K2, K4) and
+  the diagnosis of the first. Neither changes a proposed value. These additions
+  had no fresh-context review.

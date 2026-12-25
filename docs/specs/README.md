@@ -393,6 +393,14 @@ By convention, specs are value-free: they cite a register entry as
   maintainer's request, and has had no fresh-context review: it charges each
   publish-time read, parser token and decoded byte at its measured cost, in
   whole millionths of a work unit, against the same cap.
+  A [change default amendment](SPEC-limit-register.md#change-default-amendment)
+  ([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583))
+  is approved for planning, 2026-12-25, and not implemented: it raises the
+  default of `limits.coverage.packetChanges` to the largest round value the
+  current guarantees allow (one opt-in source-context case aside), with the
+  JSON entry cap whose reason scales by it, so grouped Dependabot PRs such as
+  PR #579 reach the model instead of being rejected whole.
+  `limit:analysis.maxCalls` keeps its default.
 - [Decision brief rendering](SPEC-decision-brief.md) — approved for execution
   for O1 #23; renderer implementation is pending overall review and merge.
   No desktop or narrow preview yet includes the policy guide link.
