@@ -30,13 +30,16 @@ actual `workflow_run` context.
    owner. Disable webhooks: this integration needs no webhook delivery.
 3. Under **Repository permissions**, grant exactly:
 
-   - **Issues: Read and write** — manages the App-owned review comment.
+   - **Issues: Read and write** — covers the issue-comment endpoints that the
+     App-owned review comment uses.
+   - **Pull requests: Read and write** — lets the App create and update that
+     comment on a pull request. GitHub refuses it with Issues alone.
    - **Commit statuses: Read and write** — publishes the advisory status on
      the verified current head.
 
    GitHub supplies metadata read access implicitly. Do not add Administration,
-   Actions, Checks, Contents, Pull requests, or any organization/account
-   permission for this reviewer.
+   Actions, Checks, Contents, or any organization/account permission for this
+   reviewer.
 
 4. Create the App. From its **General** settings, copy its **Client ID**; this
    is the value for `review_app_client_id`. It is not the numeric App ID.
@@ -55,11 +58,16 @@ and [Managing private keys for GitHub Apps](https://docs.github.com/en/apps/crea
    account or organization.
 2. Select **Only select repositories**, then select only the consumer
    repository. Do not choose all repositories.
-3. Review the requested permissions one final time: only Issues and Commit
-   statuses may be write-capable. Complete installation.
+3. Review the requested permissions one final time: only Issues, Pull
+   requests and Commit statuses may be write-capable. Complete installation.
 4. Record the App name/slug, installation account, selected repository, and
    granted permissions in the consumer's private adoption record. Do not record
    its private key there.
+
+If the App is already installed without Pull requests, add that permission in
+the App's settings, then approve the updated permissions on the installation.
+Do this before re-pinning the caller to a revision that requests it: until the
+installation has the permission, the token step fails and no review runs.
 
 GitHub documents the selected-repository install flow in [Installing your own
 GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).

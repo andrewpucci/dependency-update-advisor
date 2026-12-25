@@ -42,6 +42,7 @@ jobs:
           client-id: ${{ secrets.review_app_client_id }}
           private-key: ${{ secrets.review_app_private_key }}
           permission-issues: write
+          permission-pull-requests: write
           permission-statuses: write
       - uses: $/.github/actions/dependabot-review
         timeout-minutes: ${{ inputs.job_timeout_minutes }}

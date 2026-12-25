@@ -13,6 +13,12 @@ the user approved this spec's change on 2026-11-26. It cites register
 entries as `limit:<id>` instead of stating their values, with no value
 change.
 
+Comparison row amendment
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)):
+the user approved this spec's change on 2026-12-24. It says how rows for
+removed, aliased, and duplicate packages are matched in
+[Comparison Reconciliation and Coverage](#comparison-reconciliation-and-coverage).
+
 Confirmed interview decision, 2026-10-26: represent declaration-only edits
 explicitly and allow complete inventory coverage when fully accounted for.
 Approval: after reviewing the saved draft, the user explicitly answered `yes`
@@ -270,6 +276,29 @@ Only emit a packet change once those reads establish the required file-backed
 side identities; otherwise retain the discrepancy as a coverage gap. It cannot
 turn failed immutable inventory into a complete one or duplicate a known change.
 Unattributable/conflicting entries retain explicit coverage limits.
+
+GitHub writes some rows in forms a plain name and version match would reject
+(read 2026-12-21 on #579):
+
+- A `removed` row's `package_url` has no version; only its `version` field does.
+  The URL must still name the row's package. An `added` row's URL must carry
+  the version.
+- An aliased package is listed under its alias, with a `package_url` for the
+  package of that name. So a row describes the installs in a slot of its name,
+  at its root, side and version. Only when there are none does it describe
+  installs whose actual package has that name.
+
+A described install that really is the named package takes precedence over an
+alias. If there is exactly one, the row corroborates it. If there are several,
+or only aliases, the row stays unattributed: it corroborates nothing, and the
+comparison is `partial`, but it isn't an inventory gap.
+
+These rows are inventory gaps:
+
+- `conflict`: the row describes no install, or its `package_url` names another
+  package or version. This is checked for unattributed rows too.
+- `unsupported`: an install it would be attributed to, or left unattributed
+  for, isn't from the registry.
 
 An empty comparison, omission, permission 403, ambiguous 403, rate limit, or
 partial response never deletes file-derived changes. Preserve D1's fixed

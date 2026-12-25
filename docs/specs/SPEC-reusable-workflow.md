@@ -22,6 +22,10 @@ the [review-publication spec](SPEC-review-publication.md#amendments)'s **W1**
 and **Job timeout default (choice 10)** amendments, approved on 2026-12-19,
 change this spec; that text applies where the two differ.
 
+The
+[Pull-Request Comment Permission Amendment](#pull-request-comment-permission-amendment)
+(#585), approved on 2026-12-21, adds `Pull requests: write` to the App token.
+
 ## Objective
 
 Publish `.github/workflows/dependabot-review.yml`, a `workflow_call` workflow
@@ -98,6 +102,7 @@ jobs:
           client-id: ${{ secrets.review_app_client_id }}
           private-key: ${{ secrets.review_app_private_key }}
           permission-issues: write
+          permission-pull-requests: write
           permission-statuses: write
       - uses: $/.github/actions/dependabot-review
         with:
@@ -127,7 +132,7 @@ explicitly and nothing is read from ambient state. `runs` is unchanged.
   pinned to a full SHA, mints a short-lived token. With `owner` and
   `repositories` omitted, its README scopes the token to the current
   repository, which in a called workflow is the caller's. By default it
-  inherits every permission the installation has, so both `permission-*`
+  inherits every permission the installation has, so all three `permission-*`
   inputs are mandatory. Its post step revokes the token. The token step uses the
   `client-id` input. The older `app-id` input is deprecated (at `v3.3.0` its
   `action.yml` carries `deprecationMessage: "Use 'client-id' instead."`), and
@@ -151,7 +156,7 @@ explicitly and nothing is read from ambient state. `runs` is unchanged.
   process as `INPUT_*` variables, so the exposure is the same as env; the
   gain is an explicit, testable interface.
   `github-token` is the read-only `GITHUB_TOKEN`: the App token cannot read
-  pulls, runs, or contents, and a JavaScript action does not receive the
+  runs or contents, and a JavaScript action does not receive the
   `GITHUB_TOKEN` by itself. Secrets reach only the two steps above, never job
   or workflow `env`. W2 adds behavior behind the inputs, not new ones, unless
   approved.
@@ -288,8 +293,9 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    keeps the long-lived App private key out of the process that runs the
    evidence collectors and the model adapter.
 8. **App token scope.** The app-token step's `with` equals exactly
-   `client-id`, `private-key`, `permission-issues: write`, and
-   `permission-statuses: write`. So there is no other `permission-*`,
+   `client-id`, `private-key`, `permission-issues: write`,
+   `permission-pull-requests: write`, and `permission-statuses: write` (the
+   Pull requests key since #585). So there is no other `permission-*`,
    `owner`, `repositories`, `skip-token-revoke` (the token would outlive the
    job), `enterprise`, or `github-api-url` (which would send the signed App
    JWT to another host). The token never reaches evidence collectors or the
@@ -383,20 +389,20 @@ that test fail. A mutation that merely turns the suite red does not count,
 because the exact-shape test would catch almost all of them. Record each
 mutation, test name, and result on #25 before the task closes.
 
-| Test                 | Mutations that must fail it                                                                                                                                                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1 trigger           | add `workflow_run`, `pull_request_target`, `workflow_dispatch`, `push`, or `schedule`                                                                                                                                                                         |
-| R2 secrets and input | rename a secret (including back to `review_app_id`), add a fourth, make one optional, add a third input, drop or optionalize `ci_workflow`; drop the `job_timeout_minutes` default, make it required, or make it a string (L13)                               |
-| R3 permissions       | add `contents: write`; add job-level `permissions` or `permissions: {}`                                                                                                                                                                                       |
-| R4 resolution        | use `./.github/actions/dependabot-review` or append `@main`                                                                                                                                                                                                   |
-| R5 shape             | add `actions/checkout`, `download-artifact`, `cache`, `setup-node`, or a pinned `actions/github-script`; add a `run:` step, a second job, `strategy`, `environment`, `runs-on: self-hosted`, a step or job `if` (including `if: false`), or reorder the steps |
-| R6 pinning           | pin to `@v3`; delete the comment; replace it with `# x`                                                                                                                                                                                                       |
-| R7 placement         | put the App key or id in the reviewer `with`; pass `llm_api_key` to the token step; add a non-secret `env` block at any level; alias the private key into a step `name`                                                                                       |
-| R8 token scope       | use the deprecated `app-id` in place of `client-id`; drop a `permission-*`; add `permission-contents`, `repositories`, `skip-token-revoke`, or `github-api-url`                                                                                               |
-| R9 expressions       | swap `github-token` and `app-token` values; interpolate `github.event.workflow_run.head_branch`; use `toJSON(secrets)` or `secrets['x']`; add a bare `if: github.event.workflow_run.actor.login == 'x'`; read another input at a `timeout-minutes` (L13)      |
-| R10 bounds           | remove `timeout-minutes`; add `continue-on-error: true` at job or step level; add `concurrency` at workflow or job level; write a literal job timeout, or have the two timeouts read different inputs (L13)                                                   |
-| R12 action.yml       | add a sixth input (a fifth before L13); drop one; add a `default`, including to `job-timeout-minutes`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                  |
-| R13 parse            | add an anchor or alias, a merge key, or a duplicate key                                                                                                                                                                                                       |
+| Test                 | Mutations that must fail it                                                                                                                                                                                                                                            |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1 trigger           | add `workflow_run`, `pull_request_target`, `workflow_dispatch`, `push`, or `schedule`                                                                                                                                                                                  |
+| R2 secrets and input | rename a secret (including back to `review_app_id`), add a fourth, make one optional, add a third input, drop or optionalize `ci_workflow`; drop the `job_timeout_minutes` default, make it required, or make it a string (L13)                                        |
+| R3 permissions       | add `contents: write`; add job-level `permissions` or `permissions: {}`                                                                                                                                                                                                |
+| R4 resolution        | use `./.github/actions/dependabot-review` or append `@main`                                                                                                                                                                                                            |
+| R5 shape             | add `actions/checkout`, `download-artifact`, `cache`, `setup-node`, or a pinned `actions/github-script`; add a `run:` step, a second job, `strategy`, `environment`, `runs-on: self-hosted`, a step or job `if` (including `if: false`), or reorder the steps          |
+| R6 pinning           | pin to `@v3`; delete the comment; replace it with `# x`                                                                                                                                                                                                                |
+| R7 placement         | put the App key or id in the reviewer `with`; pass `llm_api_key` to the token step; add a non-secret `env` block at any level; alias the private key into a step `name`                                                                                                |
+| R8 token scope       | use the deprecated `app-id` in place of `client-id`; drop a `permission-*`, including `permission-pull-requests`; set `permission-pull-requests` or `permission-issues` to `read`; add `permission-contents`, `repositories`, `skip-token-revoke`, or `github-api-url` |
+| R9 expressions       | swap `github-token` and `app-token` values; interpolate `github.event.workflow_run.head_branch`; use `toJSON(secrets)` or `secrets['x']`; add a bare `if: github.event.workflow_run.actor.login == 'x'`; read another input at a `timeout-minutes` (L13)               |
+| R10 bounds           | remove `timeout-minutes`; add `continue-on-error: true` at job or step level; add `concurrency` at workflow or job level; write a literal job timeout, or have the two timeouts read different inputs (L13)                                                            |
+| R12 action.yml       | add a sixth input (a fifth before L13); drop one; add a `default`, including to `job-timeout-minutes`; make one optional; add `runs.pre` or `runs.post`; add or rename a reviewer `with` key                                                                           |
+| R13 parse            | add an anchor or alias, a merge key, or a duplicate key                                                                                                                                                                                                                |
 
 Evidence-only, not asserted in CI: Requirement 11 (publication point), the
 empty-string secret caveat in Requirement 2, the in-process token separation in
@@ -448,7 +454,8 @@ they exist.
 3. The spike evidence on #25 shows the self-referenced action downloaded at
    the called commit and the token scoped to one repository, with `issues` and
    `statuses` write and no permission beyond those and the implicit
-   `metadata: read`, if GitHub reports it.
+   `metadata: read`, if GitHub reports it. This is W1's historical evidence;
+   #585 later added Pull requests write.
 4. #25 records the exact revision, commands, and outcomes, plus the
    [handoff](#handoff-not-delivered-by-w1) items now owned elsewhere.
 5. The amendments below are in the same PR, and no approved spec still
@@ -491,6 +498,178 @@ implementation. Each edit is limited to the named passages:
 - [SPEC-shared-review](SPEC-shared-review.md) project structure: workflow
   tests live in `tests/reusable-workflow.test.ts`, not `src/*.test.ts`.
 - The capability map and `CONTEXT.md` status for A1 and W1.
+
+## Pull-Request Comment Permission Amendment
+
+**Status: approved, 2026-12-21**
+([#585](https://github.com/andrewpucci/dependency-update-advisor/issues/585)).
+The maintainer approved it as of commit 6ad1af1, after two fresh-context
+reviews. It widens an App permission, which is Ask first under this spec's
+[Boundaries](#boundaries) and those of the specs it amends. The re-pin gate
+in item 7 is a separate decision.
+
+**Why.** The first live review on R1
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+wrote both commit statuses and then failed at the comment stage on a
+Dependabot pull request. The run's token had `Issues: write` and
+`Commit statuses: write`, and no Pull requests permission. Requirement 8 and
+[shared-review requirement 4](SPEC-shared-review.md#requirements) give the
+managed comment `Issues: write`, which is consistent with GitHub's
+[create-comment reference](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment):
+it says an App installation token needs at least one of `Issues: write` or
+`Pull requests: write`. GitHub's runtime does not behave that way on a pull
+request:
+
+- [github/rest-api-description#6994](https://github.com/github/rest-api-description/issues/6994)
+  (opened 2026-08-15, open when read on 2026-12-21) reports an App
+  installation token with `Issues: write` and `Pull requests: read`
+  refused with 403 when it created a comment on a pull request, with an
+  `X-Accepted-GitHub-Permissions` header naming both permissions. After
+  `Pull requests: write` was granted to the same installation, creating
+  and updating the comment succeeded.
+- A comment on the same issue (2026-11-02) repeated it with the Actions
+  `GITHUB_TOKEN`: Pull requests `write` with Issues `write` or `read`
+  succeeded; Pull requests `read` with Issues `write` got 403.
+- [Community discussion #207488](https://github.com/orgs/community/discussions/207488)
+  (2026-09-10) reports the same 403 and header for an Issues-write token on
+  a pull request. No GitHub staff answer was present when read.
+
+The reviewer's exit line names only the comment stage, not which comment
+check failed, so R1's run is consistent with this cause but does not by
+itself prove it. The run, and the check that its comment-list and status
+reads fit their bounds, are
+[recorded on #288](https://github.com/andrewpucci/dependency-update-advisor/issues/288#issuecomment-7934785041).
+
+**The change.**
+
+1. **App token scope (amends requirement 8).** The app-token step's `with`
+   equals exactly `client-id`, `private-key`, `permission-issues: write`,
+   `permission-pull-requests: write`, and `permission-statuses: write`.
+   Every other exclusion in requirement 8 stands. The exact-shape test of
+   requirement 5 changes with it, and no other key changes.
+2. **Issues stays write.** `permission-issues` stays `write`. Both
+   reproductions above succeeded with Issues and Pull requests both at
+   `write`, which is the combination this amendment ships. Narrowing Issues
+   is deferred (below).
+3. **Consumer App setup.** A consumer's App needs **Pull requests: Read and
+   write** in addition to Issues and Commit statuses, and its installation
+   must accept the new permission. The pinned
+   [`create-github-app-token` README](https://github.com/actions/create-github-app-token/blob/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc/README.md)
+   says a requested permission the installation does not have "will result
+   in an error", and that an account administrator must approve permissions
+   an App adds after installation. W1 has no always-run step, so a consumer
+   that re-pins first gets no review and no status until the permission is
+   accepted. [Adoption setup](../adoption-setup.md) lists Pull requests with
+   its purpose (the managed comment on the pull request), removes it from
+   the permissions not to add, makes the install step's final review allow
+   Issues, Pull requests and Commit statuses as write-capable, and tells an
+   existing installation to approve the new permission before re-pinning.
+4. **Caller unchanged.** The caller's `GITHUB_TOKEN` permissions, secrets and
+   trigger do not change. The only consumer change is the App permission in
+   item 3 and the re-pin.
+5. **What the token can newly do.** GitHub's
+   [App permissions data](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
+   lists these under Pull requests write, among others:
+   - opening pull requests, editing their title, body and state, and
+     updating their branches;
+   - requesting reviewers and Copilot reviews;
+   - creating, submitting and dismissing reviews, including approvals, and
+     writing review comments;
+   - editing and deleting conversation comments on a pull request, including
+     other people's, and changing its labels, assignees and lock.
+
+   Merging needs Contents write, which the token does not have. But an App's
+   approving review may count toward a required-approval rule, so a leaked
+   token might approve a consumer's pull request, and an approval on one with
+   auto-merge already enabled could lead to a merge.
+
+6. **Why that risk is accepted.** The token's exposure does not change.
+   Requirement 7 keeps the private key in the token step and the token in
+   the reviewer step only. The token is revoked when the job ends. W2 does
+   not pass it to evidence collectors or the model adapter. The publisher's
+   transport (`src/publication-transport.ts`) sends App-token requests only
+   to its status, comment and App routes: it calls no `/pulls` write route,
+   and no Pull requests write route other than comment create and update.
+   Two checks back this: the transport's method type allows only `GET`,
+   `POST` and `PATCH`, and `src/publication-transport.test.ts` ("sends the
+   App token only for its requests, and only to the fixed origin") pins the
+   credential, method and URL of the calls it makes. A new transport method
+   needs adding to that test. W2's separation is by not passing the value,
+   not by isolation: the token stays in the reviewer's environment for the
+   whole process, as it does today.
+7. **Re-pin gate.** [CONTEXT](../../CONTEXT.md) requires a local R1 measurement
+   or replay before any re-pin. The maintainer waived it for the live re-pin on
+   2026-12-20, because the trial's success case checks a real comment on that
+   revision. Neither check can observe an App permission, so this amendment
+   proposes waiving the gate for the re-pin that ships it. The waiver is the
+   maintainer's decision, separate from approving the amendment, and is not
+   given yet.
+
+**Text this amends,** each of which applies this amendment where they
+differ:
+
+- In this spec: the workflow sketch's app-token `with`, which lists two
+  `permission-*` keys; "both `permission-*` inputs are mandatory" in the
+  **App token** bullet, which becomes all three; requirement 8; and Success
+  Criterion 3, whose two-permission token is W1 #25's historical evidence.
+  A comment posted by R1's live rerun shows that Pull requests write is
+  enough, not that the token holds nothing more; requirement 8's exact test
+  covers that. Also the **Action inputs** bullet's "the App token cannot read
+  pulls, runs, or contents": it can now read pulls, but not runs or contents,
+  so `github-token` is still needed.
+- [Shared-review requirement 4](SPEC-shared-review.md#requirements):
+  the App token adds `Pull requests: write`, because GitHub checks that
+  permission for a comment on a pull request.
+- [T3's W1 dependency](SPEC-managed-comments.md#inputs-and-handoffs) ("the
+  already approved `Issues: write` permission. No broader publication
+  permission ... is proposed").
+- [G1's objective](SPEC-review-publication.md#objective) and its
+  restatement in the [capability map](README.md#spec-index)'s
+  review-publication entry
+  ("with no new service, secret, App permission, or ... caller change"): the
+  claim backend still needs none; the comment write needs this one.
+- [R1 Assumption 3](SPEC-adoption-self.md#assumptions-to-verify-during-inventory)
+  ("with issues and statuses write access"): it reads issues, pull requests
+  and statuses write once R1's App accepts the permission.
+- [R1 Assumption 4](SPEC-adoption-self.md#assumptions-to-verify-during-inventory)
+  ("No re-pin changes a permission, secret, or trigger"): the re-pin to the
+  revision that merges this amendment changes the App token's permissions,
+  after R1's App accepts `Pull requests: write`.
+
+**Success criteria.**
+
+- `tests/reusable-workflow.test.ts` expects the three `permission-*` keys,
+  in both the exact-shape and the app-token-scope tests. Both fail when
+  `permission-pull-requests` is removed or set to `read`. The app-token-scope
+  test's name says three permissions, not two. The R8 row of the mutation
+  table in [Testing Strategy](#testing-strategy) adds "drop
+  `permission-pull-requests`", "set `permission-pull-requests` to `read`"
+  and "set `permission-issues` to `read`".
+- `docs/adoption-setup.md` lists Issues, Pull requests and Commit statuses,
+  each Read and write with its own purpose; Pull requests is no longer among
+  the permissions not to add; the install step's final permission review
+  names all three as the write-capable ones; and the setup tells an existing
+  installation to approve the new permission before the caller is re-pinned.
+- On R1, after its App accepts the permission and the caller is re-pinned,
+  a rerun of the trial's success case posts the managed comment. This is
+  #288's success case, not a test of this change, and it is recorded there.
+
+**Deferred.**
+
+- Narrowing `permission-issues` to `read` or dropping it. The second
+  reproduction suggests Pull requests `write` with Issues `read` is enough
+  for a comment, but no source tested a comment with Pull requests `write`
+  and no Issues permission, and the App never comments on issues. For
+  labels, a commenter on discussion #207488 was refused with Issues `write`
+  and Pull requests `read`, and succeeded with only Pull requests `write`
+  declared, which leaves Issues at none. Narrowing needs its own evidence
+  for comments.
+- Clearing the App token from the reviewer's environment once startup has
+  read it. This is defense in depth and predates this amendment.
+- Naming the failing comment check on the exit line. A diagnostic like
+  `comment: write` would have made this cause visible from R1's run. It is
+  a separate change to the exit contract in
+  [G1](SPEC-review-publication.md#requirements).
 
 ## Handoff: not delivered by W1
 

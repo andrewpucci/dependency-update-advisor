@@ -16167,6 +16167,20 @@ function isPlainObject(value) {
 function isEvidencePath(value) {
 	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= limit("packet.identityBytes") && !/[\\:\p{Cc}\p{Cs}]/u.test(value) && value.split("/").every((p) => p && p !== "." && p !== "..");
 }
+const PURL_TYPES = {
+	npm: "npm",
+	pip: "pypi",
+	actions: "githubactions"
+};
+/**
+* Whether `url`, a dependency comparison row's `package_url`, names this package version. On a
+* removed row GitHub leaves the version out of the URL and states it only in the row's `version`.
+*/
+function comparisonUrlMatches(url, row, removed) {
+	const named = decodeURIComponent(url);
+	const purl = `pkg:${PURL_TYPES[row.ecosystem]}/${row.name}`;
+	return named === `${purl}@${row.version}` || removed && named === purl;
+}
 function byCodeUnit$1(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -25518,12 +25532,8 @@ function matchingChanges(input, change, side, target, manifest) {
 function appendComparisonRecords(row, target, records) {
 	if (row.package_url !== void 0) {
 		advisoryCheck(advisoryText(row.package_url), "conflict");
-		const ecosystem = {
-			npm: "npm",
-			pip: "pypi",
-			actions: "github"
-		}[target.ecosystem];
-		advisoryCheck(decodeURIComponent(row.package_url) === `pkg:${ecosystem}/${target.name}@${target.version}`, "conflict");
+		const removed = row.change_type === "removed";
+		advisoryCheck(comparisonUrlMatches(row.package_url, target, removed), "conflict");
 	}
 	advisoryCheck(Array.isArray(row.vulnerabilities));
 	for (const value of row.vulnerabilities) records.push(comparisonAdvisory(value));
@@ -33103,15 +33113,24 @@ function comparisonMatch(state, row) {
 	const root = rootOf(row.manifest);
 	const revision = row.change_type === "added" ? "head" : "base";
 	const side = revision === "head" ? "to" : "from";
-	const matches = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.name === row.name && c[side]?.version === row.version);
-	if (matches.length > 1) return null;
-	need$2(matches.length === 1, "conflict");
-	const c = matches[0], instance = c[side];
-	need$2("source" in instance && instance.source.kind === "registry", "unsupported");
 	if (row.package_url !== void 0) {
 		need$2(safeText(row.package_url));
-		need$2(decodeURIComponent(row.package_url) === `pkg:npm/${row.name}@${row.version}`, "conflict");
+		const named = {
+			ecosystem: "npm",
+			name: row.name,
+			version: row.version
+		};
+		need$2(comparisonUrlMatches(row.package_url, named, revision === "base"), "conflict");
 	}
+	const sameVersion = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.version === row.version);
+	const npmSide = (c) => c[side];
+	const listed = sameVersion.filter((c) => slotName(npmSide(c).lockPath) === row.name);
+	const matches = (listed.length ? listed : sameVersion).filter((c) => npmSide(c).name === row.name);
+	const described = matches.length ? matches : listed;
+	need$2(described.length, "conflict");
+	need$2(described.every((c) => npmSide(c).source.kind === "registry"), "unsupported");
+	if (matches.length !== 1) return null;
+	const c = matches[0];
 	const id = "npm:comparison:" + hash([c.id, revision]);
 	if (!state.sources.some((s) => s.id === id)) state.sources.push({
 		id,
