@@ -107,7 +107,15 @@ By convention, specs are value-free: they cite a register entry as
   pending review and merge: when a comparison's first page does not fit
   because of its file list, keep the checks and commit messages, drop only
   the file list, and mark the comparison partial. Its seven open questions
-  are decided in the amendment.
+  are decided in the amendment. An
+  [answered release lookup amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
+  is approved for planning, 2026-12-24, and not implemented: a failed required
+  lookup still blocks a successful review, and an answered one without usable
+  notes no longer does. An
+  [Actions tag list amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
+  is approved for planning, 2026-12-25, and not implemented: find an Action's
+  version from its repository's tag list instead of reading the tag of every
+  release.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
@@ -241,6 +249,9 @@ By convention, specs are value-free: they cite a register entry as
   record accounting;
   [verification #131](https://github.com/andrewpucci/dependency-update-advisor/issues/131)
   retains separate N2, research, workflow, assessment/rendering, and cutover gates.
+  An [unchanged overrides amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
+  is approved for planning, 2026-12-24, and not implemented: `overrides` equal
+  on both sides no longer leaves npm coverage incomplete.
 - [Proven npm relationships and lifecycle evidence](SPEC-npm-relationships.md) —
   implemented for N2 #15 and #133–#139 and on `main`.
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;
@@ -259,7 +270,10 @@ By convention, specs are value-free: they cite a register entry as
   A [YAML node budget amendment](SPEC-actions-inventory.md#yaml-node-budget-amendment)
   for [#151](https://github.com/andrewpucci/dependency-update-advisor/issues/151)
   counts structure instead of formatting; implemented on `issue-151`, pending
-  review and merge.
+  review and merge. A
+  [self repository reference amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
+  is approved for planning, 2026-12-25, and not implemented: read
+  `uses: $/path` as a local reference.
 - [uv evidence](SPEC-uv-evidence.md) — approved for planning.
 - [Tested uv metadata](SPEC-uv-metadata.md) — U1 #17 and #152–#159
   implemented on `issue-17`, pending review and merge. The user approved the
@@ -408,6 +422,9 @@ By convention, specs are value-free: they cite a register entry as
   entry, named secrets, minimum permissions, `$/` action resolution, and no PR
   checkout, artifact, or cache. Transport, pagination, identity, and claim
   obligations that other specs assign to W1 are handed to W2 #26.
+  The approved
+  [pull-request comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
+  (#585) adds `Pull requests: write` to the App token.
 - [Review orchestration](SPEC-review-orchestration.md) — approved for planning
   supporting contract for W2 #26 in `shared-review`, after the user approved
   its capability map and specification on 2026-11-08. It scopes the no-write,
@@ -455,15 +472,17 @@ By convention, specs are value-free: they cite a register entry as
   [#578](https://github.com/andrewpucci/dependency-update-advisor/pull/578);
   Task 15 switches the action to live publication, so a commit from then on
   publishes and a consumer stays no-write by pinning an earlier one. R1's
-  caller is re-pinned to the Task 15 merge for the live trial
+  caller was re-pinned to the Task 15 merge for the live trial
   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
-  which also closes #282. Supporting contract
+  which also closes #282, and then to the merge that lets the App token
+  comment on a pull request (#586). Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the
   publisher and a production claim store built on a per-PR Actions
   concurrency group and the `dependabot-review` status record, with no new
-  service, secret, App permission, or caller change. It amends
+  service, secret, or caller change; its comment write needs W1's
+  `Pull requests: write` amendment (#585). It amends
   shared-review, A1, W1, W2, T1, T2, T3, and the limit register.
 - [Advisory complexity review](SPEC-complexity-review.md) — user-requested
   supporting repository tooling contract; implemented and merged into `main`

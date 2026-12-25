@@ -578,3 +578,71 @@ Verification for the eventual change: `npm run check`, `npm run lint`,
 `npm run format:check`, and `npx vp test run` on one recorded revision. This
 specification change runs `npm run lint:md`, `npm run format:check`, and
 `git diff --check`.
+
+## Self Repository Reference Amendment
+
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-24 and revised
+2026-12-25 after two fresh-context reviews. The maintainer approved it in review
+of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593).
+The plan needs its own approval, and nothing here is implemented yet. The
+[Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
+was approved separately.
+
+### Self references: problem
+
+GitHub accepts `uses: $/path` for an action or reusable workflow in the same
+repository as the file that names it. Its
+[workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+(read 2026-12-24) recommends this form over `./path`. X1 doesn't know it. It
+looks for an `@ref`, finds none, and records a `malformed` gap, so no change to
+that workflow can get a successful review.
+
+This repository's own reusable workflow has such a line, as its
+[spec](SPEC-reusable-workflow.md) requires. The first live review of
+[#590](https://github.com/andrewpucci/dependency-update-advisor/pull/590)
+failed on it.
+
+### Self references: contract
+
+1. A step-level or job-level `uses` that starts with `$/` is a recognized local
+   reference, like `./`. It makes no external dependency record.
+2. The path after `$/` follows the same rules as after `./`: no empty, `.`, or
+   `..` segment, no backslash, and no colon. It also has no `@`, because GitHub
+   says a `$/` reference must not carry a ref. A path that breaks a rule is
+   `malformed`, as today, and an expression stays `unsupported`. `./` keeps
+   today's rules, which allow `@`.
+3. `./path` and `$/path` with the same path are the same local reference when
+   steps are paired. Changing one to the other records no dependency change and
+   doesn't affect how the job's other steps pair. A change between `$/` and an
+   external reference accounts for the external side, as `./` does today. That
+   includes today's pairing gap when the changed step, or another external step
+   in the job, has no `id` that is unique on both sides.
+4. Nothing behind the path is read, as for `./`. A changed `action.yml` keeps
+   its `unsupported` gap.
+
+### Self references: success criteria
+
+- A workflow with a valid `$/` step and one with a valid `$/` job each give
+  complete Actions coverage. Both have a `malformed` gap on `main`.
+- `$/`, `$/../x`, `$/a//b`, and `$/a@v1` are each `malformed`. So is `$x/a`,
+  which isn't this form.
+- Each transition in rule 3 has a fixture. `./path` to `$/path` has two more, in
+  a job that also has an external step, with no step `id`. If the external step
+  is unchanged, no change is recorded. If it is updated, one paired `update` is.
+  Both have complete coverage. An implementation that compares the two paths as
+  written fails both.
+- Changing `$/a/b` to `a/b@v1` in a job whose steps have no `id` keeps today's
+  pairing gap. An implementation that drops the prefix and compares bare paths
+  fails.
+- An update to another action in the same file as a `$/` step stays a paired
+  `update` with its exact refs.
+
+### Self references: text this changes
+
+- The "Local `./` reference" row in
+  [YAML and Reference Contract](#yaml-and-reference-contract) covers `$/` too.
+- [Occurrence Reconciliation and Determinism](#occurrence-reconciliation-and-determinism)
+  item 2: when steps pair by index, `./path` and `$/path` with the same path
+  count as the same.
+- [SPEC-actions-evidence](SPEC-actions-evidence.md): the unchanged local
+  references it ignores include `$/`.

@@ -69,6 +69,20 @@ export function isEvidencePath(value: unknown): value is string {
     value.split('/').every((p) => p && p !== '.' && p !== '..')
   );
 }
+const PURL_TYPES = { npm: 'npm', pip: 'pypi', actions: 'githubactions' } as const;
+/**
+ * Whether `url`, a dependency comparison row's `package_url`, names this package version. On a
+ * removed row GitHub leaves the version out of the URL and states it only in the row's `version`.
+ */
+export function comparisonUrlMatches(
+  url: string,
+  row: Readonly<{ ecosystem: keyof typeof PURL_TYPES; name: string; version: string }>,
+  removed: boolean,
+): boolean {
+  const named = decodeURIComponent(url);
+  const purl = `pkg:${PURL_TYPES[row.ecosystem]}/${row.name}`;
+  return named === `${purl}@${row.version}` || (removed && named === purl);
+}
 export function byCodeUnit(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
 }

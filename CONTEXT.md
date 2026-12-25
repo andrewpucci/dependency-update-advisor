@@ -29,13 +29,13 @@ status and remaining integration gates.
 ## Next action
 
 Run the R1 live trial
-([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
-Each change is accepted by a local R1 measurement or replay before any re-pin;
-the user waived it for the live re-pin on 2026-12-20, because the trial's
-success case checks a real comment on that revision. The
-[implementation project](https://github.com/users/andrewpucci/projects/2)
-holds the full working order. Adoption, parity, and cutover remain separate
-gates.
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
+its success case waits on plans for four approved amendments (self references,
+Actions tag lists, unchanged overrides, answered release lookups), all indexed
+in the [capability map](docs/specs/README.md).
+A local R1 measurement or replay accepts each change before any re-pin (waived
+2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
+Adoption, parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
 - Issues/PRs hold task results; `tasks/plan.md` is gitignored.

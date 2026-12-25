@@ -408,9 +408,13 @@ test.each([125, 126])(
   },
 );
 
-test.each([false, true])(
-  'comparison/global disagreement or wrong purl cannot yield complete coverage: wrong purl=%s',
-  async (wrongPurl) => {
+test.each([
+  ['its own version', 'pkg:npm/fixture-anchor@1.1.0', 1],
+  ['another package', 'pkg:npm/unrelated@1.1.0', 0],
+  ['no version', 'pkg:npm/fixture-anchor', 0],
+])(
+  'comparison/global disagreement or a wrong link cannot yield complete coverage: an added row linking %s',
+  async (_name, link, findings) => {
     const f = await collectAdvisoryNpm('empty', 1, [
       {
         manifest: 'package-lock.json',
@@ -418,7 +422,7 @@ test.each([false, true])(
         ecosystem: 'npm',
         name: 'fixture-anchor',
         version: '1.1.0',
-        package_url: wrongPurl ? 'pkg:npm/unrelated@1.1.0' : 'pkg:npm/fixture-anchor@1.1.0',
+        package_url: link,
         vulnerabilities: [
           {
             severity: 'high',
@@ -438,9 +442,41 @@ test.each([false, true])(
     reader.close();
     if (out.kind !== 'enriched') throw new Error('enrichment');
     expect(out.changes[0].evidence.vulnerability.reasons).toContain('conflict');
-    expect(out.findings).toHaveLength(wrongPurl ? 0 : 1);
+    expect(out.findings).toHaveLength(findings);
   },
 );
+
+test.each([
+  ['no version, as GitHub writes it', 'pkg:npm/fixture-anchor', 1],
+  ['another package', 'pkg:npm/unrelated', 0],
+])('a removed comparison row whose link has %s', async (_name, link, findings) => {
+  const row = {
+    manifest: 'package-lock.json',
+    change_type: 'removed',
+    ecosystem: 'npm',
+    name: 'fixture-anchor',
+    version: '1.1.0',
+    package_url: link,
+    vulnerabilities: [
+      {
+        severity: 'high',
+        advisory_ghsa_id: syntheticAdvisory.ghsa_id,
+        advisory_url: syntheticAdvisory.html_url,
+        advisory_summary: syntheticAdvisory.summary,
+      },
+    ],
+  };
+  const f = await collectAdvisoryNpm('empty', 1, [row], { reverse: true });
+  const reader = createAdvisoryReader(advisoryTestLimits, {
+    now: () => 0,
+    fetch: viaAdvisoryHttp(async () => Response.json([])),
+  });
+  if (reader.kind !== 'ready') throw new Error('reader');
+  const out = await enrichAdvisories(f.input, { reader });
+  reader.close();
+  if (out.kind !== 'enriched') throw new Error('enrichment');
+  expect(out.findings).toHaveLength(findings);
+});
 
 test('actual N1 removals, declarations, and unchanged versions never create a missing-side claim', async () => {
   for (const options of [{ reverse: true }, { declaration: true }, {}]) {
