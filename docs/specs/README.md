@@ -457,9 +457,10 @@ By convention, specs are value-free: they cite a register entry as
   [#578](https://github.com/andrewpucci/dependency-update-advisor/pull/578);
   Task 15 switches the action to live publication, so a commit from then on
   publishes and a consumer stays no-write by pinning an earlier one. R1's
-  caller is re-pinned to the Task 15 merge for the live trial
+  caller was re-pinned to the Task 15 merge for the live trial
   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
-  which also closes #282. Supporting contract
+  which also closes #282, and then to the merge that lets the App token
+  comment on a pull request (#586). Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the

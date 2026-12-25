@@ -600,10 +600,11 @@ reads fit their bounds, are
 7. **Re-pin gate.** [CONTEXT](../../CONTEXT.md) requires a local R1 measurement
    or replay before any re-pin. The maintainer waived it for the live re-pin on
    2026-12-20, because the trial's success case checks a real comment on that
-   revision. Neither check can observe an App permission, so this amendment
-   proposes waiving the gate for the re-pin that ships it. The waiver is the
-   maintainer's decision, separate from approving the amendment, and is not
-   given yet.
+   revision. Neither check can observe an App permission, so the maintainer
+   also waived it on 2026-12-21 for the re-pin that ships this amendment
+   ([#585](https://github.com/andrewpucci/dependency-update-advisor/issues/585)).
+   That re-pin targets this amendment's own merge, so the waiver covers no
+   later change.
 
 **Text this amends,** each of which applies this amendment where they
 differ:
