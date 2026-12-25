@@ -1,6 +1,9 @@
+import { limit } from '../limits.js';
+import { isPlainObject } from './common.js';
 import {
   RELEASE_PAGE_SIZES,
   requireUpstream,
+  upstreamText,
   type GithubUpstreamTarget,
   type UpstreamLookup,
   type UpstreamReader,
@@ -122,4 +125,54 @@ export async function forEachRelease(
       return data.items.length;
     },
   );
+}
+
+/** One entry of a repository's tag list: a tag's name and the commit GitHub lists for it. */
+export type ListedTag = Readonly<{ name: string; sha: string }>;
+
+function listedTag(item: unknown): ListedTag {
+  requireUpstream(isPlainObject(item) && upstreamText(item.name) && isPlainObject(item.commit));
+  const { sha } = item.commit;
+  requireUpstream(typeof sha === 'string' && /^[a-f\d]{40}$/u.test(sha));
+  return { name: item.name, sha };
+}
+
+/** The list only finds a tag; reading it by its exact ref costs at least one more request. */
+const EXACT_TAG_READ = 1;
+
+/**
+ * Every tag of a repository, or a failure: a partial list proves nothing, so one bad page or a
+ * repeated name refuses the whole list. Before each further page, the requests left (not counting
+ * a held one) must cover every page up to the `last` one and the exact read of the tag it finds,
+ * or the list ends with `budget`. A page the run already holds costs nothing.
+ */
+export async function readTagList(
+  reader: UpstreamReader,
+  repository: string,
+): Promise<readonly ListedTag[]> {
+  const perPage = limit('github.pageSize');
+  const target = (page: number): GithubUpstreamTarget => ({
+    kind: 'github',
+    repository,
+    resource: 'tags',
+    page,
+    perPage,
+  });
+  const tags = new Map<string, ListedTag>();
+  for (let page = 1; ; page++) {
+    const lookup = await reader.read(target(page));
+    requireUpstream(lookup.status === 'available' && lookup.data, lookup.reasons[0] ?? 'unknown');
+    const { items } = lookup.data;
+    requireUpstream(Array.isArray(items));
+    reader.spend(items.length);
+    for (const tag of items.map(listedTag)) {
+      requireUpstream(!tags.has(tag.name), 'conflict');
+      tags.set(tag.name, tag);
+    }
+    if (!lookup.nextPage) return [...tags.values()];
+    const last = Math.max(lookup.lastPage ?? 0, page + 1);
+    requireUpstream(last <= reader.limits.maxPages, 'budget');
+    const pages = Array.from({ length: last - page }, (_, i) => target(page + 1 + i));
+    requireUpstream(reader.affords?.(pages, EXACT_TAG_READ) ?? true, 'budget');
+  }
 }

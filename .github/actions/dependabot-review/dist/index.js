@@ -19442,6 +19442,7 @@ function githubTarget(value) {
 		"contents",
 		"compare",
 		"releases",
+		"tags",
 		"gitCommit"
 	].includes(String(value.resource)), "unsupported");
 	if (["ref", "release"].includes(String(value.resource))) requireUpstream(upstreamText(value.ref) && isEvidencePath(value.ref), "unsupported");
@@ -19454,14 +19455,19 @@ function githubTarget(value) {
 	].includes(String(value.resource))) requireUpstream(typeof value.sha === "string" && /^[a-f\d]{40}$/u.test(value.sha), "unsupported");
 	if (value.resource === "contents") requireUpstream(isEvidencePath(value.path), "unsupported");
 	if (value.resource === "compare") requireUpstream([value.base, value.head].every((sha) => typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha)), "unsupported");
-	if (["compare", "releases"].includes(String(value.resource))) requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, "unsupported");
+	if ([
+		"compare",
+		"releases",
+		"tags"
+	].includes(String(value.resource))) requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, "unsupported");
+	if (value.resource === "tags") requireUpstream(value.perPage === limit("github.pageSize"), "unsupported");
 	if (["compare", "releases"].includes(String(value.resource))) requireUpstream((value.resource === "compare" ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(value.perPage), "unsupported");
 	return value;
 }
 const LINK_VALUE = /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
 const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
-/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
-function nextTargets(header) {
+/** The targets a `Link` header gives `rel`, or null when it isn't a readable header. */
+function linkTargets(header, rel) {
 	const targets = [];
 	LINK_VALUE.lastIndex = 0;
 	while (LINK_VALUE.lastIndex < header.length) {
@@ -19470,30 +19476,32 @@ function nextTargets(header) {
 		const relation = [...value[2].matchAll(LINK_PARAMETER)].find(([, name]) => name.toLowerCase() === "rel");
 		const names = relation?.[2] ?? relation?.[3];
 		if (!names) return null;
-		if (names.toLowerCase().split(/\s+/u).includes("next")) targets.push(value[1]);
+		if (names.toLowerCase().split(/\s+/u).includes(rel)) targets.push(value[1]);
 	}
 	return targets;
 }
 /**
-* Whether a paged read's link header names the next page, which must be `original` one page on.
-* GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+* The page a paged read's link header names as `rel`, or null when it names none. The link must be
+* `original` at that page, and `next` must be one page on. GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
 * its own repository read reported; a link by name is accepted too. A header that can't be read is
 * a conflict, because taking it as the last page would pass a partial list off as whole.
 */
-function githubNext(link, original, repository, id) {
-	if (!link?.trim()) return false;
-	const targets = nextTargets(link);
+function githubPage(link, rel, original, repository, id) {
+	if (!link?.trim()) return null;
+	const targets = linkTargets(link, rel);
 	requireUpstream(targets !== null && targets.length <= 1, "conflict");
-	if (!targets.length) return false;
+	if (!targets.length) return null;
 	requireUpstream(URL.canParse(targets[0]), "conflict");
-	const next = new URL(targets[0]), expected = new URL(original);
-	expected.searchParams.set("page", String(Number(expected.searchParams.get("page")) + 1));
-	next.searchParams.sort();
+	const named = new URL(targets[0]), expected = new URL(original);
+	const page = rel === "next" ? Number(expected.searchParams.get("page")) + 1 : Number(named.searchParams.get("page"));
+	requireUpstream(Number.isSafeInteger(page) && page > 0, "conflict");
+	expected.searchParams.set("page", String(page));
+	named.searchParams.sort();
 	expected.searchParams.sort();
 	const byName = GITHUB_API_ORIGIN + "/repos/" + repository + "/";
 	const byId = id === void 0 ? null : expected.href.replace(byName, GITHUB_API_ORIGIN + "/repositories/" + id + "/");
-	requireUpstream(next.href === expected.href || next.href === byId, "conflict");
-	return true;
+	requireUpstream(named.href === expected.href || named.href === byId, "conflict");
+	return page;
 }
 function upstreamGithubUrl(t) {
 	const base = GITHUB_API_ORIGIN + "/repos/" + t.repository;
@@ -19506,6 +19514,7 @@ function upstreamGithubUrl(t) {
 		case "contents": return base + "/contents/" + t.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + t.sha;
 		case "compare": return base + "/compare/" + t.base + "..." + t.head + "?per_page=" + t.perPage + "&page=" + t.page;
 		case "releases": return base + "/releases?per_page=" + t.perPage + "&page=" + t.page;
+		case "tags": return base + "/tags?per_page=" + t.perPage + "&page=" + t.page;
 		case "gitCommit": return base + "/git/commits/" + t.sha;
 	}
 }
@@ -19622,6 +19631,8 @@ var Reader = class {
 	retained = 0;
 	effort = 0;
 	nextPages = /* @__PURE__ */ new Map();
+	/** The page each tag list page's `last` link names. */
+	lastPages = /* @__PURE__ */ new Map();
 	/** Each repository's id, by lowercased name, as its own repository read reported it. */
 	repositoryIds = /* @__PURE__ */ new Map();
 	pages = 0;
@@ -19684,6 +19695,7 @@ var Reader = class {
 		this.failures.clear();
 		this.npmRetained.clear();
 		this.nextPages.clear();
+		this.lastPages.clear();
 		this.repositoryIds.clear();
 	}
 	spend(amount) {
@@ -19738,14 +19750,15 @@ var Reader = class {
 	hold(requests) {
 		this.held = requests;
 	}
-	affords(targets) {
+	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
-		return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
+		return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
 	}
 	answeredByRun(target) {
 		const cache = this.deps.cache;
-		if (!cache) return false;
 		const url = targetUrl(githubTarget(target));
+		if (this.cache.has(url)) return true;
+		if (!cache) return false;
 		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
 	}
 	charge() {
@@ -19890,9 +19903,19 @@ var Reader = class {
 		requireUpstream(isPlainObject(data));
 		const name = t.repository.toLowerCase();
 		if (t.resource === "repository" && Number.isSafeInteger(data.id)) this.repositoryIds.set(name, Number(data.id));
-		if (t.page !== void 0) this.nextPages.set(url, githubNext(response.headers.get("link"), url, t.repository, this.repositoryIds.get(name)));
+		if (t.page !== void 0) this.recordPages(t, url, response.headers.get("link"));
 		if (t.resource !== "ref") this.remember(url, data);
 		return data;
+	}
+	recordPages(t, url, link) {
+		const id = this.repositoryIds.get(t.repository.toLowerCase());
+		const next = githubPage(link, "next", url, t.repository, id);
+		this.nextPages.set(url, next !== null);
+		if (t.resource !== "tags") return;
+		const last = githubPage(link, "last", url, t.repository, id);
+		if (last === null) return;
+		requireUpstream(next === null ? last === t.page : last >= next, "conflict");
+		this.lastPages.set(url, last);
 	}
 	async targetData(t, url) {
 		if (t.kind === "github") return this.githubData(t, url);
@@ -20056,7 +20079,8 @@ var Reader = class {
 				url,
 				data,
 				reasons: [],
-				nextPage: this.nextPages.get(url) ?? false
+				nextPage: this.nextPages.get(url) ?? false,
+				...this.lastPages.has(url) ? { lastPage: this.lastPages.get(url) } : {}
 			});
 		} catch (error) {
 			return this.failedLookup(error, before, url, key);
@@ -20079,7 +20103,7 @@ function createUpstreamReader(value, deps) {
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
 				hold: (requests) => reader.hold(requests),
-				affords: (targets) => reader.affords(targets),
+				affords: (targets, after) => reader.affords(targets, after),
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})

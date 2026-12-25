@@ -66,6 +66,7 @@ export type GithubUpstreamTarget = Readonly<{
     | 'contents'
     | 'compare'
     | 'releases'
+    | 'tags'
     | 'gitCommit';
   ref?: string;
   sha?: string;
@@ -89,6 +90,8 @@ export type UpstreamLookup = Readonly<{
   data: Readonly<Record<string, unknown>> | null;
   reasons: readonly EvidenceReason[];
   nextPage?: boolean;
+  /** The page the `last` link of a tag list page names, checked like `next`; absent without one. */
+  lastPage?: number;
   /**
    * Set only on a `budget` refusal by a per-read limit, which leaves the reader able to read: the
    * compare read retries page 1 only for a response over the cap (compare file-list overflow
@@ -136,9 +139,10 @@ export type UpstreamReader = Readonly<{
   hold?: (requests: number) => void;
   /**
    * Whether the requests not held cover one live request for each target the run cache can't answer.
-   * It is a lower bound: a target can cost more, as an annotated tag does.
+   * It is a lower bound: a target can cost more, as an annotated tag does. When any target needs a
+   * live request, `after` more must be left once they are read.
    */
-  affords?: (targets: readonly unknown[]) => boolean;
+  affords?: (targets: readonly unknown[], after?: number) => boolean;
   /**
    * Diagnostics: the cumulative limit whose exhaustion set a `budget` stop, such as `maxWork` or
    * `npm.maxRetainedBytes` for the nested registry reader, or null.
@@ -291,6 +295,7 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
       'contents',
       'compare',
       'releases',
+      'tags',
       'gitCommit',
     ].includes(String(value.resource)),
     'unsupported',
@@ -312,8 +317,11 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
       ),
       'unsupported',
     );
-  if (['compare', 'releases'].includes(String(value.resource)))
+  if (['compare', 'releases', 'tags'].includes(String(value.resource)))
     requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, 'unsupported');
+  // A tag entry is small, so its list has one page size and no ladder.
+  if (value.resource === 'tags')
+    requireUpstream(value.perPage === limit('github.pageSize'), 'unsupported');
   if (['compare', 'releases'].includes(String(value.resource)))
     requireUpstream(
       (value.resource === 'compare' ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(
@@ -326,8 +334,8 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
 const LINK_VALUE =
   /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
 const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
-/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
-function nextTargets(header: string): string[] | null {
+/** The targets a `Link` header gives `rel`, or null when it isn't a readable header. */
+function linkTargets(header: string, rel: 'next' | 'last'): string[] | null {
   const targets: string[] = [];
   LINK_VALUE.lastIndex = 0;
   while (LINK_VALUE.lastIndex < header.length) {
@@ -338,39 +346,45 @@ function nextTargets(header: string): string[] | null {
     );
     const names = relation?.[2] ?? relation?.[3];
     if (!names) return null;
-    if (names.toLowerCase().split(/\s+/u).includes('next')) targets.push(value[1]);
+    if (names.toLowerCase().split(/\s+/u).includes(rel)) targets.push(value[1]);
   }
   return targets;
 }
 /**
- * Whether a paged read's link header names the next page, which must be `original` one page on.
- * GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+ * The page a paged read's link header names as `rel`, or null when it names none. The link must be
+ * `original` at that page, and `next` must be one page on. GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
  * its own repository read reported; a link by name is accepted too. A header that can't be read is
  * a conflict, because taking it as the last page would pass a partial list off as whole.
  */
-function githubNext(
+function githubPage(
   link: string | null,
+  rel: 'next' | 'last',
   original: string,
   repository: string,
   id: number | undefined,
 ) {
-  if (!link?.trim()) return false;
-  const targets = nextTargets(link);
+  if (!link?.trim()) return null;
+  const targets = linkTargets(link, rel);
   requireUpstream(targets !== null && targets.length <= 1, 'conflict');
-  if (!targets.length) return false;
+  if (!targets.length) return null;
   requireUpstream(URL.canParse(targets[0]), 'conflict');
-  const next = new URL(targets[0]),
+  const named = new URL(targets[0]),
     expected = new URL(original);
-  expected.searchParams.set('page', String(Number(expected.searchParams.get('page')) + 1));
-  next.searchParams.sort();
+  const page =
+    rel === 'next'
+      ? Number(expected.searchParams.get('page')) + 1
+      : Number(named.searchParams.get('page'));
+  requireUpstream(Number.isSafeInteger(page) && page > 0, 'conflict');
+  expected.searchParams.set('page', String(page));
+  named.searchParams.sort();
   expected.searchParams.sort();
   const byName = GITHUB_API_ORIGIN + '/repos/' + repository + '/';
   const byId =
     id === undefined
       ? null
       : expected.href.replace(byName, GITHUB_API_ORIGIN + '/repositories/' + id + '/');
-  requireUpstream(next.href === expected.href || next.href === byId, 'conflict');
-  return true;
+  requireUpstream(named.href === expected.href || named.href === byId, 'conflict');
+  return page;
 }
 export function upstreamGithubUrl(t: GithubUpstreamTarget) {
   const base = GITHUB_API_ORIGIN + '/repos/' + t.repository;
@@ -395,6 +409,8 @@ export function upstreamGithubUrl(t: GithubUpstreamTarget) {
       );
     case 'releases':
       return base + '/releases?per_page=' + t.perPage + '&page=' + t.page;
+    case 'tags':
+      return base + '/tags?per_page=' + t.perPage + '&page=' + t.page;
     case 'gitCommit':
       // The Git commit object: message and parents, never a file list or patch (#472).
       return base + '/git/commits/' + t.sha;
@@ -533,6 +549,8 @@ class Reader {
   private retained = 0;
   private effort = 0;
   private readonly nextPages = new Map<string, boolean>();
+  /** The page each tag list page's `last` link names. */
+  private readonly lastPages = new Map<string, number>();
   /** Each repository's id, by lowercased name, as its own repository read reported it. */
   private readonly repositoryIds = new Map<string, number>();
   private pages = 0;
@@ -597,6 +615,7 @@ class Reader {
     this.failures.clear();
     this.npmRetained.clear();
     this.nextPages.clear();
+    this.lastPages.clear();
     this.repositoryIds.clear();
   }
   spend(amount: number) {
@@ -657,15 +676,17 @@ class Reader {
   hold(requests: number) {
     this.held = requests;
   }
-  affords(targets: readonly unknown[]) {
+  affords(targets: readonly unknown[], after = 0) {
     const live = targets.filter((target) => !this.answeredByRun(target)).length;
     // Cached answers cost nothing, even once fewer requests are left than are held.
-    return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
+    return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
   }
   private answeredByRun(target: unknown) {
     const cache = this.deps.cache;
-    if (!cache) return false;
     const url = targetUrl(githubTarget(target));
+    // This reader's own copy answers too; it keeps none for a ref.
+    if (this.cache.has(url)) return true;
+    if (!cache) return false;
     return cache.lookup(cache.key('GET', url, { accept: JSON_ACCEPT })) !== undefined;
   }
   private charge() {
@@ -845,13 +866,20 @@ class Reader {
     if (t.resource === 'repository' && Number.isSafeInteger(data.id))
       this.repositoryIds.set(name, Number(data.id));
     // GitHub also pages a large commit's file list, which no unpaged read here uses.
-    if (t.page !== undefined)
-      this.nextPages.set(
-        url,
-        githubNext(response.headers.get('link'), url, t.repository, this.repositoryIds.get(name)),
-      );
+    if (t.page !== undefined) this.recordPages(t, url, response.headers.get('link'));
     if (t.resource !== 'ref') this.remember(url, data);
     return data;
+  }
+  private recordPages(t: GithubUpstreamTarget, url: string, link: string | null) {
+    const id = this.repositoryIds.get(t.repository.toLowerCase());
+    const next = githubPage(link, 'next', url, t.repository, id);
+    this.nextPages.set(url, next !== null);
+    if (t.resource !== 'tags') return;
+    const last = githubPage(link, 'last', url, t.repository, id);
+    if (last === null) return;
+    // A last page before the next one, or after this one with no next, contradicts the list.
+    requireUpstream(next === null ? last === t.page : last >= next, 'conflict');
+    this.lastPages.set(url, last);
   }
   private async targetData(t: UpstreamTarget, url: string) {
     if (t.kind === 'github') return this.githubData(t, url);
@@ -1036,6 +1064,7 @@ class Reader {
         data,
         reasons: [],
         nextPage: this.nextPages.get(url) ?? false,
+        ...(this.lastPages.has(url) ? { lastPage: this.lastPages.get(url) } : {}),
       });
     } catch (error) {
       return this.failedLookup(error, before, url, key);
@@ -1062,7 +1091,7 @@ export function createUpstreamReader(
         spend: (amount: number) => reader.spend(amount),
         stopped: () => reader.stopReason(),
         hold: (requests: number) => reader.hold(requests),
-        affords: (targets: readonly unknown[]) => reader.affords(targets),
+        affords: (targets: readonly unknown[], after?: number) => reader.affords(targets, after),
         stopLimit: () => reader.stopLimit(),
         ...(deps.existence ? { existence: deps.existence } : {}),
       }),
