@@ -31,6 +31,7 @@ export type ActionMappingDraft = Readonly<{
   version: string;
   document: UpstreamDocument;
 }>;
+type ActionsChange = Extract<PacketChange, { ecosystem: 'actions' }>;
 type ObservedRef = { sha: string; namespace: string | null };
 /** Release-enumeration tag reads shared by both sides of one change; proof rechecks stay fresh. */
 type TagReads = Map<string, Awaited<ReturnType<typeof resolveUpstreamRef>>>;
@@ -66,52 +67,69 @@ export async function recheck(repository: string, observed: ObservedRef, reader:
   );
   requireUpstream(collision.status === 'unavailable' && collision.reason === 'missing', 'conflict');
 }
-async function releaseAtCommit(
-  repository: string,
-  sha: string,
-  item: unknown,
-  seen: Set<string>,
-  tags: TagReads,
-  reader: UpstreamReader,
-) {
-  requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-  if (item.draft === true) return;
-  const tag = item.tag_name,
-    version = tag.replace(/^v/u, '');
-  if (compareUpstreamVersions('npm', version, version) !== 0) return;
-  requireUpstream(!seen.has(tag), 'conflict');
-  seen.add(tag);
-  releaseIdentity(item, repository, tag);
-  const key = repository + '\n' + tag;
-  const resolved = tags.get(key) ?? (await resolveUpstreamRef(repository, 'tags/' + tag, reader));
-  tags.set(key, resolved);
-  requireUpstream(
-    resolved.status === 'available',
-    resolved.status === 'unavailable' ? resolved.reason : 'unknown',
-  );
-  if (resolved.sha === sha) return { version, tag, data: item };
+type ListedRelease = { version: string; tag: string; data: Readonly<Record<string, unknown>> };
+/** The published releases with one concrete version each, checked before any tag is read. */
+function versionedReleases(repository: string, items: readonly unknown[]): ListedRelease[] {
+  const listed = new Map<string, ListedRelease>();
+  for (const item of items) {
+    requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
+    if (item.draft === true) continue;
+    const tag = item.tag_name,
+      version = tag.replace(/^v/u, '');
+    if (compareUpstreamVersions('npm', version, version) !== 0) continue;
+    requireUpstream(!listed.has(tag), 'conflict');
+    releaseIdentity(item, repository, tag);
+    listed.set(tag, { version, tag, data: item });
+  }
+  return [...listed.values()];
 }
+/**
+ * The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
+ * list fits the candidate cap and the reader can afford every tag plus `reserve`, the requests the
+ * caller still needs to use a match. A list refused here leaves them to the comparison.
+ */
 export async function matchingReleases(
   repository: string,
   sha: string,
   tags: TagReads,
   reader: UpstreamReader,
+  reserve: number,
 ) {
-  const matches: { version: string; tag: string; data: Readonly<Record<string, unknown>> }[] = [];
-  const seen = new Set<string>();
   const items: unknown[] = [];
   await forEachRelease(reader, repository, async (item) => {
     reader.spend(1);
     requireUpstream(items.length < reader.limits.maxTagCandidates, 'budget');
     items.push(item);
   });
-  // Each release costs a tag read, so none is sent until the whole list fits the cap: a refused
-  // list must leave the reader's requests to the comparison and to later members.
-  for (const item of items) {
-    const match = await releaseAtCommit(repository, sha, item, seen, tags, reader);
-    if (match) matches.push(match);
+  const releases = versionedReleases(repository, items);
+  const key = (tag: string) => repository + '\n' + tag;
+  const unread = releases.filter((r) => !tags.has(key(r.tag))).length;
+  requireUpstream(unread + reserve <= (reader.requestsLeft?.() ?? Infinity), 'budget');
+  const matches: ListedRelease[] = [];
+  for (const release of releases) {
+    const resolved =
+      tags.get(key(release.tag)) ??
+      (await resolveUpstreamRef(repository, 'tags/' + release.tag, reader));
+    tags.set(key(release.tag), resolved);
+    requireUpstream(
+      resolved.status === 'available',
+      resolved.status === 'unavailable' ? resolved.reason : 'unknown',
+    );
+    if (resolved.sha === sha) matches.push(release);
   }
   return matches;
+}
+/** What one `recheck` of a ref costs: a full commit SHA can't move, so it is never read again. */
+export const recheckRequests = (instance: ActionsSide) => (instance.refKind === 'sha' ? 0 : 2);
+/** The requests a change still needs after `side`'s tag reads for every side to end mapped. */
+function mappingReserve(change: ActionsChange, side: 'base' | 'head'): number {
+  const confirm = (instance: ActionsSide) => 1 + recheckRequests(instance);
+  const current = side === 'base' ? change.from! : change.to!;
+  let requests = confirm(current);
+  if (side === 'base' && change.to)
+    requests += (change.to.refKind === 'sha' ? 1 : 2) + confirm(change.to);
+  for (const instance of [change.from, change.to]) if (instance) requests += confirm(instance);
+  return requests;
 }
 async function mapping(
   instance: ActionsSide,
@@ -119,10 +137,11 @@ async function mapping(
   observed: ObservedRef,
   tags: TagReads,
   reader: UpstreamReader,
+  reserve: number,
 ) {
   const repository = instance.action.split('/').slice(0, 2).join('/');
   requireUpstream(instance.action === repository, 'unsupported');
-  const releases = await matchingReleases(repository, observed.sha, tags, reader);
+  const releases = await matchingReleases(repository, observed.sha, tags, reader, reserve);
   const versions = new Set(releases.map((r) => r.version));
   requireUpstream(versions.size === 1, versions.size ? 'conflict' : 'missing');
   const selected = releases[0];
@@ -148,7 +167,7 @@ async function mapping(
   return { draft, release: selected };
 }
 function retainTargetRelease(
-  change: Extract<PacketChange, { ecosystem: 'actions' }>,
+  change: ActionsChange,
   side: 'base' | 'head',
   mapped: Awaited<ReturnType<typeof mapping>>,
   research: UpstreamResearch,
@@ -229,7 +248,7 @@ async function mappingTagsStable(
   }
 }
 async function finalMappingCheck(
-  change: Extract<PacketChange, { ecosystem: 'actions' }>,
+  change: ActionsChange,
   side: 'base' | 'head',
   mappings: ActionMappingDraft[],
   research: UpstreamResearch,
@@ -258,7 +277,7 @@ async function finalMappingCheck(
   }
 }
 async function finalRefChecks(
-  change: Extract<PacketChange, { ecosystem: 'actions' }>,
+  change: ActionsChange,
   observed: Map<'base' | 'head', ObservedRef>,
   mappings: ActionMappingDraft[],
   research: UpstreamResearch,
@@ -291,7 +310,7 @@ async function finalRefChecks(
   }
 }
 async function compareActionFallback(
-  change: Extract<PacketChange, { ecosystem: 'actions' }>,
+  change: ActionsChange,
   observed: Map<'base' | 'head', ObservedRef>,
   mappings: ActionMappingDraft[],
   research: UpstreamResearch,
@@ -348,7 +367,7 @@ export async function collectActionResearch(
       await publicRepository(repository, reader);
       const ref = await observeRef(repository, instance, reader);
       observed.set(side, ref);
-      const mapped = await mapping(instance, side, ref, tags, reader);
+      const mapped = await mapping(instance, side, ref, tags, reader, mappingReserve(change, side));
       mappings.push(mapped.draft);
       attempts.push({
         side,

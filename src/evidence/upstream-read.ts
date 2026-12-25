@@ -126,6 +126,8 @@ export type UpstreamReader = Readonly<{
   spend: (amount: number) => void;
   /** The reason this reader refuses all further reads, or null while it can still read. */
   stopped?: () => EvidenceReason | null;
+  /** How many more requests `maxRequests` allows. */
+  requestsLeft?: () => number;
   /**
    * Diagnostics: the cumulative limit whose exhaustion set a `budget` stop, such as `maxWork` or
    * `npm.maxRetainedBytes` for the nested registry reader, or null.
@@ -639,6 +641,9 @@ class Reader {
     requireUpstream(!this.blocked.has(new URL(url).origin), 'rate_limit');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
   }
+  requestsLeft() {
+    return Math.max(0, this.limits.maxRequests - this.requests);
+  }
   private charge() {
     if (this.requests >= this.limits.maxRequests) this.exhaust('maxRequests');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
@@ -1030,6 +1035,7 @@ export function createUpstreamReader(
         close: () => reader.close(),
         spend: (amount: number) => reader.spend(amount),
         stopped: () => reader.stopReason(),
+        requestsLeft: () => reader.requestsLeft(),
         stopLimit: () => reader.stopLimit(),
         ...(deps.existence ? { existence: deps.existence } : {}),
       }),

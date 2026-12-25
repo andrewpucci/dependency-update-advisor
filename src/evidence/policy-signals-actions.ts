@@ -1,6 +1,6 @@
 import type { PacketChange } from '../schema.js';
 import { resolveAdvisoryTarget } from './advisories.js';
-import { observeRef, matchingReleases, recheck } from './upstream-actions.js';
+import { observeRef, matchingReleases, recheck, recheckRequests } from './upstream-actions.js';
 import { resolveUpstreamRef, publicRepository, releaseIdentity } from './upstream-github.js';
 import { requireUpstream, upstreamFailureReason, type UpstreamReader } from './upstream-read.js';
 import { publishTimestamp } from './npm-publish-times.js';
@@ -57,7 +57,13 @@ async function releaseTime(input: PolicySignalInput, change: PacketChange, reade
   requireUpstream(instance.action === repository, 'unsupported');
   await publicRepository(repository, reader);
   const observed = await observeRef(repository, instance, reader);
-  const releases = await matchingReleases(repository, observed.sha, new Map(), reader);
+  const releases = await matchingReleases(
+    repository,
+    observed.sha,
+    new Map(),
+    reader,
+    1 + recheckRequests(instance),
+  );
   requireUpstream(releases.length > 0, 'missing');
   requireUpstream(
     releases.some((r) => r.version === target.version),

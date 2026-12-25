@@ -19716,6 +19716,9 @@ var Reader = class {
 		requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
+	requestsLeft() {
+		return Math.max(0, this.limits.maxRequests - this.requests);
+	}
 	charge() {
 		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
@@ -20045,6 +20048,7 @@ function createUpstreamReader(value, deps) {
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
+				requestsLeft: () => reader.requestsLeft(),
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -24144,43 +24148,63 @@ async function recheck(repository, observed, reader) {
 	const collision = await resolveUpstreamRef(repository, opposite + observed.namespace.slice(observed.namespace.indexOf("/") + 1), reader);
 	requireUpstream(collision.status === "unavailable" && collision.reason === "missing", "conflict");
 }
-async function releaseAtCommit(repository, sha, item, seen, tags, reader) {
-	requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-	if (item.draft === true) return;
-	const tag = item.tag_name, version = tag.replace(/^v/u, "");
-	if (compareUpstreamVersions("npm", version, version) !== 0) return;
-	requireUpstream(!seen.has(tag), "conflict");
-	seen.add(tag);
-	releaseIdentity(item, repository, tag);
-	const key = repository + "\n" + tag;
-	const resolved = tags.get(key) ?? await resolveUpstreamRef(repository, "tags/" + tag, reader);
-	tags.set(key, resolved);
-	requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
-	if (resolved.sha === sha) return {
-		version,
-		tag,
-		data: item
-	};
+/** The published releases with one concrete version each, checked before any tag is read. */
+function versionedReleases(repository, items) {
+	const listed = /* @__PURE__ */ new Map();
+	for (const item of items) {
+		requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
+		if (item.draft === true) continue;
+		const tag = item.tag_name, version = tag.replace(/^v/u, "");
+		if (compareUpstreamVersions("npm", version, version) !== 0) continue;
+		requireUpstream(!listed.has(tag), "conflict");
+		releaseIdentity(item, repository, tag);
+		listed.set(tag, {
+			version,
+			tag,
+			data: item
+		});
+	}
+	return [...listed.values()];
 }
-async function matchingReleases(repository, sha, tags, reader) {
-	const matches = [];
-	const seen = /* @__PURE__ */ new Set();
+/**
+* The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
+* list fits the candidate cap and the reader can afford every tag plus `reserve`, the requests the
+* caller still needs to use a match. A list refused here leaves them to the comparison.
+*/
+async function matchingReleases(repository, sha, tags, reader, reserve) {
 	const items = [];
 	await forEachRelease(reader, repository, async (item) => {
 		reader.spend(1);
 		requireUpstream(items.length < reader.limits.maxTagCandidates, "budget");
 		items.push(item);
 	});
-	for (const item of items) {
-		const match = await releaseAtCommit(repository, sha, item, seen, tags, reader);
-		if (match) matches.push(match);
+	const releases = versionedReleases(repository, items);
+	const key = (tag) => repository + "\n" + tag;
+	const unread = releases.filter((r) => !tags.has(key(r.tag))).length;
+	requireUpstream(unread + reserve <= (reader.requestsLeft?.() ?? Infinity), "budget");
+	const matches = [];
+	for (const release of releases) {
+		const resolved = tags.get(key(release.tag)) ?? await resolveUpstreamRef(repository, "tags/" + release.tag, reader);
+		tags.set(key(release.tag), resolved);
+		requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
+		if (resolved.sha === sha) matches.push(release);
 	}
 	return matches;
 }
-async function mapping(instance, side, observed, tags, reader) {
+/** What one `recheck` of a ref costs: a full commit SHA can't move, so it is never read again. */
+const recheckRequests = (instance) => instance.refKind === "sha" ? 0 : 2;
+/** The requests a change still needs after `side`'s tag reads for every side to end mapped. */
+function mappingReserve(change, side) {
+	const confirm = (instance) => 1 + recheckRequests(instance);
+	let requests = confirm(side === "base" ? change.from : change.to);
+	if (side === "base" && change.to) requests += (change.to.refKind === "sha" ? 1 : 2) + confirm(change.to);
+	for (const instance of [change.from, change.to]) if (instance) requests += confirm(instance);
+	return requests;
+}
+async function mapping(instance, side, observed, tags, reader, reserve) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
-	const releases = await matchingReleases(repository, observed.sha, tags, reader);
+	const releases = await matchingReleases(repository, observed.sha, tags, reader, reserve);
 	const versions = new Set(releases.map((r) => r.version));
 	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
 	const selected = releases[0];
@@ -24358,7 +24382,7 @@ async function collectActionResearch(change, reader) {
 			await publicRepository(repository, reader);
 			const ref = await observeRef(repository, instance, reader);
 			observed.set(side, ref);
-			const mapped = await mapping(instance, side, ref, tags, reader);
+			const mapped = await mapping(instance, side, ref, tags, reader, mappingReserve(change, side));
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,
@@ -26637,7 +26661,7 @@ async function releaseTime(input, change, reader) {
 	requireUpstream(instance.action === repository, "unsupported");
 	await publicRepository(repository, reader);
 	const observed = await observeRef(repository, instance, reader);
-	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader);
+	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader, 1 + recheckRequests(instance));
 	requireUpstream(releases.length > 0, "missing");
 	requireUpstream(releases.some((r) => r.version === target.version), "conflict");
 	const dated = releases.map((release) => {

@@ -1400,6 +1400,8 @@ describe('GitHub next-page links', () => {
     'REL="next"',
     'rel="Next"',
     'rel="next last"',
+    'rel="last next"',
+    'rel="next"; rel="prev"',
     'title="a, b; rel=prev"; rel="next"',
   ])('a link written with %s reports its next page', async (relation) => {
     const { reader } = linked(
@@ -1447,6 +1449,7 @@ describe('GitHub next-page links', () => {
 
   test.each([
     ['no value', ' '],
+    ['a relation that only contains the word', `<${API}/y>; rel="nextish"`],
     [
       'only other relations',
       `<https://docs.example/x>; rel="deprecation"; type="text/html", <${API}/y>; rel="prev"`,
