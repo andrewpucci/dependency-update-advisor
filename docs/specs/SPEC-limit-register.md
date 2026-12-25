@@ -3283,29 +3283,31 @@ a review.
 
 ## Change Default Amendment
 
-**Status: draft, 2026-12-20, for the maintainer's review. Not approved.**
-Tracked in [#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583),
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-20. The
+maintainer approved the 160 default, with the costs in K4, in review of
+[#584](https://github.com/andrewpucci/dependency-update-advisor/pull/584). A
+higher default (K5) isn't approved. The plan needs its own approval, and
+nothing here is implemented yet. Tracked in
+[#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583),
 under the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
 Effort tier: L. It changes the default of an adopter setting and one `safety`
 entry, amends two sentences of section 5, and changes the published schema,
-`docs/budget-guide.md`, and the tests that pin the old default. Section 5
-lets a default change, with release notes; section 6 makes the `safety`
-change Ask-first. Nothing here is implemented until the maintainer approves
-it.
+`docs/budget-guide.md`, and the tests that pin the old default. Section 5 lets
+a default change, with release notes; section 6 makes the `safety` change
+Ask-first. The approval covers both.
 
 On 2026-12-21 (UTC) the live R1 reviewer rejected Dependabot PR #579 whole as
 `incomplete-evidence`. #579 groups three npm development updates into 131
-changes, over `limit:packet.changes`, so no unit was assessed. Grouped PRs
-of that size are ordinary in this repository (see Change default evidence),
-and a reviewer that rejects them gives no review at all. This amendment
-changes the shared default, so these PRs reach the model and the comment
-instead of being rejected whole, without each consumer configuring a value.
-Whether they then end with a complete review depends on the rest of the
-evidence (Change default open questions, item 2). Each consumer's own config
-stays its own decision.
+changes, over `limit:packet.changes`, so no unit was assessed. Grouped PRs of
+that size are ordinary in this repository (see Change default evidence), and a
+reviewer that rejects them gives no review at all. This amendment changes the
+shared default, so these PRs reach the model and the comment instead of being
+rejected whole, without each consumer configuring a value. Whether they then
+end with a complete review depends on the rest of the evidence (Change default
+resolved questions, item 2). Each consumer's own config stays its own decision.
 
-### Change default decision for review
+### Change default decision
 
 1. Raise the default of `limits.coverage.packetChanges`
    (`limit:packet.changes`) from 128 to 160 (K1). 160 is the largest round
@@ -3316,11 +3318,11 @@ stays its own decision.
    stated basis holds at the new default (K3).
 4. Accept the costs in K4.
 
-160 covers every grouped PR measured here, but the largest has 157 changes,
-so only 3 to spare. The next slightly larger group would be rejected again.
-A higher default, such as 256, breaks four approved guarantees and needs its
-own amendment of each (K5). The maintainer can take 160 now and decide on
-K5 separately, or ask for K5 instead.
+160 covers every grouped PR measured here, but the largest has 157 changes, so
+only 3 to spare. The next slightly larger group would be rejected again. A
+higher default, such as 256, breaks four approved guarantees and needs its own
+amendment of each (K5). The maintainer took 160 on 2026-12-25; K5 stays a
+separate decision.
 
 ### Change default evidence
 
@@ -3354,11 +3356,20 @@ the review step took about 519 s. M2 runs calls in waves of
 waves took 436 s in all, about 48 s each, and the longest took 66 s. That
 leaves about 83 s for everything else.
 
-This is one run. It ended `incomplete-evidence` for a reason not yet
-diagnosed, it published no comment, and it had at most 136 units. M1's live
-measurement, replies of 58 to 101 s
-([Mistral transport](SPEC-mistral-transport.md)), was taken under an older
-contract and is slower.
+That run ended `incomplete-evidence`, published no comment, and had at most 136
+units. The reasons were found later (Change default resolved questions, item
+2).
+
+A second live run on #579, on 2026-12-25 and also at 256 changes, published its
+comment. It again ended `incomplete-evidence`, with all 131 updates assessed.
+It made 17 calls, none split, and the review step took about 573 s. Its waves
+were slower: 492 s in all, about 55 s each, and 73 s at most, which leaves
+about 82 s for everything else. The two runs are the only live timings at this
+size.
+
+M1's live measurement, replies of 58 to 101 s ([Mistral
+transport](SPEC-mistral-transport.md)), was taken under an older contract and
+is slower.
 
 **The register at three change defaults.** The register was evaluated at
 each change default, with every other setting at its default, by a scratch
@@ -3459,22 +3470,27 @@ above 162 and the J2 test above 172.
     post-analysis work, so the estimate is conservative. The full cap of 32
     calls takes 16 waves and would end about 860 s in, a little past the
     cutoff.
+  - **At the second run's pace** (about 55 s a wave), 20 calls end about 628 s
+    in, still inside the cutoff. The full cap would end about 956 s in.
   - **When evidence uses its whole deadline,** analysis still gets
     `limit:analysis.maxAnalysisMs`, 533.5 s. That holds 11 waves, or 22
-    calls.
+    calls, at the first run's pace, but only 9 waves, or 18 calls, at the
+    second's. A PR of more than about 144 units would then end with some units
+    unassessed, and the review fails closed. In the second run, everything
+    outside the waves took about 82 s, so it was far from that case.
 
-  So at 160 the split-free need fits at the default job timeout. The
-  analysis deadline and the call cap bind at about the same point. A larger
-  `maxCalls` default would only turn `call_budget` stops into `deadline`
+  So at 160 the split-free need fits at the default job timeout, unless
+  evidence uses its whole deadline and replies are as slow as in the second
+  run. The analysis deadline and the call cap bind at about the same point. A
+  larger `maxCalls` default would only turn `call_budget` stops into `deadline`
   stops.
 
 - At M1's slowest replies of 101 s, 533.5 s holds only 5 waves, or 10 calls,
-  when evidence uses its whole deadline; the 725 s left at #579's pace holds
-  7 waves, or 14 calls. If live replies slow toward that, a PR of more than
-  80 to 112 units ends with units unassessed at any change default, and the
-  review fails closed. Queued
-  units end `unattempted`; calls in flight at the cutoff end `unavailable`
-  with category `deadline`.
+  when evidence uses its whole deadline; the 725 s left after #579's other work
+  holds 7 waves, or 14 calls. If live replies slow toward that, a PR of more
+  than 80 to 112 units ends with units unassessed at any change default, and
+  the review fails closed. Queued units end `unattempted`; calls in flight at
+  the cutoff end `unavailable` with category `deadline`.
 
 ### K3. The JSON entry cap follows
 
@@ -3516,9 +3532,10 @@ above 162 and the J2 test above 172.
   - This is a conflict with section 5 that the maintainer accepts by
     approving this amendment, and K6 amends section 5 to name it.
 - **The decision digest on PRs of about 145 to 160 units.** The #412 replay's
-  required body was 63,477 code units for 105 units, about 605 a unit. At
-  that rate the normal comment passes `limit:comment.maxBodyCodeUnits` at
-  about 144 units.
+  required body was 63,477 code units for 105 units, about 605 a unit. At that
+  rate the normal comment passes `limit:comment.maxBodyCodeUnits` at about 144
+  units. The comment on #579 on 2026-12-25 was smaller, about 54,800 characters
+  for 131 units, or 418 a unit. At that rate 160 units still fit.
   - Above that, the comment becomes the decision digest, and the full review
     goes to the step summary
     ([comment capacity](SPEC-comment-experience.md#comment-capacity-amendment),
@@ -3539,7 +3556,9 @@ above 162 and the J2 test above 172.
     whose input this amendment shrinks. The worst case at the change
     default is pinned as refused with `budget`.
 - **Model cost.** A PR of 129 to 160 changes now spends model calls, up to
-  the call cap, where today it spends none.
+  the call cap, where today it spends none. Until the amendments in Change
+  default resolved questions, item 2, are built, one like #579 spends them and
+  still ends `incomplete-evidence`.
 
 ### K5. A higher default, such as 256
 
@@ -3681,16 +3700,25 @@ Verification on the implementation revision: `npm test -- --run`,
 - Concurrency, which would shorten analysis at the cost of packet heap.
 - Further comment compaction under #412.
 
-### Change default open questions
+### Change default resolved questions
 
-1. **160 now, or K5 instead?** The recommendation is 160 now, with K5
-   tracked as its own amendment if the maintainer wants more headroom.
+1. **160 now, or K5 instead?** 160 now (maintainer, 2026-12-25). K5 needs its
+   own amendment if more headroom is wanted.
 2. **Why did #579's live run end `incomplete-evidence`** with a ready packet
-   and all calls returned? If a fixed research share that doesn't scale with
-   the change count ran out, PRs of 129 to 160 changes will still fail
-   closed, now after spending model calls. The recommendation is to
-   diagnose it from the #583 record before approval; criterion 7 records
-   the outcome either way.
+   and all calls returned? A diagnosis run on 2026-12-21 found two causes, and
+   neither is the change cap:
+   - npm inventory was partial because of an unchanged `overrides` field. The
+     [Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
+     covers it.
+   - 124 of the 128 resolved changes had an upstream gap although every lookup
+     got an answer. The
+     [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
+     covers it.
+
+   Both are approved for planning and not implemented. Until they are, a PR like
+   #579 still fails closed at any change default. How requests are shared in
+   large groups is tracked in
+   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
 
 ### Change default review record
 
@@ -3713,3 +3741,7 @@ Verification on the implementation revision: `npm test -- --run`,
   outcome of #579's run, register text missed in K6, the H6 boundary (247,
   not 248) and wording. This revision states the conflict in K1, K4 and K6,
   adds it to criterion 8, and fixes the others.
+- **2026-12-25, approval.** The maintainer approved 160. The approval commit
+  then added the second live run on #579 (Change default evidence, K2, K4) and
+  the diagnosis of the first. Neither changes a proposed value. These additions
+  had no fresh-context review.
