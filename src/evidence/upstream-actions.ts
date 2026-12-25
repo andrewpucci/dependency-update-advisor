@@ -51,17 +51,28 @@ export async function observeRef(
     return { sha: branch.sha, namespace: 'heads/' + instance.ref };
   throw new UpstreamFailure(tag.status === 'unavailable' ? tag.reason : 'unknown');
 }
+/**
+ * Fails when a ref this run already read no longer gives the same answer: `sha`, or no such ref for
+ * null. A read refused because the reader has stopped or GitHub is limiting requests says nothing
+ * about the ref, so the earlier answer stands.
+ */
+async function recheckRef(
+  repository: string,
+  ref: string,
+  sha: string | null,
+  reader: UpstreamReader,
+) {
+  const next = await resolveUpstreamRef(repository, ref, reader);
+  if (next.status === 'available') return requireUpstream(next.sha === sha, 'conflict');
+  if (next.reason === 'rate_limit' || next.reason === reader.stopped?.()) return;
+  requireUpstream(sha === null && next.reason === 'missing', 'conflict');
+}
 export async function recheck(repository: string, observed: ObservedRef, reader: UpstreamReader) {
   if (!observed.namespace) return;
-  const next = await resolveUpstreamRef(repository, observed.namespace, reader);
-  requireUpstream(next.status === 'available' && next.sha === observed.sha, 'conflict');
+  await recheckRef(repository, observed.namespace, observed.sha, reader);
   const opposite = observed.namespace.startsWith('tags/') ? 'heads/' : 'tags/';
-  const collision = await resolveUpstreamRef(
-    repository,
-    opposite + observed.namespace.slice(observed.namespace.indexOf('/') + 1),
-    reader,
-  );
-  requireUpstream(collision.status === 'unavailable' && collision.reason === 'missing', 'conflict');
+  const name = observed.namespace.slice(observed.namespace.indexOf('/') + 1);
+  await recheckRef(repository, opposite + name, null, reader);
 }
 /** A tag that names one full version, with or without a leading `v`, at the recorded commit. */
 export type VersionTag = Readonly<{ tag: string; version: string }>;
@@ -303,10 +314,8 @@ async function mappingTagsStable(
   mappings: ActionMappingDraft[],
   reader: UpstreamReader,
 ) {
-  for (const proof of mappings.filter((m) => m.side === side)) {
-    const release = await resolveUpstreamRef(repository, 'tags/' + proof.tag, reader);
-    requireUpstream(release.status === 'available' && release.sha === proof.sha, 'conflict');
-  }
+  for (const proof of mappings.filter((m) => m.side === side))
+    await recheckRef(repository, 'tags/' + proof.tag, proof.sha, reader);
 }
 async function finalMappingCheck(
   change: ActionsChange,

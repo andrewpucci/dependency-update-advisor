@@ -439,6 +439,8 @@ type ReviewOptions = {
   direct?: number;
   maxRequests?: number;
   requestTimeoutMs?: number;
+  /** Whether the run's cache answers repeated reads, as in a review; true unless given. */
+  cached?: boolean;
   /** Answers a path of the repository in place of GitHub. */
   answer?: (path: string) => Response | Promise<Response> | undefined;
 };
@@ -529,7 +531,7 @@ function actionReview(options: ReviewOptions = {}) {
     },
     {
       now: () => 0,
-      cache,
+      ...(options.cached === false ? {} : { cache }),
       fetch: async (url) => {
         calls.push(url.replace(/^.*\/repos\/[^/]+\/[^/]+/u, ''));
         return respond(new URL(url));
@@ -775,6 +777,68 @@ test('the proposed version is found first when the requests cover one side', asy
   const removal = await reviewed({ maxRequests: 5 }, 'removal');
   expect(removal.versions).toEqual([['base', '1.0.0']]);
   expect(removal.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+});
+
+const limited = (refusedPath: string) => ({
+  answer: (path: string) => (path === refusedPath ? Response.json({}, { status: 429 }) : undefined),
+});
+const comparePath = `/compare/${pinnedBase}...${sha}`;
+const movingTags = { kind: 'tag', shas: { v1: pinnedBase, v2: sha } } as const;
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a rate-limited release read keeps the version it follows, between %s', async (_, refs) => {
+  const { versions, lost, research } = await reviewed({
+    refs,
+    ...limited('/releases/tags/v2.0.0'),
+  });
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(lost).toEqual([['base', 'rate_limit']]);
+  expect(research.reasons).toContain('rate_limit');
+});
+
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a rate-limited comparison keeps both versions, between %s', async (_, refs) => {
+  const { versions, research } = await reviewed({ refs, released: [], ...limited(comparePath) });
+  expect(versions).toEqual(bothVersions);
+  expect(research).toMatchObject({ status: 'unavailable', reasons: ['rate_limit', 'missing'] });
+});
+
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a comparison that uses the last request keeps both versions, between %s', async (_, refs) => {
+  // Without the run's cache every recheck needs a request of its own.
+  const options = { refs, released: [], cached: false };
+  const { calls } = await reviewed({ ...options, maxRequests: 100 });
+  const { versions, research } = await reviewed({
+    ...options,
+    maxRequests: calls.findIndex((path) => path.startsWith(comparePath)) + 1,
+  });
+  expect(versions).toEqual(bothVersions);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+});
+
+test.each([
+  ['leads to another commit', () => ({ type: 'commit', sha: other })],
+  ['is gone', () => null],
+])('a version is discarded when the final recheck finds its tag %s', async (_, moved) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    released: [],
+    cached: false,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      if (!compared || path !== '/git/ref/tags/v2.0.0') return undefined;
+      const object = moved();
+      return object
+        ? Response.json({ ref: 'refs/tags/v2.0.0', object })
+        : Response.json({}, { status: 404 });
+    },
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
 });
 
 test('both sides, and two updates in one repository, share one list read', async () => {

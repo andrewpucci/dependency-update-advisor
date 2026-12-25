@@ -232,7 +232,9 @@ affected dispatch; do not evade them through another credential or host.
    conflicting versions, incomplete candidate enumeration, or unresolved
    tag/branch collisions remain unknown. Recheck mutable refs used in a proof
    before returning it; movement or conflicting observations invalidate the
-   affected mapping rather than retargeting the immutable inventory.
+   affected mapping rather than retargeting the immutable inventory. A recheck
+   that is refused because the reader has stopped or GitHub is limiting requests
+   keeps this run's earlier answer.
 4. Preserve subpath and reusable-workflow identity. Repository-root release
    evidence can support a subpath only with an explicit attributable
    correspondence for that component; never silently strip a subpath.
@@ -1482,7 +1484,12 @@ already follow them.
 2026-12-25 after two fresh-context reviews. The maintainer approved it in review
 of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593),
 including [what approving it accepts](#tag-list-what-approving-this-accepts).
-The plan needs its own approval, and nothing here is implemented yet. The
+It is implemented by
+[#595](https://github.com/andrewpucci/dependency-update-advisor/issues/595),
+[#596](https://github.com/andrewpucci/dependency-update-advisor/issues/596),
+[#597](https://github.com/andrewpucci/dependency-update-advisor/issues/597),
+[#598](https://github.com/andrewpucci/dependency-update-advisor/issues/598), and
+[#599](https://github.com/andrewpucci/dependency-update-advisor/issues/599). The
 [Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
 was approved separately.
 

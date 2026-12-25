@@ -24239,13 +24239,21 @@ async function observeRef(repository, instance, reader) {
 	};
 	throw new UpstreamFailure(tag.status === "unavailable" ? tag.reason : "unknown");
 }
+/**
+* Fails when a ref this run already read no longer gives the same answer: `sha`, or no such ref for
+* null. A read refused because the reader has stopped or GitHub is limiting requests says nothing
+* about the ref, so the earlier answer stands.
+*/
+async function recheckRef(repository, ref, sha, reader) {
+	const next = await resolveUpstreamRef(repository, ref, reader);
+	if (next.status === "available") return requireUpstream(next.sha === sha, "conflict");
+	if (next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
+	requireUpstream(sha === null && next.reason === "missing", "conflict");
+}
 async function recheck(repository, observed, reader) {
 	if (!observed.namespace) return;
-	const next = await resolveUpstreamRef(repository, observed.namespace, reader);
-	requireUpstream(next.status === "available" && next.sha === observed.sha, "conflict");
-	const opposite = observed.namespace.startsWith("tags/") ? "heads/" : "tags/";
-	const collision = await resolveUpstreamRef(repository, opposite + observed.namespace.slice(observed.namespace.indexOf("/") + 1), reader);
-	requireUpstream(collision.status === "unavailable" && collision.reason === "missing", "conflict");
+	await recheckRef(repository, observed.namespace, observed.sha, reader);
+	await recheckRef(repository, (observed.namespace.startsWith("tags/") ? "heads/" : "tags/") + observed.namespace.slice(observed.namespace.indexOf("/") + 1), null, reader);
 }
 /**
 * The version tags the repository's whole tag list gives for `sha`, `v` tags first. They are
@@ -24465,10 +24473,7 @@ function invalidateComparison(research, reason) {
 	research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, reason])];
 }
 async function mappingTagsStable(repository, side, mappings, reader) {
-	for (const proof of mappings.filter((m) => m.side === side)) {
-		const release = await resolveUpstreamRef(repository, "tags/" + proof.tag, reader);
-		requireUpstream(release.status === "available" && release.sha === proof.sha, "conflict");
-	}
+	for (const proof of mappings.filter((m) => m.side === side)) await recheckRef(repository, "tags/" + proof.tag, proof.sha, reader);
 }
 async function finalMappingCheck(change, side, mappings, research, reader) {
 	const instance = side === "base" ? change.from : change.to;

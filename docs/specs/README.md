@@ -113,9 +113,12 @@ By convention, specs are value-free: they cite a register entry as
   lookup still blocks a successful review, and an answered one without usable
   notes no longer does. An
   [Actions tag list amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
-  is approved for planning, 2026-12-25, and not implemented: find an Action's
-  version from its repository's tag list instead of reading the tag of every
-  release.
+  is implemented by
+  [#595](https://github.com/andrewpucci/dependency-update-advisor/issues/595)
+  through
+  [#599](https://github.com/andrewpucci/dependency-update-advisor/issues/599):
+  find an Action's version from its repository's tag list instead of reading
+  the tag of every release.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented; #19 tracks review and merge. Exact public-identity
   proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
