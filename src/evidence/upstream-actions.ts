@@ -143,6 +143,7 @@ export async function versionTags(
     .filter((listed) => listed.sha === sha)
     .map(({ name }) => ({ tag: name, version: name.replace(/^v/u, '') }))
     .filter(({ version }) => compareUpstreamVersions('npm', version, version) === 0);
+  requireUpstream(found.length <= reader.limits.maxTagCandidates, 'budget');
   const plain = ({ tag, version }: VersionTag) => Number(tag === version);
   return found.sort((a, b) => plain(a) - plain(b));
 }
@@ -175,22 +176,52 @@ export async function readTagRelease(
     return { kind: 'failed', reason: upstreamFailureReason(error) };
   }
 }
+/**
+ * The tags of the one version that has a published release, when `tags` name several versions. Only
+ * a proven absence rules a version out, so any other failed read leaves the version unknown.
+ */
+async function releasedTags(
+  repository: string,
+  tags: readonly VersionTag[],
+  reader: UpstreamReader,
+): Promise<VersionTag[]> {
+  const reads = tags.map(({ tag }) => ({
+    kind: 'github',
+    repository,
+    resource: 'release',
+    ref: tag,
+  }));
+  requireUpstream(reader.affords?.(reads) ?? true, 'budget');
+  const released: VersionTag[] = [];
+  for (const candidate of tags) {
+    const release = await readTagRelease(repository, candidate.tag, reader);
+    if (release.kind === 'failed') throw new UpstreamFailure(release.reason);
+    if (release.kind === 'published') released.push(candidate);
+  }
+  const versions = new Set(released.map((t) => t.version));
+  requireUpstream(versions.size === 1, versions.size ? 'conflict' : 'missing');
+  return released;
+}
 type ChosenTag = VersionTag & { release: TagRelease | null };
 /**
- * The tag that stands for the version among `tags`, which all name it, proved by its exact ref.
- * Only the change's target side reads releases, for its notes: it takes a tag known to have one.
- * The first tag is proved before any release is read, so a refused release can't cost the version.
+ * The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
+ * between versions, and for the target side's notes, where a tag known to have one is preferred.
+ * With one version the first tag is proved before any release is read, so a refused release can't
+ * cost the version.
  */
 async function chooseTag(
   repository: string,
-  tags: readonly VersionTag[],
+  candidates: readonly VersionTag[],
   sha: string,
   isTarget: boolean,
   reader: UpstreamReader,
 ): Promise<ChosenTag> {
-  const [first, ...others] = tags;
+  const several = new Set(candidates.map((t) => t.version)).size > 1;
+  const [first, ...others] = several
+    ? await releasedTags(repository, candidates, reader)
+    : candidates;
   await proveTag(repository, first.tag, sha, reader);
-  if (!isTarget) return { ...first, release: null };
+  if (!isTarget && !several) return { ...first, release: null };
   const release = await readTagRelease(repository, first.tag, reader);
   if (release.kind === 'published') return { ...first, release };
   for (const other of others) {
@@ -229,8 +260,7 @@ async function mapping(
   const repository = instance.action.split('/').slice(0, 2).join('/');
   requireUpstream(instance.action === repository, 'unsupported');
   const tags = await versionTags(repository, observed.sha, reader);
-  const versions = new Set(tags.map((t) => t.version));
-  requireUpstream(versions.size === 1, versions.size ? 'conflict' : 'missing');
+  requireUpstream(tags.length > 0, 'missing');
   const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
   await recheck(repository, observed, reader);
   const { url, title, matched, note } = mappingProof(repository, chosen);

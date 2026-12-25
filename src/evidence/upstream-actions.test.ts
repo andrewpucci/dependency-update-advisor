@@ -607,6 +607,100 @@ test('a tag the list puts at the recorded commit must lead there by its exact re
   expect(result.calls).not.toContain('/releases/tags/v2.0.0');
 });
 
+const only = (...names: string[]) => Object.fromEntries(names.map((name) => [name, sha]));
+test.each<[string, string[], string[], string | null, string | null]>([
+  ['a floating major tag', ['v3', 'v3.5.0'], ['v3.5.0'], '3.5.0', 'v3.5.0'],
+  ['a name that is not a full version', ['v3', 'latest'], ['v3', 'latest'], null, 'missing'],
+  ['one version twice, no release', ['1.2.3', 'v1.2.3'], [], '1.2.3', 'v1.2.3'],
+  ['one version twice, both released', ['1.2.3', 'v1.2.3'], ['1.2.3', 'v1.2.3'], '1.2.3', 'v1.2.3'],
+  ['one version twice, one released', ['1.2.3', 'v1.2.3'], ['1.2.3'], '1.2.3', '1.2.3'],
+  ['two versions, one released', ['v4.10.2', 'v5.0.0'], ['v4.10.2'], '4.10.2', 'v4.10.2'],
+  ['two versions, both released', ['v1.0.0', 'v2.0.0'], ['v1.0.0', 'v2.0.0'], null, 'conflict'],
+  ['two versions, no release', ['v1.0.0', 'v2.0.0'], [], null, 'missing'],
+  ['a version twice beside another', ['v1.0.0', '2.0.0', 'v2.0.0'], ['2.0.0'], '2.0.0', '2.0.0'],
+])(
+  'the version is chosen among the tags on one commit: %s',
+  async (_, names, released, version, tagOrReason) => {
+    for (const kind of ['addition', 'removal'] as const) {
+      // A removal's old side reads as the target, so both sides are held to the same rule.
+      const tags =
+        kind === 'addition'
+          ? only(...names)
+          : Object.fromEntries(names.map((n) => [n, pinnedBase]));
+      const { mappings, lost } = await reviewed({ tags, released }, kind);
+      const side = kind === 'addition' ? 'head' : 'base';
+      if (version) expect(mappings).toMatchObject([{ side, version, tag: tagOrReason }]);
+      else expect([mappings, lost]).toEqual([[], [[side, tagOrReason]]]);
+    }
+  },
+);
+
+test('the old side of an update compares releases only between versions', async () => {
+  const tags = { 'v2.0.0': sha, 'v1.0.0': pinnedBase, 'v1.1.0': pinnedBase };
+  const { versions, mappings, calls } = await reviewed({ tags, released: ['v2.0.0', 'v1.1.0'] });
+  expect(versions).toEqual([
+    ['head', '2.0.0'],
+    ['base', '1.1.0'],
+  ]);
+  expect(mappings[1].document.text).toContain('published tag v1.1.0');
+  expect(calls).toContain('/releases/tags/v1.0.0');
+});
+
+test.each([
+  ['a timeout', 'timeout', () => new Promise<Response>(() => {})],
+  ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 })],
+  ['a refused permission', 'unknown', () => Response.json({}, { status: 403 })],
+  [
+    'a release that contradicts its tag',
+    'conflict',
+    () => Response.json(releaseBody('fixture/action', 'v9.9.9')),
+  ],
+])('%s on either of two versions leaves the version unknown', async (_, reason, refuse) => {
+  for (const [failed, released] of [
+    ['v1.0.0', 'v2.0.0'],
+    ['v2.0.0', 'v1.0.0'],
+  ]) {
+    const { lost, mappings } = await reviewed(
+      {
+        tags: only('v1.0.0', 'v2.0.0'),
+        released: [released],
+        requestTimeoutMs: 20,
+        answer: (path) => (path === '/releases/tags/' + failed ? refuse() : undefined),
+      },
+      'addition',
+    );
+    expect([mappings, lost]).toEqual([[], [['head', reason]]]);
+  }
+});
+
+test('two versions are not compared when the requests cover one release', async () => {
+  const tags = only('v1.0.0', 'v2.0.0');
+  // The repository, the commit and the list, then one release or both and the exact read.
+  const short = await reviewed({ tags, released: ['v2.0.0'], maxRequests: 4 }, 'addition');
+  expect(short.lost).toEqual([['head', 'budget']]);
+  expect(short.calls.filter((path) => path.startsWith('/releases'))).toEqual([]);
+  const enough = await reviewed({ tags, released: ['v2.0.0'], maxRequests: 6 }, 'addition');
+  expect(enough.versions).toEqual([['head', '2.0.0']]);
+});
+
+test('the candidate limit counts the version tags on the commit, not every tag', async () => {
+  const cap = limit('research.maxTagCandidates');
+  const builds = (count: number) => Array.from({ length: count }, (_, i) => `v1.0.0-rc.${i}`);
+  const read = (count: number) =>
+    reviewed(
+      {
+        tags: { ...history(cap), ...only(...builds(count)) },
+        released: ['v1.0.0-rc.7'],
+        maxRequests: cap * 2,
+      },
+      'addition',
+    );
+  expect((await read(cap)).versions).toEqual([['head', '1.0.0-rc.7']]);
+  const past = await read(cap + 1);
+  expect(past.lost).toEqual([['head', 'budget']]);
+  expect(past.calls.filter((path) => path.startsWith('/releases'))).toEqual([]);
+});
+
 test.each<[string, string, () => ReturnType<NonNullable<ReviewOptions['answer']>>, ReviewOptions]>([
   ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 }), {}],
   ['a timeout', 'timeout', () => new Promise<Response>(() => {}), { requestTimeoutMs: 20 }],

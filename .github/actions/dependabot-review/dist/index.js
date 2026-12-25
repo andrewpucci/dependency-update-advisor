@@ -4406,9 +4406,9 @@ const DEFINITIONS = [
 	},
 	configured("research.maxTagCandidates", 100, "count", {
 		setting: "limits.coverage.tagCandidates",
-		tradeoff: "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories.",
+		tradeoff: "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories. For GitHub Actions it counts only the version tags on the updated commit, so it rarely matters there.",
 		maximum: "evidence.allocation.upstream.maxRequests"
-	}, "The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources.", {
+	}, "The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources. For Actions it counts the version tags on the recorded commit, not every release (Actions tag list amendment, #597).", {
 		protects: "Release and tag candidates from untrusted upstream data are bounded, so tag matching cannot grow requests or CPU without limit (requests and CPU).",
 		effect: "The candidate past the cap fails with reason budget; the upstream stage stops with that reason.",
 		test: "src/evidence/upstream-range.test.ts > range release candidates are counted up to the register cap and refused one past it"
@@ -24303,6 +24303,7 @@ async function versionTags(repository, sha, reader) {
 		tag: name,
 		version: name.replace(/^v/u, "")
 	})).filter(({ version }) => compareUpstreamVersions("npm", version, version) === 0);
+	requireUpstream(found.length <= reader.limits.maxTagCandidates, "budget");
 	const plain = ({ tag, version }) => Number(tag === version);
 	return found.sort((a, b) => plain(a) - plain(b));
 }
@@ -24341,14 +24342,38 @@ async function readTagRelease(repository, tag, reader) {
 	}
 }
 /**
-* The tag that stands for the version among `tags`, which all name it, proved by its exact ref.
-* Only the change's target side reads releases, for its notes: it takes a tag known to have one.
-* The first tag is proved before any release is read, so a refused release can't cost the version.
+* The tags of the one version that has a published release, when `tags` name several versions. Only
+* a proven absence rules a version out, so any other failed read leaves the version unknown.
 */
-async function chooseTag(repository, tags, sha, isTarget, reader) {
-	const [first, ...others] = tags;
+async function releasedTags(repository, tags, reader) {
+	const reads = tags.map(({ tag }) => ({
+		kind: "github",
+		repository,
+		resource: "release",
+		ref: tag
+	}));
+	requireUpstream(reader.affords?.(reads) ?? true, "budget");
+	const released = [];
+	for (const candidate of tags) {
+		const release = await readTagRelease(repository, candidate.tag, reader);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		if (release.kind === "published") released.push(candidate);
+	}
+	const versions = new Set(released.map((t) => t.version));
+	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
+	return released;
+}
+/**
+* The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
+* between versions, and for the target side's notes, where a tag known to have one is preferred.
+* With one version the first tag is proved before any release is read, so a refused release can't
+* cost the version.
+*/
+async function chooseTag(repository, candidates, sha, isTarget, reader) {
+	const several = new Set(candidates.map((t) => t.version)).size > 1;
+	const [first, ...others] = several ? await releasedTags(repository, candidates, reader) : candidates;
 	await proveTag(repository, first.tag, sha, reader);
-	if (!isTarget) return {
+	if (!isTarget && !several) return {
 		...first,
 		release: null
 	};
@@ -24396,8 +24421,7 @@ async function mapping(instance, side, observed, isTarget, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
 	const tags = await versionTags(repository, observed.sha, reader);
-	const versions = new Set(tags.map((t) => t.version));
-	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
+	requireUpstream(tags.length > 0, "missing");
 	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
 	await recheck(repository, observed, reader);
 	const { url, title, matched, note } = mappingProof(repository, chosen);
