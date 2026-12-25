@@ -78,7 +78,8 @@ export type GithubUpstreamTarget = Readonly<{
 export type UpstreamTarget = MetadataTarget | GithubUpstreamTarget;
 /**
  * The per-read limit that refused one read with `budget` without stopping the reader: its response
- * was over the per-response cap, or it was one page past the reader's page count.
+ * was over the per-response cap, it was one page past the reader's page count, or it needed a request
+ * kept by `hold`.
  */
 export type ReadLimit = 'maxResponseBytes' | 'maxPages' | 'held';
 export type UpstreamLookup = Readonly<{
