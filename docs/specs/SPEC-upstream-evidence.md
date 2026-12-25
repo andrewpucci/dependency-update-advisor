@@ -1471,3 +1471,244 @@ already follow them.
    a package fails on every run, as it does today. Reading more labels would
    fix most of that. It changes which links are trusted, so it needs its own
    amendment.
+
+## Actions Tag List Amendment
+
+**Status: approved for planning, 2026-12-25.** Drafted 2026-12-24 and revised
+2026-12-25 after two fresh-context reviews. The maintainer approved it in review
+of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593),
+including [what approving it accepts](#tag-list-what-approving-this-accepts).
+The plan needs its own approval, and nothing here is implemented yet. The
+[Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
+was approved separately.
+
+### Tag list: problem
+
+To name the version behind an Action's commit, the reviewer lists the
+repository's releases and then reads the tag of every one with a full version.
+Ordinary Actions have dozens: on 2026-12-24, `actions/create-github-app-token`
+had 76 and `actions/github-script` had 44. The upstream request share for one
+update is far smaller, and it grows by only a few requests per update.
+
+So the reviewer stops before it reads any tag, and the version stays unknown.
+Without it, the vulnerability and malware lookups can't run. Both are required,
+so the review fails, and rerunning doesn't help. On `main` that happened to all
+six Actions tried below, alone and as a group.
+
+### Tag list: contract
+
+1. **Find the tags.** Read the repository's
+   [tag list](https://docs.github.com/en/rest/repos/repos#list-repository-tags)
+   once per run and repository, in pages of up to `limit:github.pageSize`,
+   within the request share. Each entry gives a tag name and a commit. The
+   candidates are the tags whose commit is exactly the recorded ref's commit
+   and whose name is one full version, with or without a leading `v`. A full
+   version is what it is today: complete SemVer, including any prerelease and
+   build parts.
+2. **An incomplete list proves nothing.** If a page fails, is refused, or is
+   malformed, the version is unknown, with that reason. A repeated tag name is
+   `conflict`. If the first page's `last` link names more pages than the
+   requests left can cover, no further page is read and the reason is `budget`.
+   The requests left don't include the one kept for the comparison, and the list
+   must leave one for the exact read in rule 4. A page this run already holds
+   costs nothing.
+
+   A `last` link is checked like `next`: one that can't be read, or that names
+   another list, is `conflict`. Without one, pages are read until there is no
+   `next`.
+
+   For Actions, `limit:research.maxTagCandidates` now counts the candidates from
+   rule 1, not every release. Its npm and uv uses don't change.
+
+3. **Choose the version.**
+   - No candidate: unknown, `missing`.
+   - All candidates name one version: that version, with or without a release.
+   - Several versions: only those with a published release count, as today. If
+     one version is left, it's that one. Otherwise the version is unknown:
+     `conflict` for several, `missing` for none.
+
+   A candidate has no published release only when GitHub answers 404 for its
+   exact tag. When several versions are compared, any other failed release read,
+   or a release that contradicts its tag, makes the version unknown, with that
+   reason. If the requests left can't cover every candidate's release, none is
+   read and the reason is `budget`.
+
+4. **Prove the choice.** The list only finds candidates. The chosen tag is then
+   read by its exact ref and peeled, as today, and must lead to the recorded
+   commit. If that read fails, the version is unknown, with that read's reason.
+   If the tag leads to another commit, the reason is `conflict`. When several
+   tags name the chosen version, choose one known to have a published release,
+   then one with a leading `v`.
+
+   The rechecks stay as they are, with one change. If the reader has stopped, or
+   GitHub is refusing requests, a recheck of a ref this run already read uses
+   that earlier answer. Today the refusal counts as a moved tag and discards a
+   proven version. Within a run the run's cache answers the rechecks, so they
+   don't notice a tag that moves during the run.
+
+5. **A version doesn't need a release.** One proven tag is enough. The code
+   today demands a release, so an update to a tag that never had one fails, and
+   an update from one can't say which advisories it adds or resolves. The
+   mapping's source links to the tag's page on GitHub and says that no release
+   was found, or that none was checked.
+6. **Read a release only where it's used.** Those are the releases that rule 3
+   compares and, for the proposed side, the release of every tag that names the
+   chosen version. A removal has no proposed side, so its old side takes that
+   place.
+
+   The proposed side's notes come from the chosen tag's release. Its publish
+   time is still the earliest, and that release's tag is also read by its exact
+   ref, as today. If the chosen tag's release can't be read, the version stands,
+   and the notes and publish time carry the reason. If only another tag's
+   release can't be read, the notes stand too, and the publish time carries the
+   reason. A target without a release has no notes, so the comparison is tried,
+   as today, and its publish time stays unchecked.
+
+7. **Find the proposed version first.** The vulnerability and malware checks
+   require it. The old side uses the requests that are left.
+
+Subpath actions and reusable workflows keep today's rule: the repository's root
+versions don't name them.
+
+### Tag list: what approving this accepts
+
+- **GitHub's docs don't say that an annotated tag's entry holds the commit it
+  leads to.** It did for every tag checked below. If GitHub returned something
+  else for one tag, that tag would be missed. With no other candidate, the
+  version is unknown. With another candidate on the same commit, that one would
+  be taken as the only version, and the exact read in rule 4 wouldn't notice.
+  Today every release's tag is read, so this reliance is new.
+- **A tag deleted while the list is being read can hide another tag.** The later
+  entries move up, so one can fall between two pages. The effect is the same as
+  above. A tag added meanwhile repeats a name, which rule 2 catches.
+- **A version can now rest on a tag alone.** Whoever can push to the Action's
+  repository controls its tags. The same people control its releases, so this
+  trusts nobody new.
+- **A tag without a release can still fail the review.** Its version is found
+  and its advisories are checked, but it has no notes. An added or removed Action
+  then has no upstream evidence, and an update needs a complete comparison.
+- **A fork can carry the original's tags without its releases.** Its version is
+  then found under the fork's name, and advisories published for the original
+  don't match it. Today that version is unknown and the review fails. A fork
+  that publishes releases already behaves this way.
+- **Tags moved onto one commit usually leave the version unknown**, and the
+  review fails, as today. If only one of those versions has a published release,
+  that version is used, also as today. `super-linter/super-linter` v4.10.2 and
+  v5.0.0 share a commit, and only v5.0.0 has a release. One tag moved alone
+  gives that tag's version.
+
+### Tag list: evidence
+
+Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
+
+- **The list matches git.** For ten Actions, every tag's commit was the same as
+  in `git ls-remote`, annotated tags included. They were
+  `actions/create-github-app-token`, `actions/checkout`, `actions/setup-node`,
+  `actions/cache`, `actions/github-script`, `github/codeql-action`,
+  `docker/build-push-action`, `aws-actions/configure-aws-credentials`,
+  `voidzero-dev/setup-vp`, and `tj-actions/changed-files`. Eight fit on one
+  page. The largest, `github/codeql-action`, had 613 tags, 427 of them
+  annotated, on seven pages.
+- **Six Actions, one update each.** These were the first five above and
+  `voidzero-dev/setup-vp`. A throwaway prototype found both versions for all six
+  when each was reviewed alone, using 7 to 9 requests. `main` found none.
+- **The same six as one group.** The prototype found the proposed version of all
+  six and the old version of five, using 44 of 45 requests. With the old side
+  first, the sixth's proposed version was the one it missed.
+- **#590.** With both amendments prototyped, an evidence-only run had release
+  notes, vulnerabilities, and malware all `available`, in 10 research requests.
+  It didn't call the model, so it doesn't show that the review would succeed.
+- **Not prototyped.** Every update above had one candidate per side. The rules
+  for several candidates, failed reads, rechecks after a refusal, and the `last`
+  link come from reading the code and the API, and the success criteria cover
+  them.
+
+### Tag list: alternatives considered
+
+- **Raise the request share.** Reading every tag would take about 80 requests
+  for one Action, and more with each release it publishes.
+- **[List matching references](https://docs.github.com/en/rest/git/refs#list-matching-references).**
+  One request returned every tag for the nine Actions tried. But an annotated
+  tag's entry names the tag object, not its commit, so each needs another read.
+- **Trust the version comment beside the pin.** The pull request supplies it,
+  so it proves nothing.
+- **GraphQL.** It could return the same data, but using it for more than tag
+  existence is Ask first, and it needs a token.
+
+### Tag list: success criteria
+
+- A repository with more releases than the request share gives both versions of
+  an update within the share for one update. It fails on `main`.
+- Lightweight and annotated tags each give a version.
+- An implementation that trusts the list without the exact read fails a fixture
+  where the two disagree.
+- A match on the second page is found. A failed second page gives an unknown
+  version, even when the first page had a match. A repeated tag name gives
+  `conflict`. A `last` link past the requests left gives `budget` after one page,
+  and so does a list that would leave none for the exact read. A `last` link to
+  another list gives `conflict`.
+- A rate limit, a timeout, and a spent budget on the exact read each keep their
+  own reason, on the mapping and on the vulnerability gap.
+- A proven version survives a rate-limited release read, a rate-limited
+  comparison, and a comparison that uses the last request. Each fails if the
+  final recheck treats a refused read as a moved tag. A recheck that is answered
+  with another commit still discards the version.
+- Each case in rule 3 has a fixture, including a floating `v3` beside `v3.5.0`,
+  which gives 3.5.0, and `1.2.3` beside `v1.2.3` with no release, which gives
+  1.2.3.
+- With two candidates of different versions, a timeout, a rate limit, or a
+  refused permission on either one's release gives an unknown version, in either
+  order. Only a 404 removes a candidate. Too few requests for both gives
+  `budget` with neither read.
+- With one candidate on the proposed side, a failed release read keeps the
+  version and leaves the notes and publish time with that reason.
+- Two released tags for the proposed version give the earlier publish time, and
+  that tag must lead to the recorded commit. If only the other tag's release
+  can't be read, the version and notes stand, and the publish time has that
+  reason.
+- A target tag without a release gives a version, no notes, a comparison, an
+  unchecked publish time, and an `available` vulnerability lookup against that
+  version. A base tag without one gives a version.
+- When the requests cover only one side, the proposed version is found.
+- The candidate limit is tested at its value and one past it.
+- Both sides of an update, and two updates in one repository, share one list
+  read.
+- An evidence-only run of #590 has no required gap. This also needs the
+  [Self Repository Reference Amendment](SPEC-actions-inventory.md#self-repository-reference-amendment).
+  Without that, or if #590 has closed, use an Actions update in a workflow with
+  no `$/` line.
+
+### Tag list: text this changes
+
+- [Actions Ref-to-Version Discovery](#actions-ref-to-version-discovery) item 2:
+  "bounded release/tag enumeration" is the list in rule 1.
+- Item 3 there: "release version" includes the version of a proven tag without a
+  release.
+- [Boundaries and Open Questions](#boundaries-and-open-questions): Actions root
+  mappings require a complete tag list and one concrete version under rule 3,
+  not a release.
+- [SPEC-advisory-lookup](SPEC-advisory-lookup.md): a tag's name alone still
+  proves nothing. A tag read by its exact ref and shown to lead to the recorded
+  commit does.
+- [SPEC-policy-signals](SPEC-policy-signals.md): the same-commit releases it
+  picks the earliest from are found through this list.
+- The register text of `limit:research.maxTagCandidates`, whose value stays, and
+  its entry in the [budget guide](../budget-guide.md).
+
+### Tag list: deferred
+
+- **Actions with very long tag lists.** The whole list must be read, so an
+  Action with more tag pages than the request share can hold still fails, even
+  alone. `taiki-e/install-action` had 14 pages and `renovatebot/github-action`
+  16 on 2026-12-25. An Action with few releases but that many tags works today
+  and would stop working. None was found, but none was searched for.
+- **Large groups.** An update needs 7 to 9 requests, and the share grows by
+  less than that per update, so a group of about six or more can still run
+  short. The last updates in the group lose their old version, then their
+  proposed one.
+  [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
+  tracks how the share is divided. Its rate is an approved value that comes
+  from a measurement over many pull requests, so this amendment doesn't
+  change it.
+- Versions for subpath actions, such as `github/codeql-action/init`. They have
+  no version today, so they still fail.
