@@ -30,11 +30,11 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its success case waits on a re-pin to the
-[comment permission amendment](docs/specs/SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
-and the undiagnosed `incomplete-evidence` result on #288. A local R1
-measurement or replay accepts each change before any re-pin (waived once,
-2026-12-20). [Working order](https://github.com/users/andrewpucci/projects/2).
+its success case waits on a plan for two approved amendments,
+[unchanged overrides](docs/specs/SPEC-npm-inventory.md#unchanged-overrides-amendment)
+and [answered release lookups](docs/specs/SPEC-upstream-evidence.md#answered-release-lookup-amendment).
+A local R1 measurement or replay accepts each change before any re-pin (waived
+2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
 Adoption, parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
