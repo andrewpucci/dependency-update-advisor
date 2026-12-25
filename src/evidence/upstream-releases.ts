@@ -54,7 +54,8 @@ function retryAfter(
     options.skipFirst();
     return { perPage: smallest, offset: smallest };
   }
-  if (lookup.reasons[0] !== 'budget') return null;
+  // A smaller page would need the held request too.
+  if (lookup.reasons[0] !== 'budget' || lookup.refusedBy === 'held') return null;
   const smaller = sizes.find((size) => size < perPage && offset % size === 0);
   return smaller === undefined ? null : { perPage: smaller, offset };
 }
@@ -62,7 +63,7 @@ function retryAfter(
 /**
  * Reads a paged GitHub resource in order, in pages that fit the per-response cap (coverage §1.6).
  * `sizes` is a divisor chain ending at 1: each size divides every larger one. A page refused with
- * `budget` while the reader can still read is too large for the cap, so it is retried at the next
+ * `budget` while the reader can still read, and not for a held request, is retried at the next
  * smaller size whose page boundary falls on the offset already reached; with `skipFirst`, page 1
  * follows that option's rule instead. With `grow`, each page that claims a next page is followed at
  * the largest size whose boundary falls on the new offset, so one heavy page does not leave the

@@ -124,7 +124,9 @@ Never load the action from a moving branch or from a PR checkout.
    `contents: read`, and `pull-requests: read`. Pass only individually
    named `llm_api_key`, `review_app_client_id`, and `review_app_private_key` secrets;
    never use `secrets: inherit`. Mint a short-lived App token limited to the
-   caller repository with `Issues: write` for the managed timeline comment
+   caller repository with `Issues: write` and `Pull requests: write` for the
+   managed timeline comment (Pull requests since
+   [#585](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment))
    and `Commit statuses: write` for the head status. Do not pass the App token
    to evidence collectors or the LLM adapter. GitHub documents
    [issue-comment](https://docs.github.com/en/rest/issues/comments) and

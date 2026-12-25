@@ -1321,3 +1321,185 @@ describe('batched tag existence (S2 Batched Tag Existence Amendment)', () => {
     }
   });
 });
+
+/**
+ * GitHub addresses the next page by repository id, not by name, and orders the relations freely.
+ * The forms here are those of live release-list, comparison and commit responses (2026-12-21).
+ */
+describe('GitHub next-page links', () => {
+  const API = 'https://api.github.com';
+  const ids: Record<string, unknown> = { 'fixture/orbit': 101, 'fixture/other': 202 };
+  const base = 'c'.repeat(40);
+  const head = 'a'.repeat(40);
+  const repository = (name = 'fixture/orbit') => ({
+    kind: 'github',
+    repository: name,
+    resource: 'repository',
+  });
+  const releases = {
+    kind: 'github',
+    repository: 'fixture/orbit',
+    resource: 'releases',
+    page: 1,
+    perPage: 100,
+  };
+  const compare = { ...releases, resource: 'compare', base, head };
+  const next = (url: string) => `<${url}>; rel="next"`;
+  /** Every read but a repository's answers with this link header. */
+  function linked(link: string, known = ids, cache?: ResearchCache) {
+    const fetch = vi.fn(async (url: string) => {
+      const name = new URL(url).pathname.replace(/^\/repos\//u, '');
+      return name in known
+        ? Response.json({ id: known[name], full_name: name, private: false })
+        : Response.json({}, { headers: { link } });
+    });
+    const opened = createUpstreamReader(limits, { fetch, now: () => 0, cache });
+    if (opened.kind !== 'ready') throw new Error('reader');
+    return { reader: opened.reader, fetch };
+  }
+
+  test.each([
+    [
+      'a release list',
+      releases,
+      `<${API}/repositories/101/releases?per_page=100&page=2>; rel="next", ` +
+        `<${API}/repositories/101/releases?per_page=100&page=3>; rel="last"`,
+    ],
+    [
+      'a comparison',
+      compare,
+      `<${API}/repositories/101/compare/${base}...${head}?per_page=100&page=3>; rel="last", ` +
+        `<${API}/repositories/101/compare/${base}...${head}?per_page=100&page=2>; rel="next", ` +
+        `<${API}/repositories/101/compare/${base}...${head}?per_page=100&page=1>; rel="first"`,
+    ],
+    [
+      'a later one-commit comparison page',
+      { ...compare, page: 2, perPage: 1 },
+      `<${API}/repositories/101/compare/${base}...${head}?per_page=1&page=9>; rel="last", ` +
+        `<${API}/repositories/101/compare/${base}...${head}?per_page=1&page=3>; rel="next", ` +
+        `<${API}/repositories/101/compare/${base}...${head}?per_page=1&page=1>; rel="prev"`,
+    ],
+    [
+      'a link by repository name',
+      releases,
+      next(`${API}/repos/fixture/orbit/releases?per_page=100&page=2`),
+    ],
+    [
+      'a link with its parameters in another order',
+      releases,
+      next(`${API}/repositories/101/releases?page=2&per_page=100`),
+    ],
+  ])('%s reports its next page', async (_, target, link) => {
+    const { reader } = linked(link);
+    await reader.read(repository());
+    expect(await reader.read(target)).toMatchObject({ status: 'available', nextPage: true });
+  });
+
+  test.each([
+    'rel=next',
+    'REL="next"',
+    'rel="Next"',
+    'rel="next last"',
+    'rel="last next"',
+    'rel="next"; rel="prev"',
+    'title="a, b; rel=prev"; rel="next"',
+  ])('a link written with %s reports its next page', async (relation) => {
+    const { reader } = linked(
+      `<${API}/repositories/101/releases?per_page=100&page=2>; ${relation}`,
+    );
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: true });
+  });
+
+  test.each([
+    ['an id of no repository read', `${API}/repositories/999/releases?per_page=100&page=2`],
+    ["another repository's id", `${API}/repositories/202/releases?per_page=100&page=2`],
+    ['another host', 'https://evil.example/repositories/101/releases?per_page=100&page=2'],
+    ['another resource', `${API}/repositories/101/tags?per_page=100&page=2`],
+    ['a skipped page', `${API}/repositories/101/releases?per_page=100&page=3`],
+    ['the same page', `${API}/repositories/101/releases?per_page=100&page=1`],
+    ['another page size', `${API}/repositories/101/releases?per_page=50&page=2`],
+    ['an added parameter', `${API}/repositories/101/releases?per_page=100&page=2&after=x`],
+  ])('a next link naming %s is a conflict', async (_, url) => {
+    const { reader } = linked(next(url));
+    await reader.read(repository());
+    await reader.read(repository('fixture/other'));
+    expect(await reader.read(releases)).toMatchObject({
+      status: 'unavailable',
+      reasons: ['conflict'],
+    });
+  });
+
+  const pageTwo = `${API}/repositories/101/releases?per_page=100&page=2`;
+  test.each([
+    ['two next relations', `${next(pageTwo)}, ${next(pageTwo)}`],
+    ['no readable link', 'next page: 2'],
+    ['a readable link before an unreadable one', `<${API}/x>; rel="first", ${pageTwo}; rel="next"`],
+    ['a relation in single quotes', `<${pageTwo}>; rel='next'`],
+    ['no relation', `<${pageTwo}>`],
+    ['a next target that is no URL', next('/page/2')],
+  ])('a link header with %s is a conflict', async (_, link) => {
+    const { reader } = linked(link);
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({
+      status: 'unavailable',
+      reasons: ['conflict'],
+    });
+  });
+
+  test.each([
+    ['no value', ' '],
+    ['a relation that only contains the word', `<${API}/y>; rel="nextish"`],
+    [
+      'only other relations',
+      `<https://docs.example/x>; rel="deprecation"; type="text/html", <${API}/y>; rel="prev"`,
+    ],
+  ])('a link header with %s is the last page', async (_, link) => {
+    const { reader } = linked(link);
+    await reader.read(repository());
+    expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: false });
+  });
+
+  test('a next link by id is a conflict until the repository was read with a numeric id', async () => {
+    const link = next(`${API}/repositories/101/releases?per_page=100&page=2`);
+    const unread = linked(link);
+    expect(await unread.reader.read(releases)).toMatchObject({ reasons: ['conflict'] });
+    const text = linked(link, { 'fixture/orbit': '101' });
+    await text.reader.read(repository());
+    expect(await text.reader.read(releases)).toMatchObject({ reasons: ['conflict'] });
+  });
+
+  test('a repository id is matched whatever case its name is asked in', async () => {
+    const { reader } = linked(next(`${API}/repositories/101/releases?per_page=100&page=2`), {
+      'Fixture/Orbit': 101,
+    });
+    await reader.read(repository('Fixture/Orbit'));
+    expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: true });
+  });
+
+  // GitHub pages a commit's file list past 300 files; the reader never asks for a page of one.
+  test('a commit whose file list GitHub pages is still read', async () => {
+    const { reader } = linked(next(`${API}/repositories/101/commits/${head}?page=2`));
+    await reader.read(repository());
+    expect(
+      await reader.read({
+        kind: 'github',
+        repository: 'fixture/orbit',
+        resource: 'commit',
+        sha: head,
+      }),
+    ).toMatchObject({ status: 'available', nextPage: false });
+  });
+
+  test('a page served from the run cache still reports its next page', async () => {
+    const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 22 });
+    const link = next(`${API}/repositories/101/releases?per_page=100&page=2`);
+    const first = linked(link, ids, cache);
+    await first.reader.read(repository());
+    await first.reader.read(releases);
+    const second = linked(link, ids, cache);
+    await second.reader.read(repository());
+    expect(await second.reader.read(releases)).toMatchObject({ nextPage: true });
+    expect(second.fetch).not.toHaveBeenCalled();
+  });
+});

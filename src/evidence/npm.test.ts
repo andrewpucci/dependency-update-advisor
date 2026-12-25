@@ -765,6 +765,219 @@ test('ambiguous comparison rows stay unattributed without an inventory gap', asy
   accepted(result);
 });
 
+/** A row as GitHub's dependency comparison writes it; a removed row's link has no version. */
+function comparisonRow(change: 'added' | 'removed', name: string, version: string, link?: string) {
+  const purl = `pkg:npm/${name.replaceAll('@', '%40')}`;
+  return {
+    change_type: change,
+    manifest: 'package-lock.json',
+    ecosystem: 'npm',
+    name,
+    version,
+    package_url: link ?? (change === 'added' ? `${purl}@${version}` : purl),
+  };
+}
+async function withRows(f: ReturnType<typeof fixture>, records: Record<string, unknown>[]) {
+  const read = f.session.readComparison;
+  Object.assign(f.session, { readComparison: async () => ({ ...(await read()), records }) });
+  return inventory(await collectNpmInventory(f.input, { session: f.session }));
+}
+
+test("GitHub's removed rows, whose links have no version, corroborate the base side", async () => {
+  const f = fixture();
+  for (const side of ['base', 'head'] as const)
+    lock(f, side).packages['node_modules/@scope/tool'] = pkg(
+      side === 'base' ? '2.0.0' : '2.1.0',
+      '@scope/tool',
+    );
+  const result = await withRows(f, [
+    comparisonRow('removed', 'widget', '1.0.0'),
+    comparisonRow('added', 'widget', '1.5.0'),
+    comparisonRow('removed', '@scope/tool', '2.0.0'),
+    comparisonRow('added', '@scope/tool', '2.1.0'),
+  ]);
+  expect(result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  expect(result.gaps).toEqual([]);
+  expect(result.comparison).toMatchObject({ status: 'available', reasons: [], recordCount: 4 });
+  expect(result.comparison.sourceIds).toHaveLength(4);
+  accepted(result);
+});
+
+test.each([
+  ['a removed row linking another package', 'removed', '1.0.0', 'pkg:npm/other'],
+  ['a removed row linking another version', 'removed', '1.0.0', 'pkg:npm/widget@9.9.9'],
+  ['a removed row with an empty version', 'removed', '1.0.0', 'pkg:npm/widget@'],
+  ['an added row whose link has no version', 'added', '1.5.0', 'pkg:npm/widget'],
+  ['a removed row for a version not in the lockfile', 'removed', '1.0.1', 'pkg:npm/widget'],
+] as const)('%s is still a conflict', async (_name, change, version, link) => {
+  const result = await withRows(fixture(), [comparisonRow(change, 'widget', version, link)]);
+  expect(result.gaps).toEqual([{ root: '.', side: null, path: null, reason: 'conflict' }]);
+  expect(result.coverage.reasons).toContain('conflict');
+  expect(result.comparison.sourceIds).toEqual([]);
+});
+
+/** Installs `real` in the slot of `widget`, as npm writes an alias in the lockfile. */
+function aliased() {
+  const f = fixture();
+  for (const side of ['base', 'head'] as const) {
+    const manifest = { dependencies: { widget: 'npm:real@^1' } };
+    f.files[`${side}:package.json`] = structuredClone(manifest);
+    lock(f, side).packages[''] = structuredClone(manifest);
+    lock(f, side).packages['node_modules/widget'] = {
+      ...pkg(side === 'base' ? '1.0.0' : '1.5.0', 'real'),
+      name: 'real',
+    };
+  }
+  return f;
+}
+
+test('rows that name an aliased package by its alias stay unattributed without a gap', async () => {
+  const result = await withRows(aliased(), [
+    comparisonRow('removed', 'widget', '1.0.0'),
+    comparisonRow('added', 'widget', '1.5.0'),
+  ]);
+  expect(result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  expect(result.gaps).toEqual([]);
+  // The rows link a different package, `widget`, so they corroborate nothing about `real`.
+  expect(result.comparison).toMatchObject({
+    status: 'partial',
+    reasons: ['conflict'],
+    sourceIds: [],
+  });
+  expect(result.sources.filter((s) => s.kind === 'comparison')).toEqual([]);
+  accepted(result);
+});
+
+test.each([
+  ['version', { version: '1.6.0' }],
+  ['name', { name: 'gadget', package_url: 'pkg:npm/gadget@1.5.0' }],
+  ['name, cut short', { name: 'idget', package_url: 'pkg:npm/idget@1.5.0' }],
+  ['linked package', { package_url: 'pkg:npm/real@1.5.0' }],
+  ['linked version', { package_url: 'pkg:npm/widget@9.9.9' }],
+  ['manifest root', { manifest: 'nested/package-lock.json' }],
+  ['side', { change_type: 'removed' }],
+])("an alias row with another %s than the lockfile's is a conflict", async (_name, changed) => {
+  const row = { ...comparisonRow('added', 'widget', '1.5.0'), ...changed };
+  const result = await withRows(aliased(), [row]);
+  expect(result.gaps).toMatchObject([{ reason: 'conflict' }]);
+  expect(result.comparison.sourceIds).toEqual([]);
+});
+
+test('an alias row is unsupported when any install of the alias is not from the registry', async () => {
+  const f = aliased();
+  for (const parent of ['a', 'z'])
+    lock(f, 'head').packages[`node_modules/${parent}/node_modules/widget`] = {
+      ...pkg('1.5.0', 'real'),
+      name: 'real',
+      ...(parent === 'a'
+        ? { resolved: 'git+https://example.test/real.git#' + 'a'.repeat(40) }
+        : {}),
+    };
+  const row = comparisonRow('added', 'widget', '1.5.0');
+  const plain = await withRows(f, []);
+  const result = await withRows(f, [row]);
+  expect(result.comparison).toMatchObject({ reasons: ['unsupported'], sourceIds: [] });
+  expect(result.gaps).toHaveLength(plain.gaps.length + 1);
+});
+
+const fromGit = `git+https://example.test/x.git#${'a'.repeat(40)}`;
+/** Installs each named package at 1.5.0 in its head slot, from the registry unless told otherwise. */
+async function rowFor(name: string, slots: Record<string, { name: string; resolved?: string }>) {
+  const f = fixture();
+  for (const [slot, install] of Object.entries(slots))
+    lock(f, 'head').packages[`node_modules/${slot}`] = {
+      ...pkg('1.5.0', install.name),
+      ...install,
+    };
+  const before = await withRows(f, []);
+  const result = await withRows(f, [comparisonRow('added', name, '1.5.0')]);
+  const source = result.sources.find((s) => s.kind === 'comparison');
+  const change = result.changes.find((c) => c.id === source?.memberIds[0]);
+  return {
+    gaps: result.gaps.length - before.gaps.length,
+    reasons: result.comparison.reasons,
+    supports: (change?.to as { lockPath?: string } | undefined)?.lockPath ?? null,
+  };
+}
+test.each([
+  [
+    'a genuine install beside an alias of the same slot name',
+    'tool',
+    { tool: { name: 'real' }, 'a/node_modules/tool': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/a/node_modules/tool' },
+  ],
+  [
+    'a genuine install beside a git alias of the same slot name',
+    'tool',
+    { tool: { name: 'real', resolved: fromGit }, 'a/node_modules/tool': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/a/node_modules/tool' },
+  ],
+  [
+    'a package also installed under an alias',
+    'tool',
+    { tool: { name: 'tool' }, 'tool-cjs': { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/tool' },
+  ],
+  [
+    'an alias, with the named package only in another slot',
+    'tool',
+    { tool: { name: 'real' }, other: { name: 'tool' } },
+    { gaps: 0, reasons: ['conflict'], supports: null },
+  ],
+  [
+    'a package installed only under an alias',
+    'tool',
+    { other: { name: 'tool' } },
+    { gaps: 0, reasons: [], supports: 'node_modules/other' },
+  ],
+  [
+    'a scoped alias',
+    '@s/tool',
+    { '@s/tool': { name: 'real' } },
+    { gaps: 0, reasons: ['conflict'], supports: null },
+  ],
+  [
+    "a scoped alias's bare name",
+    'tool',
+    { '@s/tool': { name: 'real' } },
+    { gaps: 1, reasons: ['conflict'], supports: null },
+  ],
+  [
+    'an install from another registry host',
+    'tool',
+    { tool: { name: 'tool', resolved: 'https://registry.yarnpkg.com/tool/-/tool-1.5.0.tgz' } },
+    { gaps: 1, reasons: ['unsupported'], supports: null },
+  ],
+  [
+    'duplicate installs, one from git',
+    'tool',
+    {
+      'a/node_modules/tool': { name: 'tool' },
+      'b/node_modules/tool': { name: 'tool', resolved: fromGit },
+    },
+    { gaps: 1, reasons: ['unsupported'], supports: null },
+  ],
+] as const)('a comparison row for %s', async (_name, name, slots, expected) => {
+  expect(await rowFor(name, slots)).toEqual(expected);
+});
+
+test('a row for a package that is not from the registry is unsupported', async () => {
+  const f = fixture();
+  Object.assign(lock(f, 'head').packages['node_modules/widget'] as object, {
+    resolved: 'git+https://example.test/widget.git#' + 'a'.repeat(40),
+  });
+  const result = await withRows(f, [comparisonRow('added', 'widget', '1.5.0')]);
+  expect(result.comparison).toMatchObject({ reasons: ['unsupported'], sourceIds: [] });
+});
+
+test('a row for duplicate installs that links another package is a conflict', async () => {
+  const f = fixture();
+  for (const parent of ['a', 'b'])
+    lock(f, 'head').packages[`node_modules/${parent}/node_modules/x`] = pkg('1.0.0', 'x');
+  const result = await withRows(f, [comparisonRow('added', 'x', '1.0.0', 'pkg:npm/y@1.0.0')]);
+  expect(result.gaps).toMatchObject([{ reason: 'conflict' }]);
+});
+
 function jsonEntries(value: unknown): number {
   if (!value || typeof value !== 'object') return 0;
   const children = Object.values(value);
