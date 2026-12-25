@@ -156,6 +156,7 @@ test('R5 uses the exact privileged review job shape', () => {
               'client-id': '${{ secrets.review_app_client_id }}',
               'private-key': '${{ secrets.review_app_private_key }}',
               'permission-issues': 'write',
+              'permission-pull-requests': 'write',
               'permission-statuses': 'write',
             },
           },
@@ -256,7 +257,7 @@ test('R7 scopes every named secret to its one allowed action input', () => {
   ]);
 });
 
-test('R8 mints the App token with exactly its two required permissions', () => {
+test('R8 mints the App token with exactly its three required permissions', () => {
   const workflow = parseWorkflow().toJS() as {
     jobs: { review: { steps: Array<{ with?: unknown }> } };
   };
@@ -264,6 +265,7 @@ test('R8 mints the App token with exactly its two required permissions', () => {
     'client-id': '${{ secrets.review_app_client_id }}',
     'private-key': '${{ secrets.review_app_private_key }}',
     'permission-issues': 'write',
+    'permission-pull-requests': 'write',
     'permission-statuses': 'write',
   });
 });

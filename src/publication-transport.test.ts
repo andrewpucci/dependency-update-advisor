@@ -86,6 +86,30 @@ const pages = (sent: readonly Sent[]) =>
     Number(url.searchParams.get('per_page')),
   ]);
 
+test('has exactly these calls, so a new App-token route must be added here on purpose', () => {
+  // The App token may approve and edit pull requests (#585), and no call here may do either.
+  const transport = transportFor(fakeGithub(() => new Response('{}', { status: 200 })).fetch);
+  expect(Object.keys(transport).toSorted()).toEqual([
+    'beginAttempt',
+    'createComment',
+    'createStatus',
+    'exhausted',
+    'freshnessReads',
+    'listComments',
+    'listStatuses',
+    'readApp',
+    'readBotUser',
+    'readComment',
+    'spent',
+    'updateComment',
+  ]);
+  expect(Object.keys(transport.freshnessReads).toSorted()).toEqual([
+    'readComparison',
+    'readPullRequest',
+    'readRun',
+  ]);
+});
+
 test('sends the App token only for its requests, and only to the fixed origin', async () => {
   const { sent, fetch } = fakeGithub(
     () => new Response(JSON.stringify({ id: 1 }), { status: 200 }),

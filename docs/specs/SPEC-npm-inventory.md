@@ -13,6 +13,12 @@ the user approved this spec's change on 2026-11-26. It cites register
 entries as `limit:<id>` instead of stating their values, with no value
 change.
 
+Comparison row amendment
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)):
+the user approved this spec's change on 2026-12-24. It says how rows for
+removed, aliased, and duplicate packages are matched in
+[Comparison Reconciliation and Coverage](#comparison-reconciliation-and-coverage).
+
 Confirmed interview decision, 2026-10-26: represent declaration-only edits
 explicitly and allow complete inventory coverage when fully accounted for.
 Approval: after reviewing the saved draft, the user explicitly answered `yes`
@@ -271,6 +277,29 @@ side identities; otherwise retain the discrepancy as a coverage gap. It cannot
 turn failed immutable inventory into a complete one or duplicate a known change.
 Unattributable/conflicting entries retain explicit coverage limits.
 
+GitHub writes some rows in forms a plain name and version match would reject
+(read 2026-12-21 on #579):
+
+- A `removed` row's `package_url` has no version; only its `version` field does.
+  The URL must still name the row's package. An `added` row's URL must carry
+  the version.
+- An aliased package is listed under its alias, with a `package_url` for the
+  package of that name. So a row describes the installs in a slot of its name,
+  at its root, side and version. Only when there are none does it describe
+  installs whose actual package has that name.
+
+A described install that really is the named package takes precedence over an
+alias. If there is exactly one, the row corroborates it. If there are several,
+or only aliases, the row stays unattributed: it corroborates nothing, and the
+comparison is `partial`, but it isn't an inventory gap.
+
+These rows are inventory gaps:
+
+- `conflict`: the row describes no install, or its `package_url` names another
+  package or version. This is checked for unattributed rows too.
+- `unsupported`: an install it would be attributed to, or left unattributed
+  for, isn't from the registry.
+
 An empty comparison, omission, permission 403, ambiguous 403, rate limit, or
 partial response never deletes file-derived changes. Preserve D1's fixed
 reason and comparison availability independently from inventory. A failed
@@ -433,6 +462,133 @@ working-tree state, Node/npm versions, commands, outcomes, and omitted checks
 in issue #14 or its PR. Keep revision-specific results out of durable specs;
 distinguish CI merge revisions from PR heads. Documentation checks do not
 verify the collector or packet amendment.
+
+## Unchanged Overrides Amendment
+
+**Status: approved for planning, 2026-12-24.** Drafted 2026-12-21 and revised
+2026-12-24. The maintainer approved it in review of
+[#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588). The
+plan needs its own approval, and nothing here is implemented yet. The
+[Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
+was approved separately;
+the R1 live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+needs both.
+
+### Problem
+
+N1 marks a root `unsupported` when its manifest has an `overrides` field,
+whatever the field says. That is a required inventory gap, so every npm review
+in such a repository ends `incomplete-evidence`. This repository's own manifest
+has one override, so none of its npm updates can get a successful review.
+
+N1 inventories installed instances from the lockfile's `packages` table, where
+npm has already applied the overrides. Their exact versions and sources are
+there to read. What N1 can't read from the lockfile is the override itself:
+checked 2026-12-21, this repository's lock root entry doesn't record it.
+
+### Contract
+
+1. A root gets no gap for `overrides` when all of these hold:
+   - Both its base and head manifests have the field, and each value is an
+     object. Every key in it, except `.`, names a package, and every nested
+     value is a string or an object.
+   - The two values are equal, including the order of the keys at every
+     level. npm uses the first key that matches an edge, so the same keys in
+     another order can install something else.
+   - Every `$name` value in them refers to a package that the root manifest
+     declares, and each of the root's `dependencies`, `devDependencies`,
+     `optionalDependencies`, and `peerDependencies` has the same entry for that
+     name, or none, on both sides. npm replaces `$name` with that entry, so an
+     equal `overrides` can still change meaning when the entry changes.
+2. Otherwise a root that has `overrides` on either side keeps the `unsupported`
+   gap. That covers a changed, added, or removed field, a value or key that
+   breaks the form in rule 1, and a `$name` the root doesn't declare. If one
+   side's manifest is missing or couldn't be read, the side that has
+   `overrides` keeps its `unsupported` gap, besides the other side's own gap.
+3. `workspaces`, `peerDependenciesMeta`, `bundleDependencies`, and
+   `bundledDependencies` keep their gap, with or without `overrides`.
+4. Every other check stays: manifest and lock-root declarations must agree,
+   and each instance needs an exact version and source.
+5. [N2](SPEC-npm-relationships.md) treats an edge as an unsupported edge when
+   an override key names its dependency. So the edge proves neither a path nor
+   an absence: no proof uses it, and an anchor whose closure contains it gets
+   no `unreachable` verdict. A member reached only through such edges stays
+   standalone, and it can't be claimed that no other anchor shares it.
+   - The root's own declarations still name its direct dependencies, as today.
+     Only edges between installed packages are affected.
+   - The name to match is the edge's own: the key in the parent's
+     dependencies, which is also the installed slot. For an alias that is the
+     alias, not the package behind it, because npm matches overrides the same
+     way.
+   - Every key counts, at any depth, with its version selector ignored. The
+     special key `.` isn't a name; it sets the version for the key that
+     contains it.
+6. N1 hands N2 the set of names from rule 5 for each root, taken from both
+   sides. A root that keeps the gap still isn't complete, so N2 forms no groups
+   in it, as today.
+
+Rule 5 doesn't stop a member from being grouped under a changed direct
+dependency through edges that aren't overridden. If an unchanged direct
+dependency may also reach that member through an overridden edge, the group's
+note says that sharing is unknown; it doesn't leave sharing out.
+
+One ordinary case still fails on every run. If an override is `"foo": "$foo"`,
+any pull request that changes the root's own entry for `foo` keeps the gap.
+
+An addition or removal of a whole root has no second manifest to compare, so
+rule 2 applies and the gap stays.
+
+Rules 1 and 5 follow npm's own code: `getEdgeRule` in
+[override-set.js](https://github.com/npm/cli/blob/latest/workspaces/arborist/lib/override-set.js)
+and the `spec` getter in
+[edge.js](https://github.com/npm/cli/blob/latest/workspaces/arborist/lib/edge.js),
+both read 2026-12-24.
+
+### Text this changes
+
+- "Manifest and Lockfile Contract" above: `overrides` leaves the list of
+  layouts with `unsupported` coverage when rule 1 holds.
+- [SPEC-npm-relationships](SPEC-npm-relationships.md): its `overrides`
+  exclusion narrows to the edges in rule 5, both for proofs and in its
+  reachability amendment. Its text on how sharing and an unfinished search are
+  reported gains the two cases in the last criteria below.
+- [SPEC-reachability-evidence](SPEC-reachability-evidence.md), condition 2 for
+  `unreachable`: an "override" edge there means an edge in rule 5.
+
+### Success criteria
+
+- Equal overrides on both sides give complete npm coverage; the same fixture
+  has a gap on `main`.
+- A changed value, a changed key order at the top level and in a nested object,
+  an added field, a removed field, a non-object value, a key without a package
+  name, and a nested `null` each keep the gap.
+- With equal overrides and a `$name` value, a changed root entry for that name
+  keeps the gap, an unchanged one doesn't, and an undeclared one keeps it.
+- With one side unreadable, the readable side's own gap for `package.json` is
+  `unsupported`. The test checks that gap, not just that some gap exists.
+- Each other field in rule 3 keeps the gap when `overrides` is also present.
+- An overridden package's instance keeps its exact version in the inventory,
+  and an edge into it proves no relationship. The same holds for a name that
+  appears only in a nested key, a key with a version selector, and an alias
+  named by its slot.
+- With edges `anchor → child`, `other → mid`, and `mid → child`, where `anchor`
+  and `other` are both changed direct dependencies and an override names `mid`,
+  `other` gets no `unreachable` verdict for `child`, and `child` isn't grouped
+  under `anchor`. An implementation that only drops the edge fails this.
+- When a grouped member can also be reached from an unchanged direct dependency
+  through an overridden edge, the group's note says sharing is unknown. This
+  holds with one changed direct dependency and with two.
+- A member left standalone because of an overridden edge isn't reported as a
+  spent budget, which is the reason given today for any unfinished traversal.
+
+### Evidence
+
+Diagnosis run, 2026-12-21, on
+[#579](https://github.com/andrewpucci/dependency-update-advisor/pull/579) with
+nothing published: ignoring the field changed npm coverage from `partial` to
+`complete`. Decision units and model calls did not change. That run did not
+apply rules 2, 5, or 6, or check `$name` values.
 
 ## Boundaries and Approval
 

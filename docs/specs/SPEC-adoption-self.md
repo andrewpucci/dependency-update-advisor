@@ -56,7 +56,7 @@ GitHub App token.
    A moving ref is never used.
 3. Secrets are exactly `llm_api_key`, `review_app_client_id`, and
    `review_app_private_key`, with no `secrets: inherit`. The App is installed on
-   this repository only, with issues and statuses write access.
+   this repository only, with issues, pull requests, and statuses write access.
 4. Branch rules, comment ownership, and the App identity are unrecorded and are
    inventoried from live GitHub state, not assumed. The caller filename is
    `.github/workflows/dependabot-review-caller.yml`; its first no-write pin is
@@ -93,7 +93,13 @@ GitHub App token.
    it was re-pinned to `7a81512b1bb65402b356710912d4a4dd20fd5a60`, the passing
    `main` revision that merges G1's switch to live publication (PR #580), so
    the reviewer writes the `dependabot-review` status and its managed comment.
-   No re-pin changes a permission, secret, or trigger.
+   It was then re-pinned to `ec10232d8a50d1d34bbcc03b1fcae6fa98eec50f`, the
+   passing `main` revision that merges the
+   [comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
+   (PR #586), so the App token can comment on a pull request. That re-pin gives
+   the App token `Pull requests: write`, which R1's App accepted first. No
+   re-pin changes the caller's permissions, secrets, or trigger, and no other
+   re-pin adds to the App token's permissions.
 
 ## Commands
 
@@ -202,7 +208,8 @@ The caller was pinned to `214fbfc`, which predates the reasoning-model change
 A rehearsal "on that code" first needed the re-pin in #329's acceptance
 criteria (merged in PR #335): the caller, its test, and the pin sentence in
 Assumption 4 moved to the merged `main` SHA, with the caller test red before
-and green after. No re-pin changes a permission, secret, or trigger.
+and green after. That re-pin changed no permission, secret, or trigger;
+Assumption 4 names the later one that did.
 
 ### What #329 records
 

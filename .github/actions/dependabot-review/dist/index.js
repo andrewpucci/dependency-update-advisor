@@ -16167,6 +16167,20 @@ function isPlainObject(value) {
 function isEvidencePath(value) {
 	return typeof value === "string" && value.length > 0 && Buffer.byteLength(value) <= limit("packet.identityBytes") && !/[\\:\p{Cc}\p{Cs}]/u.test(value) && value.split("/").every((p) => p && p !== "." && p !== "..");
 }
+const PURL_TYPES = {
+	npm: "npm",
+	pip: "pypi",
+	actions: "githubactions"
+};
+/**
+* Whether `url`, a dependency comparison row's `package_url`, names this package version. On a
+* removed row GitHub leaves the version out of the URL and states it only in the row's `version`.
+*/
+function comparisonUrlMatches(url, row, removed) {
+	const named = decodeURIComponent(url);
+	const purl = `pkg:${PURL_TYPES[row.ecosystem]}/${row.name}`;
+	return named === `${purl}@${row.version}` || removed && named === purl;
+}
 function byCodeUnit$1(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -19320,6 +19334,8 @@ function interpretNpmLifecycle(change, input) {
 }
 
 // src/evidence/upstream-read.ts
+/** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
+const JSON_ACCEPT = "application/json";
 /** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 const BYTE_WORK_WEIGHT = limit("research.byteWorkWeight");
 /**
@@ -19441,15 +19457,41 @@ function githubTarget(value) {
 	if (["compare", "releases"].includes(String(value.resource))) requireUpstream((value.resource === "compare" ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(value.perPage), "unsupported");
 	return value;
 }
-function githubNext(link, original) {
-	if (!link || !/rel="next"/u.test(link)) return false;
-	const matches = [...link.matchAll(/<([^>]+)>;\s*rel="next"/gu)];
-	requireUpstream(matches.length === 1, "conflict");
-	const next = new URL(matches[0][1]), expected = new URL(original);
+const LINK_VALUE = /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
+const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
+/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
+function nextTargets(header) {
+	const targets = [];
+	LINK_VALUE.lastIndex = 0;
+	while (LINK_VALUE.lastIndex < header.length) {
+		const value = LINK_VALUE.exec(header);
+		if (!value) return null;
+		const relation = [...value[2].matchAll(LINK_PARAMETER)].find(([, name]) => name.toLowerCase() === "rel");
+		const names = relation?.[2] ?? relation?.[3];
+		if (!names) return null;
+		if (names.toLowerCase().split(/\s+/u).includes("next")) targets.push(value[1]);
+	}
+	return targets;
+}
+/**
+* Whether a paged read's link header names the next page, which must be `original` one page on.
+* GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+* its own repository read reported; a link by name is accepted too. A header that can't be read is
+* a conflict, because taking it as the last page would pass a partial list off as whole.
+*/
+function githubNext(link, original, repository, id) {
+	if (!link?.trim()) return false;
+	const targets = nextTargets(link);
+	requireUpstream(targets !== null && targets.length <= 1, "conflict");
+	if (!targets.length) return false;
+	requireUpstream(URL.canParse(targets[0]), "conflict");
+	const next = new URL(targets[0]), expected = new URL(original);
 	expected.searchParams.set("page", String(Number(expected.searchParams.get("page")) + 1));
 	next.searchParams.sort();
 	expected.searchParams.sort();
-	requireUpstream(next.href === expected.href, "conflict");
+	const byName = GITHUB_API_ORIGIN + "/repos/" + repository + "/";
+	const byId = id === void 0 ? null : expected.href.replace(byName, GITHUB_API_ORIGIN + "/repositories/" + id + "/");
+	requireUpstream(next.href === expected.href || next.href === byId, "conflict");
 	return true;
 }
 function upstreamGithubUrl(t) {
@@ -19556,6 +19598,8 @@ function targetUrl(t) {
 var Reader = class {
 	limits;
 	requests = 0;
+	/** Requests kept for a later read; see `UpstreamReader.hold`. */
+	held = 0;
 	bytes = 0;
 	work = { entries: 0 };
 	clock;
@@ -19577,6 +19621,8 @@ var Reader = class {
 	retained = 0;
 	effort = 0;
 	nextPages = /* @__PURE__ */ new Map();
+	/** Each repository's id, by lowercased name, as its own repository read reported it. */
+	repositoryIds = /* @__PURE__ */ new Map();
 	pages = 0;
 	/** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
 	graphqlSpent = false;
@@ -19637,6 +19683,7 @@ var Reader = class {
 		this.failures.clear();
 		this.npmRetained.clear();
 		this.nextPages.clear();
+		this.repositoryIds.clear();
 	}
 	spend(amount) {
 		requireUpstream(Number.isSafeInteger(amount) && amount >= 0);
@@ -19687,9 +19734,23 @@ var Reader = class {
 		requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
+	hold(requests) {
+		this.held = requests;
+	}
+	affords(targets) {
+		const live = targets.filter((target) => !this.answeredByRun(target)).length;
+		return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
+	}
+	answeredByRun(target) {
+		const cache = this.deps.cache;
+		if (!cache) return false;
+		const url = targetUrl(githubTarget(target));
+		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
+	}
 	charge() {
 		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
+		if (this.requests + this.held >= this.limits.maxRequests) throw new UpstreamFailure("budget", "held");
 		this.requests++;
 	}
 	async body(response, aborted, cached) {
@@ -19768,7 +19829,7 @@ var Reader = class {
 		this.dispatch(url);
 		return await boundedGet(this.deps, {
 			url,
-			accept: "application/json",
+			accept: JSON_ACCEPT,
 			timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
 			signal: init.signal ?? void 0,
 			charge: () => this.charge()
@@ -19826,7 +19887,9 @@ var Reader = class {
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
 		requireUpstream(isPlainObject(data));
-		this.nextPages.set(url, githubNext(response.headers.get("link"), url));
+		const name = t.repository.toLowerCase();
+		if (t.resource === "repository" && Number.isSafeInteger(data.id)) this.repositoryIds.set(name, Number(data.id));
+		if (t.page !== void 0) this.nextPages.set(url, githubNext(response.headers.get("link"), url, t.repository, this.repositoryIds.get(name)));
 		if (t.resource !== "ref") this.remember(url, data);
 		return data;
 	}
@@ -19896,7 +19959,7 @@ var Reader = class {
 			...signal ? { signal } : {}
 		}, {
 			url: GITHUB_GRAPHQL_URL,
-			accept: "application/json",
+			accept: JSON_ACCEPT,
 			json: {
 				query: tagExistenceQuery(batch.length),
 				variables: tagExistenceVariables(batch)
@@ -20014,6 +20077,8 @@ function createUpstreamReader(value, deps) {
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
+				hold: (requests) => reader.hold(requests),
+				affords: (targets) => reader.affords(targets),
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -21434,7 +21499,7 @@ function retryAfter(lookup, sizes, { perPage, offset }, reader, options) {
 			offset: smallest
 		};
 	}
-	if (lookup.reasons[0] !== "budget") return null;
+	if (lookup.reasons[0] !== "budget" || lookup.refusedBy === "held") return null;
 	const smaller = sizes.find((size) => size < perPage && offset % size === 0);
 	return smaller === void 0 ? null : {
 		perPage: smaller,
@@ -21444,7 +21509,7 @@ function retryAfter(lookup, sizes, { perPage, offset }, reader, options) {
 /**
 * Reads a paged GitHub resource in order, in pages that fit the per-response cap (coverage §1.6).
 * `sizes` is a divisor chain ending at 1: each size divides every larger one. A page refused with
-* `budget` while the reader can still read is too large for the cap, so it is retried at the next
+* `budget` while the reader can still read, and not for a held request, is retried at the next
 * smaller size whose page boundary falls on the offset already reached; with `skipFirst`, page 1
 * follows that option's rule instead. With `grow`, each page that claims a next page is followed at
 * the largest size whose boundary falls on the new offset, so one heavy page does not leave the
@@ -24113,34 +24178,51 @@ async function recheck(repository, observed, reader) {
 	const collision = await resolveUpstreamRef(repository, opposite + observed.namespace.slice(observed.namespace.indexOf("/") + 1), reader);
 	requireUpstream(collision.status === "unavailable" && collision.reason === "missing", "conflict");
 }
-async function releaseAtCommit(repository, sha, item, seen, tags, reader) {
-	requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-	if (item.draft === true) return;
-	const tag = item.tag_name, version = tag.replace(/^v/u, "");
-	if (compareUpstreamVersions("npm", version, version) !== 0) return;
-	requireUpstream(!seen.has(tag), "conflict");
-	seen.add(tag);
-	releaseIdentity(item, repository, tag);
-	const key = repository + "\n" + tag;
-	const resolved = tags.get(key) ?? await resolveUpstreamRef(repository, "tags/" + tag, reader);
-	tags.set(key, resolved);
-	requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
-	if (resolved.sha === sha) return {
-		version,
-		tag,
-		data: item
-	};
+/** The published releases with one concrete version each, checked before any tag is read. */
+function versionedReleases(repository, items) {
+	const listed = /* @__PURE__ */ new Map();
+	for (const item of items) {
+		requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
+		if (item.draft === true) continue;
+		const tag = item.tag_name, version = tag.replace(/^v/u, "");
+		if (compareUpstreamVersions("npm", version, version) !== 0) continue;
+		requireUpstream(!listed.has(tag), "conflict");
+		releaseIdentity(item, repository, tag);
+		listed.set(tag, {
+			version,
+			tag,
+			data: item
+		});
+	}
+	return [...listed.values()];
 }
+/**
+* The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
+* list fits the candidate cap and the reader can afford it.
+*/
 async function matchingReleases(repository, sha, tags, reader) {
-	const matches = [];
-	const seen = /* @__PURE__ */ new Set();
-	let candidates = 0;
+	const items = [];
 	await forEachRelease(reader, repository, async (item) => {
 		reader.spend(1);
-		requireUpstream(++candidates <= reader.limits.maxTagCandidates, "budget");
-		const match = await releaseAtCommit(repository, sha, item, seen, tags, reader);
-		if (match) matches.push(match);
+		requireUpstream(items.length < reader.limits.maxTagCandidates, "budget");
+		items.push(item);
 	});
+	const releases = versionedReleases(repository, items);
+	const key = (tag) => repository + "\n" + tag;
+	const unread = releases.filter((r) => !tags.has(key(r.tag))).map((r) => ({
+		kind: "github",
+		repository,
+		resource: "ref",
+		ref: "tags/" + r.tag
+	}));
+	requireUpstream(reader.affords?.(unread) ?? true, "budget");
+	const matches = [];
+	for (const release of releases) {
+		const resolved = tags.get(key(release.tag)) ?? await resolveUpstreamRef(repository, "tags/" + release.tag, reader);
+		tags.set(key(release.tag), resolved);
+		requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
+		if (resolved.sha === sha) matches.push(release);
+	}
 	return matches;
 }
 async function mapping(instance, side, observed, tags, reader) {
@@ -24283,16 +24365,26 @@ async function finalRefChecks(change, observed, mappings, research, reader) {
 		await finalMappingCheck(change, side, mappings, research, reader);
 	}
 }
-async function compareActionFallback(change, observed, mappings, research, reader) {
+/** Both sides' commits, when an exact comparison between them is possible. */
+function comparableRefs(change, observed) {
 	const from = observed.get("base"), to = observed.get("head");
-	if (research.status !== "available" && from && to && change.from && change.to && change.from.action === change.to.action) {
-		const repository = change.to.action.split("/").slice(0, 2).join("/");
+	return from && to && change.from && change.to && change.from.action === change.to.action ? {
+		from,
+		to,
+		base: change.from,
+		head: change.to
+	} : null;
+}
+async function compareActionFallback(change, observed, mappings, research, reader) {
+	const refs = comparableRefs(change, observed);
+	if (research.status !== "available" && refs) {
+		const repository = refs.head.action.split("/").slice(0, 2).join("/");
 		const compared = await collectExactComparison(repository, {
-			sha: from.sha,
-			value: change.from.ref
+			sha: refs.from.sha,
+			value: refs.base.ref
 		}, {
-			sha: to.sha,
-			value: change.to.ref
+			sha: refs.to.sha,
+			value: refs.head.ref
 		}, reader);
 		research.sources.push(...compared.sources);
 		research.attempts.push(...compared.attempts);
@@ -24300,6 +24392,30 @@ async function compareActionFallback(change, observed, mappings, research, reade
 		research.reasons = compared.reasons;
 		await finalRefChecks(change, observed, mappings, research, reader);
 	}
+}
+/** The commit each side's ref names; `refOf` throws why a side's couldn't be read. */
+async function observeSides(change, reader) {
+	const observed = /* @__PURE__ */ new Map();
+	const unobserved = /* @__PURE__ */ new Map();
+	for (const [side, instance] of [["base", change.from], ["head", change.to]]) {
+		if (!instance) continue;
+		try {
+			const repository = instance.action.split("/").slice(0, 2).join("/");
+			await publicRepository(repository, reader);
+			observed.set(side, await observeRef(repository, instance, reader));
+		} catch (error) {
+			unobserved.set(side, error);
+		}
+	}
+	const refOf = (side) => {
+		const ref = observed.get(side);
+		if (!ref) throw unobserved.get(side);
+		return ref;
+	};
+	return {
+		observed,
+		refOf
+	};
 }
 async function collectActionResearch(change, reader) {
 	const mappings = [], attempts = [];
@@ -24313,18 +24429,15 @@ async function collectActionResearch(change, reader) {
 		research,
 		mappings
 	};
-	const observed = /* @__PURE__ */ new Map();
 	const sideErrors = [];
 	const tags = /* @__PURE__ */ new Map();
+	const { observed, refOf } = await observeSides(change, reader);
+	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
 	for (const side of ["base", "head"]) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		try {
-			const repository = instance.action.split("/").slice(0, 2).join("/");
-			await publicRepository(repository, reader);
-			const ref = await observeRef(repository, instance, reader);
-			observed.set(side, ref);
-			const mapped = await mapping(instance, side, ref, tags, reader);
+			const mapped = await mapping(instance, side, refOf(side), tags, reader);
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,
@@ -24351,6 +24464,7 @@ async function collectActionResearch(change, reader) {
 			});
 		}
 	}
+	reader.hold?.(0);
 	await finalRefChecks(change, observed, mappings, research, reader);
 	await compareActionFallback(change, observed, mappings, research, reader);
 	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])];
@@ -25418,12 +25532,8 @@ function matchingChanges(input, change, side, target, manifest) {
 function appendComparisonRecords(row, target, records) {
 	if (row.package_url !== void 0) {
 		advisoryCheck(advisoryText(row.package_url), "conflict");
-		const ecosystem = {
-			npm: "npm",
-			pip: "pypi",
-			actions: "github"
-		}[target.ecosystem];
-		advisoryCheck(decodeURIComponent(row.package_url) === `pkg:${ecosystem}/${target.name}@${target.version}`, "conflict");
+		const removed = row.change_type === "removed";
+		advisoryCheck(comparisonUrlMatches(row.package_url, target, removed), "conflict");
 	}
 	advisoryCheck(Array.isArray(row.vulnerabilities));
 	for (const value of row.vulnerabilities) records.push(comparisonAdvisory(value));
@@ -33003,15 +33113,24 @@ function comparisonMatch(state, row) {
 	const root = rootOf(row.manifest);
 	const revision = row.change_type === "added" ? "head" : "base";
 	const side = revision === "head" ? "to" : "from";
-	const matches = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.name === row.name && c[side]?.version === row.version);
-	if (matches.length > 1) return null;
-	need$2(matches.length === 1, "conflict");
-	const c = matches[0], instance = c[side];
-	need$2("source" in instance && instance.source.kind === "registry", "unsupported");
 	if (row.package_url !== void 0) {
 		need$2(safeText(row.package_url));
-		need$2(decodeURIComponent(row.package_url) === `pkg:npm/${row.name}@${row.version}`, "conflict");
+		const named = {
+			ecosystem: "npm",
+			name: row.name,
+			version: row.version
+		};
+		need$2(comparisonUrlMatches(row.package_url, named, revision === "base"), "conflict");
 	}
+	const sameVersion = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.version === row.version);
+	const npmSide = (c) => c[side];
+	const listed = sameVersion.filter((c) => slotName(npmSide(c).lockPath) === row.name);
+	const matches = (listed.length ? listed : sameVersion).filter((c) => npmSide(c).name === row.name);
+	const described = matches.length ? matches : listed;
+	need$2(described.length, "conflict");
+	need$2(described.every((c) => npmSide(c).source.kind === "registry"), "unsupported");
+	if (matches.length !== 1) return null;
+	const c = matches[0];
 	const id = "npm:comparison:" + hash([c.id, revision]);
 	if (!state.sources.some((s) => s.id === id)) state.sources.push({
 		id,

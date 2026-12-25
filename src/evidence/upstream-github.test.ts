@@ -316,6 +316,52 @@ test.each(['diverged', 'missing-patch', 'wrong-base', 'hostile-next'])(
     f.reader.close();
   },
 );
+test('a package comparison longer than a page is read in full through id-based next links', async () => {
+  const base = 'c'.repeat(40),
+    path = '/compare/' + base + '...' + sha,
+    total = 101;
+  const f = setup({
+    '': { id: 101, full_name: 'fixture/orbit', private: false },
+    '/git/ref/tags/v1.0.0': { ref: 'refs/tags/v1.0.0', object: { type: 'commit', sha: base } },
+    '/contents/package.json': (url: string) =>
+      file({
+        name: 'orbit',
+        version: new URL(url).searchParams.get('ref') === base ? '1.0.0' : '2.0.0',
+      }),
+    [path]: (url: string) => {
+      const first = new URL(url).searchParams.get('page') === '1';
+      const shas = Array.from({ length: total }, (_, i) =>
+        i === total - 1 ? sha : String(i).padStart(40, 'd'),
+      );
+      return Response.json(
+        {
+          base_commit: { sha: base },
+          merge_base_commit: { sha: base },
+          status: 'ahead',
+          ahead_by: total,
+          behind_by: 0,
+          total_commits: total,
+          commits: (first ? shas.slice(0, 100) : shas.slice(100)).map((id) => ({
+            sha: id,
+            commit: { message: 'Change' },
+          })),
+          ...(first ? { files: [{ filename: 'index.js', patch: '+change' }] } : {}),
+        },
+        first
+          ? {
+              headers: {
+                link: `<https://api.github.com/repositories/101${path}?per_page=100&page=2>; rel="next"`,
+              },
+            }
+          : {},
+      );
+    },
+  });
+  const result = await collectPackageComparison({ ...target, version: '1.0.0' }, target, f.reader);
+  expect(result).toMatchObject({ status: 'available', reasons: [] });
+  expect(f.calls.filter((url) => url.includes(path))).toHaveLength(2);
+  f.reader.close();
+});
 test('package comparison tags are rechecked after comparison collection', async () => {
   const base = 'c'.repeat(40);
   let moved = false;

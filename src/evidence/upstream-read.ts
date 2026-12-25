@@ -14,6 +14,8 @@ import { limit } from '../limits.js';
 import { HTTP_STATUS } from '../format.js';
 import { tagQueryBatches } from './batches.js';
 
+/** Part of a read's run-cache key, so every lookup of an answer must send the same value. */
+const JSON_ACCEPT = 'application/json';
 /** Work units one decoded manifest or reused cached byte costs, in copied-entry units. */
 const BYTE_WORK_WEIGHT = limit('research.byteWorkWeight');
 /**
@@ -76,9 +78,10 @@ export type GithubUpstreamTarget = Readonly<{
 export type UpstreamTarget = MetadataTarget | GithubUpstreamTarget;
 /**
  * The per-read limit that refused one read with `budget` without stopping the reader: its response
- * was over the per-response cap, or it was one page past the reader's page count.
+ * was over the per-response cap, it was one page past the reader's page count, or it needed a request
+ * kept by `hold`.
  */
-export type ReadLimit = 'maxResponseBytes' | 'maxPages';
+export type ReadLimit = 'maxResponseBytes' | 'maxPages' | 'held';
 export type UpstreamLookup = Readonly<{
   status: 'available' | 'unavailable';
   fetched: boolean;
@@ -126,6 +129,16 @@ export type UpstreamReader = Readonly<{
   spend: (amount: number) => void;
   /** The reason this reader refuses all further reads, or null while it can still read. */
   stopped?: () => EvidenceReason | null;
+  /**
+   * Keeps the last `requests` requests for a later read, until called again with 0. A live read that
+   * would use one is refused with `budget`, but the reader isn't stopped.
+   */
+  hold?: (requests: number) => void;
+  /**
+   * Whether the requests not held cover one live request for each target the run cache can't answer.
+   * It is a lower bound: a target can cost more, as an annotated tag does.
+   */
+  affords?: (targets: readonly unknown[]) => boolean;
   /**
    * Diagnostics: the cumulative limit whose exhaustion set a `budget` stop, such as `maxWork` or
    * `npm.maxRetainedBytes` for the nested registry reader, or null.
@@ -310,16 +323,53 @@ function githubTarget(value: unknown): GithubUpstreamTarget {
     );
   return value as unknown as GithubUpstreamTarget;
 }
-function githubNext(link: string | null, original: string) {
-  if (!link || !/rel="next"/u.test(link)) return false;
-  const matches = [...link.matchAll(/<([^>]+)>;\s*rel="next"/gu)];
-  requireUpstream(matches.length === 1, 'conflict');
-  const next = new URL(matches[0][1]),
+const LINK_VALUE =
+  /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
+const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
+/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
+function nextTargets(header: string): string[] | null {
+  const targets: string[] = [];
+  LINK_VALUE.lastIndex = 0;
+  while (LINK_VALUE.lastIndex < header.length) {
+    const value = LINK_VALUE.exec(header);
+    if (!value) return null;
+    const relation = [...value[2].matchAll(LINK_PARAMETER)].find(
+      ([, name]) => name.toLowerCase() === 'rel',
+    );
+    const names = relation?.[2] ?? relation?.[3];
+    if (!names) return null;
+    if (names.toLowerCase().split(/\s+/u).includes('next')) targets.push(value[1]);
+  }
+  return targets;
+}
+/**
+ * Whether a paged read's link header names the next page, which must be `original` one page on.
+ * GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
+ * its own repository read reported; a link by name is accepted too. A header that can't be read is
+ * a conflict, because taking it as the last page would pass a partial list off as whole.
+ */
+function githubNext(
+  link: string | null,
+  original: string,
+  repository: string,
+  id: number | undefined,
+) {
+  if (!link?.trim()) return false;
+  const targets = nextTargets(link);
+  requireUpstream(targets !== null && targets.length <= 1, 'conflict');
+  if (!targets.length) return false;
+  requireUpstream(URL.canParse(targets[0]), 'conflict');
+  const next = new URL(targets[0]),
     expected = new URL(original);
   expected.searchParams.set('page', String(Number(expected.searchParams.get('page')) + 1));
   next.searchParams.sort();
   expected.searchParams.sort();
-  requireUpstream(next.href === expected.href, 'conflict');
+  const byName = GITHUB_API_ORIGIN + '/repos/' + repository + '/';
+  const byId =
+    id === undefined
+      ? null
+      : expected.href.replace(byName, GITHUB_API_ORIGIN + '/repositories/' + id + '/');
+  requireUpstream(next.href === expected.href || next.href === byId, 'conflict');
   return true;
 }
 export function upstreamGithubUrl(t: GithubUpstreamTarget) {
@@ -460,6 +510,8 @@ function targetUrl(t: UpstreamTarget) {
 }
 class Reader {
   private requests = 0;
+  /** Requests kept for a later read; see `UpstreamReader.hold`. */
+  private held = 0;
   private bytes = 0;
   private work = { entries: 0 };
   private readonly clock: BoundedClock;
@@ -481,6 +533,8 @@ class Reader {
   private retained = 0;
   private effort = 0;
   private readonly nextPages = new Map<string, boolean>();
+  /** Each repository's id, by lowercased name, as its own repository read reported it. */
+  private readonly repositoryIds = new Map<string, number>();
   private pages = 0;
   /** GraphQL's own primary limit is spent: later existence queries answer `unknown` unsent. */
   private graphqlSpent = false;
@@ -543,6 +597,7 @@ class Reader {
     this.failures.clear();
     this.npmRetained.clear();
     this.nextPages.clear();
+    this.repositoryIds.clear();
   }
   spend(amount: number) {
     requireUpstream(Number.isSafeInteger(amount) && amount >= 0);
@@ -599,9 +654,25 @@ class Reader {
     requireUpstream(!this.blocked.has(new URL(url).origin), 'rate_limit');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
   }
+  hold(requests: number) {
+    this.held = requests;
+  }
+  affords(targets: readonly unknown[]) {
+    const live = targets.filter((target) => !this.answeredByRun(target)).length;
+    // Cached answers cost nothing, even once fewer requests are left than are held.
+    return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
+  }
+  private answeredByRun(target: unknown) {
+    const cache = this.deps.cache;
+    if (!cache) return false;
+    const url = targetUrl(githubTarget(target));
+    return cache.lookup(cache.key('GET', url, { accept: JSON_ACCEPT })) !== undefined;
+  }
   private charge() {
     if (this.requests >= this.limits.maxRequests) this.exhaust('maxRequests');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
+    if (this.requests + this.held >= this.limits.maxRequests)
+      throw new UpstreamFailure('budget', 'held');
     this.requests++;
   }
   private async body(response: Response, aborted: Promise<never>, cached: boolean) {
@@ -693,7 +764,7 @@ class Reader {
       this.deps,
       {
         url,
-        accept: 'application/json',
+        accept: JSON_ACCEPT,
         timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
         signal: init.signal ?? undefined,
         charge: () => this.charge(),
@@ -770,7 +841,15 @@ class Reader {
     );
     const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
     requireUpstream(isPlainObject(data));
-    this.nextPages.set(url, githubNext(response.headers.get('link'), url));
+    const name = t.repository.toLowerCase();
+    if (t.resource === 'repository' && Number.isSafeInteger(data.id))
+      this.repositoryIds.set(name, Number(data.id));
+    // GitHub also pages a large commit's file list, which no unpaged read here uses.
+    if (t.page !== undefined)
+      this.nextPages.set(
+        url,
+        githubNext(response.headers.get('link'), url, t.repository, this.repositoryIds.get(name)),
+      );
     if (t.resource !== 'ref') this.remember(url, data);
     return data;
   }
@@ -851,7 +930,7 @@ class Reader {
       { fetch, now, ...(signal ? { signal } : {}) },
       {
         url: GITHUB_GRAPHQL_URL,
-        accept: 'application/json',
+        accept: JSON_ACCEPT,
         json: {
           query: tagExistenceQuery(batch.length),
           variables: tagExistenceVariables(batch),
@@ -982,6 +1061,8 @@ export function createUpstreamReader(
         close: () => reader.close(),
         spend: (amount: number) => reader.spend(amount),
         stopped: () => reader.stopReason(),
+        hold: (requests: number) => reader.hold(requests),
+        affords: (targets: readonly unknown[]) => reader.affords(targets),
         stopLimit: () => reader.stopLimit(),
         ...(deps.existence ? { existence: deps.existence } : {}),
       }),
