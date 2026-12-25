@@ -1185,9 +1185,9 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
 
 1. Each resolved npm and uv change gets one upstream disposition. The code that
    makes each lookup records its outcome; the disposition is worked out from
-   all of them, and never from today's reason codes, because `conflict` means both a
-   different manifest and a moved tag, and `truncated` means both a shortened
-   excerpt and an incomplete response.
+   all of them, and never from today's reason codes, because `conflict` means
+   both a different manifest and a moved tag, and `truncated` means both a
+   shortened excerpt and an incomplete response.
 
    | Disposition | Meaning                                                                            | Blocks success |
    | ----------- | ---------------------------------------------------------------------------------- | -------------- |
@@ -1223,8 +1223,8 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    2. A complete comparison: `reviewed` or `clipped`, the same way.
    3. Any deciding lookup failed: `failed`. The deciding lookups are the
       registry metadata of every side the change has, the repository each side
-      names, the target's tags, and, when a comparison is needed, the base's tags and the
-      comparison.
+      names, the target's tags, and, when a comparison is needed, the base's
+      tags and the comparison.
    4. A comparison that is only `limited`: `limited`.
    5. Any target tag is "other package", and none is "no notes": `unlinked`.
    6. Otherwise: `none`.
