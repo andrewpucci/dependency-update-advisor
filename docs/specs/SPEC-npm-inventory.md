@@ -271,7 +271,8 @@ side identities; otherwise retain the discrepancy as a coverage gap. It cannot
 turn failed immutable inventory into a complete one or duplicate a known change.
 Unattributable/conflicting entries retain explicit coverage limits.
 
-GitHub's rows have two forms to allow for (read 2026-12-21 on #579):
+GitHub writes some rows in forms a plain name and version match would reject
+(read 2026-12-21 on #579):
 
 - A `removed` row's `package_url` has no version; only its `version` field does.
   The URL must still name the row's package. An `added` row's URL must carry
@@ -279,7 +280,12 @@ GitHub's rows have two forms to allow for (read 2026-12-21 on #579):
 - An aliased package is listed under its alias, with a `package_url` for the
   package of that name. When the lockfile has that alias at the row's root,
   side and version, the row stays unattributed: it corroborates nothing, and
-  the comparison is `partial`, but it isn't an inventory gap.
+  the comparison is `partial`, but it isn't an inventory gap. That holds only
+  when every such install comes from the registry; otherwise the row is an
+  `unsupported` gap.
+
+A row that stays unattributed still has its `package_url` checked. A URL that
+names another package or version is a `conflict` gap.
 
 An empty comparison, omission, permission 403, ambiguous 403, rate limit, or
 partial response never deletes file-derived changes. Preserve D1's fixed

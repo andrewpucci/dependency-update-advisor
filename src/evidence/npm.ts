@@ -644,6 +644,12 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
   const root = rootOf(row.manifest);
   const revision = row.change_type === 'added' ? 'head' : 'base';
   const side = revision === 'head' ? 'to' : 'from';
+  // The link is checked first: a row that stays unattributed must still name its own package.
+  if (row.package_url !== undefined) {
+    need(safeText(row.package_url));
+    const named = { ecosystem: 'npm', name: row.name, version: row.version } as const;
+    need(comparisonUrlMatches(row.package_url, named, revision === 'base'), 'conflict');
+  }
   const sameVersion = state.changes.filter(
     (c) =>
       c.ecosystem === 'npm' &&
@@ -651,21 +657,19 @@ function comparisonMatch(state: State, row: Readonly<Record<string, unknown>>) {
       c[side]?.root === root &&
       c[side]?.version === row.version,
   );
+  const registry = (c: PacketChange) => (c[side] as NpmSide).source.kind === 'registry';
   const matches = sameVersion.filter((c) => (c[side] as NpmSide).name === row.name);
-  // GitHub names an aliased package by its alias, so the row's link names a different package.
-  const alias = (c: PacketChange) => slotName((c[side] as NpmSide).lockPath) === row.name;
-  if (!matches.length && sameVersion.some(alias)) return null;
+  if (!matches.length) {
+    // GitHub names an aliased package by its alias, so the row's link names a different package.
+    const aliases = sameVersion.filter((c) => slotName((c[side] as NpmSide).lockPath) === row.name);
+    need(aliases.length, 'conflict');
+    need(aliases.every(registry), 'unsupported');
+    return null;
+  }
   // GitHub reports one row per name@version, so duplicate installs leave the row unattributable.
   if (matches.length > 1) return null;
-  need(matches.length === 1, 'conflict');
-  const c = matches[0],
-    instance = c[side]!;
-  need('source' in instance && instance.source.kind === 'registry', 'unsupported');
-  if (row.package_url !== undefined) {
-    need(safeText(row.package_url));
-    const named = { ecosystem: 'npm', name: row.name, version: row.version } as const;
-    need(comparisonUrlMatches(row.package_url, named, revision === 'base'), 'conflict');
-  }
+  const c = matches[0];
+  need(registry(c), 'unsupported');
   const id = 'npm:comparison:' + hash([c.id, revision]);
   if (!state.sources.some((s) => s.id === id))
     state.sources.push({

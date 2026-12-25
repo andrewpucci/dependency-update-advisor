@@ -33,3 +33,15 @@ test.each([
     expect(comparisonUrlMatches(url, { ...row, name: `${name}-other` }, removed)).toBe(false);
   },
 );
+
+test.each([
+  ['another ecosystem', 'pkg:pypi/%40scope/tool@1.0.0'],
+  ['another scope', 'pkg:npm/%40other/tool@1.0.0'],
+  ['no scope', 'pkg:npm/tool@1.0.0'],
+  ['no package type', '%40scope/tool@1.0.0'],
+  ['another version', 'pkg:npm/%40scope/tool@1.0.1'],
+])('a link with %s does not match', (_, url) => {
+  const row = { ecosystem: 'npm', name: '@scope/tool', version: '1.0.0' } as const;
+  expect(comparisonUrlMatches(url, row, false)).toBe(false);
+  expect(comparisonUrlMatches(url, row, true)).toBe(false);
+});

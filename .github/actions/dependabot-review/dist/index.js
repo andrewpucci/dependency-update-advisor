@@ -33013,14 +33013,6 @@ function comparisonMatch(state, row) {
 	const root = rootOf(row.manifest);
 	const revision = row.change_type === "added" ? "head" : "base";
 	const side = revision === "head" ? "to" : "from";
-	const sameVersion = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.version === row.version);
-	const matches = sameVersion.filter((c) => c[side].name === row.name);
-	const alias = (c) => slotName(c[side].lockPath) === row.name;
-	if (!matches.length && sameVersion.some(alias)) return null;
-	if (matches.length > 1) return null;
-	need$2(matches.length === 1, "conflict");
-	const c = matches[0], instance = c[side];
-	need$2("source" in instance && instance.source.kind === "registry", "unsupported");
 	if (row.package_url !== void 0) {
 		need$2(safeText(row.package_url));
 		const named = {
@@ -33030,6 +33022,18 @@ function comparisonMatch(state, row) {
 		};
 		need$2(comparisonUrlMatches(row.package_url, named, revision === "base"), "conflict");
 	}
+	const sameVersion = state.changes.filter((c) => c.ecosystem === "npm" && !("basis" in c) && c[side]?.root === root && c[side]?.version === row.version);
+	const registry = (c) => c[side].source.kind === "registry";
+	const matches = sameVersion.filter((c) => c[side].name === row.name);
+	if (!matches.length) {
+		const aliases = sameVersion.filter((c) => slotName(c[side].lockPath) === row.name);
+		need$2(aliases.length, "conflict");
+		need$2(aliases.every(registry), "unsupported");
+		return null;
+	}
+	if (matches.length > 1) return null;
+	const c = matches[0];
+	need$2(registry(c), "unsupported");
 	const id = "npm:comparison:" + hash([c.id, revision]);
 	if (!state.sources.some((s) => s.id === id)) state.sources.push({
 		id,

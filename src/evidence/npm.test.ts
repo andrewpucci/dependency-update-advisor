@@ -850,6 +850,10 @@ test('rows that name an aliased package by its alias stay unattributed without a
 
 test.each([
   ['version', { version: '1.6.0' }],
+  ['name', { name: 'gadget', package_url: 'pkg:npm/gadget@1.5.0' }],
+  ['name, cut short', { name: 'idget', package_url: 'pkg:npm/idget@1.5.0' }],
+  ['linked package', { package_url: 'pkg:npm/real@1.5.0' }],
+  ['linked version', { package_url: 'pkg:npm/widget@9.9.9' }],
   ['manifest root', { manifest: 'nested/package-lock.json' }],
   ['side', { change_type: 'removed' }],
 ])("an alias row with another %s than the lockfile's is a conflict", async (_name, changed) => {
@@ -857,6 +861,40 @@ test.each([
   const result = await withRows(aliased(), [row]);
   expect(result.gaps).toMatchObject([{ reason: 'conflict' }]);
   expect(result.comparison.sourceIds).toEqual([]);
+});
+
+test('an alias row is unsupported when any install of the alias is not from the registry', async () => {
+  const f = aliased();
+  for (const parent of ['a', 'z'])
+    lock(f, 'head').packages[`node_modules/${parent}/node_modules/widget`] = {
+      ...pkg('1.5.0', 'real'),
+      name: 'real',
+      ...(parent === 'a'
+        ? { resolved: 'git+https://example.test/real.git#' + 'a'.repeat(40) }
+        : {}),
+    };
+  const row = comparisonRow('added', 'widget', '1.5.0');
+  const plain = await withRows(f, []);
+  const result = await withRows(f, [row]);
+  expect(result.comparison).toMatchObject({ reasons: ['unsupported'], sourceIds: [] });
+  expect(result.gaps).toHaveLength(plain.gaps.length + 1);
+});
+
+test('a row for a package that is not from the registry is unsupported', async () => {
+  const f = fixture();
+  Object.assign(lock(f, 'head').packages['node_modules/widget'] as object, {
+    resolved: 'git+https://example.test/widget.git#' + 'a'.repeat(40),
+  });
+  const result = await withRows(f, [comparisonRow('added', 'widget', '1.5.0')]);
+  expect(result.comparison).toMatchObject({ reasons: ['unsupported'], sourceIds: [] });
+});
+
+test('a row for duplicate installs that links another package is a conflict', async () => {
+  const f = fixture();
+  for (const parent of ['a', 'b'])
+    lock(f, 'head').packages[`node_modules/${parent}/node_modules/x`] = pkg('1.0.0', 'x');
+  const result = await withRows(f, [comparisonRow('added', 'x', '1.0.0', 'pkg:npm/y@1.0.0')]);
+  expect(result.gaps).toMatchObject([{ reason: 'conflict' }]);
 });
 
 function jsonEntries(value: unknown): number {
