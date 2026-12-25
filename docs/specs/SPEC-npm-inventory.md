@@ -77,10 +77,11 @@ new lockfile format, dependency installation, or complete workspace resolution.
    assignments produce a scoped gap rather than a repository-root fallback.
 4. Read unchanged companion files when necessary. Use previous paths on the
    base side of a rename and current paths on the head side. A directory move
-   does not justify pairing unrelated package instances. D1's proven absence
-   is distinct from unavailability; generic 404s and failed reads cannot prove
+   does not justify pairing unrelated package instances. D1's proven absence is
+   distinct from unavailability; generic 404s and failed reads cannot prove
    additions or removals. Both required files absent on one side can establish
-   an added/removed root; an absent required companion on a present side is a gap.
+   an added/removed root; an absent required companion on a present side is a
+   gap.
 5. Keep D1's incomplete discovery visible even when every known npm root is
    readable, including base/merge-base divergence, file caps, and missing pages.
    It cannot prove that npm is absent or that all changed roots were found.
@@ -186,16 +187,9 @@ Declaration records reject `directRoles`; their `specifiers` keys already
 carry section membership on each side.
 Its non-null sides use this shape, separate from `NpmSide`:
 
-```ts
-type NpmDeclarationSide = {
-  root: string;
-  name: string;
-  specifiers: Partial<
-    Record<'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies', string>
-  >;
-  sourceId: string;
-};
-```
+````ts type NpmDeclarationSide = { root: string; name: string; specifiers:
+Partial< Record<'dependencies' | 'devDependencies' | 'peerDependencies' |
+'optionalDependencies', string> >; sourceId: string; }; ```
 
 `specifiers` is a nonempty closed map of the exact manifest entries for that
 package on that side. Preserve empty strings as declarations where npm allows
@@ -208,10 +202,10 @@ claims. It cites a base/head manifest file, never a corroborating comparison.
 
 Create one declaration record per changed root/package declaration map.
 Additions/removals have one null side; updates have both sides with different
-maps. A production-to-development move is one declaration update retaining
-both section maps. Unchanged declarations produce no declaration record.
-Within a root, a name change is a removal/addition rather than an assumed rename.
-Side root/name identity must agree across an update.
+maps. A production-to-development move is one declaration update retaining both
+section maps. Unchanged declarations produce no declaration record. Within a
+root, a name change is a removal/addition rather than an assumed rename. Side
+root/name identity must agree across an update.
 
 For example, changing `dependencies.widget` from `^1.0.0` to `^1.2.0` while
 locking `widget` at `1.5.0` on both sides produces one declaration update and
@@ -244,16 +238,16 @@ The T4 amendment must also:
 - Reject relationship proofs involving declaration records. They are manifest
   observations, not installed graph nodes or grouping anchors.
 
-The minimal T5 amendment partitions every declaration into one standalone
-unit, using the existing stable identity and unassessed-unit accounting.
-Keep declarations out of the resolved direct-anchor count and relationship
-search; their presence cannot create or suppress a resolved group. Project
-the declaration's name and ID to C3 without putting specifiers into
-`currentVersion` or `proposedVersion`. Its full maps remain in the packet.
-It contributes no evidence links, so C3 records no research gap or
+The minimal T5 amendment partitions every declaration into one standalone unit,
+using the existing stable identity and unassessed-unit accounting. Keep
+declarations out of the resolved direct-anchor count and relationship search;
+their presence cannot create or suppress a resolved group. Project the
+declaration's name and ID to C3 without putting specifiers into
+`currentVersion` or `proposedVersion`. Its full maps remain in the packet. It
+contributes no evidence links, so C3 records no research gap or
 `incompleteEvidence` for it; preserve its context references and ecosystem
-coverage limits. A declaration-only packet
-is not `empty_inventory`, and a complete inventory is not a completed assessment.
+coverage limits. A declaration-only packet is not `empty_inventory`, and a
+complete inventory is not a completed assessment.
 
 M2/O1 and provider integration must retain the basis and before/after
 declarations so they can be assessed and shown accurately. Their implementation
@@ -263,13 +257,14 @@ declaration-only edits. No C2 opt-in or disclosure permission is expanded.
 ## Comparison Reconciliation and Coverage
 
 Treat comparison records and supplied Dependabot text as untrusted
-corroboration. Match only when exact root, instance, side, and source attribution
-are established. Ambiguous matches stay unresolved. A comparison-only record
-can identify a discrepancy and a candidate for further immutable reads.
-Only emit a packet change once those reads establish the required file-backed
-side identities; otherwise retain the discrepancy as a coverage gap. It cannot
-turn failed immutable inventory into a complete one or duplicate a known change.
-Unattributable/conflicting entries retain explicit coverage limits.
+corroboration. Match only when exact root, instance, side, and source
+attribution are established. Ambiguous matches stay unresolved. A
+comparison-only record can identify a discrepancy and a candidate for further
+immutable reads. Only emit a packet change once those reads establish the
+required file-backed side identities; otherwise retain the discrepancy as a
+coverage gap. It cannot turn failed immutable inventory into a complete one or
+duplicate a known change. Unattributable/conflicting entries retain explicit
+coverage limits.
 
 An empty comparison, omission, permission 403, ambiguous 403, rate limit, or
 partial response never deletes file-derived changes. Preserve D1's fixed
@@ -352,9 +347,8 @@ outbound disclosure, publication, consumer adoption, or cutover.
 
 `src/evidence/npm.ts` exports the read-only collector:
 
-```ts
-collectNpmInventory(input: unknown, { session }: { session: GithubReadSession }): Promise<NpmInventoryResult>
-```
+```ts collectNpmInventory(input: unknown, { session }: { session:
+GithubReadSession }): Promise<NpmInventoryResult> ```
 
 Input contains a verified `binding`, canonical exact `roots`, trusted
 `configRevision` (`repository`, full `sha`), and required positive safe-integer
@@ -365,13 +359,13 @@ JSON containers. The input envelope is also bounded before binding parsing.
 The caller owns the D1 session's lifecycle and credentials.
 
 Results distinguish `invalid`, `obsolete`, fixed `unavailable` reasons, and
-`inventory`. An inventory carries the binding, changes, source table, normalized
-roots, scoped gaps, independent comparison availability/counts/source IDs, and
-npm coverage. Inventory results are detached and deeply frozen. Retention exhaustion
-omits snapshots and retains a fitting deterministic change prefix with explicit
-`budget` coverage; if no bounded envelope fits, no usable inventory is returned.
-This is independent of T4's hard `limit:packet.changes` record rejection, which
-never trims a packet.
+`inventory`. An inventory carries the binding, changes, source table,
+normalized roots, scoped gaps, independent comparison
+availability/counts/source IDs, and npm coverage. Inventory results are
+detached and deeply frozen. Retention exhaustion omits snapshots and retains a
+fitting deterministic change prefix with explicit `budget` coverage; if no
+bounded envelope fits, no usable inventory is returned. This is independent of
+T4's hard `limit:packet.changes` record rejection, which never trims a packet.
 
 Each normalized root side identifies its manifest and lock sources, declaration
 maps, installed-path nodes, and unresolved canonical paths. Nodes preserve exact
@@ -409,7 +403,7 @@ For documentation-only changes:
 npm run lint:md
 npm run format:check
 git diff --check
-```
+````
 
 For implementation verification:
 
@@ -424,9 +418,8 @@ git diff --check
 
 Run the focused collector, packet, unit, and mocked integration suites:
 
-```sh
-npm test -- --run src/evidence/npm.test.ts src/evidence/npm.integration.test.ts src/schema.test.ts src/units.test.ts
-```
+````sh npm test -- --run src/evidence/npm.test.ts
+src/evidence/npm.integration.test.ts src/schema.test.ts src/units.test.ts ```
 
 No build script exists; packaging remains A1. Record the exact shared revision,
 working-tree state, Node/npm versions, commands, outcomes, and omitted checks
@@ -459,7 +452,8 @@ checked 2026-12-21, this repository's lock root entry doesn't record it.
 
 1. A root gets no gap for `overrides` when all of these hold:
    - Both its base and head manifests have the field, and each value is an
-     object.
+     object. Every key in it, except `.`, names a package, and every nested
+     value is a string or an object.
    - The two values are equal, including the order of the keys at every
      level. npm uses the first key that matches an edge, so the same keys in
      another order can install something else.
@@ -468,11 +462,11 @@ checked 2026-12-21, this repository's lock root entry doesn't record it.
      `optionalDependencies`, and `peerDependencies` has the same entry for that
      name, or none, on both sides. npm replaces `$name` with that entry, so an
      equal `overrides` can still change meaning when the entry changes.
-2. Otherwise a root that has `overrides` on either side keeps the
-   `unsupported` gap. That covers a changed, added, or removed field, a value
-   that isn't an object, and a `$name` the root doesn't declare. If one side's
-   manifest is missing or couldn't be read, the side that has `overrides` keeps
-   its `unsupported` gap, besides the other side's own gap.
+2. Otherwise a root that has `overrides` on either side keeps the `unsupported`
+   gap. That covers a changed, added, or removed field, a value or key that
+   breaks the form in rule 1, and a `$name` the root doesn't declare. If one
+   side's manifest is missing or couldn't be read, the side that has
+   `overrides` keeps its `unsupported` gap, besides the other side's own gap.
 3. `workspaces`, `peerDependenciesMeta`, `bundleDependencies`, and
    `bundledDependencies` keep their gap, with or without `overrides`.
 4. Every other check stays: manifest and lock-root declarations must agree,
@@ -494,6 +488,14 @@ checked 2026-12-21, this repository's lock root entry doesn't record it.
 6. N1 hands N2 the set of names from rule 5 for each root, taken from both
    sides. A root that keeps the gap still isn't complete, so N2 forms no groups
    in it, as today.
+
+With one changed direct dependency, rule 5 doesn't stop a member from being
+grouped under it through edges that aren't overridden. If an unchanged direct
+dependency may also reach that member through an overridden edge, the group's
+note says that sharing is unknown; it doesn't leave sharing out.
+
+One ordinary case still fails on every run. If an override is `"foo": "$foo"`,
+any pull request that changes the root's own entry for `foo` keeps the gap.
 
 An addition or removal of a whole root has no second manifest to compare, so
 rule 2 applies and the gap stays.
@@ -519,7 +521,8 @@ both read 2026-12-24.
 - Equal overrides on both sides give complete npm coverage; the same fixture
   has a gap on `main`.
 - A changed value, a changed key order at the top level and in a nested object,
-  an added field, a removed field, and a non-object value each keep the gap.
+  an added field, a removed field, a non-object value, a key without a package
+  name, and a nested `null` each keep the gap.
 - With equal overrides and a `$name` value, a changed root entry for that name
   keeps the gap, an unchanged one doesn't, and an undeclared one keeps it.
 - With one side unreadable, the readable side's own gap for `package.json` is
@@ -533,6 +536,10 @@ both read 2026-12-24.
   and `other` are both changed direct dependencies and an override names `mid`,
   `other` gets no `unreachable` verdict for `child`, and `child` isn't grouped
   under `anchor`. An implementation that only drops the edge fails this.
+- With one changed direct dependency, and an unchanged one that reaches the
+  member through an overridden edge, the group's note says sharing is unknown.
+- A member left standalone because of an overridden edge isn't reported as a
+  spent budget, which is the reason given today for any unfinished traversal.
 
 ### Evidence
 
@@ -560,3 +567,4 @@ apply rules 2, 5, or 6, or check `$name` values.
 
 None. The full specification, eight-task plan, and autonomous execution in
 one PR are approved. Merge, adoption, and cutover remain separate gates.
+````

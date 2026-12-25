@@ -1,11 +1,11 @@
 # Spec: S2 Upstream Range Evidence
 
-Status: approved for execution, 2026-11-07. Supporting contract for `shared-review`
-in [the capability map](README.md), scoped to
-[issue #20: S2](https://github.com/andrewpucci/dependency-update-advisor/issues/20).
-This supplies research to the existing npm, Actions, and uv modules; it adds
-no capability-map module or dependency direction. Specification, planning,
-and execution approval remain separate gates.
+Status: approved for execution, 2026-11-07. Supporting contract for
+`shared-review` in [the capability map](README.md), scoped to [issue #20:
+S2](https://github.com/andrewpucci/dependency-update-advisor/issues/20). This
+supplies research to the existing npm, Actions, and uv modules; it adds no
+capability-map module or dependency direction. Specification, planning, and
+execution approval remain separate gates.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
@@ -358,17 +358,17 @@ CI merge SHA from the PR head. No build command exists yet; packaging is A1.
 
 Implemented locations:
 
-```text
-src/evidence/upstream.ts                 → validation, enrichment, fallback handoff
-src/evidence/upstream-read.ts            → bounded fixed-host reads and attribution
-src/evidence/upstream-github.ts          → immutable manifests, releases, comparisons
-src/evidence/upstream-actions.ts         → exact ref resolution and S1 version mappings
-src/evidence/upstream-range.ts           → contextual range and changelog fallbacks
-src/evidence/upstream-version.ts         → strict ecosystem version ordering
-src/evidence/upstream*.test.ts           → source, range, mapping, and failure fixtures
-src/evidence/upstream.integration.test.ts → real collector/S1/T4/T5/C3 integration
-tests/parity/upstream.ts                 → synthetic shared scenarios
-docs/specs/SPEC-upstream-evidence.md      → this supporting contract
+```text src/evidence/upstream.ts                 → validation, enrichment,
+fallback handoff src/evidence/upstream-read.ts            → bounded fixed-host
+reads and attribution src/evidence/upstream-github.ts          → immutable
+manifests, releases, comparisons src/evidence/upstream-actions.ts         →
+exact ref resolution and S1 version mappings src/evidence/upstream-range.ts
+→ contextual range and changelog fallbacks src/evidence/upstream-version.ts
+→ strict ecosystem version ordering src/evidence/upstream*.test.ts           →
+source, range, mapping, and failure fixtures
+src/evidence/upstream.integration.test.ts → real collector/S1/T4/T5/C3
+integration tests/parity/upstream.ts                 → synthetic shared
+scenarios docs/specs/SPEC-upstream-evidence.md      → this supporting contract
 ```
 
 Keep pure identity/range/projection logic apart from transport. Follow existing
@@ -1200,15 +1200,19 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
 
 2. Each tag this review checks for a version gets one outcome. All are kept, so
    a later one can't hide an earlier failure. The first four each need the
-   exact proof given here; everything else is `failed`.
+   exact proof given here; everything else is `failed`. A tag is _proven_ when
+   it leads to a commit whose manifest names this package and version, and it
+   hasn't moved. For the old version of an update that is all a tag needs: its
+   outcome is proven, no tag, other package, or `failed`, and its release isn't
+   read.
 
-   | Outcome       | What proves it                                                                                                                                                           |
-   | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-   | Notes         | Today's full proof: tag, commit, manifest, published release, unchanged tag.                                                                                             |
-   | No tag        | GitHub answered 404 for the tag itself, or the batched tag query answered that it's absent, in a repository just read as public.                                         |
-   | Other package | The tag led to a commit. Its manifest was read, matched its Git hash, and parsed, and has another name or version or no fixed one; or GitHub answered 404 for that file. |
-   | No notes      | The tag and manifest are proven and the tag hasn't moved. GitHub answered 404 for the release, or the release is a draft or has no text.                                 |
-   | `failed`      | Anything else.                                                                                                                                                           |
+   | Outcome       | What proves it                                                                                                                                                                             |
+   | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | Notes         | Today's full proof: tag, commit, manifest, published release, unchanged tag.                                                                                                               |
+   | No tag        | GitHub answered 404 for the tag itself, or the batched tag query answered that it's absent, in a repository just read as public.                                                           |
+   | Other package | The tag led to a commit. Its manifest was read, matched its Git hash, and parsed, and has another name or version, or lacks a fixed name or version; or GitHub answered 404 for that file. |
+   | No notes      | The tag is proven. GitHub answered 404 for the release, or the release is a draft or has no text.                                                                                          |
+   | `failed`      | Anything else.                                                                                                                                                                             |
 
    So these are all `failed`: a timeout, rate limit, refused permission, spent
    budget, or redirect; a body that isn't the expected JSON or doesn't match
@@ -1216,31 +1220,41 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    annotated tag; a moved tag; and a release whose identity contradicts its
    tag.
 
+   "No notes" costs one more request than today, because the tag has to be read
+   again after a missing release.
+
 3. The target is the new version, or the old one for a removal. The first line
    that applies decides the disposition:
-   1. A target tag has the outcome "notes": `reviewed`, or `clipped` if the
-      excerpt is shortened. Nothing else is needed, as today.
-   2. A complete comparison: `reviewed` or `clipped`, the same way.
-   3. Any deciding lookup failed: `failed`. The deciding lookups are the
-      registry metadata of every side the change has, the repository each side
-      names, the target's tags, and, when a comparison is needed, the base's
-      tags and the comparison.
-   4. A comparison that is only `limited`: `limited`.
-   5. Any target tag is "other package", and none is "no notes": `unlinked`.
-   6. Otherwise: `none`.
-4. A comparison is needed only for an update between two different versions,
-   when both name the same repository and directory and a target tag is proven.
-   An addition, a removal, an unchanged version, a repository that changed
-   between the versions, or an unproven target has none. Not needing one isn't
-   a failure, and neither is a base version whose tags are all "no tag" or
-   "other package". A comparison that was started ends as one of these:
+   1. A target tag has the outcome "notes" and they are kept whole: `reviewed`.
+   2. The comparison is complete and kept whole: `reviewed`.
+   3. Either was read in full but its excerpt is shortened: `clipped`.
+   4. Any deciding lookup failed: `failed`. The deciding lookups are the
+      registry metadata of every side the change has, the target's repository
+      and tags, and, when a comparison is needed, the old version's tags and
+      the comparison.
+   5. The comparison is `limited`: `limited`.
+   6. Any target tag is "other package", and none is "no notes": `unlinked`.
+   7. Otherwise: `none`.
 
-   | Result    | When                                                                                                                                                                                                          |
-   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Complete  | As today: `available`.                                                                                                                                                                                        |
-   | `limited` | Every page and commit message was read, but a file has no patch, the file list reaches `github.compareMaxFiles`, the head isn't a direct descendant of the base, or only the file list was too large to read. |
-   | Empty     | Every page was read and there is no commit message or patch, as for a downgrade. The target's own outcome decides.                                                                                            |
-   | `failed`  | Anything else, including a missing commit message, a failed page, and a tag that moved before the end.                                                                                                        |
+   Shortened notes don't skip the comparison, as today: a complete comparison
+   kept whole still makes the change `reviewed`.
+
+4. A comparison is needed only for an update between two different versions,
+   when both name the same usable repository and directory and a target tag is
+   proven. An addition, a removal, an unchanged version, or an unproven target
+   has none. Neither does an update whose old version names another repository
+   or no usable one; that repository isn't read. Not needing one isn't a
+   failure, and neither is a base version whose tags are all "no tag" or "other
+   package". A comparison that was started ends as the first of these that
+   applies:
+
+   | Result    | When                                                                                                                                                                                           |
+   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `failed`  | A page or commit message is missing, a response is corrupt or contradicts another, or a tag moved before the end. This holds even when a cause below applies too.                              |
+   | Complete  | As today: `available`.                                                                                                                                                                         |
+   | Empty     | Every page was read and there is no commit message or patch, as for a downgrade. The target's own outcome decides.                                                                             |
+   | `limited` | The only problems are these: a file has no patch, the file list reaches `github.compareMaxFiles`, the head isn't a direct descendant of the base, or only the file list was too large to read. |
+   | `failed`  | Anything else.                                                                                                                                                                                 |
 
    The last `limited` case is the
    [file-list overflow route](#compare-file-list-overflow-amendment). It is
@@ -1250,9 +1264,11 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
 5. The registry metadata, target release, and comparison stages decide. The
    in-range and changelog stages only add partial context, so nothing that
    happens in them changes the disposition:
-   - The member's evidence is saved once its disposition is known. If an
-     optional stage then stops, or its result doesn't fit the packet, only that
-     stage's evidence is dropped.
+   - If the evidence from a deciding stage doesn't fit the packet, the
+     disposition is `failed`, even though the lookup was answered.
+   - Otherwise the member's evidence is saved once its disposition is known. If
+     an optional stage then stops, or its result doesn't fit the packet, only
+     that stage's evidence is dropped.
    - If the reader stops in an optional stage, changes it hadn't reached have
      no disposition, so they are `failed`.
    - A stop of the upstream reader blocks success through the changes it left
@@ -1274,11 +1290,11 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
 7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none`
    can publish `success`. Its comment must not say plain "Complete": it says
    the lookups finished, how many packages have no reviewed notes, and how many
-   had notes read only in part (`clipped` and `limited`). Each such package
-   says which case applies, and its next action is to read the project's own
-   notes, not to rerun CI. For `none` it says: "No release with notes under the
-   tag names this review checks, in the repository the package names." It never
-   says the project published no notes.
+   had notes kept or read only in part (`clipped` and `limited`). Each such
+   package says which case applies, and its next action is to read the
+   project's own notes, not to rerun CI. For `none` it says: "No release with
+   notes under the tag names this review checks, in the repository the package
+   names." It never says the project published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
@@ -1295,10 +1311,11 @@ user's decision: success becomes reachable for packages whose notes nobody
 read. The amendment keeps the gate against failed lookups and removes it for
 answered ones. Approving it approves that reading, and these results of it:
 
-- **A wrong repository link can end as `none`.** The repository comes from the
-  package's own metadata. When it has none of the expected tags, nothing shows
-  whether the package really lives there. A publisher could name an unrelated
-  repository, and the review could still succeed, with the gap shown.
+- **A wrong repository link can end as `none` or `unlinked`.** The repository
+  comes from the package's own metadata. When it has none of the expected tags,
+  or has them for something else, nothing shows whether the package really
+  lives there. A publisher could name an unrelated repository, and the review
+  could still succeed, with the gap shown.
 - **`none` includes tag styles this spec doesn't check**, such as
   `name-v1.2.3`. The notes may exist.
 - **`incompleteEvidence: merge` now has more effect.** A repository with that
@@ -1308,9 +1325,19 @@ answered ones. Approving it approves that reading, and these results of it:
   file list this review couldn't fit.
 
 Some packages will still fail on every run, because their lookup is refused
-rather than answered: no repository in the metadata, one that isn't on public
-GitHub, a renamed repository, a private registry, and repository links written
-in forms the reader doesn't accept, such as `git://` or `git+ssh:`.
+rather than answered:
+
+- The new version's metadata names no repository, one that isn't on public
+  GitHub, or one that was renamed.
+- The repository link is written in a form the reader doesn't accept, such as
+  `git://` or `git+ssh:`.
+- A PyPI project labels its GitHub link with something other than `Source`,
+  `Source Code`, or `Repository`. This is ordinary: `urllib3` uses `Code` and
+  `attrs` uses `GitHub` (read 2026-12-24).
+- The package comes from a private registry, git, or a tarball, or its lock
+  entry has no integrity value.
+- The registry no longer has the old version. Its 404 is an answer, but it
+  counts as `failed`, because the version can't be identified.
 
 ### Alternatives considered
 
@@ -1375,6 +1402,10 @@ in forms the reader doesn't accept, such as `git://` or `git+ssh:`.
 - Every case that rule 2 lists as `failed` has a fixture that ends in
   `failure`, for the tag, manifest, and release reads where it can happen.
 - A manifest mismatch and a moved tag, both `conflict` today, end differently.
+- An update whose old tag is proven, whose target has no release, and whose
+  comparison has a file without a patch ends as `limited`.
+- Shortened notes with a complete comparison kept whole end as `reviewed`, with
+  the same verdict as on `main`; with no usable comparison, as `clipped`.
 - Two target tags, one failed and one with any answer but "notes", give
   `failed` in either order. One failed and one with notes give `reviewed`.
 - A failed metadata lookup on the old version alone gives `failed`, unless the
@@ -1382,8 +1413,14 @@ in forms the reader doesn't accept, such as `git://` or `git+ssh:`.
 - A downgrade whose comparison is empty ends by the target's own outcome.
 - Each `limited` cause in rule 4 has a fixture, and each differs from one where
   a page or a commit message is missing, which is `failed`.
-- An addition, a removal, an unchanged version, a changed repository, and an
-  old version without a tag each end by the target's own outcome.
+- An addition, a removal, an unchanged version, a changed repository, an
+  old version with no usable repository, and an old version without a tag each
+  end by the target's own outcome.
+- A comparison with both a `limited` cause and a moved tag is `failed`.
+- A packet overflow in the release or comparison stage, and a revert when the
+  packet is checked again, each give `failed`.
+- A target whose repository link is missing, or in a form or under a label the
+  reader doesn't accept, gives `failed`.
 - A stop and a packet overflow in the in-range and changelog stages each leave
   the member's disposition as it was. With no later change, the review can
   succeed; with one, that change is `failed`.
@@ -1403,6 +1440,7 @@ in forms the reader doesn't accept, such as `git://` or `git+ssh:`.
 - **Attestation and `gitHead` lookups.** Worth their own amendment: they add
   an endpoint and requests. Their data must be called registry-reported until
   signatures are verified. They would also narrow the wrong-link case.
+- More PyPI labels for a GitHub link; see decision 4.
 - Longer excerpts, new tag naming rules, following renamed repositories, other
   forms of repository link, and hosts other than GitHub.
 - Actions references. No Actions gap was measured here.
@@ -1419,6 +1457,9 @@ them.
 3. **Does a comparison that is only `limited` pass?** Recommended: yes
    (rule 4), because a rerun can't get more.
 4. **Does a package whose repository can't be used block?** Recommended: yes,
-   as `failed`. The reader can't tell a missing link from a refused one. No
-   change in #579 is in that case. If it turns out to be common, it would fail
-   those reviews on every run.
+   as `failed`, because the reader can't tell a missing link from a refused
+   one. #579 has no such change, but it only updates npm packages. On PyPI the
+   unread labels above make this ordinary, so a pull request that updates such
+   a package fails on every run, as it does today. Reading more labels would
+   fix most of that. It changes which links are trusted, so it needs its own
+   amendment.
