@@ -581,7 +581,7 @@ specification change runs `npm run lint:md`, `npm run format:check`, and
 
 ## Self Repository Reference Amendment
 
-**Status: draft, 2026-12-24.** Not approved for planning. It is approved
+**Status: draft, 2026-12-25.** Not approved for planning. It is approved
 separately from the
 [Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment).
 
@@ -606,10 +606,13 @@ failed on it.
 2. The path after `$/` follows the same rules as after `./`: no empty, `.`, or
    `..` segment, no backslash, and no colon. It also has no `@`, because GitHub
    says a `$/` reference must not carry a ref. A path that breaks a rule is
-   `malformed`, as today.
-3. Changing `./path` to `$/path`, or back, is local to local, so it records no
-   dependency change. A change between `$/` and an external reference accounts
-   for the external side, as `./` does today.
+   `malformed`, as today, and an expression stays `unsupported`. `./` keeps
+   today's rules, which allow `@`.
+3. `./path` and `$/path` with the same path are the same local reference when
+   steps are paired. Changing one to the other records no dependency change and
+   doesn't affect how the job's other steps pair. A change between `$/` and an
+   external reference accounts for the external side, as `./` does today. That
+   includes today's pairing gap when the job's other steps have no `id`.
 4. Nothing behind the path is read, as for `./`. A changed `action.yml` keeps
    its `unsupported` gap.
 
@@ -619,11 +622,18 @@ failed on it.
   complete Actions coverage. Both have a `malformed` gap on `main`.
 - `$/`, `$/../x`, `$/a//b`, and `$/a@v1` are each `malformed`. So is `$x/a`,
   which isn't this form.
-- Each transition in rule 3 has a fixture.
+- Each transition in rule 3 has a fixture. `./path` to `$/path` has two more, in
+  a job that also has an external step, with no step `id`. If the external step
+  is unchanged, no change is recorded. If it is updated, one paired `update` is.
+  Both have complete coverage. An implementation that compares the two paths as
+  written fails both.
 - An update to another action in the same file as a `$/` step stays a paired
   `update` with its exact refs.
 
 ### Self references: text this changes
 
-The "Local `./` reference" row in
-[Inputs and Immutable Reads](#inputs-and-immutable-reads) covers `$/` too.
+- The "Local `./` reference" row in
+  [Inputs and Immutable Reads](#inputs-and-immutable-reads) covers `$/` too.
+- [Occurrence Reconciliation and Determinism](#occurrence-reconciliation-and-determinism)
+  item 2: when steps pair by index, `./path` and `$/path` with the same path
+  count as the same.
