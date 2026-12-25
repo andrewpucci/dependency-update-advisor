@@ -339,9 +339,13 @@ function emit(state: State, from: ActionsSide | null, to: ActionsSide | null) {
     ),
   });
 }
+/**
+ * What a step must keep for steps to pair by index. `./path` and `$/path` are the same local
+ * reference; its `./` prefix keeps it apart from the external action `path` could spell.
+ */
 function signature(use: WorkflowUse | null) {
   if (use?.kind === 'external') return use.action;
-  if (use?.kind === 'local') return use.path;
+  if (use?.kind === 'local') return `./${use.path.slice(2)}`;
   return use?.kind ?? null;
 }
 function uniqueIds(steps: WorkflowStep[]) {

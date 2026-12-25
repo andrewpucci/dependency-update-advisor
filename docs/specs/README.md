@@ -272,8 +272,9 @@ By convention, specs are value-free: they cite a register entry as
   counts structure instead of formatting; implemented on `issue-151`, pending
   review and merge. A
   [self repository reference amendment](SPEC-actions-inventory.md#self-repository-reference-amendment)
-  is approved for planning, 2026-12-25, and not implemented: read
-  `uses: $/path` as a local reference.
+  is implemented by
+  [#594](https://github.com/andrewpucci/dependency-update-advisor/issues/594):
+  `uses: $/path` is read as a local reference.
 - [uv evidence](SPEC-uv-evidence.md) — approved for planning.
 - [Tested uv metadata](SPEC-uv-metadata.md) — U1 #17 and #152–#159
   implemented on `issue-17`, pending review and merge. The user approved the

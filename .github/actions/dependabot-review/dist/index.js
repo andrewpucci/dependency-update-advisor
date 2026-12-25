@@ -13992,7 +13992,8 @@ function use(value, budget, limits) {
 	need$5(typeof value === "string");
 	need$5(safeIdentity(value, limit("packet.identityBytes")));
 	need$5(!value.includes("${{") && !value.startsWith("docker:"), "unsupported");
-	if (value.startsWith("./")) {
+	if (value.startsWith("./") || value.startsWith("$/")) {
+		need$5(value.startsWith("./") || !value.includes("@"));
 		need$5(value.slice(2).split("/").every((s) => s && s !== "." && s !== ".." && !/[\\:]/u.test(s)));
 		return {
 			kind: "local",
@@ -32308,9 +32309,13 @@ function emit(state, from, to) {
 		}]))
 	});
 }
+/**
+* What a step must keep for steps to pair by index. `./path` and `$/path` are the same local
+* reference; its `./` prefix keeps it apart from the external action `path` could spell.
+*/
 function signature(use) {
 	if (use?.kind === "external") return use.action;
-	if (use?.kind === "local") return use.path;
+	if (use?.kind === "local") return `./${use.path.slice(2)}`;
 	return use?.kind ?? null;
 }
 function uniqueIds(steps) {

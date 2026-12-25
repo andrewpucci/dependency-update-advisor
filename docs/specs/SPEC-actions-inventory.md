@@ -168,7 +168,7 @@ Inventory these locations, retaining zero-based step indexes:
 | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `jobs[jobId].steps[index].uses`                                                            | External repository action, including repository subpaths.                                                                                |
 | `jobs[jobId].uses`                                                                         | External repository reusable workflow, with `stepIndex: null`.                                                                            |
-| Local `./` reference                                                                       | Recognized local reference; no external dependency record. Transitions to/from an external reference still account for the external side. |
+| Local `./` or `$/` reference                                                               | Recognized local reference; no external dependency record. Transitions to/from an external reference still account for the external side. |
 | Docker, dynamic, missing-ref, or otherwise uninterpretable reference, changed or unchanged | Explicit scoped `unsupported` or `malformed` gap; no fabricated repository/ref.                                                           |
 
 Do not traverse local action definitions, reusable-workflow dependencies, or
@@ -202,7 +202,8 @@ into diagnostics.
    job on both sides establishes step correspondence. Otherwise, steps
    correspond by index only when the job has the same step count on both
    sides and every index has the same action identity, or no `uses`, on both
-   sides; refs, comments, and other step fields are ignored. A ref-only
+   sides; refs, comments, and other step fields are ignored. `./path` and
+   `$/path` with the same path count as the same. A ref-only
    Dependabot bump therefore pairs as `update`. Index alone after an
    insertion/removal/reorder, display name, or identical action name in
    different jobs cannot establish pairing.
@@ -584,7 +585,8 @@ specification change runs `npm run lint:md`, `npm run format:check`, and
 **Status: approved for planning, 2026-12-25.** Drafted 2026-12-24 and revised
 2026-12-25 after two fresh-context reviews. The maintainer approved it in review
 of [#593](https://github.com/andrewpucci/dependency-update-advisor/pull/593).
-The plan needs its own approval, and nothing here is implemented yet. The
+It is implemented by
+[#594](https://github.com/andrewpucci/dependency-update-advisor/issues/594). The
 [Actions Tag List Amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
 was approved separately.
 
