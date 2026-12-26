@@ -4410,7 +4410,7 @@ const DEFINITIONS = [
 		maximum: "evidence.allocation.upstream.maxRequests"
 	}, "The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources. For Actions it counts the version tags on the recorded commit, not every release (Actions tag list amendment, #597).", {
 		protects: "Release and tag candidates from untrusted upstream data are bounded, so tag matching cannot grow requests or CPU without limit (requests and CPU).",
-		effect: "The candidate past the cap fails with reason budget; the upstream stage stops with that reason.",
+		effect: "For a package, the candidate past the cap fails with reason budget. For an Action, no candidate is read and that version is unknown with reason budget. Research goes on.",
 		test: "src/evidence/upstream-range.test.ts > range release candidates are counted up to the register cap and refused one past it"
 	}),
 	{
@@ -19482,9 +19482,10 @@ function linkTargets(header, rel) {
 }
 /**
 * The page a paged read's link header names as `rel`, or null when it names none. The link must be
-* `original` at that page, and `next` must be one page on. GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
-* its own repository read reported; a link by name is accepted too. A header that can't be read is
-* a conflict, because taking it as the last page would pass a partial list off as whole.
+* `original` at that page, and `next` must be one page on. GitHub addresses that page by
+* repository id (`/repositories/<id>/…`), so the id must be the one its own repository read
+* reported; a link by name is accepted too. A header that can't be read is a conflict, because
+* taking it as the last page would pass a partial list off as whole.
 */
 function githubPage(link, rel, original, repository, id) {
 	if (!link?.trim()) return null;
@@ -19896,7 +19897,7 @@ var Reader = class {
 	async githubData(t, url) {
 		const cached = t.resource === "ref" ? null : this.cached(url);
 		if (cached) return cached;
-		if (t.page !== void 0 && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
+		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
 		const response = await this.fetchBounded(url, {});
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
@@ -21631,7 +21632,7 @@ async function readTagList(reader, repository) {
 		}
 		if (!lookup.nextPage) return [...tags.values()];
 		const last = Math.max(lookup.lastPage ?? 0, page + 1);
-		requireUpstream(last <= reader.limits.maxPages, "budget");
+		requireUpstream(last <= limit("evidence.allocation.upstream.maxRequests"), "budget");
 		const pages = Array.from({ length: last - page }, (_, i) => target(page + 1 + i));
 		requireUpstream(reader.affords?.(pages, EXACT_TAG_READ) ?? true, "budget");
 	}
@@ -24384,7 +24385,6 @@ async function mapping(instance, side, observed, isTarget, reader) {
 	const tags = await versionTags(repository, observed.sha, reader);
 	requireUpstream(tags.length > 0, "missing");
 	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
-	await recheck(repository, observed, reader);
 	const { url, title, matched, note } = mappingProof(repository, chosen);
 	return {
 		draft: {
@@ -24603,6 +24603,7 @@ async function collectActionResearch(change, reader) {
 			});
 			const notesFailure = retainTargetRelease(side, mapped, research);
 			if (notesFailure) sideErrors.push(notesFailure);
+			if (research.status === "available") reader.hold?.(0);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);
 			sideErrors.push(reason);

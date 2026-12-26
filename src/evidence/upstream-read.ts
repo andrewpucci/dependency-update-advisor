@@ -352,9 +352,10 @@ function linkTargets(header: string, rel: 'next' | 'last'): string[] | null {
 }
 /**
  * The page a paged read's link header names as `rel`, or null when it names none. The link must be
- * `original` at that page, and `next` must be one page on. GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
- * its own repository read reported; a link by name is accepted too. A header that can't be read is
- * a conflict, because taking it as the last page would pass a partial list off as whole.
+ * `original` at that page, and `next` must be one page on. GitHub addresses that page by
+ * repository id (`/repositories/<id>/…`), so the id must be the one its own repository read
+ * reported; a link by name is accepted too. A header that can't be read is a conflict, because
+ * taking it as the last page would pass a partial list off as whole.
  */
 function githubPage(
   link: string | null,
@@ -854,7 +855,7 @@ class Reader {
   private async githubData(t: GithubUpstreamTarget, url: string) {
     const cached = t.resource === 'ref' ? null : this.cached(url);
     if (cached) return cached;
-    if (t.page !== undefined && ++this.pages > this.limits.maxPages)
+    if (t.page !== undefined && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages)
       throw new UpstreamFailure('budget', 'maxPages');
     const response = await this.fetchBounded(url, {});
     const parsed = JSON.parse(

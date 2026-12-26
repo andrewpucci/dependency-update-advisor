@@ -171,7 +171,8 @@ export async function readTagList(
     }
     if (!lookup.nextPage) return [...tags.values()];
     const last = Math.max(lookup.lastPage ?? 0, page + 1);
-    requireUpstream(last <= reader.limits.maxPages, 'budget');
+    // No run holds or can read more pages than this, so an absurd `last` builds no array.
+    requireUpstream(last <= limit('evidence.allocation.upstream.maxRequests'), 'budget');
     const pages = Array.from({ length: last - page }, (_, i) => target(page + 1 + i));
     requireUpstream(reader.affords?.(pages, EXACT_TAG_READ) ?? true, 'budget');
   }

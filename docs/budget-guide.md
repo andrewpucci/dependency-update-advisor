@@ -193,8 +193,9 @@ own rules, under [Workflow input](#workflow-input).
   `limits.githubRequests.upstream`. Lower it to spend less on matching releases
   in such repositories. For GitHub Actions it counts only the version tags on
   the updated commit, so it rarely matters there.
-- What happens when the review reaches it: The candidate past the cap fails with
-  reason budget; the upstream stage stops with that reason.
+- What happens when the review reaches it: For a package, the candidate past the
+  cap fails with reason budget. For an Action, no candidate is read and that
+  version is unknown with reason budget. Research goes on.
 
 ## Evidence time
 

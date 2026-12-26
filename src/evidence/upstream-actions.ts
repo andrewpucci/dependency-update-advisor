@@ -217,7 +217,6 @@ async function mapping(
   const tags = await versionTags(repository, observed.sha, reader);
   requireUpstream(tags.length > 0, 'missing');
   const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
-  await recheck(repository, observed, reader);
   const { url, title, matched, note } = mappingProof(repository, chosen);
   const draft: ActionMappingDraft = {
     tag: chosen.tag,
@@ -478,6 +477,8 @@ export async function collectActionResearch(
       });
       const notesFailure = retainTargetRelease(side, mapped, research);
       if (notesFailure) sideErrors.push(notesFailure);
+      // With notes there is no comparison, so the old side may use its request.
+      if (research.status === 'available') reader.hold?.(0);
     } catch (error) {
       const reason = upstreamFailureReason(error);
       sideErrors.push(reason);

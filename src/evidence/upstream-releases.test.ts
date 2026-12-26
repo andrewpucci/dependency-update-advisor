@@ -248,7 +248,11 @@ describe('readTagList', () => {
         { status, headers: links.length ? { link: links.join(', ') } : {} },
       );
     };
-    const opened = createUpstreamReader({ ...limits, maxRequests }, { fetch, now: () => 0, cache });
+    // As in a review, where a reader's page count is its request share.
+    const opened = createUpstreamReader(
+      { ...limits, maxRequests, maxPages: maxRequests },
+      { fetch, now: () => 0, cache },
+    );
     if (opened.kind !== 'ready') throw new Error('reader');
     return { reader: opened.reader, read };
   }
@@ -277,6 +281,13 @@ describe('readTagList', () => {
       expect(await rejectionReason(readTagList(reader, repository))).toBe(reason);
     },
   );
+
+  test('every listed tag is charged as work', async () => {
+    const { reader } = serve(pages(3));
+    let spent = 0;
+    await readTagList({ ...reader, spend: (amount) => void (spent += amount) }, repository);
+    expect(spent).toBe(6);
+  });
 
   test('a repeated name, on one page or two, is a conflict', async () => {
     const twice = serve([{ names: ['v1.0.0', 'v1.0.0'] }]);

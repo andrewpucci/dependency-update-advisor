@@ -863,6 +863,27 @@ describe('a refusal names the per-read limit behind it (#472)', () => {
     reader.close();
   });
 
+  test('a page the run already holds does not count against the page count', async () => {
+    const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 20 });
+    const answer = async () => Response.json([]);
+    const fetch = vi.fn(answer);
+    const open = (maxPages: number) => {
+      const opened = createUpstreamReader({ ...limits, maxPages }, { fetch, now: () => 0, cache });
+      if (opened.kind !== 'ready') throw new Error('reader');
+      return opened.reader;
+    };
+    const first = open(3);
+    for (const n of [1, 2, 3]) await first.read(page(n));
+    first.close();
+    fetch.mockClear();
+    const reader = open(1);
+    for (const n of [1, 2, 3, 4])
+      expect(await reader.read(page(n))).toMatchObject({ status: 'available' });
+    expect(await reader.read(page(5))).toMatchObject({ refusedBy: 'maxPages' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    reader.close();
+  });
+
   test('a repeated read of an oversized response names the same limit', async () => {
     const { reader, fetch } = setup(async () => Response.json(['x'.repeat(200)]), {
       maxResponseBytes: 100,

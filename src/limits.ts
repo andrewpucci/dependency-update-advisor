@@ -6731,7 +6731,7 @@ export const DEFINITIONS = [
       protects:
         'Release and tag candidates from untrusted upstream data are bounded, so tag matching cannot grow requests or CPU without limit (requests and CPU).',
       effect:
-        'The candidate past the cap fails with reason budget; the upstream stage stops with that reason.',
+        'For a package, the candidate past the cap fails with reason budget. For an Action, no candidate is read and that version is unknown with reason budget. Research goes on.',
       test: 'src/evidence/upstream-range.test.ts > range release candidates are counted up to the register cap and refused one past it',
     },
   ),

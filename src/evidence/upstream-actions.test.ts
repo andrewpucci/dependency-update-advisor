@@ -781,18 +781,91 @@ test('a tag without a release gives a version, no notes and a comparison', async
 });
 
 test('the proposed version is found first when the requests cover one side', async () => {
-  // The repository, both commits, the list, the proposed tag and its release, and the held
-  // comparison.
-  const { versions, lost, calls } = await reviewed({ maxRequests: 7 });
+  // The repository, both commits, the list, the proposed tag, and the held comparison.
+  const { versions, lost, research } = await reviewed({ maxRequests: 6 });
   expect(versions).toEqual([['head', '2.0.0']]);
   expect(lost).toEqual([['base', 'budget']]);
-  expect(calls).toHaveLength(6);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
   // The repository and one ref.
   const one = await reviewed({ maxRequests: 2 });
   expect(one.calls).toEqual(['', '/commits/' + sha]);
   const removal = await reviewed({ maxRequests: 5 }, 'removal');
   expect(removal.versions).toEqual([['base', '1.0.0']]);
   expect(removal.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+});
+
+test('the request held for the comparison is freed once the notes make it unneeded', async () => {
+  // The repository, both commits, the list, the proposed tag and its release, and the old tag.
+  const { versions, calls } = await reviewed({ maxRequests: 7 });
+  expect(versions).toEqual(bothVersions);
+  expect(calls).toHaveLength(7);
+});
+
+test('running short of requests never looks like a moved ref', async () => {
+  for (let maxRequests = 1; maxRequests <= 25; maxRequests++) {
+    const { lost, research } = await reviewed({ refs: movingTags, cached: false, maxRequests });
+    const reasons = [...lost.flat(), ...research.attempts.flatMap((a) => a.reasons)];
+    expect(reasons, `${maxRequests} requests`).not.toContain('conflict');
+  }
+});
+
+test.each([
+  ['a server error', () => Response.json({}, { status: 500 })],
+  ['a timeout', () => new Promise<Response>(() => {})],
+])('a recheck that fails with %s discards the version', async (_, fail) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    released: [],
+    cached: false,
+    requestTimeoutMs: 20,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      return compared && path === '/git/ref/tags/v2.0.0' ? fail() : undefined;
+    },
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+});
+
+test.each([
+  ['appears', () => Response.json({ ref: 'refs/heads/v2', object: { type: 'commit', sha } })],
+  ["can't be read", () => Response.json({}, { status: 500 })],
+])('a tag loses its version when a branch of the same name %s later', async (_, branch) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    refs: movingTags,
+    released: [],
+    cached: false,
+    // Enough for every uncached recheck, so none is skipped for lack of requests.
+    maxRequests: 50,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      return compared && path === '/git/ref/heads/v2' ? branch() : undefined;
+    },
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+});
+
+test('a second tag for the version is never used unproved', async () => {
+  const { mappings, calls } = await reviewed(
+    { tags: only('1.2.3', 'v1.2.3'), released: ['1.2.3'], ...limited('/git/ref/tags/1.2.3') },
+    'addition',
+  );
+  expect(calls).toContain('/git/ref/tags/1.2.3');
+  expect(mappings.map((m) => m.tag)).not.toContain('1.2.3');
+});
+
+test("a second tag's release is used when the first tag's can't be read", async () => {
+  const { mappings, research } = await reviewed(
+    {
+      tags: only('1.2.3', 'v1.2.3'),
+      released: ['1.2.3'],
+      answer: (path) =>
+        path === '/releases/tags/v1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+    'addition',
+  );
+  expect(mappings).toMatchObject([{ tag: '1.2.3', version: '1.2.3' }]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ title: '1.2.3' }] });
 });
 
 const limited = (refusedPath: string) => ({
