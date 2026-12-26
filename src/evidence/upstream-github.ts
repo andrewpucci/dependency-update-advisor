@@ -438,7 +438,8 @@ export async function targetAtTag(
       ? new AnsweredFailure(error.reason, error.answer, resolved.sha)
       : new UpstreamFailure(error.reason);
   }
-  // The run cache may answer this one, so whole notes cost no request beyond their fitted share.
+  // The run cache may answer this one, so a tag that moves while its notes are read isn't noticed: a
+  // stated limit, since asking again for every package with notes would outrun the request share.
   requireUpstream(await still(false), 'conflict');
   return { document, resolved };
 }

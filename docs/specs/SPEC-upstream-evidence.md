@@ -1246,7 +1246,16 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    tag.
 
    "No notes" costs one more request than today, because the tag has to be read
-   again after a missing release.
+   again after a missing release. That read, and the one of both tags at the
+   end of a comparison, asks GitHub again.
+
+   **A tag that moves while its notes are being read isn't noticed.** The
+   recheck after "notes" may use the answer this run already has, as today, so
+   the change can still end as `reviewed` or `clipped`. Asking GitHub again
+   would cost one more request for each package with notes, more than the
+   approved request share allows for a large group. The maintainer approved this
+   limit on 2026-12-25, after the review of
+   [#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615).
 
 3. The target is the new version, or the old one for a removal. The first line
    that applies decides the disposition:
@@ -1351,6 +1360,8 @@ answered ones. Approving it approves that reading, and these results of it:
   notes weren't read. Today the status would still fail.
 - **`limited` passes a comparison with parts missing**, including one whose
   file list this review couldn't fit.
+- **Notes can come from a tag that has since moved.** A tag that moves while its
+  notes are being read isn't noticed; see rule 2.
 
 Some packages will still fail on every run, because their lookup is refused
 rather than answered:
@@ -1445,6 +1456,9 @@ rather than answered:
   old version with no usable repository, and an old version without a tag each
   end by the target's own outcome.
 - A comparison with both a `limited` cause and a moved tag is `failed`.
+- When the target has no notes, its tag moving during the run gives `failed`,
+  and so does the old version's tag moving during the comparison. A target tag
+  that moves while its notes are being read doesn't.
 - A packet overflow in the release or comparison stage, and a revert when the
   packet is checked again, each give `failed`.
 - A target whose repository link is missing, or in a form or under a label the

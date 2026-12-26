@@ -1193,6 +1193,15 @@ test.each<[string, Record<string, Answer>, string, string]>([
   expect(review.next?.endsWith(" Read the project's own notes.")).toBe(true);
 });
 
+// A stated limit: this recheck may use the run's own answer (answered release lookups, rule 2).
+test('a tag that moves while its notes are being read is not noticed', async () => {
+  expect(await reviewWith({ [TAG]: movingTag('2.0.0', '2'.repeat(40)) })).toMatchObject({
+    outcome: 'complete',
+    status: 'success',
+    evidence: 'Required evidence: Complete.',
+  });
+});
+
 test.each<[string, Record<string, Answer>]>([
   // The run keeps each answer, so only a recheck that asks GitHub again can see these.
   [
