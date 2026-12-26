@@ -929,6 +929,7 @@ test('accepts an actual grouped decision brief at the T3 handoff', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!rendered.ok) throw new Error('render failed');

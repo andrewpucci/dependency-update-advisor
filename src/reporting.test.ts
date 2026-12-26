@@ -86,6 +86,7 @@ function emptyBrief() {
     records: [],
     analysisUnavailable: false,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: binding,
   };
 }
@@ -106,6 +107,22 @@ test('renders an attributable empty inventory without a merge verdict', () => {
     `https://github.com/example/consumer/commit/${input.binding.headSha}`,
   );
   expect(result.body).not.toMatch(/\bmerge\b/i);
+});
+
+test.each([
+  [
+    { stage: 'upstream', reason: 'rate_limit' },
+    'Upstream research did not finish (rate limit). Rerun CI later.',
+  ],
+  [
+    { stage: 'signals', reason: 'budget' },
+    "Package signal research did not finish (budget). Not checked within the review's limits; check manually: search the GitHub Advisory Database for each package.",
+  ],
+] as const)('an empty inventory is not complete when a stage stopped: %o', (stage, action) => {
+  const result = renderDecisionBrief({ ...emptyBrief(), unavailableStages: [stage] });
+  if (!result.ok) throw new Error('render failed');
+  expect(result.body).toContain('Required evidence: Incomplete; 0 changed updates');
+  expect(result.body).toContain(`**Next action:** ${action}\n`);
 });
 
 test('rejects a binding for a different reviewed head', () => {
@@ -172,6 +189,7 @@ test('reports every unavailable unit and configuration recovery', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -207,6 +225,7 @@ test("keeps each gap's member name on a one-unit queue item with several members
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error(`render failed: ${result.category}`);
@@ -283,6 +302,7 @@ test('keeps inventory-gap recovery beside configuration recovery when analysis i
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -309,6 +329,7 @@ test('shows a verified malware hold before unavailable analysis', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -382,6 +403,7 @@ test('merges a model blocker into the finding-backed hold it explains', async ()
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -493,6 +515,7 @@ test.each([false, true])(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     if (!result.ok) throw new Error('render failed');
@@ -534,6 +557,7 @@ test('labels each finding-backed hold with the member the finding is about', asy
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -582,6 +606,7 @@ test('renders assessed decision units without treating required evidence gaps as
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -665,6 +690,7 @@ test('renders assessed decision units without treating required evidence gaps as
         truncated: false,
       },
     ],
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!signals.ok) throw new Error('render failed');
@@ -758,6 +784,7 @@ test('distinguishes unchecked signals for same-name packages in different roots'
         truncated: false,
       })),
     ],
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -838,6 +865,7 @@ test('shows a failed exact-version license lookup without inventing license info
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -894,6 +922,7 @@ test('renders a validated actionable capability with local context and upstream 
     records: result.records,
     analysisUnavailable: result.analysisUnavailable,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: snapshot.inventory.packet.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -947,6 +976,7 @@ test('renders a validated actionable capability with local context and upstream 
       records,
       analysisUnavailable: result.analysisUnavailable,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: snapshot.inventory.packet.binding,
     }),
   ).toEqual({ ok: false, category: 'reference' });
@@ -1016,6 +1046,7 @@ test.each(['child-0', 'orbit'])(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -1080,6 +1111,7 @@ test('omits oversized optional assessment details with a visible notice', async 
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1124,6 +1156,7 @@ test('retains every unresolved action at exactly the comment limit and rejects o
       records,
       analysisUnavailable: true,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: input.inventory.packet.binding,
     };
   };
@@ -1204,6 +1237,7 @@ test('neutralizes external Markdown, HTML and GitHub autolinks in assessment tex
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1266,6 +1300,7 @@ test('maps every M2 failure category to its applicable recovery action', async (
       records,
       analysisUnavailable: true,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(result.ok).toBe(true);
@@ -1295,6 +1330,7 @@ test('rejects a merge outcome that contradicts the authoritative unresolved cove
       records: analysis.records,
       analysisUnavailable: true,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1335,6 +1371,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1385,6 +1422,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(boundary.ok).toBe(true);
@@ -1475,6 +1513,7 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1533,6 +1572,7 @@ test.each(['rejected', 'unattempted'] as const)(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -1598,6 +1638,7 @@ test('retains assessed and unresolved units together without recommending merge'
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1664,6 +1705,7 @@ test('rejects a policy summary that drops a required unit evidence gap', async (
       records: analysis.records,
       analysisUnavailable: false,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1695,6 +1737,7 @@ test('rejects a policy summary that drops unchecked optional signals', async () 
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1719,6 +1762,7 @@ test.each(['gaps', 'uncheckedSignals'] as const)(
         records: analysis.records,
         analysisUnavailable: analysis.analysisUnavailable,
         signalAttempts: scenario.result.attempts,
+        unavailableStages: [],
         signalBinding: scenario.result.binding,
       });
     expect(render(analysis.coverage).ok).toBe(true);
@@ -1804,6 +1848,7 @@ test('neutralizes hostile text in model follow-ups', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1872,6 +1917,7 @@ test('neutralizes hostile capability text while retaining its vetted source and 
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: snapshot.inventory.packet.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1947,6 +1993,7 @@ test('keeps a capability feature that starts with a list marker inside its list 
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: snapshot.inventory.packet.binding,
     });
     if (!rendered.ok) throw new Error('render failed');
@@ -2029,6 +2076,7 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -3281,6 +3329,7 @@ test('leaves a member with an attributable finding off its category checked line
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -3992,6 +4041,7 @@ test('keeps source titles on Package assessments reason citations', async () => 
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -4072,6 +4122,7 @@ test('keeps source titles on Reasons-not-to-merge citations', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');

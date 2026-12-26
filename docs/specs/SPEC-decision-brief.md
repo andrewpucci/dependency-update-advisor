@@ -96,6 +96,13 @@ is a planning choice.
    effective blockers before unresolved work. Do not imply approval for
    incomplete analysis or confuse review execution status with an advisory
    verdict.
+   - Amended ([Answered Release Lookup
+     Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
+     rule 8): evidence completeness comes from the same check as the status,
+     so they can't disagree. A research stage that stopped or returned nothing
+     counts, even when no unit has a gap and even in an empty inventory. The
+     next action then names that stage, unless a blocker, an unresolved unit,
+     an inventory gap, or a unit's evidence gap comes first.
 3. Show applicable sections in the approved order: Reasons not to merge,
    Decision queue, Decision coverage, Package assessments, Non-blocking
    follow-ups, New capabilities to adopt now, and lower-priority detail.

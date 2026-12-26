@@ -117,6 +117,7 @@ const assess = (
     evaluatedAt: dump.evaluatedAt,
     deadlineMs: NEVER,
     signalAttempts: dump.signalAttempts,
+    unavailableStages: [],
     model: { now, analyze },
   });
 

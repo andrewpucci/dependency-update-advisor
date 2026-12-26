@@ -10,6 +10,8 @@ import {
   type ModelUnavailableReason,
 } from './review.js';
 import { renderDecisionBrief } from './reporting.js';
+import { requiredEvidence } from './required-evidence.js';
+import type { UnavailableStage } from './research.js';
 import type { PacketResult } from './schema.js';
 import { formDecisionUnits, type DecisionCoverage } from './units.js';
 
@@ -32,24 +34,13 @@ export type AssessmentInput = Readonly<{
   config: ConfigResult;
   apiKey: string | null;
   evaluatedAt: number;
+  /** Research stages that stopped or returned nothing; they can make success impossible. */
+  unavailableStages: readonly UnavailableStage[];
   deadlineMs: number;
   signal?: AbortSignal;
   /** Replaces the model transport and clock; defaults to the platform fetch and monotonic clock. */
   model?: Readonly<{ now: () => number; analyze: typeof analyzeMistralBatch }>;
 }>;
-
-/**
- * Required evidence is complete only when nothing is unresolved and no inventory or per-unit gap
- * remains. This is the same condition the review body states, so the two cannot disagree.
- */
-function evidenceComplete(coverage: DecisionCoverage): boolean {
-  return (
-    coverage.outcome.kind !== 'decision_incomplete' &&
-    coverage.counts.unresolvedUnits === 0 &&
-    coverage.inventoryGaps.length === 0 &&
-    !coverage.policyProvenance.assessments.units.some((unit) => unit.gaps.length > 0)
-  );
-}
 
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 export async function assessReviewPacket(input: AssessmentInput): Promise<AssessmentResult> {
@@ -85,7 +76,8 @@ export async function assessReviewPacket(input: AssessmentInput): Promise<Assess
         analysisTiming,
       };
     }
-    const kind = evidenceComplete(result.coverage) ? 'complete' : 'incomplete-evidence';
+    const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
+    const kind = complete ? 'complete' : 'incomplete-evidence';
     return { kind, records: result.records, coverage: result.coverage, analysisTiming };
   } catch {
     return { kind: 'internal-failure', reason: 'analysis-exception' };
@@ -114,8 +106,6 @@ export type ReviewResult = Readonly<{
 export type ReviewInput = AssessmentInput &
   Readonly<{
     signalAttempts: readonly SignalAttempt[];
-    /** True when a research stage could not be established; success is then impossible. */
-    researchIncomplete?: boolean;
   }>;
 
 /**
@@ -142,6 +132,7 @@ export async function reviewPacket(input: ReviewInput): Promise<ReviewResult> {
       records: assessed.records,
       analysisUnavailable: false,
       signalAttempts: input.signalAttempts,
+      unavailableStages: input.unavailableStages,
       retryAfter: input.packet.retryAfter,
     } as never);
     if (!rendered.ok)
@@ -160,7 +151,7 @@ export async function reviewPacket(input: ReviewInput): Promise<ReviewResult> {
             analysisTiming: assessed.analysisTiming,
           };
     return {
-      kind: input.researchIncomplete ? 'incomplete-evidence' : assessed.kind,
+      kind: assessed.kind,
       body: rendered.body,
       ...(rendered.summary === undefined ? {} : { summary: rendered.summary }),
       analysisTiming: assessed.analysisTiming,

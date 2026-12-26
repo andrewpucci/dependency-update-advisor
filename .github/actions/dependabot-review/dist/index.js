@@ -30942,6 +30942,23 @@ async function boundedCall(batch, options, analyze, now) {
 	}
 }
 
+// src/required-evidence.ts
+/**
+* The one check of whether required evidence is complete (Answered Release Lookup Amendment,
+* rule 8). The status and the comment both use it, so they cannot disagree.
+*/
+function requiredEvidence(coverage, unavailableStages) {
+	const blockingGaps = coverage.policyProvenance.assessments.units.flatMap((unit, unitIndex) => unit.gaps.map((gap) => ({
+		unitIndex,
+		gap
+	})));
+	return {
+		complete: coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && blockingGaps.length === 0 && unavailableStages.length === 0,
+		blockingGaps,
+		blockingStages: unavailableStages
+	};
+}
+
 // src/reporting.ts
 /** Renderer-owned constant; describes shared defaults, not a consumer's settings. */
 const POLICY_GUIDE_URL = "https://github.com/andrewpucci/dependency-update-advisor/blob/main/docs/policy-guide.md";
@@ -31050,6 +31067,34 @@ function evidenceActions(reasons, categories, plural = false, retryAfter = null)
 	if (groups.has("untrusted")) actions.untrusted = "Source could not be trusted";
 	const manualGroups = MANUAL_GROUPS.flatMap((group) => actions[group] ?? []);
 	return [...ACTION_ORDER.filter((group) => !MANUAL_GROUPS.includes(group)).flatMap((group) => actions[group] ?? []), ...manualGroups.length ? [`${manualGroups.join("; ")}; ${manual}`] : []].join(" ");
+}
+/** Each research stage's name, and the evidence to check by hand when it could not finish. */
+const STAGES = {
+	upstream: {
+		label: "Upstream research",
+		categories: ["upstream", "installScript"]
+	},
+	advisories: {
+		label: "Advisory research",
+		categories: ["vulnerability"]
+	},
+	signals: {
+		label: "Package signal research",
+		categories: ["malware"]
+	},
+	revalidation: {
+		label: "The final evidence check",
+		categories: [
+			"upstream",
+			"vulnerability",
+			"malware",
+			"installScript"
+		]
+	}
+};
+function stageAction({ stage, reason }, retryAfter) {
+	const { label, categories } = STAGES[stage];
+	return `${label} did not finish (${readableLabel(reason)}). ${evidenceActions([reason], categories, true, retryAfter)}`;
 }
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -31342,7 +31387,7 @@ function recommendationText(outcome) {
 	if (outcome.verdict === "merge_with_followups") return "Merge with follow-ups.";
 	return "Merge.";
 }
-function nextAction({ input, summary, units, holds, modelHolds }, firstUnresolved) {
+function nextAction({ input, units, holds, modelHolds, evidence }, firstUnresolved) {
 	const { inventoryGaps, outcome } = input.coverage;
 	if (outcome.kind === "advice" && outcome.verdict === "do_not_merge") return text(holds[0]?.finding?.remediation[0] ?? modelHolds[0]?.blocker.remediation[0] ?? "");
 	if (firstUnresolved) {
@@ -31350,8 +31395,10 @@ function nextAction({ input, summary, units, holds, modelHolds }, firstUnresolve
 		return input.analysisUnavailable && inventoryGaps.length ? `${text(inventoryGaps[0].nextActions[0] ?? "")} ${action}` : action;
 	}
 	if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? "");
-	const firstGapIndex = summary.units.findIndex((unit) => unit.gaps.length > 0);
-	if (firstGapIndex >= 0) return evidenceGap(units[firstGapIndex], summary.units[firstGapIndex].gaps[0].sourceId, input.retryAfter ?? null);
+	const [firstGap] = evidence.blockingGaps;
+	if (firstGap) return evidenceGap(units[firstGap.unitIndex], firstGap.gap.sourceId, input.retryAfter ?? null);
+	const [firstStage] = evidence.blockingStages;
+	if (firstStage) return stageAction(firstStage, input.retryAfter ?? null);
 	const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
 	if (firstFollowup) return text(firstFollowup.description);
 	return "Review the evidence, then merge.";
@@ -31372,9 +31419,8 @@ function attributionLines(input, binding) {
 	return [`Reviewed head: [${binding.headSha}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${input.generatedAt}`];
 }
 function headerLines(r) {
-	const { input, binding, summary } = r;
-	const { counts, inventoryGaps, outcome } = input.coverage;
-	const incomplete = input.analysisUnavailable || counts.unresolvedUnits > 0 || inventoryGaps.length > 0 || summary.units.some((unit) => unit.gaps.length > 0);
+	const { input, binding, evidence } = r;
+	const { outcome } = input.coverage;
 	const firstUnresolved = input.records.find((record) => record.state.state !== "assessed");
 	const next = nextAction(r, firstUnresolved);
 	if (!next) throw new RenderFailure("content");
@@ -31382,7 +31428,7 @@ function headerLines(r) {
 		...metadataLines(input, binding),
 		`**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? " Analysis is unavailable." : ""}`,
 		`**Next action:** ${next}${input.analysisUnavailable && outcome.kind === "advice" && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ""}`,
-		`Required evidence: ${incomplete ? "Incomplete." : "Complete."}`,
+		`Required evidence: ${evidence.complete ? "Complete." : "Incomplete."}`,
 		"",
 		...attributionLines(input, binding)
 	];
@@ -31792,6 +31838,7 @@ function renderNonempty(input, binding) {
 		binding,
 		units,
 		summary,
+		evidence: requiredEvidence(input.coverage, input.unavailableStages),
 		...collectHolds(input, units, summary)
 	};
 	validateHolds(r);
@@ -31820,13 +31867,15 @@ function renderDecisionBrief(input) {
 			ok: false,
 			category: "content"
 		};
+		const { complete, blockingStages } = requiredEvidence(input.coverage, input.unavailableStages);
+		const next = complete ? "No dependency action is needed." : stageAction(blockingStages[0], input.retryAfter ?? null);
 		const body = [
 			...metadataLines(input, binding),
 			"No dependency changes to review.",
 			"",
-			"**Next action:** No dependency action is needed.",
+			`**Next action:** ${next}`,
 			"",
-			"Required evidence: Complete; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.",
+			`Required evidence: ${complete ? "Complete" : "Incomplete"}; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.`,
 			"",
 			...attributionLines(input, binding)
 		].join("\n");
@@ -31846,13 +31895,6 @@ function renderDecisionBrief(input) {
 }
 
 // src/assessment.ts
-/**
-* Required evidence is complete only when nothing is unresolved and no inventory or per-unit gap
-* remains. This is the same condition the review body states, so the two cannot disagree.
-*/
-function evidenceComplete(coverage) {
-	return coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && !coverage.policyProvenance.assessments.units.some((unit) => unit.gaps.length > 0);
-}
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 async function assessReviewPacket(input) {
 	if (!input.config.ok) return {
@@ -31891,8 +31933,9 @@ async function assessReviewPacket(input) {
 			reason: modelUnavailableReason(result.records[0]?.category),
 			analysisTiming
 		};
+		const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
 		return {
-			kind: evidenceComplete(result.coverage) ? "complete" : "incomplete-evidence",
+			kind: complete ? "complete" : "incomplete-evidence",
 			records: result.records,
 			coverage: result.coverage,
 			analysisTiming
@@ -31930,6 +31973,7 @@ async function reviewPacket(input) {
 			records: assessed.records,
 			analysisUnavailable: false,
 			signalAttempts: input.signalAttempts,
+			unavailableStages: input.unavailableStages,
 			retryAfter: input.packet.retryAfter
 		});
 		if (!rendered.ok) return rendered.category === "size" ? {
@@ -31948,7 +31992,7 @@ async function reviewPacket(input) {
 			analysisTiming: assessed.analysisTiming
 		};
 		return {
-			kind: input.researchIncomplete ? "incomplete-evidence" : assessed.kind,
+			kind: assessed.kind,
 			body: rendered.body,
 			...rendered.summary === void 0 ? {} : { summary: rendered.summary },
 			analysisTiming: assessed.analysisTiming
@@ -41176,7 +41220,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 				evaluatedAt: input.evaluationTime,
 				deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
 				signalAttempts: researched.signalAttempts,
-				researchIncomplete: researched.unavailable.length > 0,
+				unavailableStages: researched.unavailable,
 				signal,
 				model: input.model
 			})), droppedOptional);

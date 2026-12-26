@@ -2309,6 +2309,7 @@ async function renderResearched(
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: result.signalAttempts,
+    unavailableStages: result.unavailable,
     signalBinding: result.packet.binding,
   });
 }

@@ -7,6 +7,8 @@ import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { ResolvedReference } from './analysis/validation.js';
 import { limit } from './limits.js';
 import { evidenceGaps } from './policy.js';
+import { requiredEvidence, type RequiredEvidence } from './required-evidence.js';
+import type { ResearchStage, UnavailableStage } from './research.js';
 import type { EvidenceReason, PacketSource } from './schema.js';
 
 export type DecisionBriefInput = Readonly<{
@@ -17,6 +19,8 @@ export type DecisionBriefInput = Readonly<{
   records: readonly UnitRecord[];
   analysisUnavailable: boolean;
   signalAttempts: readonly SignalAttempt[];
+  /** Research stages that stopped or returned nothing. */
+  unavailableStages: readonly UnavailableStage[];
   signalBinding: ReviewBinding;
   /** The packet's `retryAfter`, passed by assessment; it must equal the packet's own value. */
   retryAfter?: string | null;
@@ -193,6 +197,22 @@ function evidenceActions(
     ),
     ...(manualGroups.length ? [`${manualGroups.join('; ')}; ${manual}`] : []),
   ].join(' ');
+}
+
+/** Each research stage's name, and the evidence to check by hand when it could not finish. */
+const STAGES: Record<ResearchStage, Readonly<{ label: string; categories: readonly string[] }>> = {
+  upstream: { label: 'Upstream research', categories: ['upstream', 'installScript'] },
+  advisories: { label: 'Advisory research', categories: ['vulnerability'] },
+  signals: { label: 'Package signal research', categories: ['malware'] },
+  revalidation: {
+    label: 'The final evidence check',
+    categories: ['upstream', 'vulnerability', 'malware', 'installScript'],
+  },
+};
+
+function stageAction({ stage, reason }: UnavailableStage, retryAfter: string | null): string {
+  const { label, categories } = STAGES[stage];
+  return `${label} did not finish (${readableLabel(reason)}). ${evidenceActions([reason], categories, true, retryAfter)}`;
 }
 
 type EvidenceLink = DecisionUnit['evidenceLinks'][number];
@@ -620,6 +640,7 @@ type Review = Readonly<{
   summary: Summary;
   holds: ReturnType<typeof collectHolds>['holds'];
   modelHolds: ReturnType<typeof collectHolds>['modelHolds'];
+  evidence: RequiredEvidence;
 }>;
 type Hold = Review['holds'][number];
 type ModelHold = Review['modelHolds'][number];
@@ -699,7 +720,7 @@ function recommendationText(outcome: DecisionCoverage['outcome']): string {
 }
 
 function nextAction(
-  { input, summary, units, holds, modelHolds }: Review,
+  { input, units, holds, modelHolds, evidence }: Review,
   firstUnresolved?: UnitRecord,
 ): string {
   const { inventoryGaps, outcome } = input.coverage;
@@ -712,13 +733,11 @@ function nextAction(
       : action;
   }
   if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? '');
-  const firstGapIndex = summary.units.findIndex((unit) => unit.gaps.length > 0);
-  if (firstGapIndex >= 0)
-    return evidenceGap(
-      units[firstGapIndex],
-      summary.units[firstGapIndex].gaps[0].sourceId,
-      input.retryAfter ?? null,
-    );
+  const [firstGap] = evidence.blockingGaps;
+  if (firstGap)
+    return evidenceGap(units[firstGap.unitIndex], firstGap.gap.sourceId, input.retryAfter ?? null);
+  const [firstStage] = evidence.blockingStages;
+  if (firstStage) return stageAction(firstStage, input.retryAfter ?? null);
   const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
   if (firstFollowup) return text(firstFollowup.description);
   return 'Review the evidence, then merge.';
@@ -745,13 +764,8 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
 }
 
 function headerLines(r: Review): string[] {
-  const { input, binding, summary } = r;
-  const { counts, inventoryGaps, outcome } = input.coverage;
-  const incomplete =
-    input.analysisUnavailable ||
-    counts.unresolvedUnits > 0 ||
-    inventoryGaps.length > 0 ||
-    summary.units.some((unit) => unit.gaps.length > 0);
+  const { input, binding, evidence } = r;
+  const { outcome } = input.coverage;
   const firstUnresolved = input.records.find((record) => record.state.state !== 'assessed');
   const next = nextAction(r, firstUnresolved);
   if (!next) throw new RenderFailure('content');
@@ -759,7 +773,7 @@ function headerLines(r: Review): string[] {
     ...metadataLines(input, binding),
     `**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? ' Analysis is unavailable.' : ''}`,
     `**Next action:** ${next}${input.analysisUnavailable && outcome.kind === 'advice' && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ''}`,
-    `Required evidence: ${incomplete ? 'Incomplete.' : 'Complete.'}`,
+    `Required evidence: ${evidence.complete ? 'Complete.' : 'Incomplete.'}`,
     '',
     ...attributionLines(input, binding),
   ];
@@ -1277,7 +1291,14 @@ function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): Deci
   const units = input.coverage.inventory.units;
   const summary = input.coverage.policyProvenance.assessments;
   validateSignals(input);
-  const r: Review = { input, binding, units, summary, ...collectHolds(input, units, summary) };
+  const r: Review = {
+    input,
+    binding,
+    units,
+    summary,
+    evidence: requiredEvidence(input.coverage, input.unavailableStages),
+    ...collectHolds(input, units, summary),
+  };
   validateHolds(r);
   const head = [
     ...headerLines(r),
@@ -1334,13 +1355,17 @@ export function renderDecisionBrief(input: DecisionBriefInput): DecisionBriefRes
       )
     )
       return { ok: false, category: 'content' };
+    const { complete, blockingStages } = requiredEvidence(input.coverage, input.unavailableStages);
+    const next = complete
+      ? 'No dependency action is needed.'
+      : stageAction(blockingStages[0], input.retryAfter ?? null);
     const body = [
       ...metadataLines(input, binding),
       'No dependency changes to review.',
       '',
-      '**Next action:** No dependency action is needed.',
+      `**Next action:** ${next}`,
       '',
-      'Required evidence: Complete; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.',
+      `Required evidence: ${complete ? 'Complete' : 'Incomplete'}; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.`,
       '',
       ...attributionLines(input, binding),
     ].join('\n');
