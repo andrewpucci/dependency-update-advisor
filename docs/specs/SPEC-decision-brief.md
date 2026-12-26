@@ -108,7 +108,8 @@ is a planning choice.
      every blocking one. When only such gaps remain, the evidence line never
      says plain "Complete". It says the lookups finished, how many packages
      have no reviewed notes, and how many have notes kept or read only in
-     part; a package counts once, by name. A stop of the upstream reader that
+     part. A package counts once, by name: one with versions in both groups
+     counts as having no reviewed notes. A stop of the upstream reader that
      left every change decided doesn't count either, and Decision coverage
      reports it.
 3. Show applicable sections in the approved order: Reasons not to merge,

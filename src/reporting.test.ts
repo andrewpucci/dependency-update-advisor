@@ -2631,7 +2631,12 @@ test('counts each package without reviewed notes, or with part of them, once by 
   );
 });
 
-test('two changes of one package without notes are counted as one package', async () => {
+test.each([
+  ['none', 'none', 'no reviewed notes'],
+  ['none', 'clipped', 'no reviewed notes'],
+  ['limited', 'unlinked', 'no reviewed notes'],
+  ['clipped', 'limited', 'notes kept or read only in part'],
+] as const)('two versions of a package, %s and %s, count once as %s', async (first, second, as) => {
   const { render } = await renderLargeInventory();
   const twins = render.coverage.inventory.packet.changes.filter(
     (change) => changeName(change) === 'child-0',
@@ -2643,10 +2648,12 @@ test('two changes of one package without notes are counted as one package', asyn
     .flatMap((change, index) => (changeName(change) === 'child-0' ? [index] : []));
   const { body } = await renderLargeInventory({
     evidence: (index, category) =>
-      category === 'upstream' && indexes.includes(index) ? upstreamGap('none') : null,
+      category === 'upstream' && indexes.includes(index)
+        ? upstreamGap(index === indexes[0] ? first : second)
+        : null,
   });
   expect(headerOf(body, 'Required evidence: ')).toBe(
-    'Required evidence: Lookups finished, but 1 package has no reviewed notes.',
+    `Required evidence: Lookups finished, but 1 package has ${as}.`,
   );
 });
 
@@ -4752,7 +4759,7 @@ test('the decision digest at the change cap fits the comment beside the largest 
       EVIDENCE_REASONS.join(', ').length +
       Math.max(...answeredTexts),
   ).toBeLessThanOrEqual(nextAction);
-  // The longest evidence line: every change counted on both sides.
+  // No evidence line is longer than one with every change counted on both sides.
   const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
   const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes and ${changes} packages have notes kept or read only in part.`;
   expect(evidence.length).toBeGreaterThan(0);

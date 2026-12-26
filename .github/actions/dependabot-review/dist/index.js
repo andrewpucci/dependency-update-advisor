@@ -24853,10 +24853,9 @@ function upstreamDisposition(lookups) {
 	const { available, metadataRead, release, comparison } = lookups;
 	if (available) return "reviewed";
 	const tags = release?.tags ?? [];
-	const has = (outcome, reads = tags) => reads.some((read) => read.outcome === outcome);
+	const has = (outcome) => tags.some((read) => read.outcome === outcome);
 	if (has("notes") || comparison?.comparison === "complete") return "clipped";
-	const compared = comparison?.tags ?? [];
-	if (!metadataRead || !tags.length || has("failed") || has("failed", compared) || moved(tags, compared) || comparison?.comparison === "failed") return "failed";
+	if (!metadataRead || !tags.length || has("failed") || moved(tags, comparison?.tags ?? []) || comparison?.comparison === "failed") return "failed";
 	if (comparison?.comparison === "limited") return "limited";
 	return has("other_package") && !has("no_notes") ? "unlinked" : "none";
 }
@@ -31475,7 +31474,8 @@ function attributionLines(input, binding) {
 }
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
-* success, but they never read as plain "Complete": their packages are counted, once by name.
+* success, but they never read as plain "Complete": their packages are counted, once by name. One
+* with versions in both groups counts as having no reviewed notes, the larger gap.
 */
 function evidenceState({ evidence, units }) {
 	const { complete, answeredGaps } = evidence;
@@ -31488,6 +31488,7 @@ function evidenceState({ evidence, units }) {
 		if (!member) throw new RenderFailure("reference");
 		(answered === "clipped" || answered === "limited" ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
 	}
+	for (const name of without) partly.delete(name);
 	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
 	return `Lookups finished, but ${listOf([...without.size ? [`${have(without.size)} no reviewed notes`] : [], ...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []])}.`;
 }

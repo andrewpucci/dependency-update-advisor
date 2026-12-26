@@ -49,18 +49,16 @@ export function upstreamDisposition(lookups: DecidingLookups): UpstreamDispositi
   const { available, metadataRead, release, comparison } = lookups;
   if (available) return 'reviewed';
   const tags = release?.tags ?? [];
-  const has = (outcome: TagRead['outcome'], reads = tags) =>
-    reads.some((read) => read.outcome === outcome);
+  const has = (outcome: TagRead['outcome']) => tags.some((read) => read.outcome === outcome);
   // Read in full but not kept whole, so only the excerpt is shortened.
   if (has('notes') || comparison?.comparison === 'complete') return 'clipped';
-  const compared = comparison?.tags ?? [];
   if (
     !metadataRead ||
     // No tag was read, so the repository itself could not be.
     !tags.length ||
     has('failed') ||
-    has('failed', compared) ||
-    moved(tags, compared) ||
+    // This also covers a tag whose read failed only in the comparison stage.
+    moved(tags, comparison?.tags ?? []) ||
     comparison?.comparison === 'failed'
   )
     return 'failed';

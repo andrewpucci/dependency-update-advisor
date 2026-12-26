@@ -1308,6 +1308,10 @@ describe('how a comparison ended', () => {
 
   test.each<[string, PagedComparison]>([
     ['a missing page', { ...three, total: 150, failAt: 100 }],
+    [
+      'a later page refused by the page budget',
+      { ...three, total: 150, readerLimits: { ...ROOMY, maxPages: 1 } },
+    ],
     ['a missing commit message', { ...three, identity: { total_commits: 4, ahead_by: 4 } }],
     [
       'an unread first commit',

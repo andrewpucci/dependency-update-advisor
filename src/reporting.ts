@@ -791,7 +791,8 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
 
 /**
  * How complete the required evidence is. Answered lookups that found nothing usable do not block
- * success, but they never read as plain "Complete": their packages are counted, once by name.
+ * success, but they never read as plain "Complete": their packages are counted, once by name. One
+ * with versions in both groups counts as having no reviewed notes, the larger gap.
  */
 function evidenceState({ evidence, units }: Review): string {
   const { complete, answeredGaps } = evidence;
@@ -805,6 +806,7 @@ function evidenceState({ evidence, units }: Review): string {
     const kept = answered === 'clipped' || answered === 'limited';
     (kept ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
   }
+  for (const name of without) partly.delete(name);
   const have = (count: number) => `${plural(count, 'package')} ${count === 1 ? 'has' : 'have'}`;
   const counts = [
     ...(without.size ? [`${have(without.size)} no reviewed notes`] : []),

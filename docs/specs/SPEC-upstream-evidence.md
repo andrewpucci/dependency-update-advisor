@@ -1324,14 +1324,15 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    verdict still limits the recommendation; by default that is
    `merge_with_followups`. No release text is attributed to an `unlinked`
    package.
-7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none`
-   can publish `success`. Its comment must not say plain "Complete": it says
-   the lookups finished, how many packages have no reviewed notes, and how many
-   had notes kept or read only in part (`clipped` and `limited`). Each such
-   package says which case applies, and its next action is to read the
-   project's own notes, not to rerun CI. For `none` it says: "No release with
-   notes under the tag names this review checks, in the repository the package
-   names." It never says the project published no notes.
+7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none` can
+   publish `success`. Its comment must not say plain "Complete": it says the
+   lookups finished, how many packages have no reviewed notes, and how many had
+   notes kept or read only in part (`clipped` and `limited`). A package with
+   versions in both groups counts once, as having no reviewed notes. Each such
+   package says which case applies, and its next action is to read the project's
+   own notes, not to rerun CI. For `none` it says: "No release with notes under
+   the tag names this review checks, in the repository the package names." It
+   never says the project published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
