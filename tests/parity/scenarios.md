@@ -119,25 +119,27 @@ T4 validation, and T5 units. Every addition retains a null base side and its
 own identity, including when the comparison is empty, omits additions, or
 returns a permission, rate-limit, or unknown 403.
 
-Additional variants cover declaration-only edits, mixed-ecosystem gaps, and
-the combined 128/129-record boundary. They exercise inventory and unit handoff,
-without claiming live transport, completed assessments, publication, or parity
-with the full historical PR.
+Additional variants cover declaration-only edits, mixed-ecosystem gaps, and the
+combined boundary at `limit:packet.changes` records and one more. They exercise
+inventory and unit handoff, without claiming live transport, completed
+assessments, publication, or parity with the full historical PR.
 
 ## Approved T4 Large-PR Limit
 
-The [T4 packet contract](../../docs/specs/SPEC-review-packet.md) caps the complete
-inventory at 128 changes across all ecosystems. The user approved hard rejection
-above that bound, including a grouped PR like #307, as an intentional parity
-difference. The isolated packet validator returns a `budget` failure with no
-usable partial packet; it never trims the inventory to fit.
+The [T4 packet contract](../../docs/specs/SPEC-review-packet.md) caps the
+complete inventory at `limit:packet.changes` across all ecosystems. The user
+approved hard rejection above that bound as an intentional parity difference.
+#307 was over the default then; the
+[Change Default Amendment](../../docs/specs/SPEC-limit-register.md#change-default-amendment)
+has since raised it. The isolated packet validator returns a `budget` failure
+with no usable partial packet; it never trims the inventory to fit.
 
 W2 must turn that failure into the existing failed current-head status while
-leaving the prior managed comment unchanged. T4 tests cover exact 128-change
-acceptance, 129-change rejection, and preservation of the synthetic 20 unpaired
-additions within the limit. They do not verify W2 writes or certify the full
-historical #307 inventory. Supporting larger packets requires a reviewed
-contract change; adoption and cutover gates remain in force.
+leaving the prior managed comment unchanged. T4 tests cover acceptance at
+exactly the limit, rejection of one change more, and preservation of the
+synthetic 20 unpaired additions within the limit. They do not verify W2 writes
+or certify the full historical #307 inventory. Supporting larger packets
+requires a reviewed contract change; adoption and cutover gates remain in force.
 
 ### Over-Cap Dependabot Bumps: PRs #115 to #118 and #120
 
@@ -147,11 +149,12 @@ measured this repository's Dependabot PRs
 and [#120](https://github.com/andrewpucci/dependency-update-advisor/pull/120)
 offline from their lockfiles. Their `vite-plus` and `@vitest` bumps churn
 platform-specific optional binaries, giving 143 changes for #116–#118, 144 for
-#115, and 157 for #120: each over `limit:packet.changes`. No W2 npm, snapshot,
-or session limit binds first.
+#115, and 157 for #120: each over the default of `limit:packet.changes` at the
+time. No W2 npm, snapshot, or session limit binds first.
 
-Like #307, these are deliberate rejections and are out of scope. N2 returns
-`unavailable` with reason `budget` before any registry read, and the npm
+Like #307, these were deliberate rejections and out of scope. Since the Change
+Default Amendment raised the default, all five are under it. Over the limit, N2
+returns `unavailable` with reason `budget` before any registry read, and the npm
 collector gap names `packet.changes` and the measured count. The demand
 measurement reports that cap instead of a generic incomplete run.
 [The N2 tests](../../src/evidence/npm-graph.test.ts) cover exact

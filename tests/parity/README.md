@@ -163,10 +163,11 @@ The adjacent U2 suites in `src/evidence/uv-*.test.ts` cover exact variants,
 declaration mapping, project versus requested extras, source/marker separation,
 scoped gaps, same-side paths, prose corroboration, and work/retention limits.
 `uv.integration.test.ts` passes actual D1 read results through U1 and U2, then
-assembles real T4 packets and T5 units beside the existing npm/Actions collectors.
-It checks independent comparison failures, zero-change uv failures, nested and
-renamed roots, revision 3/5 empty extras, the memberless prose-conflict fallback,
-and acceptance at 128 combined records versus rejection at 129.
+assembles real T4 packets and T5 units beside the existing npm/Actions
+collectors. It checks independent comparison failures, zero-change uv failures,
+nested and renamed roots, revision 3/5 empty extras, the memberless
+prose-conflict fallback, and acceptance at `limit:packet.changes` combined
+records versus rejection of one more.
 
 Synthetic downstream-only research/assessment records exercise packet and unit
 behavior. U2 itself leaves research unavailable; these records do not claim live
@@ -192,11 +193,12 @@ unsupported Actions subpaths, additions/removals and declaration-only changes.
 Only unrelated malware coverage is explicit synthetic S3 scaffolding; it does
 not certify S3, model analysis, workflow publication, adoption or cutover.
 
-The 128/129 combined-change fixture uses N1 and N2 relationship output before
-lifecycle enrichment to isolate S2's change ceiling. Other mixed fixtures use
-full N2 lifecycle enrichment. No collected finding is dropped to fit. A full
-packet with 128 changes may independently exceed the existing source/byte caps;
-the boundary fixture does not claim that all such packets fit every ceiling.
+The combined-change fixture at and over `limit:packet.changes` uses N1 and N2
+relationship output before lifecycle enrichment to isolate S2's change ceiling.
+Other mixed fixtures use full N2 lifecycle enrichment. No collected finding is
+dropped to fit. A full packet at that limit may independently exceed the
+existing source/byte caps; the boundary fixture does not claim that all such
+packets fit every ceiling.
 
 ## S1 Advisory Fixtures
 
@@ -210,10 +212,12 @@ The fixture set covers proposed high/critical vulnerabilities, complete empty
 queries, fixed claims with both sides, comparison 403s, SHA applicability,
 withdrawal/severity handling, duplicate/conflicting facts, bounded pagination,
 stream/time/work/retention failures, additions/removals/declarations, grouped
-transitive findings, and 128 versus 129 combined changes. Missing proof remains
-unknown. Synthetic proof scaffolding is not evidence of live public-identity
-or Actions mapping acquisition. See the [S1 handoff](../../docs/specs/SPEC-advisory-lookup.md#implemented-interface-and-handoff)
-and [verification #181](https://github.com/andrewpucci/dependency-update-advisor/issues/181)
+transitive findings, and combined changes at versus over `limit:packet.changes`.
+Missing proof remains unknown. Synthetic proof scaffolding is not evidence of
+live public-identity or Actions mapping acquisition. See the
+[S1 handoff](../../docs/specs/SPEC-advisory-lookup.md#implemented-interface-and-handoff)
+and
+[verification #181](https://github.com/andrewpucci/dependency-update-advisor/issues/181)
 for the implemented scope and remaining integration gates.
 
 ## M1 Analysis Fixtures
