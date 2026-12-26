@@ -1456,6 +1456,21 @@ test.each([
   expect(detailsFor(graph, 'child')).not.toContain('budget');
 });
 
+test('with one changed direct dependency, a member behind an overridden edge says so', async () => {
+  const input = await graphFixture();
+  const detail = (...names: string[]) =>
+    detailsFor(inventoryGraph(overriding(input, ...names)), 'child');
+  expect(detail('child')).toContain('an npm override applies');
+  expect(detail('child')).not.toContain('No supported immutable path');
+});
+
+test('an override the search never meets does not explain a missing path', async () => {
+  const input = await onBothSides({}, { anchor: '^1' }, { anchor: {} });
+  const detail = detailsFor(inventoryGraph(overriding(input, 'child')), 'child');
+  expect(detail).toContain('No supported immutable path');
+  expect(detail).not.toContain('an npm override applies');
+});
+
 test('a search that spends its budget says so, even past an overridden edge', async () => {
   const input = overriding(
     await onBothSides(

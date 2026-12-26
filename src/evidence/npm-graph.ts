@@ -284,10 +284,20 @@ function eligible(inventory: Inventory, member: Resolved): Resolved | Observatio
   if (anchors.length !== 1) return anchors.length ? 'multiple_direct_changes' : 'no_direct_change';
   return roots(anchors[0]).length === 1 ? anchors[0] : 'multiple_roots';
 }
-function pathTo(graph: SideGraph, start: NpmSide, end: NpmSide, spend: () => void) {
+/** The shortest canonical path, or why there is none. */
+function pathTo(
+  graph: SideGraph,
+  start: NpmSide,
+  end: NpmSide,
+  spend: () => void,
+): NpmSide[] | Observation {
   // First discovery keeps the shortest canonical parent; paths are rebuilt only on success.
   const queue = [start],
     parents = new Map<string, NpmSide | null>([[start.lockPath, null]]);
+  let overridden = false;
+  const onOverridden = () => {
+    overridden = true;
+  };
   for (let i = 0; i < queue.length; i++) {
     spend();
     const step = queue[i],
@@ -298,14 +308,14 @@ function pathTo(graph: SideGraph, start: NpmSide, end: NpmSide, spend: () => voi
       return path;
     }
     if (!node) continue;
-    for (const target of supportedTargets(graph, step.lockPath, node, spend)) {
+    for (const target of supportedTargets(graph, step.lockPath, node, spend, { onOverridden })) {
       if (!parents.has(target.lockPath)) {
         parents.set(target.lockPath, step);
         queue.push(target);
       }
     }
   }
-  return undefined;
+  return overridden ? 'overridden_edge' : 'missing_relationship';
 }
 function proofFor(
   inventory: Inventory,
@@ -322,7 +332,7 @@ function proofFor(
   const root = inventory.roots.find((r) => r.root === end.root);
   if (root?.[side].state !== 'present') return 'snapshot_missing';
   const path = pathTo(sideGraph(root, side), start, end, spend);
-  if (!path) return 'missing_relationship';
+  if (typeof path === 'string') return path;
   if (path.length > packetLimits().pathInstances) return 'path_limit';
   return {
     fromId: anchor.id,
@@ -347,7 +357,7 @@ function reachFrom(
     spend();
     const node = own(graph.snapshot.packages, queue[i].lockPath);
     if (!node) continue;
-    for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, follow)) {
+    for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, { follow })) {
       if (!seen.has(target.lockPath)) {
         seen.add(target.lockPath);
         queue.push(target);

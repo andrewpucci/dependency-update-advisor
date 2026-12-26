@@ -32895,9 +32895,15 @@ function expand$1(graph, path, node, spend, note, follow = false) {
 	}
 	return found.sort((a, b) => nodeKey(a) < nodeKey(b) ? -1 : nodeKey(a) > nodeKey(b) ? 1 : 0);
 }
-/** Supported dependency targets when a caller needs a path but not absence diagnostics. */
-function supportedTargets(graph, path, node, spend, follow = false) {
-	return expand$1(graph, path, node, spend, () => void 0, follow);
+/**
+* Supported dependency targets when a caller needs a path but not absence diagnostics;
+* `onOverridden` hears of each overridden edge it skips.
+*/
+function supportedTargets(graph, path, node, spend, { follow = false, onOverridden } = {}) {
+	const note = (limit) => {
+		if (limit === OVERRIDDEN) onOverridden?.();
+	};
+	return expand$1(graph, path, node, spend, note, follow);
 }
 /**
 * Breadth-first closure from one anchor instance, with every skipped edge classified. A missing
@@ -34015,8 +34021,13 @@ function eligible(inventory, member) {
 	if (anchors.length !== 1) return anchors.length ? "multiple_direct_changes" : "no_direct_change";
 	return roots(anchors[0]).length === 1 ? anchors[0] : "multiple_roots";
 }
+/** The shortest canonical path, or why there is none. */
 function pathTo$1(graph, start, end, spend) {
 	const queue = [start], parents = /* @__PURE__ */ new Map([[start.lockPath, null]]);
+	let overridden = false;
+	const onOverridden = () => {
+		overridden = true;
+	};
 	for (let i = 0; i < queue.length; i++) {
 		spend();
 		const step = queue[i], node = own(graph.snapshot.packages, step.lockPath);
@@ -34026,11 +34037,12 @@ function pathTo$1(graph, start, end, spend) {
 			return path;
 		}
 		if (!node) continue;
-		for (const target of supportedTargets(graph, step.lockPath, node, spend)) if (!parents.has(target.lockPath)) {
+		for (const target of supportedTargets(graph, step.lockPath, node, spend, { onOverridden })) if (!parents.has(target.lockPath)) {
 			parents.set(target.lockPath, step);
 			queue.push(target);
 		}
 	}
+	return overridden ? "overridden_edge" : "missing_relationship";
 }
 function proofFor$1(inventory, member, spend) {
 	const anchor = eligible(inventory, member);
@@ -34043,7 +34055,7 @@ function proofFor$1(inventory, member, spend) {
 	const root = inventory.roots.find((r) => r.root === end.root);
 	if (root?.[side].state !== "present") return "snapshot_missing";
 	const path = pathTo$1(sideGraph(root, side), start, end, spend);
-	if (!path) return "missing_relationship";
+	if (typeof path === "string") return path;
 	if (path.length > packetLimits().pathInstances) return "path_limit";
 	return {
 		fromId: anchor.id,
@@ -34064,7 +34076,7 @@ function reachFrom(graph, starts, spend, follow = false) {
 		spend();
 		const node = own(graph.snapshot.packages, queue[i].lockPath);
 		if (!node) continue;
-		for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, follow)) if (!seen.has(target.lockPath)) {
+		for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, { follow })) if (!seen.has(target.lockPath)) {
 			seen.add(target.lockPath);
 			queue.push(target);
 		}

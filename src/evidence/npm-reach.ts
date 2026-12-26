@@ -117,15 +117,21 @@ function expand(
   }
   return found.sort((a, b) => (nodeKey(a) < nodeKey(b) ? -1 : nodeKey(a) > nodeKey(b) ? 1 : 0));
 }
-/** Supported dependency targets when a caller needs a path but not absence diagnostics. */
+/**
+ * Supported dependency targets when a caller needs a path but not absence diagnostics;
+ * `onOverridden` hears of each overridden edge it skips.
+ */
 export function supportedTargets(
   graph: SideGraph,
   path: string,
   node: NpmNode,
   spend: () => void,
-  follow = false,
+  { follow = false, onOverridden }: { follow?: boolean; onOverridden?: () => void } = {},
 ) {
-  return expand(graph, path, node, spend, () => undefined, follow);
+  const note = (limit: ReachLimit) => {
+    if (limit === OVERRIDDEN) onOverridden?.();
+  };
+  return expand(graph, path, node, spend, note, follow);
 }
 /**
  * Breadth-first closure from one anchor instance, with every skipped edge classified. A missing

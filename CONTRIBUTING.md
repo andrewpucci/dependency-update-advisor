@@ -256,7 +256,7 @@ config set some limits: a JSON object of settings by their config field, such
 as:
 
 ```sh
-MEASURE_SETTINGS='{"limits.coverage.packetChanges": 160}' MEASURE_SCALE=10 MEASURE_CORPUS=.context/demand-corpus.json GITHUB_TOKEN=<read token> npm run measure:demand
+MEASURE_SETTINGS='{"limits.coverage.packetChanges": 256}' MEASURE_SCALE=10 MEASURE_CORPUS=.context/demand-corpus.json GITHUB_TOKEN=<read token> npm run measure:demand
 ```
 
 The settings are held to the production bounds before anything runs: a field

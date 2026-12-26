@@ -1219,6 +1219,15 @@ test.each<[string, object, object, boolean]>([
   }
 });
 
+test.each(['toString', 'constructor', '__proto__'])(
+  'a $name override naming the undeclared %s keeps the gap',
+  async (name) => {
+    const manifest = { overrides: { a: '$' + name } };
+    const result = await withManifests(manifest, manifest);
+    expect(result.gaps).toEqual([manifestGap('base'), manifestGap('head')]);
+  },
+);
+
 test.each(['base', 'head'] as const)(
   'overrides keep their own gap when the %s manifest cannot be read',
   async (unreadable) => {
