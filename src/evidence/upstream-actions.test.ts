@@ -877,7 +877,7 @@ test.each<[string, string, ReviewOptions]>([
 });
 
 test('a released tag that leads to another commit leaves the version unknown', async () => {
-  const { mappings, lost } = await reviewed(
+  const { mappings, lost, research } = await reviewed(
     {
       tags: { 'v1.2.3': sha, '1.2.3': other },
       listed: { '1.2.3': sha },
@@ -887,6 +887,9 @@ test('a released tag that leads to another commit leaves the version unknown', a
   );
   expect(mappings).toEqual([]);
   expect(lost).toEqual([['head', 'conflict']]);
+  // It is refused when it is read, not accepted and then dropped by the final recheck, which a rate
+  // limit would skip.
+  expect(research.attempts.map((a) => a.outcome)).toEqual(['unavailable']);
 });
 
 test("a second tag's release is used when the first tag's can't be read", async () => {
