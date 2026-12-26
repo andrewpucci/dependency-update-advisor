@@ -21999,6 +21999,11 @@ async function collectTargetRelease(target, reader) {
 	result.reasons = [...new Set(result.reasons)];
 	return result;
 }
+/** Records a problem and whether it leaves the comparison `limited` or `failed`. */
+function problem(state, end, reason) {
+	state.reasons.add(reason);
+	if (end === "failed") state.failed = true;
+}
 const FULL_SHA = /^[a-f\d]{40}$/u;
 function comparisonIdentity$2(data, base, state) {
 	requireUpstream(isPlainObject(data.base_commit) && data.base_commit.sha === base.sha, "conflict");
@@ -22009,7 +22014,11 @@ function comparisonIdentity$2(data, base, state) {
 	requireUpstream(state.mergeBase === null || state.mergeBase === data.merge_base_commit.sha, "conflict");
 	state.mergeBase = data.merge_base_commit.sha;
 	state.forward = data.status === "ahead" && data.behind_by === 0 && data.ahead_by === state.total && data.merge_base_commit.sha === base.sha;
-	if (!state.forward) state.reasons.add("unsupported");
+	const behind = (data.status === "diverged" || data.status === "behind") && Number(data.behind_by) > 0;
+	const consistent = state.forward || behind || data.status === "identical";
+	if (state.status !== null && state.status !== data.status) state.failed = true;
+	state.status = data.status;
+	if (!state.forward) problem(state, consistent ? "limited" : "failed", "unsupported");
 }
 function comparisonCommits(data, state) {
 	requireUpstream(Array.isArray(data.commits));
@@ -22025,7 +22034,8 @@ function comparisonCommits(data, state) {
 function comparisonFiles(data, state) {
 	requireUpstream(Array.isArray(data.files));
 	state.filesComplete = data.files.length < limit("github.compareMaxFiles") && data.files.every((file) => isPlainObject(file) && upstreamText(file.filename) && typeof file.patch === "string");
-	if (!state.filesComplete) state.reasons.add("truncated");
+	const listed = data.files.every((file) => isPlainObject(file) && upstreamText(file.filename) && ["string", "undefined"].includes(typeof file.patch));
+	if (!state.filesComplete) problem(state, listed ? "limited" : "failed", "truncated");
 	state.patches = data.files.filter((file) => isPlainObject(file) && typeof file.filename === "string" && typeof file.patch === "string").map((file) => file.filename + "\n" + file.patch);
 }
 /** A full commit SHA, or `malformed` (#472, item 4.2). */
@@ -22104,7 +22114,7 @@ async function readEarliest(repository, head, state, reader) {
 			message: data.message
 		};
 	} catch (error) {
-		state.reasons.add(upstreamFailureReason(error));
+		problem(state, "failed", upstreamFailureReason(error));
 	}
 }
 /** The commits kept, in comparison order: the first commit read another way comes first. */
@@ -22124,7 +22134,9 @@ async function comparisonPages(repository, base, head, reader) {
 		filesComplete: false,
 		filesDropped: false,
 		earliest: null,
-		reasons: /* @__PURE__ */ new Set()
+		status: null,
+		reasons: /* @__PURE__ */ new Set(),
+		failed: false
 	};
 	let complete = false;
 	try {
@@ -22151,19 +22163,26 @@ async function comparisonPages(repository, base, head, reader) {
 		});
 		complete = true;
 	} catch (error) {
-		state.reasons.add(upstreamFailureReason(error));
+		problem(state, "failed", upstreamFailureReason(error));
 	}
-	if (state.filesDropped) state.reasons.add("budget");
+	if (state.filesDropped) problem(state, "limited", "budget");
 	if (!complete) {
-		if (state.filesDropped && state.valid) state.reasons.add("truncated");
+		if (state.filesDropped && state.valid) problem(state, "failed", "truncated");
 		return state;
 	}
 	if (state.filesDropped && state.valid) await readEarliest(repository, head, state, reader);
 	const commits = orderedCommits(state);
-	if (commits.length !== state.total) state.reasons.add("truncated");
+	if (commits.length !== state.total) problem(state, "failed", "truncated");
 	const headKnown = !state.filesDropped || state.earliest !== null || state.messages.has(head.sha);
-	if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) state.reasons.add("conflict");
+	if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) problem(state, "failed", "conflict");
 	return state;
+}
+function comparisonEnd(state) {
+	if (state.failed || !state.valid) return "failed";
+	if (!state.reasons.size) return "complete";
+	const read = !state.filesDropped;
+	const content = [...orderedCommits(state).map(([, message]) => message), ...state.patches];
+	return read && !content.some((text) => text.trim()) ? "empty" : "limited";
 }
 /** The compare source's notes, ahead of the messages so a cut excerpt keeps them (#472, item 7). */
 function droppedFileNotes(state) {
@@ -22204,6 +22223,7 @@ async function collectExactComparison(repository, base, head, reader) {
 	return {
 		status,
 		reasons,
+		comparison: comparisonEnd(state),
 		sources: usable ? [{
 			kind: "compare",
 			url,
@@ -22272,14 +22292,50 @@ async function resolvePackageVersion(target, repo, reader) {
 function packageTags(target, repo) {
 	return repo.directory ? [target.name + "@" + target.version] : ["v" + target.version, target.version];
 }
+/**
+* Whether two versions of a package can have a comparison at all: they differ, and both name the
+* same usable repository and directory. An unusable target repository is a failure, not this.
+*/
+function comparable(base, head) {
+	if (base.version === head.version) return false;
+	let after;
+	try {
+		after = repositoryCandidate(head.metadata);
+	} catch {
+		return true;
+	}
+	try {
+		const before = repositoryCandidate(base.metadata);
+		return before.repository === after.repository && before.directory === after.directory;
+	} catch (error) {
+		return !(error instanceof UpstreamFailure || invalidUrl(error));
+	}
+}
+/** The proven tag, or a throw that first says whether every tag was answered. */
+function provenTag(read, onAnswered) {
+	if (read.proven) return read.proven;
+	if (read.tags.every((tag) => tag.outcome !== "failed")) onAnswered();
+	throw new UpstreamFailure(read.failure);
+}
 async function collectPackageComparison(base, head, reader) {
+	let comparison = comparable(base, head) ? "failed" : "unneeded";
+	let tags = [];
+	const unneeded = () => {
+		comparison = "unneeded";
+	};
 	try {
 		requireUpstream(base.ecosystem === head.ecosystem && base.name === head.name && base.version !== head.version, "unsupported");
 		const before = repositoryCandidate(base.metadata), after = repositoryCandidate(head.metadata);
 		requireUpstream(before.repository === after.repository && before.directory === after.directory, "conflict");
 		await publicRepository(before.repository, reader);
-		const to = await resolvePackageVersion(head, after, reader), from = await resolvePackageVersion(base, before, reader);
+		const target = await packageVersionTags(head, after, reader);
+		tags = target.tags;
+		const to = provenTag(target, unneeded);
+		const previous = await packageVersionTags(base, before, reader);
+		const from = provenTag(previous, unneeded);
 		const compared = await collectExactComparison(before.repository, from, to, reader);
+		const oldTagFailed = previous.tags.some((tag) => tag.outcome === "failed");
+		const end = compared.comparison;
 		try {
 			for (const endpoint of [from, to]) {
 				const check = await resolveUpstreamRef(before.repository, "tags/" + endpoint.ref, reader);
@@ -22291,12 +22347,16 @@ async function collectPackageComparison(base, head, reader) {
 				head: {
 					sha: to.sha,
 					ref: to.ref
-				}
+				},
+				tags,
+				comparison: oldTagFailed && end !== "complete" ? "failed" : end
 			};
 		} catch (error) {
 			const reason = upstreamFailureReason(error);
 			return {
 				...compared,
+				tags,
+				comparison: "failed",
 				status: compared.sources.length ? "partial" : "unavailable",
 				reasons: [.../* @__PURE__ */ new Set([...compared.reasons, reason])],
 				sources: compared.sources.map((doc) => ({
@@ -22320,6 +22380,8 @@ async function collectPackageComparison(base, head, reader) {
 			status: "unavailable",
 			reasons: [reason],
 			sources: [],
+			tags,
+			comparison,
 			attempts: [{
 				stage: "compare",
 				target: base.version + "..." + head.version,

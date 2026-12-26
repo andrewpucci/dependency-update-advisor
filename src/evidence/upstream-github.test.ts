@@ -806,11 +806,11 @@ function pagedComparison({
             ahead_by: total,
             behind_by: 0,
             total_commits: total,
-            ...(typeof identity === 'function' ? identity(start) : identity),
             commits,
             ...(start === 0
               ? { files: [{ filename: 'index.js', patch: '+change'.padEnd(patchBytes, '.') }] }
               : {}),
+            ...(typeof identity === 'function' ? identity(start) : identity),
           },
           next
             ? {
@@ -1262,6 +1262,204 @@ describe('a comparison whose first page does not fit at one commit (#472)', () =
     expect(f.sizes()).toEqual([100, 1, 1]);
     expect(f.objectReads()).toEqual([]);
     f.reader.close();
+  });
+});
+
+describe('how a comparison ended', () => {
+  const end = async (paged: PagedComparison) => {
+    const f = pagedComparison({ readerLimits: ROOMY, ...paged });
+    const { comparison, status } = await f.compare();
+    f.reader.close();
+    return [comparison, status];
+  };
+  const three = { total: 3, messageBytes: 300 };
+  const diverged = {
+    status: 'diverged',
+    behind_by: 2,
+    merge_base_commit: { sha: 'e'.repeat(40) },
+  };
+  const files = (list: unknown[]) => ({
+    ...three,
+    identity: (start: number) => (start === 0 ? { files: list } : {}),
+  });
+  const patched = { filename: 'index.js', patch: '+change' };
+
+  test('complete when nothing is missing', async () => {
+    expect(await end(three)).toEqual(['complete', 'available']);
+  });
+
+  test.each<[string, PagedComparison]>([
+    ['a file without a patch', files([{ filename: 'image.png' }, patched])],
+    [
+      'a file list at the cap',
+      files(Array.from({ length: limit('github.compareMaxFiles') }, () => patched)),
+    ],
+    ['a head that does not descend from the base', { ...three, identity: diverged }],
+    ['a file list too large to read', { ...three, patchBytes: OVERFLOWING_PATCH }],
+  ])('%s alone is limited, and failed once anything is missing', async (_, paged) => {
+    // The large file list needs room for this many files.
+    const room = { ...ROOMY, maxResponseBytes: 50_000 };
+    expect(await end({ ...paged, readerLimits: room })).toEqual(['limited', 'partial']);
+    // The same cause beside a failed second page of a longer comparison.
+    const longer = { ...paged, total: 150, readerLimits: room };
+    const failAt = paged.patchBytes === OVERFLOWING_PATCH ? 1 : 100;
+    expect((await end({ ...longer, failAt }))[0]).toBe('failed');
+  });
+
+  test.each<[string, PagedComparison]>([
+    ['a missing page', { ...three, total: 150, failAt: 100 }],
+    ['a missing commit message', { ...three, identity: { total_commits: 4, ahead_by: 4 } }],
+    [
+      'an unread first commit',
+      {
+        ...three,
+        patchBytes: OVERFLOWING_PATCH,
+        routes: { ['/git/commits/' + commitSha(0, 3)]: () => Response.json({}, { status: 500 }) },
+      },
+    ],
+    ['another base', { ...three, identity: { base_commit: { sha } } }],
+    ['a status that contradicts its counts', { ...three, identity: { behind_by: 1 } }],
+    ['an unknown status', { ...three, identity: { status: 'sideways' } }],
+    ['a diverged status without missing commits', { ...three, identity: { status: 'diverged' } }],
+    [
+      'pages that disagree on the status',
+      {
+        ...three,
+        total: 150,
+        identity: (start) => (start === 0 ? { status: 'diverged', behind_by: 2 } : {}),
+      },
+    ],
+    ['a corrupt file entry', files([{ patch: '+change' }])],
+    ['a patch that is not text', files([{ filename: 'index.js', patch: 7 }])],
+    ['a list that does not end at the head', { ...three, identity: { commits: [] } }],
+  ])('%s is failed', async (_, paged) => {
+    expect((await end(paged))[0]).toBe('failed');
+  });
+
+  test('empty when every page was read and nothing is in it', async () => {
+    const downgrade = { status: 'behind', ahead_by: 0, behind_by: 2, files: [] };
+    expect((await end({ total: 0, messageBytes: 0, identity: downgrade }))[0]).toBe('empty');
+    // With its file list unread, not every page was.
+    expect(
+      (
+        await end({
+          total: 0,
+          messageBytes: 0,
+          patchBytes: OVERFLOWING_PATCH,
+          identity: { status: 'behind', ahead_by: 0, behind_by: 2 },
+        })
+      )[0],
+    ).toBe('limited');
+  });
+
+  const base = 'c'.repeat(40);
+  const compared = '/compare/' + base + '...' + sha;
+  const comparison = (override: object = {}) => ({
+    base_commit: { sha: base },
+    merge_base_commit: { sha: base },
+    status: 'ahead',
+    ahead_by: 1,
+    behind_by: 0,
+    total_commits: 1,
+    commits: [{ sha, commit: { message: 'Change' } }],
+    files: [patched],
+    ...override,
+  });
+  const noPatch = { files: [{ filename: 'image.png' }] };
+  const oldTag = (object = base) => ({
+    ref: 'refs/tags/v1.0.0',
+    object: { type: 'commit', sha: object },
+  });
+  const manifest = (url: string) =>
+    file({
+      name: 'orbit',
+      version: new URL(url).searchParams.get('ref') === base ? '1.0.0' : '2.0.0',
+    });
+  const refused = () => Response.json({}, { status: 500 });
+  type Target = Parameters<typeof collectPackageComparison>[0];
+  const old: Target = { ...target, version: '1.0.0' };
+  const compare = async (overrides: Record<string, unknown>, from = old, to: Target = target) => {
+    const f = setup({
+      '/git/ref/tags/v1.0.0': oldTag(),
+      '/contents/package.json': manifest,
+      [compared]: comparison(),
+      ...overrides,
+    });
+    const result = await collectPackageComparison(from, to, f.reader);
+    f.reader.close();
+    return { ...result, calls: f.calls };
+  };
+  const ended = async (...args: Parameters<typeof compare>) => (await compare(...args)).comparison;
+
+  test('a package comparison keeps its comparison’s end', async () => {
+    expect(await ended({})).toBe('complete');
+    expect(await ended({ [compared]: comparison(noPatch) })).toBe('limited');
+    expect(await ended({ [compared]: refused })).toBe('failed');
+  });
+
+  test('a tag that moves before the end makes even a limited comparison failed', async () => {
+    for (const override of [{}, noPatch]) {
+      let read = false;
+      const result = await compare({
+        '/git/ref/tags/v1.0.0': () => oldTag(read ? 'e'.repeat(40) : base),
+        [compared]: () => {
+          read = true;
+          return comparison(override);
+        },
+      });
+      expect(result.comparison).toBe('failed');
+    }
+  });
+
+  const elsewhere = (repository: unknown): Target => ({ ...old, metadata: { repository } });
+  test.each<[string, Target]>([
+    ['an unchanged version', { ...old, version: '2.0.0' }],
+    ['another repository', elsewhere('https://github.com/fixture/elsewhere')],
+    [
+      'another directory',
+      elsewhere({ url: 'https://github.com/fixture/orbit', directory: 'packages/orbit' }),
+    ],
+    ['no repository', elsewhere(undefined)],
+    ['a repository on another host', elsewhere('https://gitlab.com/fixture/orbit')],
+    ['a repository that is not a URL', elsewhere('fixture')],
+  ])('%s on the old side needs no comparison and reads nothing', async (_, from) => {
+    const result = await compare({}, from);
+    expect(result.comparison).toBe('unneeded');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('a target whose own repository is unusable is failed, not unneeded', async () => {
+    expect(await ended({}, old, { ...target, metadata: {} })).toBe('failed');
+  });
+
+  test('another package in the same repository is failed, not unneeded', async () => {
+    expect(await ended({}, { ...old, name: 'comet' })).toBe('failed');
+  });
+
+  test('an unproven target needs no comparison, unless a read of its tags failed', async () => {
+    const missing = () => Response.json({}, { status: 404 });
+    const unproven = await compare({ '/git/ref/tags/v2.0.0': missing });
+    expect(unproven).toMatchObject({ comparison: 'unneeded', status: 'unavailable' });
+    expect(unproven.tags?.map((t) => t.outcome)).toEqual(['no_tag', 'no_tag']);
+    expect(unproven.calls.some((url) => url.includes('1.0.0'))).toBe(false);
+    expect(await ended({ '/git/ref/tags/v2.0.0': refused })).toBe('failed');
+  });
+
+  test('an old version without a proven tag needs no comparison, unless a read failed', async () => {
+    const missing = () => Response.json({}, { status: 404 });
+    expect(await ended({ '/git/ref/tags/v1.0.0': missing })).toBe('unneeded');
+    const other = file({ name: 'orbit', version: '2.0.0' });
+    expect(await ended({ '/contents/package.json': other })).toBe('unneeded');
+    expect(await ended({ '/git/ref/tags/v1.0.0': refused })).toBe('failed');
+  });
+
+  test('a failed old tag beside a proven one fails all but a complete comparison', async () => {
+    const tags = {
+      '/git/ref/tags/v1.0.0': refused,
+      '/git/ref/tags/1.0.0': { ...oldTag(), ref: 'refs/tags/1.0.0' },
+    };
+    expect(await ended(tags)).toBe('complete');
+    expect(await ended({ ...tags, [compared]: comparison(noPatch) })).toBe('failed');
   });
 });
 
