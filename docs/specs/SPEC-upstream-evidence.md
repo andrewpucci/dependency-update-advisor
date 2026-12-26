@@ -1551,6 +1551,13 @@ six Actions tried below, alone and as a group.
    tags name the chosen version, choose one known to have a published release,
    then one with a leading `v`.
 
+   If the tag preferred for its release can't be read, but another tag for the
+   same version has already been proved, that tag is used. The version stands,
+   and the notes carry the reason for the failed read. If the preferred tag
+   leads to another commit, the version is still unknown, with `conflict`. The
+   maintainer approved this paragraph on 2026-12-25, after the review of
+   [#613](https://github.com/andrewpucci/dependency-update-advisor/pull/613).
+
    The rechecks stay as they are, with one change. If the reader has stopped, or
    GitHub is refusing requests, a recheck of a ref this run already read uses
    that earlier answer. Today the refusal counts as a moved tag and discards a
@@ -1673,6 +1680,9 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   `budget` with neither read.
 - With one candidate on the proposed side, a failed release read keeps the
   version and leaves the notes and publish time with that reason.
+- With two tags for the proposed version, only the second released, a refused read
+  of the second keeps the version the first proved, and the notes carry that
+  read's reason. If the second leads to another commit, the version is unknown.
 - Two released tags for the proposed version give the earlier publish time, and
   that tag must lead to the recorded commit. If only the other tag's release
   can't be read, the version and notes stand, and the publish time has that

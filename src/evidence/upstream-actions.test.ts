@@ -609,6 +609,9 @@ test('a tag the list puts at the recorded commit must lead there by its exact re
   expect(result.calls).not.toContain('/releases/tags/v2.0.0');
 });
 
+const limited = (refusedPath: string) => ({
+  answer: (path: string) => (path === refusedPath ? Response.json({}, { status: 429 }) : undefined),
+});
 const only = (...names: string[]) => Object.fromEntries(names.map((name) => [name, sha]));
 test.each<[string, string[], string[], string | null, string | null]>([
   ['a floating major tag', ['v3', 'v3.5.0'], ['v3.5.0'], '3.5.0', 'v3.5.0'],
@@ -759,7 +762,7 @@ test('a failed release read keeps the proposed version and gives the notes its r
     expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: ['unknown'] }),
   );
   expect(research.sources.map((s) => s.kind)).toEqual(['compare']);
-  expect(mappings[0].document.text).toContain("The tag's release could not be read.");
+  expect(mappings[0].document.text).toContain("The version's release could not be confirmed.");
 });
 
 test('a tag without a release gives a version, no notes and a comparison', async () => {
@@ -845,13 +848,45 @@ test.each([
   expect(versions).toEqual([['base', '1.0.0']]);
 });
 
-test('a second tag for the version is never used unproved', async () => {
-  const { mappings, calls } = await reviewed(
-    { tags: only('1.2.3', 'v1.2.3'), released: ['1.2.3'], ...limited('/git/ref/tags/1.2.3') },
+test.each<[string, string, ReviewOptions]>([
+  ['a rate limit', 'rate_limit', limited('/git/ref/tags/1.2.3')],
+  [
+    'a server error',
+    'unknown',
+    {
+      answer: (path) =>
+        path === '/git/ref/tags/1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+  ],
+  // The repository, the commit, the list, the first tag and both releases.
+  ['a spent budget', 'budget', { maxRequests: 6 }],
+])('%s on the released tag keeps the version its other tag proved', async (_, reason, options) => {
+  const tags = only('1.2.3', 'v1.2.3');
+  const { mappings, lost, research } = await reviewed(
+    { tags, released: ['1.2.3'], ...options },
     'addition',
   );
-  expect(calls).toContain('/git/ref/tags/1.2.3');
-  expect(mappings.map((m) => m.tag)).not.toContain('1.2.3');
+  expect(mappings).toMatchObject([{ tag: 'v1.2.3', version: '1.2.3' }]);
+  expect(mappings[0].document.text).toContain('could not be confirmed');
+  expect(lost).toEqual([]);
+  // The unproved tag's notes are not used.
+  expect(research.sources).toEqual([]);
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: [reason] }),
+  );
+});
+
+test('a released tag that leads to another commit leaves the version unknown', async () => {
+  const { mappings, lost } = await reviewed(
+    {
+      tags: { 'v1.2.3': sha, '1.2.3': other },
+      listed: { '1.2.3': sha },
+      released: ['1.2.3'],
+    },
+    'addition',
+  );
+  expect(mappings).toEqual([]);
+  expect(lost).toEqual([['head', 'conflict']]);
 });
 
 test("a second tag's release is used when the first tag's can't be read", async () => {
@@ -868,9 +903,6 @@ test("a second tag's release is used when the first tag's can't be read", async 
   expect(research).toMatchObject({ status: 'available', sources: [{ title: '1.2.3' }] });
 });
 
-const limited = (refusedPath: string) => ({
-  answer: (path: string) => (path === refusedPath ? Response.json({}, { status: 429 }) : undefined),
-});
 const comparePath = `/compare/${pinnedBase}...${sha}`;
 const movingTags = { kind: 'tag', shas: { v1: pinnedBase, v2: sha } } as const;
 test.each<[string, ReviewOptions['refs']]>([

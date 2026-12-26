@@ -172,20 +172,20 @@ async function chooseTag(
   reader: UpstreamReader,
 ): Promise<ChosenTag> {
   const several = new Set(candidates.map((t) => t.version)).size > 1;
-  const [first, ...others] = several
-    ? await releasedTags(repository, candidates, reader)
-    : candidates;
+  const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
   await proveTag(repository, first.tag, sha, reader);
   if (!isTarget && !several) return { ...first, release: null };
   const release = await readTagRelease(repository, first.tag, reader);
   if (release.kind === 'published') return { ...first, release };
-  for (const other of others) {
-    const found = await readTagRelease(repository, other.tag, reader);
-    if (found.kind !== 'published') continue;
-    await proveTag(repository, other.tag, sha, reader);
-    return { ...other, release: found };
-  }
-  return { ...first, release };
+  // One version has at most two tags, with and without the `v`.
+  const found = other && (await readTagRelease(repository, other.tag, reader));
+  if (found?.kind !== 'published') return { ...first, release };
+  const read = await resolveUpstreamRef(repository, 'tags/' + other.tag, reader);
+  // The first tag already proves the version, so only the notes are lost.
+  if (read.status === 'unavailable')
+    return { ...first, release: { kind: 'failed', reason: read.reason } };
+  requireUpstream(read.sha === sha, 'conflict');
+  return { ...other, release: found };
 }
 /** The mapping source's identity and what it says about the tag's release. */
 function mappingProof(repository: string, chosen: ChosenTag) {
@@ -198,7 +198,7 @@ function mappingProof(repository: string, chosen: ChosenTag) {
       ? ' Whether the tag has a published release was not checked.'
       : release.kind === 'none'
         ? ' No published release was found for the tag.'
-        : " The tag's release could not be read.";
+        : " The version's release could not be confirmed.";
   return { url, title: tag, matched: 'tag ' + tag, note };
 }
 /** The side whose release notes and publish time the review uses: a removal has no proposed one. */
@@ -242,6 +242,7 @@ function retainTargetRelease(
   side: 'base' | 'head',
   { draft, release }: Awaited<ReturnType<typeof mapping>>,
   research: UpstreamResearch,
+  reader: UpstreamReader,
 ) {
   if (release === null) return;
   try {
@@ -255,6 +256,8 @@ function retainTargetRelease(
     });
     research.status = 'available';
     research.reasons = [];
+    // With notes there is no comparison, so the old side may use its request.
+    reader.hold?.(0);
   } catch (error) {
     // The mapping already stands; only the notes for its release are missing or unusable.
     const reason = upstreamFailureReason(error);
@@ -475,10 +478,8 @@ export async function collectActionResearch(
         reasons: [],
         range: mapped.draft.document.range,
       });
-      const notesFailure = retainTargetRelease(side, mapped, research);
+      const notesFailure = retainTargetRelease(side, mapped, research, reader);
       if (notesFailure) sideErrors.push(notesFailure);
-      // With notes there is no comparison, so the old side may use its request.
-      if (research.status === 'available') reader.hold?.(0);
     } catch (error) {
       const reason = upstreamFailureReason(error);
       sideErrors.push(reason);

@@ -24333,7 +24333,7 @@ async function releasedTags(repository, tags, reader) {
 */
 async function chooseTag(repository, candidates, sha, isTarget, reader) {
 	const several = new Set(candidates.map((t) => t.version)).size > 1;
-	const [first, ...others] = several ? await releasedTags(repository, candidates, reader) : candidates;
+	const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
 	await proveTag(repository, first.tag, sha, reader);
 	if (!isTarget && !several) return {
 		...first,
@@ -24344,18 +24344,23 @@ async function chooseTag(repository, candidates, sha, isTarget, reader) {
 		...first,
 		release
 	};
-	for (const other of others) {
-		const found = await readTagRelease(repository, other.tag, reader);
-		if (found.kind !== "published") continue;
-		await proveTag(repository, other.tag, sha, reader);
-		return {
-			...other,
-			release: found
-		};
-	}
-	return {
+	const found = other && await readTagRelease(repository, other.tag, reader);
+	if (found?.kind !== "published") return {
 		...first,
 		release
+	};
+	const read = await resolveUpstreamRef(repository, "tags/" + other.tag, reader);
+	if (read.status === "unavailable") return {
+		...first,
+		release: {
+			kind: "failed",
+			reason: read.reason
+		}
+	};
+	requireUpstream(read.sha === sha, "conflict");
+	return {
+		...other,
+		release: found
 	};
 }
 /** The mapping source's identity and what it says about the tag's release. */
@@ -24367,7 +24372,7 @@ function mappingProof(repository, chosen) {
 		note: ""
 	};
 	const url = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag);
-	const note = release === null ? " Whether the tag has a published release was not checked." : release.kind === "none" ? " No published release was found for the tag." : " The tag's release could not be read.";
+	const note = release === null ? " Whether the tag has a published release was not checked." : release.kind === "none" ? " No published release was found for the tag." : " The version's release could not be confirmed.";
 	return {
 		url,
 		title: tag,
@@ -24413,7 +24418,7 @@ async function mapping(instance, side, observed, isTarget, reader) {
 	};
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
-function retainTargetRelease(side, { draft, release }, research) {
+function retainTargetRelease(side, { draft, release }, research, reader) {
 	if (release === null) return;
 	try {
 		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
@@ -24429,6 +24434,7 @@ function retainTargetRelease(side, { draft, release }, research) {
 		});
 		research.status = "available";
 		research.reasons = [];
+		reader.hold?.(0);
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
 		research.attempts.push({
@@ -24601,9 +24607,8 @@ async function collectActionResearch(change, reader) {
 				reasons: [],
 				range: mapped.draft.document.range
 			});
-			const notesFailure = retainTargetRelease(side, mapped, research);
+			const notesFailure = retainTargetRelease(side, mapped, research, reader);
 			if (notesFailure) sideErrors.push(notesFailure);
-			if (research.status === "available") reader.hold?.(0);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);
 			sideErrors.push(reason);
