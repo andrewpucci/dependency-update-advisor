@@ -7,7 +7,12 @@ import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { ResolvedReference } from './analysis/validation.js';
 import { limit } from './limits.js';
 import { evidenceGaps } from './policy.js';
-import { requiredEvidence, type RequiredEvidence } from './required-evidence.js';
+import {
+  answeredCase,
+  requiredEvidence,
+  type AnsweredCase,
+  type RequiredEvidence,
+} from './required-evidence.js';
 import type { ResearchStage, UnavailableStage } from './research.js';
 import type { EvidenceReason, PacketSource } from './schema.js';
 
@@ -217,18 +222,32 @@ function stageAction({ stage, reason }: UnavailableStage, retryAfter: string | n
 
 type EvidenceLink = DecisionUnit['evidenceLinks'][number];
 
+/** What an answered lookup found. None of these says the project published no notes. */
+const ANSWERED_CASES: Record<AnsweredCase, string> = {
+  clipped: 'The notes or comparison were read in full, but only a shortened excerpt was kept.',
+  limited: 'The comparison with the old version could be read only in part.',
+  unlinked:
+    "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
+  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+};
+
 /**
  * One sentence for gaps that share a status and reasons: the categories are listed once, then
- * the shared actions. Callers pass only links with identical status and reasons.
+ * the shared actions. Callers pass only links with identical status, reasons, and answered case.
+ * Rerunning CI gives an answered lookup the same answer, so its action never says to.
  */
 function gapSentence(
   links: readonly EvidenceLink[],
   plural: boolean,
   retryAfter: string | null,
+  answered: AnsweredCase | null,
 ): string {
   const [first] = links;
   const categories = links.map((link) => link.category);
-  return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(', ')}). ${evidenceActions(first.reasons, categories, plural, retryAfter)}`;
+  const action = answered
+    ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`
+    : evidenceActions(first.reasons, categories, plural, retryAfter);
+  return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(', ')}). ${action}`;
 }
 
 /** Links grouped by `key`, in first-seen order. */
@@ -249,11 +268,13 @@ export function evidenceGap(
   unit: DecisionUnit,
   sourceId: string,
   retryAfter: string | null = null,
+  packet: DecisionCoverage['inventory']['packet'] | null = null,
 ): string {
   const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
   const member = unit.members.find((entry) => entry.id === link?.memberId);
   if (!link || !member) throw new RenderFailure('reference');
-  return `${text(member.name)}: ${gapSentence([link], false, retryAfter)}`;
+  const answered = packet && answeredCase(packet, link);
+  return `${text(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 
 function unsafeUrl(value: string): boolean {
@@ -735,7 +756,12 @@ function nextAction(
   if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? '');
   const [firstGap] = evidence.blockingGaps;
   if (firstGap)
-    return evidenceGap(units[firstGap.unitIndex], firstGap.gap.sourceId, input.retryAfter ?? null);
+    return evidenceGap(
+      units[firstGap.unitIndex],
+      firstGap.gap.sourceId,
+      input.retryAfter ?? null,
+      input.coverage.inventory.packet,
+    );
   const [firstStage] = evidence.blockingStages;
   if (firstStage) return stageAction(firstStage, input.retryAfter ?? null);
   const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
@@ -849,6 +875,7 @@ function blockerLines(r: Review): string[] {
 function queueLines(r: Review): string[] {
   const { input, units, summary } = r;
   const lines: string[] = [];
+  const { packet } = input.coverage.inventory;
   if (input.coverage.counts.unresolvedUnits) lines.push('', '## Decision queue', '');
   const linkOf = (unit: DecisionUnit, sourceId: string) => {
     const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
@@ -865,7 +892,8 @@ function queueLines(r: Review): string[] {
     const gapKeys = summary.units[index].gaps
       .map((gap) => {
         const link = linkOf(unit, gap.sourceId);
-        return JSON.stringify([link.category, link.status, link.reasons]);
+        const { category, status, reasons } = link;
+        return JSON.stringify([category, status, reasons, answeredCase(packet, link)]);
       })
       .sort();
     const key = JSON.stringify([
@@ -897,10 +925,20 @@ function queueLines(r: Review): string[] {
     // members keeps each gap with its member's name, since the gap belongs to that member.
     const named = indexes.length === 1 && unit.members.length > 1;
     const gapText = groupLinks(links, (link) =>
-      JSON.stringify([named ? link.memberId : null, link.status, link.reasons]),
+      JSON.stringify([
+        named ? link.memberId : null,
+        link.status,
+        link.reasons,
+        answeredCase(packet, link),
+      ]),
     )
       .map((shared) => {
-        const sentence = gapSentence(shared, indexes.length > 1, retryAfter);
+        const sentence = gapSentence(
+          shared,
+          indexes.length > 1,
+          retryAfter,
+          answeredCase(packet, shared[0]),
+        );
         if (!named) return sentence;
         const member = unit.members.find((entry) => entry.id === shared[0].memberId);
         if (!member) throw new RenderFailure('reference');
@@ -1092,7 +1130,7 @@ function assessmentLines({ input, units, summary }: Review): string[] {
   return lines;
 }
 
-/** Gaps with the same category, status, and reasons share one line that names each member. */
+/** Gaps with the same category, status, reasons, and answered case share one line that names each member. */
 function gapLines(
   r: Review,
   assessedGaps: { unit: DecisionUnit; gap: { sourceId: string } }[],
@@ -1100,7 +1138,8 @@ function gapLines(
   const groups = new Map<
     string,
     {
-      link: DecisionUnit['evidenceLinks'][number];
+      link: EvidenceLink;
+      answered: AnsweredCase | null;
       members: Map<string, DecisionUnit['members'][number]>;
     }
   >();
@@ -1108,15 +1147,16 @@ function gapLines(
     const link = unit.evidenceLinks.find((entry) => entry.id === gap.sourceId);
     const member = unit.members.find((entry) => entry.id === link?.memberId);
     if (!link || !member) throw new RenderFailure('reference');
-    const key = JSON.stringify([link.category, link.status, link.reasons]);
-    const group = groups.get(key) ?? { link, members: new Map() };
+    const answered = answeredCase(r.input.coverage.inventory.packet, link);
+    const key = JSON.stringify([link.category, link.status, link.reasons, answered]);
+    const group = groups.get(key) ?? { link, answered, members: new Map() };
     group.members.set(member.id, member);
     groups.set(key, group);
   }
-  return [...groups.values()].map(({ link, members }) => {
+  return [...groups.values()].map(({ link, answered, members }) => {
     const list = [...members.values()];
     const names = list.map((member) => displayName(r, member)).join(', ');
-    return `- ${names}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null)}`;
+    return `- ${names}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null, answered)}`;
   });
 }
 

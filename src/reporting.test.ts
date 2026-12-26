@@ -2549,6 +2549,88 @@ test('renders a one-member gap group exactly as evidenceGap does', async () => {
   expect(gapLinesOf(body)).toContain(`- ${evidenceGap(unit, link.id)}`);
 });
 
+const ANSWERED_TEXT = {
+  clipped: 'The notes or comparison were read in full, but only a shortened excerpt was kept.',
+  limited: 'The comparison with the old version could be read only in part.',
+  unlinked:
+    "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
+  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+};
+type AnsweredName = keyof typeof ANSWERED_TEXT;
+const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
+/** An upstream gap whose reason would tell the reader to rerun CI, but for its disposition. */
+const upstreamGap = (disposition?: ChangeEvidence['disposition']): ChangeEvidence => ({
+  status: 'unavailable',
+  reasons: ['timeout'],
+  sourceIds: [],
+  ...(disposition ? { disposition } : {}),
+});
+
+test('says which answered case each package is, and never to rerun CI for one', async () => {
+  // Children 0 to 7 have the same status and reasons: each case twice, then failed and nothing.
+  const { body, render } = await renderLargeInventory({
+    followups: 71,
+    evidence: (index, category) => {
+      if (category !== 'upstream') return null;
+      if (index < 8) return upstreamGap(ANSWERED_NAMES[index % 4]);
+      return index === 8 ? upstreamGap('failed') : index === 9 ? upstreamGap() : null;
+    },
+  });
+  const upstream = assessedGapsOf(render).filter(
+    ({ link }) => link.category === 'upstream' && link.reasons.join() === 'timeout',
+  );
+  expect(upstream).toHaveLength(10);
+  const lines = gapLinesOf(body).filter((line) => line.includes('upstream evidence is'));
+  const lineOf = (index: number) => {
+    const { member, link } = upstream[index];
+    const found = lines.filter(
+      (line) =>
+        hasGap(line, link) && entryPattern(render, member).test(line.slice(2, line.indexOf(': '))),
+    );
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+  const claim = 'upstream evidence is unavailable (timeout). ';
+  const dispositions = render.coverage.inventory.packet.changes;
+  for (const [index, { member }] of upstream.entries()) {
+    const line = lineOf(index);
+    const { disposition } = dispositions.find((change) => change.id === member.id)!.evidence
+      .upstream;
+    const answered = ANSWERED_TEXT[disposition as AnsweredName];
+    expect(line.slice(line.indexOf(claim) + claim.length)).toBe(
+      answered ? `${answered} Read each project's own notes.` : 'Rerun CI later.',
+    );
+  }
+  // One line per case, and one for the failed lookup and the change with no record.
+  expect(new Set(upstream.map((_, index) => lineOf(index))).size).toBe(5);
+});
+
+test('the decision queue keeps answered cases apart from each other and from other gaps', async () => {
+  // Every child's upstream and vulnerability gaps share a status and reasons.
+  const { body } = await renderLargeInventory({
+    members: 6,
+    unresolved: 6,
+    evidence: (index, category) => {
+      if (category === 'upstream') return upstreamGap(index < 2 ? 'none' : 'unlinked');
+      return category === 'vulnerability' ? upstreamGap() : null;
+    },
+  });
+  const items = queueItemsOf(body).filter((item) => item.includes('child-'));
+  const vulnerability = 'vulnerability evidence is unavailable (timeout). Rerun CI later.';
+  for (const [name, count] of [
+    ['none', 2],
+    ['unlinked', 4],
+  ] as const) {
+    const matches = items.filter((item) => item.includes(ANSWERED_TEXT[name]));
+    expect(matches).toHaveLength(1);
+    expect(queueEntriesOf(matches[0])).toHaveLength(count);
+    expect(matches[0]).toContain(
+      `upstream evidence is unavailable (timeout). ${ANSWERED_TEXT[name]} Read each project's own notes.`,
+    );
+    expect(matches[0]).toContain(vulnerability);
+  }
+});
+
 function gapKey(link: { category: string; status: string; reasons: readonly string[] }) {
   return JSON.stringify([link.category, link.status, link.reasons]);
 }

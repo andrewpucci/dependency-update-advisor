@@ -1,5 +1,6 @@
 import type { UnavailableStage } from './research.js';
-import type { DecisionCoverage } from './units.js';
+import type { UpstreamDisposition } from './schema.js';
+import type { DecisionCoverage, EvidenceLink } from './units.js';
 
 type UnitGap = DecisionCoverage['policyProvenance']['assessments']['units'][number]['gaps'][number];
 /** An evidence gap and the index of its unit, in inventory order. */
@@ -12,6 +13,30 @@ export type RequiredEvidence = Readonly<{
   /** The research stages that block success because they stopped or returned nothing. */
   blockingStages: readonly UnavailableStage[];
 }>;
+
+/** An answered upstream lookup that found nothing usable, or could not be kept whole. */
+export type AnsweredCase = Exclude<UpstreamDisposition, 'reviewed' | 'failed'>;
+const ANSWERED: readonly (UpstreamDisposition | undefined)[] = [
+  'clipped',
+  'limited',
+  'unlinked',
+  'none',
+] satisfies readonly AnsweredCase[];
+
+/**
+ * Which answered case an evidence gap is, or null for every other gap: another category, an Actions
+ * change, a changed declaration, and a lookup that failed or recorded nothing.
+ */
+export function answeredCase(
+  packet: DecisionCoverage['inventory']['packet'],
+  link: Pick<EvidenceLink, 'memberId' | 'category'> | undefined,
+): AnsweredCase | null {
+  if (link?.category !== 'upstream') return null;
+  const change = packet.changes.find((entry) => entry.id === link.memberId);
+  if (!change || 'basis' in change || change.ecosystem === 'actions') return null;
+  const { disposition } = change.evidence.upstream;
+  return ANSWERED.includes(disposition) ? (disposition as AnsweredCase) : null;
+}
 
 /**
  * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
