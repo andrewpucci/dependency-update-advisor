@@ -161,6 +161,10 @@ test('reverts only the member whose enrichment is invalid', async () => {
       key in (byId(badId)?.evidence ?? {}) && reverted(packet, badId, key, MALFORMED) !== MALFORMED,
   );
   expect(kept.length).toBeGreaterThan(0);
+  // What upstream decided goes with the research, so the member counts as failed.
+  const decided = enriched.changes.find((change) => change.id === badId)!.evidence.upstream;
+  expect(decided).toHaveProperty('disposition');
+  expect(byId(badId)!.evidence.upstream).not.toHaveProperty('disposition');
   for (const id of members.slice(1))
     expect(byId(id), id).toEqual(enriched.changes.find((change) => change.id === id));
 });

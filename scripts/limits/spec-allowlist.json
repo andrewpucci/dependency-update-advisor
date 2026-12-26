@@ -493,12 +493,6 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "| Hard maximum of `limit:analysis.completionTokens`                   |  66,679 |  65,238 |  60,439 |",
-    "values": [65238],
-    "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"
-  },
-  {
-    "file": "docs/specs/SPEC-limit-register.md",
     "line": "6% to 7% from 128 to 160. The uv W2 cap's maximum is 1 M below the other W2",
     "values": [128, 160],
     "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"

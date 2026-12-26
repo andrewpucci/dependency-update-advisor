@@ -17,6 +17,7 @@ test('refuses an absent model credential before analysis input is constructed', 
       minimumReleaseAgeDaysExplicit: false,
     },
     apiKey: null,
+    unavailableStages: [],
     evaluatedAt: 0,
     deadlineMs: 1,
   });
@@ -31,6 +32,7 @@ test('invalid config stays status-only without invoking model analysis', async (
       error: { file: '.github/dependabot-review.json', category: 'json', field: '$' },
     },
     apiKey: 'sentinel-model-key',
+    unavailableStages: [],
     evaluatedAt: 0,
     deadlineMs: 1,
   });
@@ -97,6 +99,7 @@ async function fixture() {
       packet: scenario.packet.packet,
       config: input.config,
       apiKey: sentinel,
+      unavailableStages: [],
       evaluatedAt: input.evaluatedAt,
       deadlineMs: 700_000,
       signalAttempts: scenario.result.attempts,
@@ -217,11 +220,19 @@ test('invalid config never reaches model analysis', async () => {
   expect(analyze).not.toHaveBeenCalled();
 });
 
-test('does not report success when research could not establish its evidence', async () => {
+test('a stopped research stage makes the status and the comment incomplete, with no unit gap', async () => {
   const { review, complete } = await fixture();
-  const result = await reviewPacket({ ...review, researchIncomplete: true, model: complete });
+  const whole = await reviewPacket({ ...review, model: complete });
+  expect(whole.kind).toBe('complete');
+  expect(whole.body).toContain('Required evidence: Complete.');
+  const unavailableStages = [{ stage: 'advisories', reason: 'timeout' }] as const;
+  const result = await reviewPacket({ ...review, unavailableStages, model: complete });
   expect(result.kind).toBe('incomplete-evidence');
-  expect(result.body).toEqual(expect.stringContaining(review.packet.binding.headSha));
+  expect(result.body).toContain('Required evidence: Incomplete.');
+  // The stop is the next action, before any follow-up and never "merge".
+  expect(result.body).toContain(
+    '**Next action:** Advisory research did not finish (timeout). Rerun CI later.\n',
+  );
 });
 
 test('names an oversized brief as a budget gap, and no other renderer failure', async () => {
@@ -396,6 +407,7 @@ test('reports the first unit in inventory order, not the alphabetically first ca
     packet: scenario.packet.packet,
     config: input.config,
     apiKey: sentinel,
+    unavailableStages: [],
     evaluatedAt: input.evaluatedAt,
     deadlineMs: 700_000,
     model: failingModel(picked),
@@ -420,6 +432,7 @@ test('copies unequal M2 durations in wave order after reordered completion', asy
     packet: scenario.packet.packet,
     config: input.config,
     apiKey: sentinel,
+    unavailableStages: [],
     evaluatedAt: input.evaluatedAt,
     deadlineMs: 700_000,
     signalAttempts: scenario.result.attempts,

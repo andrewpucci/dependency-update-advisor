@@ -756,7 +756,7 @@ function padded(prefix, bytes) {
 * The largest review packet T4 accepts with `changes` changes of one `shape` and no optional
 * evidence (limit:packet.floorBytes), and the trusted snapshot it validates against. Every
 * required field sits at its cap: each change an update with both sides, its required evidence
-* categories unavailable for every reason, its own base and head file source, and every id, path
+* categories unavailable for every reason, its upstream disposition where it has one, its own base and head file source, and every id, path
 * and identity at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that
 * serialize longest; uv carries its extras and groups at limit:packet.listEntries; the binding's
 * strings at their caps and its numbers at the largest safe integer; context disabled; no
@@ -809,7 +809,8 @@ function floorParts(changes, caps, shape) {
 	]).map((key) => [key, {
 		status: "unavailable",
 		reasons: [...FLOOR_EVIDENCE_REASONS],
-		sourceIds: []
+		sourceIds: [],
+		...key === "upstream" && shape !== "actions" ? { disposition: "unlinked" } : {}
 	}]));
 	const registry = {
 		kind: "registry",
@@ -1883,7 +1884,7 @@ const DEFINITIONS = [
 				idCodeUnits,
 				identityBytes
 			}),
-			description: "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 20.9 MB at the change cap, against about 5.3 MB for npm and 4.2 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
+			description: "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons, and an npm or uv change carries its upstream disposition; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 20.9 MB at the change cap, against about 5.3 MB for npm and 4.2 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
 			structuralTest: "src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts"
 		},
 		test: "src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor"
@@ -14788,6 +14789,18 @@ const REASONS$1 = [
 ];
 /** The fixed set of reasons a source of evidence can be unavailable for. */
 const EVIDENCE_REASONS = REASONS$1;
+/**
+* What the upstream lookups of a change ended as (SPEC-upstream-evidence, Answered Release Lookup
+* Amendment, rule 1). Only `failed` blocks a successful review.
+*/
+const UPSTREAM_DISPOSITIONS = [
+	"reviewed",
+	"clipped",
+	"limited",
+	"unlinked",
+	"none",
+	"failed"
+];
 const SOURCE_KINDS = [
 	"file-list",
 	"file",
@@ -15291,7 +15304,7 @@ function evidence(value, ecosystem) {
 			"status",
 			"reasons",
 			"sourceIds"
-		], [], "changes");
+		], key === "upstream" && ecosystem !== "actions" ? ["disposition"] : [], "changes");
 		const status = choice(v.status, [
 			"available",
 			"partial",
@@ -15300,10 +15313,18 @@ function evidence(value, ecosystem) {
 		const limits = reasons$1(v.reasons, "changes"), sourceIds = ids$1(v.sourceIds, "changes");
 		requireValue$2(status === "available" === (limits.length === 0), "changes", "coverage");
 		requireValue$2(status !== "available" || sourceIds.length > 0, "changes", "coverage");
-		return [key, {
+		if (!Object.hasOwn(v, "disposition")) return [key, {
 			status,
 			reasons: limits,
 			sourceIds
+		}];
+		const disposition = choice(v.disposition, UPSTREAM_DISPOSITIONS, "changes");
+		requireValue$2(status === "available" === (disposition === "reviewed"), "changes", "coverage");
+		return [key, {
+			status,
+			reasons: limits,
+			sourceIds,
+			disposition
 		}];
 	}));
 }
@@ -19642,6 +19663,8 @@ var Reader = class {
 	npm;
 	/** Responses served from the run cache; a hit is a read for attempt outcomes, not a charge. */
 	hits = 0;
+	/** The read in flight must reach its source; `busy` keeps it to that one read. */
+	fresh = false;
 	deps;
 	constructor(limits, deps) {
 		this.limits = limits;
@@ -19842,7 +19865,10 @@ var Reader = class {
 	async fetchOnce(url, init) {
 		this.rateLimited = null;
 		this.dispatch(url);
-		return await boundedGet(this.deps, {
+		return await boundedGet(this.fresh ? {
+			...this.deps,
+			cache: void 0
+		} : this.deps, {
 			url,
 			accept: JSON_ACCEPT,
 			timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
@@ -20052,7 +20078,7 @@ var Reader = class {
 		}
 		return answers();
 	}
-	async read(value) {
+	async read(value, fresh = false) {
 		const before = this.reads;
 		let url = null;
 		let key = null;
@@ -20064,6 +20090,7 @@ var Reader = class {
 			reasons: ["conflict"]
 		};
 		this.busy = true;
+		this.fresh = fresh;
 		this.networkReason = null;
 		try {
 			this.remaining();
@@ -20086,6 +20113,7 @@ var Reader = class {
 		} catch (error) {
 			return this.failedLookup(error, before, url, key);
 		} finally {
+			this.fresh = false;
 			this.busy = false;
 		}
 	}
@@ -20098,7 +20126,7 @@ function createUpstreamReader(value, deps) {
 			kind: "ready",
 			reader: Object.freeze({
 				limits,
-				read: (t) => reader.read(t),
+				read: (t, fresh) => reader.read(t, fresh),
 				tagExistence: (candidates) => reader.tagExistence(candidates),
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
@@ -21639,13 +21667,47 @@ async function readTagList(reader, repository) {
 }
 
 // src/evidence/upstream-github.ts
-async function githubData(reader, target) {
+/**
+* A lookup that got its answer, and the answer rules this tag out. It is thrown only where the read
+* that proves it is made, because one reason covers both answers and failures: `missing` is a 404
+* for a tag and also for an annotated tag's object.
+*/
+var AnsweredFailure = class extends UpstreamFailure {
+	answer;
+	sha;
+	constructor(reason, answer, sha = null) {
+		super(reason);
+		this.answer = answer;
+		this.sha = sha;
+	}
+};
+function failedTag(tag, error) {
+	return error instanceof AnsweredFailure ? {
+		tag,
+		outcome: error.answer,
+		sha: error.sha
+	} : {
+		tag,
+		outcome: "failed",
+		sha: null
+	};
+}
+async function githubData(reader, target, fresh = false) {
 	const result = await reader.read({
 		kind: "github",
 		...target
-	});
+	}, fresh);
 	requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
 	return result.data;
+}
+/** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
+async function githubAnswer(reader, target, answer, fresh = false) {
+	try {
+		return await githubData(reader, target, fresh);
+	} catch (error) {
+		if (upstreamFailureReason(error) === "missing") throw new AnsweredFailure("missing", answer);
+		throw error;
+	}
 }
 async function publicRepository(repository, reader) {
 	const data = await githubData(reader, {
@@ -21728,17 +21790,19 @@ function packageTagCandidates(target, reader) {
 function invalidUrl(error) {
 	return error instanceof TypeError && error.code === "ERR_INVALID_URL";
 }
-async function resolveUpstreamRef(repository, ref, reader) {
+/** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
+async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
 	if (ref.startsWith("tags/") && reader.existence?.get(existenceKey(repository, ref.slice(5))) === "absent") return {
 		status: "unavailable",
-		reason: "missing"
+		reason: "missing",
+		absent: true
 	};
 	try {
-		const data = await githubData(reader, {
+		const data = await githubAnswer(reader, {
 			repository,
 			resource: "ref",
 			ref
-		});
+		}, "no_tag", fresh);
 		requireUpstream(data.ref === "refs/" + ref && isPlainObject(data.object), "conflict");
 		let object = data.object;
 		const seen = /* @__PURE__ */ new Set();
@@ -21765,7 +21829,8 @@ async function resolveUpstreamRef(repository, ref, reader) {
 	} catch (error) {
 		return {
 			status: "unavailable",
-			reason: upstreamFailureReason(error)
+			reason: upstreamFailureReason(error),
+			...error instanceof AnsweredFailure ? { absent: true } : {}
 		};
 	}
 }
@@ -21796,7 +21861,14 @@ function verifyContents(data, bytes) {
 	requireUpstream(data.sha === hash && (data.size === void 0 || data.size === bytes.length), "conflict");
 }
 async function packageManifest(target, repo, sha, reader) {
-	const bytes = await immutableContents(repo, sha, target.ecosystem === "npm" ? "package.json" : "pyproject.toml", reader);
+	const path = target.ecosystem === "npm" ? "package.json" : "pyproject.toml";
+	let bytes;
+	try {
+		bytes = await immutableContents(repo, sha, path, reader);
+	} catch (error) {
+		if (upstreamFailureReason(error) === "missing") throw otherPackage("missing");
+		throw error;
+	}
 	if (target.ecosystem === "npm") return upstreamCopy(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), reader.limits);
 	const n = reader.limits.maxJsonEntries;
 	const parsed = readToml(bytes, {
@@ -21813,15 +21885,16 @@ async function packageManifest(target, repo, sha, reader) {
 	requireUpstream(parsed.kind === "parsed", parsed.kind === "unavailable" ? parsed.reason : "malformed");
 	return parsed.value.project;
 }
+const otherPackage = (reason) => new AnsweredFailure(reason, "other_package");
 async function packageCorrespondence(target, repo, sha, reader) {
 	const manifest = await packageManifest(target, repo, sha, reader);
-	requireUpstream(isPlainObject(manifest) && typeof manifest.name === "string", "unsupported");
-	requireUpstream(typeof manifest.version === "string", "unsupported");
-	const name = target.ecosystem === "uv" ? manifest.name.toLowerCase().replace(/[-_.]+/gu, "-") : manifest.name;
-	requireUpstream(name === target.name && manifest.version === target.version, "conflict");
+	if (!isPlainObject(manifest) || typeof manifest.name !== "string") throw otherPackage("unsupported");
+	if (typeof manifest.version !== "string") throw otherPackage("unsupported");
+	if ((target.ecosystem === "uv" ? manifest.name.toLowerCase().replace(/[-_.]+/gu, "-") : manifest.name) !== target.name || manifest.version !== target.version) throw otherPackage("conflict");
 }
 function releaseIdentity(data, repository, tag) {
 	requireUpstream(Number.isSafeInteger(data.id) && Number(data.id) > 0 && data.tag_name === tag, "conflict");
+	if (data.draft === true) throw new AnsweredFailure("missing", "no_notes");
 	requireUpstream(data.draft === false && upstreamText(data.published_at) && Number.isFinite(Date.parse(data.published_at)), "missing");
 	const url = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag);
 	requireUpstream(typeof data.html_url === "string", "conflict");
@@ -21834,35 +21907,54 @@ function releaseIdentity(data, repository, tag) {
 }
 function releaseDocument(data, repository, tag) {
 	const identity = releaseIdentity(data, repository, tag);
-	requireUpstream(typeof data.body === "string" && data.body.trim().length > 0, "missing");
+	if (data.body === null || typeof data.body === "string" && !data.body.trim()) throw new AnsweredFailure("missing", "no_notes");
+	requireUpstream(typeof data.body === "string", "missing");
 	return {
 		kind: "release",
 		...identity,
 		text: data.body
 	};
 }
+/** A tag's commit, or the failure its read ended with. */
+async function tagCommit(repository, tag, reader) {
+	const resolved = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+	if (resolved.status === "available") return resolved;
+	throw resolved.absent ? new AnsweredFailure(resolved.reason, "no_tag") : new UpstreamFailure(resolved.reason);
+}
+/** Whether the tag, asked for again, still leads to the commit it was proven at. */
+async function unmoved(repository, tag, sha, reader, fresh) {
+	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader, fresh);
+	return again.status === "available" && again.sha === sha;
+}
 async function targetAtTag(target, repo, tag, reader) {
-	const resolved = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-	requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
+	const resolved = await tagCommit(repo.repository, tag, reader);
 	await packageCorrespondence(target, repo, resolved.sha, reader);
-	const document = releaseDocument(await githubData(reader, {
-		repository: repo.repository,
-		resource: "release",
-		ref: tag
-	}), repo.repository, tag);
-	const recheck = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-	requireUpstream(recheck.status === "available" && recheck.sha === resolved.sha, "conflict");
+	const still = (fresh) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
+	let document;
+	try {
+		document = releaseDocument(await githubAnswer(reader, {
+			repository: repo.repository,
+			resource: "release",
+			ref: tag
+		}, "no_notes"), repo.repository, tag);
+	} catch (error) {
+		if (!(error instanceof AnsweredFailure)) throw error;
+		throw await still(true) ? new AnsweredFailure(error.reason, error.answer, resolved.sha) : new UpstreamFailure(error.reason);
+	}
+	requireUpstream(await still(false), "conflict");
 	return {
 		document,
 		resolved
 	};
 }
 async function collectTargetRelease(target, reader) {
+	const tags = [];
 	const result = {
 		status: "unavailable",
 		reasons: [],
 		sources: [],
-		attempts: []
+		attempts: [],
+		tags
 	};
 	try {
 		const repo = repositoryCandidate(target.metadata);
@@ -21881,6 +21973,11 @@ async function collectTargetRelease(target, reader) {
 						from: null,
 						to: target.version
 					}
+				});
+				tags.push({
+					tag,
+					outcome: "notes",
+					sha: resolved.sha
 				});
 				result.head = {
 					sha: resolved.sha,
@@ -21901,6 +21998,7 @@ async function collectTargetRelease(target, reader) {
 				return result;
 			} catch (error) {
 				const reason = upstreamFailureReason(error);
+				tags.push(failedTag(tag, error));
 				result.reasons.push(reason);
 				result.attempts.push({
 					stage: "release",
@@ -21930,6 +22028,11 @@ async function collectTargetRelease(target, reader) {
 	result.reasons = [...new Set(result.reasons)];
 	return result;
 }
+/** Records a problem and whether it leaves the comparison `limited` or `failed`. */
+function problem(state, end, reason) {
+	state.reasons.add(reason);
+	if (end === "failed") state.failed = true;
+}
 const FULL_SHA = /^[a-f\d]{40}$/u;
 function comparisonIdentity$2(data, base, state) {
 	requireUpstream(isPlainObject(data.base_commit) && data.base_commit.sha === base.sha, "conflict");
@@ -21940,7 +22043,11 @@ function comparisonIdentity$2(data, base, state) {
 	requireUpstream(state.mergeBase === null || state.mergeBase === data.merge_base_commit.sha, "conflict");
 	state.mergeBase = data.merge_base_commit.sha;
 	state.forward = data.status === "ahead" && data.behind_by === 0 && data.ahead_by === state.total && data.merge_base_commit.sha === base.sha;
-	if (!state.forward) state.reasons.add("unsupported");
+	const behind = (data.status === "diverged" || data.status === "behind") && Number(data.behind_by) > 0;
+	const consistent = state.forward || behind || data.status === "identical";
+	if (state.status !== null && state.status !== data.status) state.failed = true;
+	state.status = data.status;
+	if (!state.forward) problem(state, consistent ? "limited" : "failed", "unsupported");
 }
 function comparisonCommits(data, state) {
 	requireUpstream(Array.isArray(data.commits));
@@ -21956,7 +22063,8 @@ function comparisonCommits(data, state) {
 function comparisonFiles(data, state) {
 	requireUpstream(Array.isArray(data.files));
 	state.filesComplete = data.files.length < limit("github.compareMaxFiles") && data.files.every((file) => isPlainObject(file) && upstreamText(file.filename) && typeof file.patch === "string");
-	if (!state.filesComplete) state.reasons.add("truncated");
+	const listed = data.files.every((file) => isPlainObject(file) && upstreamText(file.filename) && ["string", "undefined"].includes(typeof file.patch));
+	if (!state.filesComplete) problem(state, listed ? "limited" : "failed", "truncated");
 	state.patches = data.files.filter((file) => isPlainObject(file) && typeof file.filename === "string" && typeof file.patch === "string").map((file) => file.filename + "\n" + file.patch);
 }
 /** A full commit SHA, or `malformed` (#472, item 4.2). */
@@ -22035,7 +22143,7 @@ async function readEarliest(repository, head, state, reader) {
 			message: data.message
 		};
 	} catch (error) {
-		state.reasons.add(upstreamFailureReason(error));
+		problem(state, "failed", upstreamFailureReason(error));
 	}
 }
 /** The commits kept, in comparison order: the first commit read another way comes first. */
@@ -22055,7 +22163,9 @@ async function comparisonPages(repository, base, head, reader) {
 		filesComplete: false,
 		filesDropped: false,
 		earliest: null,
-		reasons: /* @__PURE__ */ new Set()
+		status: null,
+		reasons: /* @__PURE__ */ new Set(),
+		failed: false
 	};
 	let complete = false;
 	try {
@@ -22082,19 +22192,26 @@ async function comparisonPages(repository, base, head, reader) {
 		});
 		complete = true;
 	} catch (error) {
-		state.reasons.add(upstreamFailureReason(error));
+		problem(state, "failed", upstreamFailureReason(error));
 	}
-	if (state.filesDropped) state.reasons.add("budget");
+	if (state.filesDropped) problem(state, "limited", "budget");
 	if (!complete) {
-		if (state.filesDropped && state.valid) state.reasons.add("truncated");
+		if (state.filesDropped && state.valid) problem(state, "failed", "truncated");
 		return state;
 	}
 	if (state.filesDropped && state.valid) await readEarliest(repository, head, state, reader);
 	const commits = orderedCommits(state);
-	if (commits.length !== state.total) state.reasons.add("truncated");
+	if (commits.length !== state.total) problem(state, "failed", "truncated");
 	const headKnown = !state.filesDropped || state.earliest !== null || state.messages.has(head.sha);
-	if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) state.reasons.add("conflict");
+	if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) problem(state, "failed", "conflict");
 	return state;
+}
+function comparisonEnd(state) {
+	if (state.failed || !state.valid) return "failed";
+	if (!state.reasons.size) return "complete";
+	const read = !state.filesDropped;
+	const content = [...orderedCommits(state).map(([, message]) => message), ...state.patches];
+	return read && !content.some((text) => text.trim()) ? "empty" : "limited";
 }
 /** The compare source's notes, ahead of the messages so a cut excerpt keeps them (#472, item 7). */
 function droppedFileNotes(state) {
@@ -22135,6 +22252,7 @@ async function collectExactComparison(repository, base, head, reader) {
 	return {
 		status,
 		reasons,
+		comparison: comparisonEnd(state),
 		sources: usable ? [{
 			kind: "compare",
 			url,
@@ -22149,47 +22267,108 @@ async function collectExactComparison(repository, base, head, reader) {
 function strongerFailure(previous, next) {
 	return next === "missing" ? previous : next;
 }
-async function resolvePackageVersion(target, repo, reader) {
-	const candidates = packageTags(target, repo);
+/** The first tag proven for this version, every tag read up to it, and why none was proven. */
+async function packageVersionTags(target, repo, reader) {
+	const tags = [];
 	let failure = "missing";
-	for (const [index, tag] of candidates.entries()) {
-		requireUpstream(index < reader.limits.maxTagCandidates, "budget");
-		const resolved = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-		if (resolved.status !== "available") {
-			failure = strongerFailure(failure, resolved.reason);
-			continue;
+	for (const [index, tag] of packageTags(target, repo).entries()) {
+		if (index >= reader.limits.maxTagCandidates) {
+			tags.push({
+				tag,
+				outcome: "failed",
+				sha: null
+			});
+			return {
+				proven: null,
+				tags,
+				failure: "budget"
+			};
 		}
 		try {
-			await packageCorrespondence(target, repo, resolved.sha, reader);
-			const check = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-			requireUpstream(check.status === "available" && check.sha === resolved.sha, "conflict");
+			const { sha } = await tagCommit(repo.repository, tag, reader);
+			await packageCorrespondence(target, repo, sha, reader);
+			requireUpstream(await unmoved(repo.repository, tag, sha, reader, false), "conflict");
+			tags.push({
+				tag,
+				outcome: "proven",
+				sha
+			});
+			return {
+				proven: {
+					sha,
+					value: target.version,
+					ref: tag
+				},
+				tags,
+				failure
+			};
 		} catch (error) {
+			tags.push(failedTag(tag, error));
 			failure = strongerFailure(failure, upstreamFailureReason(error));
-			continue;
 		}
-		return {
-			sha: resolved.sha,
-			value: target.version,
-			ref: tag
-		};
 	}
-	throw new UpstreamFailure(failure);
+	return {
+		proven: null,
+		tags,
+		failure
+	};
+}
+async function resolvePackageVersion(target, repo, reader) {
+	const { proven, failure } = await packageVersionTags(target, repo, reader);
+	if (!proven) throw new UpstreamFailure(failure);
+	return proven;
 }
 function packageTags(target, repo) {
 	return repo.directory ? [target.name + "@" + target.version] : ["v" + target.version, target.version];
 }
+/**
+* Whether two versions of a package can have a comparison at all: they differ, and both name the
+* same usable repository and directory. An unusable target repository is a failure, not this.
+*/
+function comparable(base, head) {
+	if (base.version === head.version) return false;
+	let after;
+	try {
+		after = repositoryCandidate(head.metadata);
+	} catch {
+		return true;
+	}
+	try {
+		const before = repositoryCandidate(base.metadata);
+		return before.repository === after.repository && before.directory === after.directory;
+	} catch (error) {
+		return !(error instanceof UpstreamFailure || invalidUrl(error));
+	}
+}
+/** The proven tag, or a throw that first says whether every tag was answered. */
+function provenTag(read, onAnswered) {
+	if (read.proven) return read.proven;
+	if (read.tags.every((tag) => tag.outcome !== "failed")) onAnswered();
+	throw new UpstreamFailure(read.failure);
+}
 async function collectPackageComparison(base, head, reader) {
+	let comparison = comparable(base, head) ? "failed" : "unneeded";
+	let tags = [];
+	const unneeded = () => {
+		comparison = "unneeded";
+	};
 	try {
 		requireUpstream(base.ecosystem === head.ecosystem && base.name === head.name && base.version !== head.version, "unsupported");
 		const before = repositoryCandidate(base.metadata), after = repositoryCandidate(head.metadata);
 		requireUpstream(before.repository === after.repository && before.directory === after.directory, "conflict");
 		await publicRepository(before.repository, reader);
-		const to = await resolvePackageVersion(head, after, reader), from = await resolvePackageVersion(base, before, reader);
+		const target = await packageVersionTags(head, after, reader);
+		tags = target.tags;
+		const to = provenTag(target, unneeded);
+		const previous = await packageVersionTags(base, before, reader);
+		const from = provenTag(previous, unneeded);
 		const compared = await collectExactComparison(before.repository, from, to, reader);
+		const oldTagFailed = previous.tags.some((tag) => tag.outcome === "failed");
+		const end = compared.comparison;
 		try {
 			for (const endpoint of [from, to]) {
-				const check = await resolveUpstreamRef(before.repository, "tags/" + endpoint.ref, reader);
-				requireUpstream(check.status === "available" && check.sha === endpoint.sha, "conflict");
+				const { ref, sha } = endpoint;
+				requireUpstream(await unmoved(before.repository, ref, sha, reader, true), "conflict");
 			}
 			return {
 				...compared,
@@ -22197,12 +22376,16 @@ async function collectPackageComparison(base, head, reader) {
 				head: {
 					sha: to.sha,
 					ref: to.ref
-				}
+				},
+				tags,
+				comparison: oldTagFailed && end !== "complete" ? "failed" : end
 			};
 		} catch (error) {
 			const reason = upstreamFailureReason(error);
 			return {
 				...compared,
+				tags,
+				comparison: "failed",
 				status: compared.sources.length ? "partial" : "unavailable",
 				reasons: [.../* @__PURE__ */ new Set([...compared.reasons, reason])],
 				sources: compared.sources.map((doc) => ({
@@ -22226,6 +22409,8 @@ async function collectPackageComparison(base, head, reader) {
 			status: "unavailable",
 			reasons: [reason],
 			sources: [],
+			tags,
+			comparison,
 			attempts: [{
 				stage: "compare",
 				target: base.version + "..." + head.version,
@@ -24637,6 +24822,44 @@ async function collectActionResearch(change, reader) {
 	};
 }
 
+// src/evidence/upstream-disposition.ts
+/**
+* Whether the upstream stage had decided every change when its reader stopped at change `stoppedAt`.
+* An npm or uv change is decided once it has a disposition. An Actions change has none, so one that
+* was reached last or never must be fully available.
+*/
+function everyChangeDecided(changes, stoppedAt) {
+	return changes.every((change, index) => {
+		if ("basis" in change) return true;
+		const { upstream } = change.evidence;
+		if (change.ecosystem === "actions") return index < stoppedAt || upstream.status === "available";
+		return upstream.disposition !== void 0;
+	});
+}
+/** The release stage also proves the tag; what it says of the notes is not the comparison's. */
+const proof = ({ outcome }) => outcome === "notes" || outcome === "no_notes" ? "proven" : outcome;
+/** Whether the comparison stage read a tag the release stage did and got another answer. */
+function moved(release, comparison) {
+	return comparison.some((later) => {
+		const earlier = release.find((read) => read.tag === later.tag);
+		return !!earlier && (proof(earlier) !== proof(later) || earlier.sha !== later.sha);
+	});
+}
+/**
+* A change's upstream disposition, from the outcome each lookup recorded and never from reason
+* codes (Answered Release Lookup Amendment, rule 3). The first line that applies decides.
+*/
+function upstreamDisposition(lookups) {
+	const { available, metadataRead, release, comparison } = lookups;
+	if (available) return "reviewed";
+	const tags = release?.tags ?? [];
+	const has = (outcome) => tags.some((read) => read.outcome === outcome);
+	if (has("notes") || comparison?.comparison === "complete") return "clipped";
+	if (!metadataRead || !tags.length || has("failed") || moved(tags, comparison?.tags ?? []) || comparison?.comparison === "failed") return "failed";
+	if (comparison?.comparison === "limited") return "limited";
+	return has("other_package") && !has("no_notes") ? "unlinked" : "none";
+}
+
 // src/evidence/upstream-range.ts
 function empty() {
 	return {
@@ -25214,7 +25437,8 @@ function researchCoverage(change, research, added) {
 	change.evidence.upstream = {
 		status: sourceIds.length ? "partial" : "unavailable",
 		sourceIds,
-		reasons: researchReasons(previous, research, added)
+		reasons: researchReasons(previous, research, added),
+		...previous.disposition ? { disposition: previous.disposition } : {}
 	};
 }
 function researchReasons(previous, research, added) {
@@ -25234,11 +25458,22 @@ function attachUpstreamResearch(input, output, change, research) {
 function upstreamComplete(change) {
 	return change.evidence.upstream.status === "available";
 }
-async function packageResearch(input, output, change, lookups, reader) {
+/** Records on the change what its deciding stages found, once they are done. */
+function decide(change, lookups, stages = {}) {
+	const metadataRead = ["base", "head"].every((side) => !(side === "base" ? change.from : change.to) || !!lookups.get(side)?.data);
+	change.evidence.upstream.disposition = upstreamDisposition({
+		available: upstreamComplete(change),
+		metadataRead,
+		...stages
+	});
+}
+async function packageResearch(input, output, change, lookups, reader, save) {
 	if (change.ecosystem === "actions" || "basis" in change) return;
 	const instance = change.to ?? change.from, lookup = lookups.get(change.to ? "head" : "base");
 	if (!instance) return;
 	if (!lookup?.data) {
+		decide(change, lookups);
+		save();
 		skippedStages(output, change, [
 			"release",
 			"compare",
@@ -25247,13 +25482,16 @@ async function packageResearch(input, output, change, lookups, reader) {
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
 		return;
 	}
-	attachUpstreamResearch(input, output, change, await collectTargetRelease({
+	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
 		name: instance.name,
 		version: instance.version,
 		metadata: lookup.data
-	}, reader));
+	}, reader);
+	attachUpstreamResearch(input, output, change, research);
 	if (upstreamComplete(change)) {
+		decide(change, lookups, { release: research });
+		save();
 		skippedStages(output, change, [
 			"compare",
 			"range",
@@ -25262,17 +25500,26 @@ async function packageResearch(input, output, change, lookups, reader) {
 		return;
 	}
 	const base = lookups.get("base");
-	if (change.from && change.to && base?.data) attachUpstreamResearch(input, output, change, await collectPackageComparison({
-		ecosystem: change.ecosystem,
-		name: change.from.name,
-		version: change.from.version,
-		metadata: base.data
-	}, {
-		ecosystem: change.ecosystem,
-		name: change.to.name,
-		version: change.to.version,
-		metadata: lookup.data
-	}, reader));
+	let compared;
+	if (change.from && change.to && base?.data) {
+		compared = await collectPackageComparison({
+			ecosystem: change.ecosystem,
+			name: change.from.name,
+			version: change.from.version,
+			metadata: base.data
+		}, {
+			ecosystem: change.ecosystem,
+			name: change.to.name,
+			version: change.to.version,
+			metadata: lookup.data
+		}, reader);
+		attachUpstreamResearch(input, output, change, compared);
+	}
+	decide(change, lookups, {
+		release: research,
+		comparison: compared
+	});
+	save();
 	if (upstreamComplete(change)) {
 		skippedStages(output, change, ["range", "changelog"], [], "Comparison satisfied upstream research");
 		return;
@@ -25290,6 +25537,7 @@ async function packageResearch(input, output, change, lookups, reader) {
 		metadata: base.data
 	}, target, reader));
 	else skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
+	save();
 	attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
 	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === lookup.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === (change.to ? "head" : "base"))).map((s) => s.id);
 	output.attempts.push({
@@ -25381,22 +25629,45 @@ function checkpoint(output, index) {
 		lengths: lists(output).map((l) => l.length)
 	};
 }
+/** Drops everything the member added after `point`. */
+function restore(output, point) {
+	lists(output).forEach((list, i) => list.length = point.lengths[i]);
+	return output.changes[point.index] = structuredClone(point.change);
+}
 /** Drops everything the member added after `point`, then records why its research stopped. */
 function rollback(output, point, reason) {
-	lists(output).forEach((list, i) => list.length = point.lengths[i]);
-	const change = structuredClone(point.change);
+	const change = restore(output, point);
 	const previous = change.evidence.upstream;
+	const { sourceIds, disposition } = previous;
+	if (disposition === "reviewed") return;
 	const reasons = [.../* @__PURE__ */ new Set([...priorReasons(previous), reason])];
-	change.evidence.upstream = previous.sourceIds.length > 0 ? {
-		status: "partial",
-		sourceIds: previous.sourceIds,
-		reasons
-	} : {
-		status: "unavailable",
-		sourceIds: [],
-		reasons: [reason]
+	change.evidence.upstream = {
+		...sourceIds.length > 0 ? {
+			status: "partial",
+			sourceIds,
+			reasons
+		} : {
+			status: "unavailable",
+			sourceIds: [],
+			reasons: [reason]
+		},
+		...disposition ? { disposition } : {}
 	};
-	output.changes[point.index] = change;
+}
+/**
+* Rolls the member back to its last saved point, with the reason if that still fits. A decided
+* change keeps its evidence without the reason; any other goes back further. Without its deciding
+* stages' evidence a change has no disposition, which counts as `failed`.
+*/
+function dropToFit(input, output, marks, reason) {
+	for (const point of [...marks].reverse()) {
+		rollback(output, point, reason);
+		try {
+			return bounds(output, input, output.changes[point.index]);
+		} catch {
+			if (point.change.evidence.upstream.disposition) return restore(output, point);
+		}
+	}
 }
 function markUnresearched(output, from, reason) {
 	for (let index = from; index < output.changes.length; index++) if (!("basis" in output.changes[index])) rollback(output, checkpoint(output, index), reason);
@@ -25523,7 +25794,10 @@ async function enrichChange(input, output, change, reader, prefetched, index, ma
 	mark(checkpoint(output, index));
 	const lookups = attachMetadata(input, output, change, prefetched);
 	mark(checkpoint(output, index));
-	await packageResearch(input, output, change, lookups, reader);
+	await packageResearch(input, output, change, lookups, reader, () => {
+		bounds(output, input, change);
+		mark(checkpoint(output, index));
+	});
 	bounds(output, input, change);
 }
 /** Researches each member in order, from its read-ahead metadata, until the reader stops. */
@@ -25533,13 +25807,13 @@ async function researchMembers(input, output, members, reader) {
 		try {
 			await enrichChange(input, output, output.changes[index], reader, members.get(index), index, (p) => marks.push(p));
 		} catch (error) {
-			const point = marks.at(-1);
-			if (point) rollback(output, point, upstreamFailureReason(error));
+			dropToFit(input, output, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
 			markUnresearched(output, index + 1, stopped);
+			if (everyChangeDecided(output.changes, index)) output.everyChangeDecided = true;
 			return;
 		}
 	}
@@ -25570,6 +25844,7 @@ async function enrichUpstream(value, dependencies) {
 		publicIdentities: [],
 		actionVersions: []
 	};
+	for (const change of output.changes) if (!("basis" in change)) delete change.evidence.upstream.disposition;
 	try {
 		bounds(output, input);
 		const { reader, pypiReader } = dependencies;
@@ -28456,8 +28731,9 @@ function wireSide(side, maps) {
 	};
 }
 function wireEvidence(entry, maps) {
+	const { disposition: _disposition, ...shown } = entry;
 	return {
-		...entry,
+		...shown,
 		sourceIds: ids(maps.sources, entry.sourceIds)
 	};
 }
@@ -30673,6 +30949,56 @@ async function boundedCall(batch, options, analyze, now) {
 	}
 }
 
+// src/required-evidence.ts
+const ANSWERED = [
+	"clipped",
+	"limited",
+	"unlinked",
+	"none"
+];
+/**
+* Which answered case an evidence gap is, or null for every other gap: another category, an Actions
+* change, a changed declaration, and a lookup that failed or recorded nothing.
+*/
+function answeredCase(packet, link) {
+	if (link?.category !== "upstream") return null;
+	const change = packet.changes.find((entry) => entry.id === link.memberId);
+	if (!change || "basis" in change || change.ecosystem === "actions") return null;
+	const { disposition } = change.evidence.upstream;
+	return ANSWERED.includes(disposition) ? disposition : null;
+}
+/**
+* The one check of whether required evidence is complete (Answered Release Lookup Amendment,
+* rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
+* answer does not block success, even when it found no usable notes.
+*/
+function requiredEvidence(coverage, unavailableStages) {
+	const { packet, units } = coverage.inventory;
+	const blockingGaps = [];
+	const answeredGaps = [];
+	for (const [unitIndex, unit] of coverage.policyProvenance.assessments.units.entries()) for (const gap of unit.gaps) {
+		const link = units[unitIndex]?.evidenceLinks.find((entry) => entry.id === gap.sourceId);
+		const answered = answeredCase(packet, link);
+		if (link && answered) answeredGaps.push({
+			unitIndex,
+			gap,
+			memberId: link.memberId,
+			answered
+		});
+		else blockingGaps.push({
+			unitIndex,
+			gap
+		});
+	}
+	const blockingStages = unavailableStages.filter(({ stage, everyChangeDecided }) => !(stage === "upstream" && everyChangeDecided));
+	return {
+		complete: coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && blockingGaps.length === 0 && blockingStages.length === 0,
+		blockingGaps,
+		answeredGaps,
+		blockingStages
+	};
+}
+
 // src/reporting.ts
 /** Renderer-owned constant; describes shared defaults, not a consumer's settings. */
 const POLICY_GUIDE_URL = "https://github.com/andrewpucci/dependency-update-advisor/blob/main/docs/policy-guide.md";
@@ -30782,14 +31108,51 @@ function evidenceActions(reasons, categories, plural = false, retryAfter = null)
 	const manualGroups = MANUAL_GROUPS.flatMap((group) => actions[group] ?? []);
 	return [...ACTION_ORDER.filter((group) => !MANUAL_GROUPS.includes(group)).flatMap((group) => actions[group] ?? []), ...manualGroups.length ? [`${manualGroups.join("; ")}; ${manual}`] : []].join(" ");
 }
+/** Each research stage's name, and the evidence to check by hand when it could not finish. */
+const STAGES = {
+	upstream: {
+		label: "Upstream research",
+		categories: ["upstream", "installScript"]
+	},
+	advisories: {
+		label: "Advisory research",
+		categories: ["vulnerability"]
+	},
+	signals: {
+		label: "Package signal research",
+		categories: ["malware"]
+	},
+	revalidation: {
+		label: "The final evidence check",
+		categories: [
+			"upstream",
+			"vulnerability",
+			"malware",
+			"installScript"
+		]
+	}
+};
+function stageAction({ stage, reason }, retryAfter) {
+	const { label, categories } = STAGES[stage];
+	return `${label} did not finish (${readableLabel(reason)}). ${evidenceActions([reason], categories, true, retryAfter)}`;
+}
+/** What an answered lookup found. None of these says the project published no notes. */
+const ANSWERED_CASES = {
+	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
+	limited: "The comparison with the old version could be read only in part.",
+	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
+	none: "No release with notes under the tag names this review checks, in the repository the package names."
+};
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
-* the shared actions. Callers pass only links with identical status and reasons.
+* the shared actions. Callers pass only links with identical status, reasons, and answered case.
+* Rerunning CI gives an answered lookup the same answer, so its action never says to.
 */
-function gapSentence(links, plural, retryAfter) {
+function gapSentence(links, plural, retryAfter, answered) {
 	const [first] = links;
 	const categories = links.map((link) => link.category);
-	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(", ")}). ${evidenceActions(first.reasons, categories, plural, retryAfter)}`;
+	const action = answered ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.` : evidenceActions(first.reasons, categories, plural, retryAfter);
+	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(", ")}). ${action}`;
 }
 /** Links grouped by `key`, in first-seen order. */
 function groupLinks(links, key) {
@@ -30801,11 +31164,12 @@ function groupLinks(links, key) {
 	}
 	return [...groups.values()];
 }
-function evidenceGap(unit, sourceId, retryAfter = null) {
+function evidenceGap(unit, sourceId, retryAfter = null, packet = null) {
 	const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
 	const member = unit.members.find((entry) => entry.id === link?.memberId);
 	if (!link || !member) throw new RenderFailure("reference");
-	return `${text(member.name)}: ${gapSentence([link], false, retryAfter)}`;
+	const answered = packet && answeredCase(packet, link);
+	return `${text(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 function unsafeUrl(value) {
 	return /\s/u.test(value) || Array.from(value).some((char) => char.charCodeAt(0) < CHAR_CODE.firstPrintable || char.charCodeAt(0) === CHAR_CODE.delete);
@@ -31073,7 +31437,7 @@ function recommendationText(outcome) {
 	if (outcome.verdict === "merge_with_followups") return "Merge with follow-ups.";
 	return "Merge.";
 }
-function nextAction({ input, summary, units, holds, modelHolds }, firstUnresolved) {
+function nextAction({ input, units, holds, modelHolds, evidence }, firstUnresolved) {
 	const { inventoryGaps, outcome } = input.coverage;
 	if (outcome.kind === "advice" && outcome.verdict === "do_not_merge") return text(holds[0]?.finding?.remediation[0] ?? modelHolds[0]?.blocker.remediation[0] ?? "");
 	if (firstUnresolved) {
@@ -31081,8 +31445,14 @@ function nextAction({ input, summary, units, holds, modelHolds }, firstUnresolve
 		return input.analysisUnavailable && inventoryGaps.length ? `${text(inventoryGaps[0].nextActions[0] ?? "")} ${action}` : action;
 	}
 	if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? "");
-	const firstGapIndex = summary.units.findIndex((unit) => unit.gaps.length > 0);
-	if (firstGapIndex >= 0) return evidenceGap(units[firstGapIndex], summary.units[firstGapIndex].gaps[0].sourceId, input.retryAfter ?? null);
+	const retryAfter = input.retryAfter ?? null;
+	const gapAction = ({ unitIndex, gap }) => evidenceGap(units[unitIndex], gap.sourceId, retryAfter, input.coverage.inventory.packet);
+	const [firstGap] = evidence.blockingGaps;
+	if (firstGap) return gapAction(firstGap);
+	const [firstStage] = evidence.blockingStages;
+	if (firstStage) return stageAction(firstStage, retryAfter);
+	const [firstAnswered] = evidence.answeredGaps;
+	if (firstAnswered) return gapAction(firstAnswered);
 	const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
 	if (firstFollowup) return text(firstFollowup.description);
 	return "Review the evidence, then merge.";
@@ -31102,10 +31472,29 @@ function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
 	return [`Reviewed head: [${binding.headSha}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${input.generatedAt}`];
 }
+/**
+* How complete the required evidence is. Answered lookups that found nothing usable do not block
+* success, but they never read as plain "Complete": their packages are counted, once by name. One
+* with versions in both groups counts as having no reviewed notes, the larger gap.
+*/
+function evidenceState({ evidence, units }) {
+	const { complete, answeredGaps } = evidence;
+	if (!complete) return "Incomplete.";
+	if (!answeredGaps.length) return "Complete.";
+	const partly = /* @__PURE__ */ new Set();
+	const without = /* @__PURE__ */ new Set();
+	for (const { unitIndex, memberId, answered } of answeredGaps) {
+		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+		if (!member) throw new RenderFailure("reference");
+		(answered === "clipped" || answered === "limited" ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+	}
+	for (const name of without) partly.delete(name);
+	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
+	return `Lookups finished, but ${listOf([...without.size ? [`${have(without.size)} no reviewed notes`] : [], ...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []])}.`;
+}
 function headerLines(r) {
-	const { input, binding, summary } = r;
-	const { counts, inventoryGaps, outcome } = input.coverage;
-	const incomplete = input.analysisUnavailable || counts.unresolvedUnits > 0 || inventoryGaps.length > 0 || summary.units.some((unit) => unit.gaps.length > 0);
+	const { input, binding } = r;
+	const { outcome } = input.coverage;
 	const firstUnresolved = input.records.find((record) => record.state.state !== "assessed");
 	const next = nextAction(r, firstUnresolved);
 	if (!next) throw new RenderFailure("content");
@@ -31113,7 +31502,7 @@ function headerLines(r) {
 		...metadataLines(input, binding),
 		`**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? " Analysis is unavailable." : ""}`,
 		`**Next action:** ${next}${input.analysisUnavailable && outcome.kind === "advice" && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ""}`,
-		`Required evidence: ${incomplete ? "Incomplete." : "Complete."}`,
+		`Required evidence: ${evidenceState(r)}`,
 		"",
 		...attributionLines(input, binding)
 	];
@@ -31164,6 +31553,7 @@ function blockerLines(r) {
 function queueLines(r) {
 	const { input, units, summary } = r;
 	const lines = [];
+	const { packet } = input.coverage.inventory;
 	if (input.coverage.counts.unresolvedUnits) lines.push("", "## Decision queue", "");
 	const linkOf = (unit, sourceId) => {
 		const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
@@ -31177,10 +31567,12 @@ function queueLines(r) {
 		if (!summary.unresolvedUnits.some((entry) => entry.unitId === unit.id)) throw new RenderFailure("content");
 		const gapKeys = summary.units[index].gaps.map((gap) => {
 			const link = linkOf(unit, gap.sourceId);
+			const { category, status, reasons } = link;
 			return JSON.stringify([
-				link.category,
-				link.status,
-				link.reasons
+				category,
+				status,
+				reasons,
+				answeredCase(packet, link)
 			]);
 		}).sort();
 		const key = JSON.stringify([
@@ -31211,9 +31603,10 @@ function queueLines(r) {
 		const gapText = groupLinks(links, (link) => JSON.stringify([
 			named ? link.memberId : null,
 			link.status,
-			link.reasons
+			link.reasons,
+			answeredCase(packet, link)
 		])).map((shared) => {
-			const sentence = gapSentence(shared, indexes.length > 1, retryAfter);
+			const sentence = gapSentence(shared, indexes.length > 1, retryAfter, answeredCase(packet, shared[0]));
 			if (!named) return sentence;
 			const member = unit.members.find((entry) => entry.id === shared[0].memberId);
 			if (!member) throw new RenderFailure("reference");
@@ -31254,6 +31647,7 @@ function checkedNoneFoundLines(r) {
 }
 function coverageLines(r) {
 	const { counts, inventoryGaps } = r.input.coverage;
+	const harmless = r.input.unavailableStages.filter((stage) => !r.evidence.blockingStages.includes(stage));
 	return [
 		"",
 		"## Decision coverage",
@@ -31261,6 +31655,7 @@ function coverageLines(r) {
 		`${plural(counts.changedMembers, "changed update")}; ${plural(counts.assessedUnits, "assessed decision unit")}; ${plural(counts.unresolvedUnits, "unresolved decision unit")}.`,
 		...counts.groupedUnits ? ["A direct-update group is assessed as one unit, not as separately researched members."] : [],
 		...checkedNoneFoundLines(r),
+		...harmless.map(({ stage, reason }) => `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`),
 		...inventoryGaps.map((gap) => `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(", ")}. ${gap.nextActions.map(text).join(" ")}`)
 	];
 }
@@ -31354,28 +31749,31 @@ function assessmentLines({ input, units, summary }) {
 	}
 	return lines;
 }
-/** Gaps with the same category, status, and reasons share one line that names each member. */
+/** Gaps with the same category, status, reasons, and answered case share one line that names each member. */
 function gapLines(r, assessedGaps) {
 	const groups = /* @__PURE__ */ new Map();
 	for (const { unit, gap } of assessedGaps) {
 		const link = unit.evidenceLinks.find((entry) => entry.id === gap.sourceId);
 		const member = unit.members.find((entry) => entry.id === link?.memberId);
 		if (!link || !member) throw new RenderFailure("reference");
+		const answered = answeredCase(r.input.coverage.inventory.packet, link);
 		const key = JSON.stringify([
 			link.category,
 			link.status,
-			link.reasons
+			link.reasons,
+			answered
 		]);
 		const group = groups.get(key) ?? {
 			link,
+			answered,
 			members: /* @__PURE__ */ new Map()
 		};
 		group.members.set(member.id, member);
 		groups.set(key, group);
 	}
-	return [...groups.values()].map(({ link, members }) => {
+	return [...groups.values()].map(({ link, answered, members }) => {
 		const list = [...members.values()];
-		return `- ${list.map((member) => displayName(r, member)).join(", ")}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null)}`;
+		return `- ${list.map((member) => displayName(r, member)).join(", ")}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null, answered)}`;
 	});
 }
 /** Each unit's model follow-ups under one name prefix; the model text is unchanged. */
@@ -31523,6 +31921,7 @@ function renderNonempty(input, binding) {
 		binding,
 		units,
 		summary,
+		evidence: requiredEvidence(input.coverage, input.unavailableStages),
 		...collectHolds(input, units, summary)
 	};
 	validateHolds(r);
@@ -31551,13 +31950,15 @@ function renderDecisionBrief(input) {
 			ok: false,
 			category: "content"
 		};
+		const { complete, blockingStages } = requiredEvidence(input.coverage, input.unavailableStages);
+		const next = complete ? "No dependency action is needed." : stageAction(blockingStages[0], input.retryAfter ?? null);
 		const body = [
 			...metadataLines(input, binding),
 			"No dependency changes to review.",
 			"",
-			"**Next action:** No dependency action is needed.",
+			`**Next action:** ${next}`,
 			"",
-			"Required evidence: Complete; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.",
+			`Required evidence: ${complete ? "Complete" : "Incomplete"}; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.`,
 			"",
 			...attributionLines(input, binding)
 		].join("\n");
@@ -31577,13 +31978,6 @@ function renderDecisionBrief(input) {
 }
 
 // src/assessment.ts
-/**
-* Required evidence is complete only when nothing is unresolved and no inventory or per-unit gap
-* remains. This is the same condition the review body states, so the two cannot disagree.
-*/
-function evidenceComplete(coverage) {
-	return coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && !coverage.policyProvenance.assessments.units.some((unit) => unit.gaps.length > 0);
-}
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 async function assessReviewPacket(input) {
 	if (!input.config.ok) return {
@@ -31622,8 +32016,9 @@ async function assessReviewPacket(input) {
 			reason: modelUnavailableReason(result.records[0]?.category),
 			analysisTiming
 		};
+		const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
 		return {
-			kind: evidenceComplete(result.coverage) ? "complete" : "incomplete-evidence",
+			kind: complete ? "complete" : "incomplete-evidence",
 			records: result.records,
 			coverage: result.coverage,
 			analysisTiming
@@ -31661,6 +32056,7 @@ async function reviewPacket(input) {
 			records: assessed.records,
 			analysisUnavailable: false,
 			signalAttempts: input.signalAttempts,
+			unavailableStages: input.unavailableStages,
 			retryAfter: input.packet.retryAfter
 		});
 		if (!rendered.ok) return rendered.category === "size" ? {
@@ -31679,7 +32075,7 @@ async function reviewPacket(input) {
 			analysisTiming: assessed.analysisTiming
 		};
 		return {
-			kind: input.researchIncomplete ? "incomplete-evidence" : assessed.kind,
+			kind: assessed.kind,
 			body: rendered.body,
 			...rendered.summary === void 0 ? {} : { summary: rendered.summary },
 			analysisTiming: assessed.analysisTiming
@@ -39232,7 +39628,7 @@ async function enrichUpstreamStage(input, dependencies, readers, progress, fail,
 	progress.publicIdentities = upstream.publicIdentities;
 	progress.actionVersions = upstream.actionVersions;
 	progress.upstreamAttempts = upstream.attempts;
-	if (upstream.stopped) fail("upstream", upstream.stopped, opened.reader.stopLimit?.());
+	if (upstream.stopped) fail("upstream", upstream.stopped, opened.reader.stopLimit?.(), upstream.everyChangeDecided);
 }
 async function enrichAdvisoryStage(input, dependencies, readers, progress, fail, shares) {
 	const limitsForStage = limits(shares.advisory, input);
@@ -39361,10 +39757,11 @@ async function runResearch(input) {
 			upstreamAttempts: [],
 			signalAttempts: []
 		};
-		const fail = (stage, reason, limit) => {
+		const fail = (stage, reason, limit, everyChangeDecided) => {
 			unavailable.push({
 				stage,
-				reason
+				reason,
+				...everyChangeDecided ? { everyChangeDecided } : {}
 			});
 			if (limit) stopLimits.set(stage, limit);
 			markStage(progress, stage, reason);
@@ -40906,7 +41303,7 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 				evaluatedAt: input.evaluationTime,
 				deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
 				signalAttempts: researched.signalAttempts,
-				researchIncomplete: researched.unavailable.length > 0,
+				unavailableStages: researched.unavailable,
 				signal,
 				model: input.model
 			})), droppedOptional);

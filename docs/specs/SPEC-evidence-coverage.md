@@ -125,6 +125,17 @@ retained bytes. Package count overstates the first and ignores the second.
    packet does not fit with every member's optional signals stripped; the
    members that keep their research then keep no optional signals.
 
+   Amended ([Answered Release Lookup
+   Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
+   rule 5): an npm or uv member's upstream evidence is saved once its
+   disposition is known, and again after each optional stage. If the in-range
+   or changelog stage stops or doesn't fit, only that stage's evidence is
+   dropped, with `budget` added when it fits. If evidence from the release or
+   comparison stage doesn't fit, or the member's research is reverted at
+   revalidation, the member has no disposition, which counts as `failed`. A
+   stop of the upstream reader is always reported. Its record says when every
+   change had already been decided.
+
 6. A reader requests list pages small enough to fit the per-response cap.
    Raising the cap is not the fix.
 
@@ -230,6 +241,13 @@ Database for vulnerability and malware, the package's install scripts for
 install-script evidence, and its release notes for upstream evidence. The
 [comment capacity amendment](SPEC-comment-experience.md#comment-capacity-amendment)
 owns how these states and actions are rendered.
+
+Amended ([Answered Release Lookup
+Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
+rule 7): an upstream gap whose disposition is `clipped`, `limited`,
+`unlinked`, or `none` doesn't use the table. A rerun gives the same answer, so
+whatever its reasons, it says which case applies and to read the project's own
+notes. An upstream gap that is `failed` or has no disposition uses the table.
 
 ## Demand corpus and measurement tooling
 

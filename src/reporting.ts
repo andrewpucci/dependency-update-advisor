@@ -7,6 +7,14 @@ import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { ResolvedReference } from './analysis/validation.js';
 import { limit } from './limits.js';
 import { evidenceGaps } from './policy.js';
+import {
+  answeredCase,
+  requiredEvidence,
+  type AnsweredCase,
+  type RequiredEvidence,
+  type RequiredGap,
+} from './required-evidence.js';
+import type { ResearchStage, UnavailableStage } from './research.js';
 import type { EvidenceReason, PacketSource } from './schema.js';
 
 export type DecisionBriefInput = Readonly<{
@@ -17,6 +25,8 @@ export type DecisionBriefInput = Readonly<{
   records: readonly UnitRecord[];
   analysisUnavailable: boolean;
   signalAttempts: readonly SignalAttempt[];
+  /** Research stages that stopped or returned nothing. */
+  unavailableStages: readonly UnavailableStage[];
   signalBinding: ReviewBinding;
   /** The packet's `retryAfter`, passed by assessment; it must equal the packet's own value. */
   retryAfter?: string | null;
@@ -195,20 +205,50 @@ function evidenceActions(
   ].join(' ');
 }
 
+/** Each research stage's name, and the evidence to check by hand when it could not finish. */
+const STAGES: Record<ResearchStage, Readonly<{ label: string; categories: readonly string[] }>> = {
+  upstream: { label: 'Upstream research', categories: ['upstream', 'installScript'] },
+  advisories: { label: 'Advisory research', categories: ['vulnerability'] },
+  signals: { label: 'Package signal research', categories: ['malware'] },
+  revalidation: {
+    label: 'The final evidence check',
+    categories: ['upstream', 'vulnerability', 'malware', 'installScript'],
+  },
+};
+
+function stageAction({ stage, reason }: UnavailableStage, retryAfter: string | null): string {
+  const { label, categories } = STAGES[stage];
+  return `${label} did not finish (${readableLabel(reason)}). ${evidenceActions([reason], categories, true, retryAfter)}`;
+}
+
 type EvidenceLink = DecisionUnit['evidenceLinks'][number];
+
+/** What an answered lookup found. None of these says the project published no notes. */
+const ANSWERED_CASES: Record<AnsweredCase, string> = {
+  clipped: 'The notes or comparison were read in full, but only a shortened excerpt was kept.',
+  limited: 'The comparison with the old version could be read only in part.',
+  unlinked:
+    "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
+  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+};
 
 /**
  * One sentence for gaps that share a status and reasons: the categories are listed once, then
- * the shared actions. Callers pass only links with identical status and reasons.
+ * the shared actions. Callers pass only links with identical status, reasons, and answered case.
+ * Rerunning CI gives an answered lookup the same answer, so its action never says to.
  */
 function gapSentence(
   links: readonly EvidenceLink[],
   plural: boolean,
   retryAfter: string | null,
+  answered: AnsweredCase | null,
 ): string {
   const [first] = links;
   const categories = links.map((link) => link.category);
-  return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(', ')}). ${evidenceActions(first.reasons, categories, plural, retryAfter)}`;
+  const action = answered
+    ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`
+    : evidenceActions(first.reasons, categories, plural, retryAfter);
+  return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(', ')}). ${action}`;
 }
 
 /** Links grouped by `key`, in first-seen order. */
@@ -229,11 +269,13 @@ export function evidenceGap(
   unit: DecisionUnit,
   sourceId: string,
   retryAfter: string | null = null,
+  packet: DecisionCoverage['inventory']['packet'] | null = null,
 ): string {
   const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
   const member = unit.members.find((entry) => entry.id === link?.memberId);
   if (!link || !member) throw new RenderFailure('reference');
-  return `${text(member.name)}: ${gapSentence([link], false, retryAfter)}`;
+  const answered = packet && answeredCase(packet, link);
+  return `${text(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 
 function unsafeUrl(value: string): boolean {
@@ -620,6 +662,7 @@ type Review = Readonly<{
   summary: Summary;
   holds: ReturnType<typeof collectHolds>['holds'];
   modelHolds: ReturnType<typeof collectHolds>['modelHolds'];
+  evidence: RequiredEvidence;
 }>;
 type Hold = Review['holds'][number];
 type ModelHold = Review['modelHolds'][number];
@@ -699,7 +742,7 @@ function recommendationText(outcome: DecisionCoverage['outcome']): string {
 }
 
 function nextAction(
-  { input, summary, units, holds, modelHolds }: Review,
+  { input, units, holds, modelHolds, evidence }: Review,
   firstUnresolved?: UnitRecord,
 ): string {
   const { inventoryGaps, outcome } = input.coverage;
@@ -712,13 +755,15 @@ function nextAction(
       : action;
   }
   if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? '');
-  const firstGapIndex = summary.units.findIndex((unit) => unit.gaps.length > 0);
-  if (firstGapIndex >= 0)
-    return evidenceGap(
-      units[firstGapIndex],
-      summary.units[firstGapIndex].gaps[0].sourceId,
-      input.retryAfter ?? null,
-    );
+  const retryAfter = input.retryAfter ?? null;
+  const gapAction = ({ unitIndex, gap }: RequiredGap) =>
+    evidenceGap(units[unitIndex], gap.sourceId, retryAfter, input.coverage.inventory.packet);
+  const [firstGap] = evidence.blockingGaps;
+  if (firstGap) return gapAction(firstGap);
+  const [firstStage] = evidence.blockingStages;
+  if (firstStage) return stageAction(firstStage, retryAfter);
+  const [firstAnswered] = evidence.answeredGaps;
+  if (firstAnswered) return gapAction(firstAnswered);
   const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
   if (firstFollowup) return text(firstFollowup.description);
   return 'Review the evidence, then merge.';
@@ -744,14 +789,35 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
   ];
 }
 
+/**
+ * How complete the required evidence is. Answered lookups that found nothing usable do not block
+ * success, but they never read as plain "Complete": their packages are counted, once by name. One
+ * with versions in both groups counts as having no reviewed notes, the larger gap.
+ */
+function evidenceState({ evidence, units }: Review): string {
+  const { complete, answeredGaps } = evidence;
+  if (!complete) return 'Incomplete.';
+  if (!answeredGaps.length) return 'Complete.';
+  const partly = new Set<string>();
+  const without = new Set<string>();
+  for (const { unitIndex, memberId, answered } of answeredGaps) {
+    const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+    if (!member) throw new RenderFailure('reference');
+    const kept = answered === 'clipped' || answered === 'limited';
+    (kept ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+  }
+  for (const name of without) partly.delete(name);
+  const have = (count: number) => `${plural(count, 'package')} ${count === 1 ? 'has' : 'have'}`;
+  const counts = [
+    ...(without.size ? [`${have(without.size)} no reviewed notes`] : []),
+    ...(partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []),
+  ];
+  return `Lookups finished, but ${listOf(counts)}.`;
+}
+
 function headerLines(r: Review): string[] {
-  const { input, binding, summary } = r;
-  const { counts, inventoryGaps, outcome } = input.coverage;
-  const incomplete =
-    input.analysisUnavailable ||
-    counts.unresolvedUnits > 0 ||
-    inventoryGaps.length > 0 ||
-    summary.units.some((unit) => unit.gaps.length > 0);
+  const { input, binding } = r;
+  const { outcome } = input.coverage;
   const firstUnresolved = input.records.find((record) => record.state.state !== 'assessed');
   const next = nextAction(r, firstUnresolved);
   if (!next) throw new RenderFailure('content');
@@ -759,7 +825,7 @@ function headerLines(r: Review): string[] {
     ...metadataLines(input, binding),
     `**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? ' Analysis is unavailable.' : ''}`,
     `**Next action:** ${next}${input.analysisUnavailable && outcome.kind === 'advice' && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ''}`,
-    `Required evidence: ${incomplete ? 'Incomplete.' : 'Complete.'}`,
+    `Required evidence: ${evidenceState(r)}`,
     '',
     ...attributionLines(input, binding),
   ];
@@ -835,6 +901,7 @@ function blockerLines(r: Review): string[] {
 function queueLines(r: Review): string[] {
   const { input, units, summary } = r;
   const lines: string[] = [];
+  const { packet } = input.coverage.inventory;
   if (input.coverage.counts.unresolvedUnits) lines.push('', '## Decision queue', '');
   const linkOf = (unit: DecisionUnit, sourceId: string) => {
     const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
@@ -851,7 +918,8 @@ function queueLines(r: Review): string[] {
     const gapKeys = summary.units[index].gaps
       .map((gap) => {
         const link = linkOf(unit, gap.sourceId);
-        return JSON.stringify([link.category, link.status, link.reasons]);
+        const { category, status, reasons } = link;
+        return JSON.stringify([category, status, reasons, answeredCase(packet, link)]);
       })
       .sort();
     const key = JSON.stringify([
@@ -883,10 +951,20 @@ function queueLines(r: Review): string[] {
     // members keeps each gap with its member's name, since the gap belongs to that member.
     const named = indexes.length === 1 && unit.members.length > 1;
     const gapText = groupLinks(links, (link) =>
-      JSON.stringify([named ? link.memberId : null, link.status, link.reasons]),
+      JSON.stringify([
+        named ? link.memberId : null,
+        link.status,
+        link.reasons,
+        answeredCase(packet, link),
+      ]),
     )
       .map((shared) => {
-        const sentence = gapSentence(shared, indexes.length > 1, retryAfter);
+        const sentence = gapSentence(
+          shared,
+          indexes.length > 1,
+          retryAfter,
+          answeredCase(packet, shared[0]),
+        );
         if (!named) return sentence;
         const member = unit.members.find((entry) => entry.id === shared[0].memberId);
         if (!member) throw new RenderFailure('reference');
@@ -938,6 +1016,9 @@ function checkedNoneFoundLines(r: Review): string[] {
 
 function coverageLines(r: Review): string[] {
   const { counts, inventoryGaps } = r.input.coverage;
+  const harmless = r.input.unavailableStages.filter(
+    (stage) => !r.evidence.blockingStages.includes(stage),
+  );
   return [
     '',
     '## Decision coverage',
@@ -947,6 +1028,10 @@ function coverageLines(r: Review): string[] {
       ? ['A direct-update group is assessed as one unit, not as separately researched members.']
       : []),
     ...checkedNoneFoundLines(r),
+    ...harmless.map(
+      ({ stage, reason }) =>
+        `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`,
+    ),
     ...inventoryGaps.map(
       (gap) =>
         `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(', ')}. ${gap.nextActions.map(text).join(' ')}`,
@@ -1078,7 +1163,7 @@ function assessmentLines({ input, units, summary }: Review): string[] {
   return lines;
 }
 
-/** Gaps with the same category, status, and reasons share one line that names each member. */
+/** Gaps with the same category, status, reasons, and answered case share one line that names each member. */
 function gapLines(
   r: Review,
   assessedGaps: { unit: DecisionUnit; gap: { sourceId: string } }[],
@@ -1086,7 +1171,8 @@ function gapLines(
   const groups = new Map<
     string,
     {
-      link: DecisionUnit['evidenceLinks'][number];
+      link: EvidenceLink;
+      answered: AnsweredCase | null;
       members: Map<string, DecisionUnit['members'][number]>;
     }
   >();
@@ -1094,15 +1180,16 @@ function gapLines(
     const link = unit.evidenceLinks.find((entry) => entry.id === gap.sourceId);
     const member = unit.members.find((entry) => entry.id === link?.memberId);
     if (!link || !member) throw new RenderFailure('reference');
-    const key = JSON.stringify([link.category, link.status, link.reasons]);
-    const group = groups.get(key) ?? { link, members: new Map() };
+    const answered = answeredCase(r.input.coverage.inventory.packet, link);
+    const key = JSON.stringify([link.category, link.status, link.reasons, answered]);
+    const group = groups.get(key) ?? { link, answered, members: new Map() };
     group.members.set(member.id, member);
     groups.set(key, group);
   }
-  return [...groups.values()].map(({ link, members }) => {
+  return [...groups.values()].map(({ link, answered, members }) => {
     const list = [...members.values()];
     const names = list.map((member) => displayName(r, member)).join(', ');
-    return `- ${names}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null)}`;
+    return `- ${names}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null, answered)}`;
   });
 }
 
@@ -1277,7 +1364,14 @@ function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): Deci
   const units = input.coverage.inventory.units;
   const summary = input.coverage.policyProvenance.assessments;
   validateSignals(input);
-  const r: Review = { input, binding, units, summary, ...collectHolds(input, units, summary) };
+  const r: Review = {
+    input,
+    binding,
+    units,
+    summary,
+    evidence: requiredEvidence(input.coverage, input.unavailableStages),
+    ...collectHolds(input, units, summary),
+  };
   validateHolds(r);
   const head = [
     ...headerLines(r),
@@ -1334,13 +1428,17 @@ export function renderDecisionBrief(input: DecisionBriefInput): DecisionBriefRes
       )
     )
       return { ok: false, category: 'content' };
+    const { complete, blockingStages } = requiredEvidence(input.coverage, input.unavailableStages);
+    const next = complete
+      ? 'No dependency action is needed.'
+      : stageAction(blockingStages[0], input.retryAfter ?? null);
     const body = [
       ...metadataLines(input, binding),
       'No dependency changes to review.',
       '',
-      '**Next action:** No dependency action is needed.',
+      `**Next action:** ${next}`,
       '',
-      'Required evidence: Complete; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.',
+      `Required evidence: ${complete ? 'Complete' : 'Incomplete'}; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.`,
       '',
       ...attributionLines(input, binding),
     ].join('\n');

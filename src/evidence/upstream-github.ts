@@ -41,6 +41,36 @@ export type ResearchAttempt = Readonly<{
   reasons: readonly EvidenceReason[];
   range: { from: string | null; to: string | null } | null;
 }>;
+/** What GitHub's answers proved about a tag that gives no notes (answered lookup amendment, rule 2). */
+type TagAnswered = 'no_tag' | 'other_package' | 'no_notes';
+/** What reading one checked tag proved; `proven` is for reads that need no release. */
+export type TagOutcome = TagAnswered | 'notes' | 'proven' | 'failed';
+/** One checked tag's outcome, and the commit it was proven to lead to. */
+export type TagRead = Readonly<{ tag: string; outcome: TagOutcome; sha: string | null }>;
+/**
+ * A lookup that got its answer, and the answer rules this tag out. It is thrown only where the read
+ * that proves it is made, because one reason covers both answers and failures: `missing` is a 404
+ * for a tag and also for an annotated tag's object.
+ */
+class AnsweredFailure extends UpstreamFailure {
+  constructor(
+    reason: EvidenceReason,
+    readonly answer: TagAnswered,
+    readonly sha: string | null = null,
+  ) {
+    super(reason);
+  }
+}
+function failedTag(tag: string, error: unknown): TagRead {
+  return error instanceof AnsweredFailure
+    ? { tag, outcome: error.answer, sha: error.sha }
+    : { tag, outcome: 'failed', sha: null };
+}
+/**
+ * How a comparison ended (answered lookup amendment, rule 4). `limited` was read as far as it can
+ * be, so a rerun gives the same answer; `unneeded` has nothing to compare.
+ */
+export type ComparisonEnd = 'unneeded' | 'failed' | 'complete' | 'empty' | 'limited';
 export type UpstreamResearch = {
   status: 'available' | 'partial' | 'unavailable';
   reasons: EvidenceReason[];
@@ -48,14 +78,32 @@ export type UpstreamResearch = {
   attempts: ResearchAttempt[];
   repository?: UpstreamRepository;
   head?: { sha: string; ref: string };
+  /** The target's checked tags, in order; empty when its repository could not be read. */
+  tags?: TagRead[];
+  comparison?: ComparisonEnd;
 };
 export async function githubData(
   reader: UpstreamReader,
   target: Omit<GithubUpstreamTarget, 'kind'>,
+  fresh = false,
 ) {
-  const result = await reader.read({ kind: 'github', ...target });
+  const result = await reader.read({ kind: 'github', ...target }, fresh);
   requireUpstream(result.status === 'available' && result.data, result.reasons[0] ?? 'unknown');
   return result.data;
+}
+/** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
+async function githubAnswer(
+  reader: UpstreamReader,
+  target: Omit<GithubUpstreamTarget, 'kind'>,
+  answer: TagAnswered,
+  fresh = false,
+) {
+  try {
+    return await githubData(reader, target, fresh);
+  } catch (error) {
+    if (upstreamFailureReason(error) === 'missing') throw new AnsweredFailure('missing', answer);
+    throw error;
+  }
 }
 export async function publicRepository(repository: string, reader: UpstreamReader) {
   const data = await githubData(reader, { repository, resource: 'repository' });
@@ -162,13 +210,16 @@ export function packageTagCandidates(
 function invalidUrl(error: unknown) {
   return error instanceof TypeError && (error as { code?: unknown }).code === 'ERR_INVALID_URL';
 }
+/** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
 export async function resolveUpstreamRef(
   repository: string,
   ref: string,
   reader: UpstreamReader,
+  fresh = false,
 ): Promise<
   | { status: 'available'; sha: string; ref: string }
-  | { status: 'unavailable'; reason: EvidenceReason }
+  /** `absent` when GitHub answered that the tag itself does not exist. */
+  | { status: 'unavailable'; reason: EvidenceReason; absent?: true }
 > {
   // An absent answer settles the tag as a REST 404 would, with no request; `present` and
   // `unknown` are proved over REST, since a GraphQL answer is never proof (amendment items 2-3).
@@ -176,9 +227,9 @@ export async function resolveUpstreamRef(
     ref.startsWith('tags/') &&
     reader.existence?.get(existenceKey(repository, ref.slice('tags/'.length))) === 'absent'
   )
-    return { status: 'unavailable', reason: 'missing' };
+    return { status: 'unavailable', reason: 'missing', absent: true };
   try {
-    const data = await githubData(reader, { repository, resource: 'ref', ref });
+    const data = await githubAnswer(reader, { repository, resource: 'ref', ref }, 'no_tag', fresh);
     requireUpstream(data.ref === 'refs/' + ref && isPlainObject(data.object), 'conflict');
     let object = data.object;
     const seen = new Set<string>();
@@ -195,7 +246,11 @@ export async function resolveUpstreamRef(
     }
     throw new UpstreamFailure('budget');
   } catch (error) {
-    return { status: 'unavailable', reason: upstreamFailureReason(error) };
+    return {
+      status: 'unavailable',
+      reason: upstreamFailureReason(error),
+      ...(error instanceof AnsweredFailure ? { absent: true } : {}),
+    };
   }
 }
 export async function immutableContents(
@@ -245,7 +300,14 @@ async function packageManifest(
   reader: UpstreamReader,
 ) {
   const path = target.ecosystem === 'npm' ? 'package.json' : 'pyproject.toml';
-  const bytes = await immutableContents(repo, sha, path, reader);
+  let bytes: Buffer;
+  try {
+    bytes = await immutableContents(repo, sha, path, reader);
+  } catch (error) {
+    // Only the read itself can be `missing`; decoding and checking the file never are.
+    if (upstreamFailureReason(error) === 'missing') throw otherPackage('missing');
+    throw error;
+  }
   if (target.ecosystem === 'npm')
     return upstreamCopy(
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
@@ -269,6 +331,7 @@ async function packageManifest(
   );
   return parsed.value.project;
 }
+const otherPackage = (reason: EvidenceReason) => new AnsweredFailure(reason, 'other_package');
 export async function packageCorrespondence(
   target: PackageResearchTarget,
   repo: UpstreamRepository,
@@ -276,14 +339,15 @@ export async function packageCorrespondence(
   reader: UpstreamReader,
 ) {
   const manifest = await packageManifest(target, repo, sha, reader);
-  requireUpstream(isPlainObject(manifest) && typeof manifest.name === 'string', 'unsupported');
+  if (!isPlainObject(manifest) || typeof manifest.name !== 'string')
+    throw otherPackage('unsupported');
   // Dynamic Python versions (and unversioned manifests) cannot be proven from static content.
-  requireUpstream(typeof manifest.version === 'string', 'unsupported');
+  if (typeof manifest.version !== 'string') throw otherPackage('unsupported');
   const name =
     target.ecosystem === 'uv'
       ? manifest.name.toLowerCase().replace(/[-_.]+/gu, '-')
       : manifest.name;
-  requireUpstream(name === target.name && manifest.version === target.version, 'conflict');
+  if (name !== target.name || manifest.version !== target.version) throw otherPackage('conflict');
 }
 export function releaseIdentity(
   data: Readonly<Record<string, unknown>>,
@@ -294,6 +358,7 @@ export function releaseIdentity(
     Number.isSafeInteger(data.id) && Number(data.id) > 0 && data.tag_name === tag,
     'conflict',
   );
+  if (data.draft === true) throw new AnsweredFailure('missing', 'no_notes');
   requireUpstream(
     data.draft === false &&
       upstreamText(data.published_at) &&
@@ -325,8 +390,29 @@ export function releaseDocument(
   tag: string,
 ): Omit<UpstreamDocument, 'range'> {
   const identity = releaseIdentity(data, repository, tag);
-  requireUpstream(typeof data.body === 'string' && data.body.trim().length > 0, 'missing');
+  if (data.body === null || (typeof data.body === 'string' && !data.body.trim()))
+    throw new AnsweredFailure('missing', 'no_notes');
+  requireUpstream(typeof data.body === 'string', 'missing');
   return { kind: 'release', ...identity, text: data.body };
+}
+/** A tag's commit, or the failure its read ended with. */
+async function tagCommit(repository: string, tag: string, reader: UpstreamReader) {
+  const resolved = await resolveUpstreamRef(repository, 'tags/' + tag, reader);
+  if (resolved.status === 'available') return resolved;
+  throw resolved.absent
+    ? new AnsweredFailure(resolved.reason, 'no_tag')
+    : new UpstreamFailure(resolved.reason);
+}
+/** Whether the tag, asked for again, still leads to the commit it was proven at. */
+async function unmoved(
+  repository: string,
+  tag: string,
+  sha: string,
+  reader: UpstreamReader,
+  fresh: boolean,
+) {
+  const again = await resolveUpstreamRef(repository, 'tags/' + tag, reader, fresh);
+  return again.status === 'available' && again.sha === sha;
 }
 export async function targetAtTag(
   target: PackageResearchTarget,
@@ -334,31 +420,40 @@ export async function targetAtTag(
   tag: string,
   reader: UpstreamReader,
 ) {
-  const resolved = await resolveUpstreamRef(repo.repository, 'tags/' + tag, reader);
-  requireUpstream(
-    resolved.status === 'available',
-    resolved.status === 'unavailable' ? resolved.reason : 'unknown',
-  );
+  const resolved = await tagCommit(repo.repository, tag, reader);
   await packageCorrespondence(target, repo, resolved.sha, reader);
-  const release = await githubData(reader, {
-    repository: repo.repository,
-    resource: 'release',
-    ref: tag,
-  });
-  const document = releaseDocument(release, repo.repository, tag);
-  const recheck = await resolveUpstreamRef(repo.repository, 'tags/' + tag, reader);
-  requireUpstream(recheck.status === 'available' && recheck.sha === resolved.sha, 'conflict');
+  const still = (fresh: boolean) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
+  let document: Omit<UpstreamDocument, 'range'>;
+  try {
+    const release = await githubAnswer(
+      reader,
+      { repository: repo.repository, resource: 'release', ref: tag },
+      'no_notes',
+    );
+    document = releaseDocument(release, repo.repository, tag);
+  } catch (error) {
+    if (!(error instanceof AnsweredFailure)) throw error;
+    // A tag without notes is an answer only while it is still proven; the reason stays either way.
+    throw (await still(true))
+      ? new AnsweredFailure(error.reason, error.answer, resolved.sha)
+      : new UpstreamFailure(error.reason);
+  }
+  // The run cache may answer this one, so a tag that moves while its notes are read isn't noticed: a
+  // stated limit, since asking again for every package with notes would outrun the request share.
+  requireUpstream(await still(false), 'conflict');
   return { document, resolved };
 }
 export async function collectTargetRelease(
   target: PackageResearchTarget,
   reader: UpstreamReader,
 ): Promise<UpstreamResearch> {
+  const tags: TagRead[] = [];
   const result: UpstreamResearch = {
     status: 'unavailable',
     reasons: [],
     sources: [],
     attempts: [],
+    tags,
   };
   try {
     const repo = repositoryCandidate(target.metadata);
@@ -376,6 +471,7 @@ export async function collectTargetRelease(
           text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
           range: { from: null, to: target.version },
         });
+        tags.push({ tag, outcome: 'notes', sha: resolved.sha });
         result.head = { sha: resolved.sha, ref: tag };
         result.status = 'available';
         result.attempts.push({
@@ -389,6 +485,7 @@ export async function collectTargetRelease(
         return result;
       } catch (error) {
         const reason = upstreamFailureReason(error);
+        tags.push(failedTag(tag, error));
         result.reasons.push(reason);
         result.attempts.push({
           stage: 'release',
@@ -431,8 +528,17 @@ type ComparisonState = {
   filesDropped: boolean;
   /** The comparison's first commit, read from its Git commit object when the file list was dropped. */
   earliest: { sha: string; message: string } | null;
+  /** The status every page must repeat. */
+  status: unknown;
   reasons: Set<EvidenceReason>;
+  /** Something is missing, corrupt, or contradictory, so the comparison is not just limited. */
+  failed: boolean;
 };
+/** Records a problem and whether it leaves the comparison `limited` or `failed`. */
+function problem(state: ComparisonState, end: 'limited' | 'failed', reason: EvidenceReason) {
+  state.reasons.add(reason);
+  if (end === 'failed') state.failed = true;
+}
 const FULL_SHA = /^[a-f\d]{40}$/u;
 function comparisonIdentity(
   data: Readonly<Record<string, unknown>>,
@@ -455,7 +561,13 @@ function comparisonIdentity(
     data.behind_by === 0 &&
     data.ahead_by === state.total &&
     data.merge_base_commit.sha === base.sha;
-  if (!state.forward) state.reasons.add('unsupported');
+  // `ahead` with other counts or another merge base contradicts itself.
+  const behind =
+    (data.status === 'diverged' || data.status === 'behind') && Number(data.behind_by) > 0;
+  const consistent = state.forward || behind || data.status === 'identical';
+  if (state.status !== null && state.status !== data.status) state.failed = true;
+  state.status = data.status;
+  if (!state.forward) problem(state, consistent ? 'limited' : 'failed', 'unsupported');
 }
 function comparisonCommits(data: Readonly<Record<string, unknown>>, state: ComparisonState) {
   requireUpstream(Array.isArray(data.commits));
@@ -478,7 +590,14 @@ function comparisonFiles(data: Readonly<Record<string, unknown>>, state: Compari
       (file) =>
         isPlainObject(file) && upstreamText(file.filename) && typeof file.patch === 'string',
     );
-  if (!state.filesComplete) state.reasons.add('truncated');
+  // GitHub leaves out a patch it won't show, as for a binary file; anything else is corrupt.
+  const listed = data.files.every(
+    (file) =>
+      isPlainObject(file) &&
+      upstreamText(file.filename) &&
+      ['string', 'undefined'].includes(typeof file.patch),
+  );
+  if (!state.filesComplete) problem(state, listed ? 'limited' : 'failed', 'truncated');
   state.patches = data.files
     .filter(
       (file) =>
@@ -573,7 +692,7 @@ async function readEarliest(
     state.earliest = { sha, message: data.message };
   } catch (error) {
     // The missing commit itself is recorded as `truncated` by the count (item 4.5).
-    state.reasons.add(upstreamFailureReason(error));
+    problem(state, 'failed', upstreamFailureReason(error));
   }
 }
 /** The commits kept, in comparison order: the first commit read another way comes first. */
@@ -598,7 +717,9 @@ async function comparisonPages(
     filesComplete: false,
     filesDropped: false,
     earliest: null,
+    status: null,
     reasons: new Set(),
+    failed: false,
   };
   let complete = false;
   try {
@@ -634,24 +755,32 @@ async function comparisonPages(
     );
     complete = true;
   } catch (error) {
-    state.reasons.add(upstreamFailureReason(error));
+    problem(state, 'failed', upstreamFailureReason(error));
   }
   // A dropped file list is our cap, not GitHub's: `budget`, never `truncated` (item 5).
-  if (state.filesDropped) state.reasons.add('budget');
+  if (state.filesDropped) problem(state, 'limited', 'budget');
   if (!complete) {
     // Commits read before a failed page are kept; on the files-free route the missing ones are
     // recorded too (item 11).
-    if (state.filesDropped && state.valid) state.reasons.add('truncated');
+    if (state.filesDropped && state.valid) problem(state, 'failed', 'truncated');
     return state;
   }
   if (state.filesDropped && state.valid) await readEarliest(repository, head, state, reader);
   const commits = orderedCommits(state);
-  if (commits.length !== state.total) state.reasons.add('truncated');
+  if (commits.length !== state.total) problem(state, 'failed', 'truncated');
   // The head check runs on the whole ordered list; a missing first commit that is the head leaves
   // nothing to check it against.
   const headKnown = !state.filesDropped || state.earliest !== null || state.messages.has(head.sha);
-  if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha) state.reasons.add('conflict');
+  if (state.forward && headKnown && commits.at(-1)?.[0] !== head.sha)
+    problem(state, 'failed', 'conflict');
   return state;
+}
+function comparisonEnd(state: ComparisonState): ComparisonEnd {
+  if (state.failed || !state.valid) return 'failed';
+  if (!state.reasons.size) return 'complete';
+  const read = !state.filesDropped;
+  const content = [...orderedCommits(state).map(([, message]) => message), ...state.patches];
+  return read && !content.some((text) => text.trim()) ? 'empty' : 'limited';
 }
 /** The compare source's notes, ahead of the messages so a cut excerpt keeps them (#472, item 7). */
 function droppedFileNotes(state: ComparisonState): string {
@@ -706,6 +835,7 @@ export async function collectExactComparison(
   return {
     status,
     reasons,
+    comparison: comparisonEnd(state),
     sources: usable
       ? [
           {
@@ -727,43 +857,83 @@ export async function collectExactComparison(
 function strongerFailure(previous: EvidenceReason, next: EvidenceReason) {
   return next === 'missing' ? previous : next;
 }
+/** The first tag proven for this version, every tag read up to it, and why none was proven. */
+export async function packageVersionTags(
+  target: PackageResearchTarget,
+  repo: UpstreamRepository,
+  reader: UpstreamReader,
+) {
+  const tags: TagRead[] = [];
+  let failure: EvidenceReason = 'missing';
+  for (const [index, tag] of packageTags(target, repo).entries()) {
+    if (index >= reader.limits.maxTagCandidates) {
+      tags.push({ tag, outcome: 'failed', sha: null });
+      return { proven: null, tags, failure: 'budget' as const };
+    }
+    try {
+      const { sha } = await tagCommit(repo.repository, tag, reader);
+      await packageCorrespondence(target, repo, sha, reader);
+      // The run cache may answer this one: a comparison asks for both its tags again at its end.
+      requireUpstream(await unmoved(repo.repository, tag, sha, reader, false), 'conflict');
+      tags.push({ tag, outcome: 'proven', sha });
+      return { proven: { sha, value: target.version, ref: tag }, tags, failure };
+    } catch (error) {
+      // Like the target-release stage, one unproven candidate does not rule out the next.
+      tags.push(failedTag(tag, error));
+      failure = strongerFailure(failure, upstreamFailureReason(error));
+    }
+  }
+  return { proven: null, tags, failure };
+}
 export async function resolvePackageVersion(
   target: PackageResearchTarget,
   repo: UpstreamRepository,
   reader: UpstreamReader,
 ) {
-  const candidates = packageTags(target, repo);
-  let failure: EvidenceReason = 'missing';
-  for (const [index, tag] of candidates.entries()) {
-    requireUpstream(index < reader.limits.maxTagCandidates, 'budget');
-    const resolved = await resolveUpstreamRef(repo.repository, 'tags/' + tag, reader);
-    if (resolved.status !== 'available') {
-      failure = strongerFailure(failure, resolved.reason);
-      continue;
-    }
-    try {
-      await packageCorrespondence(target, repo, resolved.sha, reader);
-      const check = await resolveUpstreamRef(repo.repository, 'tags/' + tag, reader);
-      requireUpstream(check.status === 'available' && check.sha === resolved.sha, 'conflict');
-    } catch (error) {
-      // Like the target-release stage, one unproven candidate does not rule out the next.
-      failure = strongerFailure(failure, upstreamFailureReason(error));
-      continue;
-    }
-    return { sha: resolved.sha, value: target.version, ref: tag };
-  }
-  throw new UpstreamFailure(failure);
+  const { proven, failure } = await packageVersionTags(target, repo, reader);
+  if (!proven) throw new UpstreamFailure(failure);
+  return proven;
 }
 export function packageTags(target: PackageResearchTarget, repo: UpstreamRepository) {
   return repo.directory
     ? [target.name + '@' + target.version]
     : ['v' + target.version, target.version];
 }
+/**
+ * Whether two versions of a package can have a comparison at all: they differ, and both name the
+ * same usable repository and directory. An unusable target repository is a failure, not this.
+ */
+function comparable(base: PackageResearchTarget, head: PackageResearchTarget): boolean {
+  if (base.version === head.version) return false;
+  let after: UpstreamRepository;
+  try {
+    after = repositoryCandidate(head.metadata);
+  } catch {
+    return true;
+  }
+  try {
+    const before = repositoryCandidate(base.metadata);
+    return before.repository === after.repository && before.directory === after.directory;
+  } catch (error) {
+    return !(error instanceof UpstreamFailure || invalidUrl(error));
+  }
+}
+/** The proven tag, or a throw that first says whether every tag was answered. */
+function provenTag(read: Awaited<ReturnType<typeof packageVersionTags>>, onAnswered: () => void) {
+  if (read.proven) return read.proven;
+  if (read.tags.every((tag) => tag.outcome !== 'failed')) onAnswered();
+  throw new UpstreamFailure(read.failure);
+}
 export async function collectPackageComparison(
   base: PackageResearchTarget,
   head: PackageResearchTarget,
   reader: UpstreamReader,
 ): Promise<UpstreamResearch> {
+  let comparison: ComparisonEnd = comparable(base, head) ? 'failed' : 'unneeded';
+  let tags: TagRead[] = [];
+  const unneeded = () => {
+    comparison = 'unneeded';
+  };
   try {
     requireUpstream(
       base.ecosystem === head.ecosystem && base.name === head.name && base.version !== head.version,
@@ -779,19 +949,33 @@ export async function collectPackageComparison(
     // The proposed endpoint first: the target-release stage has already probed its candidates, so
     // a missing proposed tag answers from the run cache and the base candidates are never probed
     // for a comparison that cannot be built (#432).
-    const to = await resolvePackageVersion(head, after, reader),
-      from = await resolvePackageVersion(base, before, reader);
+    const target = await packageVersionTags(head, after, reader);
+    tags = target.tags;
+    const to = provenTag(target, unneeded);
+    const previous = await packageVersionTags(base, before, reader);
+    const from = provenTag(previous, unneeded);
     const compared = await collectExactComparison(before.repository, from, to, reader);
+    // Only a complete comparison makes up for an old tag whose read failed.
+    const oldTagFailed = previous.tags.some((tag) => tag.outcome === 'failed');
+    const end = compared.comparison;
     try {
       for (const endpoint of [from, to]) {
-        const check = await resolveUpstreamRef(before.repository, 'tags/' + endpoint.ref, reader);
-        requireUpstream(check.status === 'available' && check.sha === endpoint.sha, 'conflict');
+        const { ref, sha } = endpoint;
+        requireUpstream(await unmoved(before.repository, ref, sha, reader, true), 'conflict');
       }
-      return { ...compared, repository: after, head: { sha: to.sha, ref: to.ref } };
+      return {
+        ...compared,
+        repository: after,
+        head: { sha: to.sha, ref: to.ref },
+        tags,
+        comparison: oldTagFailed && end !== 'complete' ? 'failed' : end,
+      };
     } catch (error) {
       const reason = upstreamFailureReason(error);
       return {
         ...compared,
+        tags,
+        comparison: 'failed',
         status: compared.sources.length ? 'partial' : 'unavailable',
         reasons: [...new Set([...compared.reasons, reason])],
         sources: compared.sources.map((doc) => ({
@@ -820,6 +1004,8 @@ export async function collectPackageComparison(
       status: 'unavailable',
       reasons: [reason],
       sources: [],
+      tags,
+      comparison,
       attempts: [
         {
           stage: 'compare',

@@ -10,6 +10,7 @@ import {
 } from './schema.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type DecisionUnit } from './units.js';
 import { digestLine, evidenceGap, renderDecisionBrief } from './reporting.js';
+import type { UnavailableStage } from './research.js';
 import { limit } from './limits.js';
 import { atSettings } from '../tests/support/settings.js';
 
@@ -86,6 +87,7 @@ function emptyBrief() {
     records: [],
     analysisUnavailable: false,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: binding,
   };
 }
@@ -106,6 +108,22 @@ test('renders an attributable empty inventory without a merge verdict', () => {
     `https://github.com/example/consumer/commit/${input.binding.headSha}`,
   );
   expect(result.body).not.toMatch(/\bmerge\b/i);
+});
+
+test.each([
+  [
+    { stage: 'upstream', reason: 'rate_limit' },
+    'Upstream research did not finish (rate limit). Rerun CI later.',
+  ],
+  [
+    { stage: 'signals', reason: 'budget' },
+    "Package signal research did not finish (budget). Not checked within the review's limits; check manually: search the GitHub Advisory Database for each package.",
+  ],
+] as const)('an empty inventory is not complete when a stage stopped: %o', (stage, action) => {
+  const result = renderDecisionBrief({ ...emptyBrief(), unavailableStages: [stage] });
+  if (!result.ok) throw new Error('render failed');
+  expect(result.body).toContain('Required evidence: Incomplete; 0 changed updates');
+  expect(result.body).toContain(`**Next action:** ${action}\n`);
 });
 
 test('rejects a binding for a different reviewed head', () => {
@@ -172,6 +190,7 @@ test('reports every unavailable unit and configuration recovery', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -207,6 +226,7 @@ test("keeps each gap's member name on a one-unit queue item with several members
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error(`render failed: ${result.category}`);
@@ -283,6 +303,7 @@ test('keeps inventory-gap recovery beside configuration recovery when analysis i
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -309,6 +330,7 @@ test('shows a verified malware hold before unavailable analysis', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -382,6 +404,7 @@ test('merges a model blocker into the finding-backed hold it explains', async ()
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -493,6 +516,7 @@ test.each([false, true])(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     if (!result.ok) throw new Error('render failed');
@@ -534,6 +558,7 @@ test('labels each finding-backed hold with the member the finding is about', asy
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -582,6 +607,7 @@ test('renders assessed decision units without treating required evidence gaps as
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -665,6 +691,7 @@ test('renders assessed decision units without treating required evidence gaps as
         truncated: false,
       },
     ],
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!signals.ok) throw new Error('render failed');
@@ -758,6 +785,7 @@ test('distinguishes unchecked signals for same-name packages in different roots'
         truncated: false,
       })),
     ],
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -838,6 +866,7 @@ test('shows a failed exact-version license lookup without inventing license info
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -894,6 +923,7 @@ test('renders a validated actionable capability with local context and upstream 
     records: result.records,
     analysisUnavailable: result.analysisUnavailable,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: snapshot.inventory.packet.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -947,6 +977,7 @@ test('renders a validated actionable capability with local context and upstream 
       records,
       analysisUnavailable: result.analysisUnavailable,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: snapshot.inventory.packet.binding,
     }),
   ).toEqual({ ok: false, category: 'reference' });
@@ -1016,6 +1047,7 @@ test.each(['child-0', 'orbit'])(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -1080,6 +1112,7 @@ test('omits oversized optional assessment details with a visible notice', async 
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1124,6 +1157,7 @@ test('retains every unresolved action at exactly the comment limit and rejects o
       records,
       analysisUnavailable: true,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: input.inventory.packet.binding,
     };
   };
@@ -1204,6 +1238,7 @@ test('neutralizes external Markdown, HTML and GitHub autolinks in assessment tex
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1266,6 +1301,7 @@ test('maps every M2 failure category to its applicable recovery action', async (
       records,
       analysisUnavailable: true,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(result.ok).toBe(true);
@@ -1295,6 +1331,7 @@ test('rejects a merge outcome that contradicts the authoritative unresolved cove
       records: analysis.records,
       analysisUnavailable: true,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1335,6 +1372,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1385,6 +1423,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(boundary.ok).toBe(true);
@@ -1475,6 +1514,7 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
     records: analysis.records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(result.ok).toBe(true);
@@ -1533,6 +1573,7 @@ test.each(['rejected', 'unattempted'] as const)(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -1598,6 +1639,7 @@ test('retains assessed and unresolved units together without recommending merge'
     records,
     analysisUnavailable: false,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1664,6 +1706,7 @@ test('rejects a policy summary that drops a required unit evidence gap', async (
       records: analysis.records,
       analysisUnavailable: false,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1695,6 +1738,7 @@ test('rejects a policy summary that drops unchecked optional signals', async () 
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     }),
   ).toEqual({ ok: false, category: 'content' });
@@ -1719,6 +1763,7 @@ test.each(['gaps', 'uncheckedSignals'] as const)(
         records: analysis.records,
         analysisUnavailable: analysis.analysisUnavailable,
         signalAttempts: scenario.result.attempts,
+        unavailableStages: [],
         signalBinding: scenario.result.binding,
       });
     expect(render(analysis.coverage).ok).toBe(true);
@@ -1804,6 +1849,7 @@ test('neutralizes hostile text in model follow-ups', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1872,6 +1918,7 @@ test('neutralizes hostile capability text while retaining its vetted source and 
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: [],
+    unavailableStages: [],
     signalBinding: snapshot.inventory.packet.binding,
   });
   expect(rendered.ok).toBe(true);
@@ -1947,6 +1994,7 @@ test('keeps a capability feature that starts with a list marker inside its list 
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: [],
+      unavailableStages: [],
       signalBinding: snapshot.inventory.packet.binding,
     });
     if (!rendered.ok) throw new Error('render failed');
@@ -2029,6 +2077,7 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     });
     expect(rendered.ok).toBe(true);
@@ -2499,6 +2548,206 @@ test('renders a one-member gap group exactly as evidenceGap does', async () => {
   expect(matches).toHaveLength(1);
   const [{ unit, link }] = matches;
   expect(gapLinesOf(body)).toContain(`- ${evidenceGap(unit, link.id)}`);
+});
+
+const ANSWERED_TEXT = {
+  clipped: 'The notes or comparison were read in full, but only a shortened excerpt was kept.',
+  limited: 'The comparison with the old version could be read only in part.',
+  unlinked:
+    "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
+  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+};
+type AnsweredName = keyof typeof ANSWERED_TEXT;
+const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
+/** An upstream gap whose reason would tell the reader to rerun CI, but for its disposition. */
+const upstreamGap = (disposition?: ChangeEvidence['disposition']): ChangeEvidence => ({
+  status: 'unavailable',
+  reasons: ['timeout'],
+  sourceIds: [],
+  ...(disposition ? { disposition } : {}),
+});
+
+test('says which answered case each package is, and never to rerun CI for one', async () => {
+  // Children 0 to 7 have the same status and reasons: each case twice, then failed and nothing.
+  const { body, render } = await renderLargeInventory({
+    followups: 71,
+    evidence: (index, category) => {
+      if (category !== 'upstream') return null;
+      if (index < 8) return upstreamGap(ANSWERED_NAMES[index % 4]);
+      return index === 8 ? upstreamGap('failed') : index === 9 ? upstreamGap() : null;
+    },
+  });
+  const upstream = assessedGapsOf(render).filter(
+    ({ link }) => link.category === 'upstream' && link.reasons.join() === 'timeout',
+  );
+  expect(upstream).toHaveLength(10);
+  const lines = gapLinesOf(body).filter((line) => line.includes('upstream evidence is'));
+  const lineOf = (index: number) => {
+    const { member, link } = upstream[index];
+    const found = lines.filter(
+      (line) =>
+        hasGap(line, link) && entryPattern(render, member).test(line.slice(2, line.indexOf(': '))),
+    );
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+  const claim = 'upstream evidence is unavailable (timeout). ';
+  const dispositions = render.coverage.inventory.packet.changes;
+  for (const [index, { member }] of upstream.entries()) {
+    const line = lineOf(index);
+    const { disposition } = dispositions.find((change) => change.id === member.id)!.evidence
+      .upstream;
+    const answered = ANSWERED_TEXT[disposition as AnsweredName];
+    expect(line.slice(line.indexOf(claim) + claim.length)).toBe(
+      answered ? `${answered} Read each project's own notes.` : 'Rerun CI later.',
+    );
+  }
+  // One line per case, and one for the failed lookup and the change with no record.
+  expect(new Set(upstream.map((_, index) => lineOf(index))).size).toBe(5);
+});
+
+const headerOf = (body: string, start: string) =>
+  body.split('\n').find((line) => line.startsWith(start));
+
+test('counts each package without reviewed notes, or with part of them, once by name', async () => {
+  const cases = ['none', 'unlinked', 'clipped', 'limited', 'clipped'] as const;
+  const names = new Map<string, Set<string>>([
+    ['without', new Set()],
+    ['partly', new Set()],
+  ]);
+  const { body, render } = await renderLargeInventory({
+    evidence: (index, category) =>
+      category === 'upstream' && index < cases.length ? upstreamGap(cases[index]) : null,
+  });
+  for (const change of render.coverage.inventory.packet.changes) {
+    const { disposition } = change.evidence.upstream ?? {};
+    const group = disposition === 'none' || disposition === 'unlinked' ? 'without' : 'partly';
+    if (disposition && disposition !== 'reviewed') names.get(group)!.add(changeName(change)!);
+  }
+  const [without, partly] = [names.get('without')!.size, names.get('partly')!.size];
+  expect([without, partly]).toEqual([2, 3]);
+  expect(headerOf(body, 'Required evidence: ')).toBe(
+    'Required evidence: Lookups finished, but 2 packages have no reviewed notes and 3 packages have notes kept or read only in part.',
+  );
+});
+
+test.each([
+  ['none', 'none', 'no reviewed notes'],
+  ['none', 'clipped', 'no reviewed notes'],
+  ['limited', 'unlinked', 'no reviewed notes'],
+  ['clipped', 'limited', 'notes kept or read only in part'],
+] as const)('two versions of a package, %s and %s, count once as %s', async (first, second, as) => {
+  const { render } = await renderLargeInventory();
+  const twins = render.coverage.inventory.packet.changes.filter(
+    (change) => changeName(change) === 'child-0',
+  );
+  expect(twins).toHaveLength(2);
+  const { packet } = await renderLargeInventory();
+  const indexes = packet.changes
+    .filter((change) => changeName(change)?.startsWith('child-'))
+    .flatMap((change, index) => (changeName(change) === 'child-0' ? [index] : []));
+  const { body } = await renderLargeInventory({
+    evidence: (index, category) =>
+      category === 'upstream' && indexes.includes(index)
+        ? upstreamGap(index === indexes[0] ? first : second)
+        : null,
+  });
+  expect(headerOf(body, 'Required evidence: ')).toBe(
+    `Required evidence: Lookups finished, but 1 package has ${as}.`,
+  );
+});
+
+test('the next action is a blocking gap, then a blocking stage, then an answered gap', async () => {
+  const next = async (evidence: LargeInventoryOptions['evidence'], stages: UnavailableStage[]) => {
+    const { render } = await renderLargeInventory({ members: 6, evidence });
+    const result = renderDecisionBrief({ ...render, unavailableStages: stages });
+    if (!result.ok) throw new Error(result.category);
+    return {
+      next: headerOf(result.body, '**Next action:** '),
+      evidence: headerOf(result.body, 'Required evidence: '),
+    };
+  };
+  const answered = (_: number, category: string) =>
+    category === 'upstream' ? upstreamGap('none') : null;
+  const stage: UnavailableStage = { stage: 'signals', reason: 'timeout' };
+  const incomplete = 'Required evidence: Incomplete.';
+  // The last child's vulnerability gap follows five answered ones, and its own upstream gap.
+  for (const stages of [[], [stage]]) {
+    const blocked = await next(
+      (index, category) =>
+        index === 5 && category === 'vulnerability' ? upstreamGap() : answered(index, category),
+      stages,
+    );
+    expect(blocked.next).toContain('vulnerability evidence is unavailable (timeout). Rerun CI');
+    expect(blocked.evidence).toBe(incomplete);
+  }
+  const stopped = await next(answered, [stage]);
+  expect(stopped.next).toContain('Package signal research did not finish (timeout). Rerun CI');
+  expect(stopped.evidence).toBe(incomplete);
+  const none = await next(answered, []);
+  expect(none.next).toContain(`${ANSWERED_TEXT.none} Read the project's own notes.`);
+  expect(none.evidence).toBe(
+    'Required evidence: Lookups finished, but 6 packages have no reviewed notes.',
+  );
+});
+
+test('a stop that left every change decided is reported and does not make evidence incomplete', async () => {
+  const { render } = await renderLargeInventory({ members: 3 });
+  const stop = { stage: 'upstream', reason: 'timeout' } as const;
+  const sentence =
+    '- Upstream research stopped early (timeout), but only after it had reached every package.';
+  const rendered = (unavailableStages: UnavailableStage[]) => {
+    const result = renderDecisionBrief({ ...render, unavailableStages });
+    if (!result.ok) throw new Error(result.category);
+    return result.body;
+  };
+  const decided = rendered([{ ...stop, everyChangeDecided: true }]);
+  expect(coverageSectionOf(decided)).toContain(sentence);
+  expect(headerOf(decided, 'Required evidence: ')).toBe('Required evidence: Complete.');
+  // The stop can end the last package's own lookup. That package is then the incomplete part, and
+  // the line about the stop must not say its lookups had ended.
+  const interrupted = await renderLargeInventory({
+    members: 3,
+    evidence: (index, category) =>
+      category === 'upstream' && index === 2 ? upstreamGap('failed') : null,
+  });
+  const last = renderDecisionBrief({
+    ...interrupted.render,
+    unavailableStages: [{ ...stop, everyChangeDecided: true }],
+  });
+  if (!last.ok) throw new Error(last.category);
+  expect(coverageSectionOf(last.body)).toContain(sentence);
+  expect(headerOf(last.body, 'Required evidence: ')).toBe('Required evidence: Incomplete.');
+  expect(headerOf(last.body, '**Next action:** ')).toContain('upstream evidence is unavailable');
+  const blocking = rendered([stop]);
+  expect(blocking).not.toContain('stopped early');
+  expect(headerOf(blocking, 'Required evidence: ')).toBe('Required evidence: Incomplete.');
+});
+
+test('the decision queue keeps answered cases apart from each other and from other gaps', async () => {
+  // Every child's upstream and vulnerability gaps share a status and reasons.
+  const { body } = await renderLargeInventory({
+    members: 6,
+    unresolved: 6,
+    evidence: (index, category) => {
+      if (category === 'upstream') return upstreamGap(index < 2 ? 'none' : 'unlinked');
+      return category === 'vulnerability' ? upstreamGap() : null;
+    },
+  });
+  const items = queueItemsOf(body).filter((item) => item.includes('child-'));
+  const vulnerability = 'vulnerability evidence is unavailable (timeout). Rerun CI later.';
+  for (const [name, count] of [
+    ['none', 2],
+    ['unlinked', 4],
+  ] as const) {
+    const matches = items.filter((item) => item.includes(ANSWERED_TEXT[name]));
+    expect(matches).toHaveLength(1);
+    expect(queueEntriesOf(matches[0])).toHaveLength(count);
+    expect(matches[0]).toContain(
+      `upstream evidence is unavailable (timeout). ${ANSWERED_TEXT[name]} Read each project's own notes.`,
+    );
+    expect(matches[0]).toContain(vulnerability);
+  }
 });
 
 function gapKey(link: { category: string; status: string; reasons: readonly string[] }) {
@@ -3281,6 +3530,7 @@ test('leaves a member with an attributable finding off its category checked line
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -3992,6 +4242,7 @@ test('keeps source titles on Package assessments reason citations', async () => 
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -4072,6 +4323,7 @@ test('keeps source titles on Reasons-not-to-merge citations', async () => {
     records: analysis.records,
     analysisUnavailable: analysis.analysisUnavailable,
     signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
     signalBinding: scenario.result.binding,
   });
   if (!result.ok) throw new Error('render failed');
@@ -4499,6 +4751,18 @@ test('the decision digest at the change cap fits the comment beside the largest 
     2 * (1 + longestRecovery.length);
   expect(next.length - prefix.length).toBeGreaterThan(0);
   expect(next.length - prefix.length).toBeLessThanOrEqual(nextAction);
+  // An answered gap's action, for a name at its cap that escapes the same way, is no longer.
+  const longName = '&amp;'.repeat(limit('packet.identityBytes'));
+  const answeredTexts = Object.values(ANSWERED_TEXT).map((value) => value.length);
+  expect(
+    `${longName}: upstream evidence is unavailable (). Read the project's own notes. `.length +
+      EVIDENCE_REASONS.join(', ').length +
+      Math.max(...answeredTexts),
+  ).toBeLessThanOrEqual(nextAction);
+  // No evidence line is longer than one with every change counted on both sides.
+  const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
+  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes and ${changes} packages have notes kept or read only in part.`;
+  expect(evidence.length).toBeGreaterThan(0);
   // The widest line the digest can hold: the last position, the most blockers (every packet
   // finding and every model blocker) and follow-ups (every evidence category of every member, and
   // every model follow-up) one unit can carry, every change in one unit, and an id at the cap made
@@ -4519,7 +4783,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
   expect(
     head.length -
       (next.length - prefix.length) +
-      nextAction +
+      nextAction -
+      evidence.length +
+      longestEvidence.length +
       pullDigits +
       digestText.length +
       changes * (widest.length + 1) +

@@ -707,7 +707,7 @@ async function evaluateEvidence(
             // The final freshness check needs its allowance inside the job window.
             deadlineMs: started + jobWindowMs() - freshnessAllowanceMs(),
             signalAttempts: researched.signalAttempts,
-            researchIncomplete: researched.unavailable.length > 0,
+            unavailableStages: researched.unavailable,
             signal,
             model: input.model,
           }),

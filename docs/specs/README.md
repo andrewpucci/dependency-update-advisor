@@ -109,9 +109,12 @@ By convention, specs are value-free: they cite a register entry as
   the file list, and mark the comparison partial. Its seven open questions
   are decided in the amendment. An
   [answered release lookup amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
-  is approved for planning, 2026-12-24, and not implemented: a failed required
-  lookup still blocks a successful review, and an answered one without usable
-  notes no longer does. An
+  is implemented by
+  [#605](https://github.com/andrewpucci/dependency-update-advisor/issues/605)
+  through
+  [#612](https://github.com/andrewpucci/dependency-update-advisor/issues/612):
+  a failed required lookup still blocks a successful review, and an answered
+  one without usable notes no longer does. An
   [Actions tag list amendment](SPEC-upstream-evidence.md#actions-tag-list-amendment)
   is implemented by
   [#595](https://github.com/andrewpucci/dependency-update-advisor/issues/595)

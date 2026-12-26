@@ -1,7 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { expect, test, vi } from 'vite-plus/test';
-import { EVIDENCE_REASONS, packetLimits, validateReviewPacket } from './schema.js';
+import { describe, expect, test, vi } from 'vite-plus/test';
+import {
+  EVIDENCE_REASONS,
+  packetLimits,
+  UPSTREAM_DISPOSITIONS,
+  validateReviewPacket,
+  type DeepReadonly,
+  type ChangeEvidence,
+} from './schema.js';
 import { atSettings } from '../tests/support/settings.js';
 import {
   FLOOR_EVIDENCE_REASONS,
@@ -403,6 +410,63 @@ function upstreamSource(memberId = 'npm:0') {
     },
   };
 }
+
+describe('the upstream disposition', () => {
+  type Entry = { status: string; reasons: string[]; sourceIds: string[]; disposition?: unknown };
+  const entries = (f: { packet: { changes: unknown[] } }) =>
+    (f.packet.changes[0] as { evidence: Record<string, Entry> }).evidence;
+  const valid = (f: { packet: unknown; expected: unknown }) =>
+    validateReviewPacket(f.packet, f.expected).ok;
+  const available = (disposition?: string) => {
+    const f = npmFixture();
+    const source = upstreamSource();
+    Object.assign(entries(f).upstream, {
+      status: 'available',
+      reasons: [],
+      sourceIds: [source.id],
+      ...(disposition ? { disposition } : {}),
+    });
+    return { ...f, packet: { ...f.packet, sources: [...f.sources, source] } };
+  };
+
+  test.each(['npm', 'uv'] as const)('%s keeps each one that fits the status', (ecosystem) => {
+    for (const status of ['partial', 'unavailable'])
+      for (const disposition of UPSTREAM_DISPOSITIONS) {
+        const f = ecosystem === 'npm' ? npmFixture() : ecosystemFixture('uv');
+        Object.assign(entries(f).upstream, { status, disposition });
+        expect(valid(f), `${status} ${disposition}`).toBe(disposition !== 'reviewed');
+        if (disposition !== 'reviewed')
+          expect(accepted(f).changes[0].evidence.upstream.disposition).toBe(disposition);
+      }
+  });
+
+  test('available evidence is reviewed or carries none', () => {
+    expect(valid(available())).toBe(true);
+    for (const disposition of UPSTREAM_DISPOSITIONS)
+      expect(valid(available(disposition)), disposition).toBe(disposition === 'reviewed');
+  });
+
+  test('it is refused anywhere else, and as any other value', () => {
+    const actions = ecosystemFixture('actions');
+    entries(actions).upstream.disposition = 'none';
+    expect(valid(actions)).toBe(false);
+    for (const category of ['vulnerability', 'malware', 'installScript']) {
+      const f = npmFixture();
+      entries(f)[category].disposition = 'none';
+      expect(valid(f), category).toBe(false);
+    }
+    const declared = declarationFixture();
+    Object.assign(declared.declaration.evidence, {
+      upstream: { status: 'unavailable', reasons: ['missing'], sourceIds: [], disposition: 'none' },
+    });
+    expect(valid(declared)).toBe(false);
+    for (const value of ['', 'None', 'available', null, undefined, 1]) {
+      const f = npmFixture();
+      entries(f).upstream.disposition = value;
+      expect(valid(f), String(value)).toBe(false);
+    }
+  });
+});
 
 test('validates source IDs, upstream range and exact member-version scope', () => {
   const f = npmFixture();
@@ -2177,8 +2241,16 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
       return [shape, Buffer.byteLength(JSON.stringify(result.packet))];
     }),
   );
+  // No disposition an unavailable entry admits is longer than the floor's.
+  const longest = UPSTREAM_DISPOSITIONS.filter((value) => value !== 'reviewed');
+  const [first] = floorPacket(1, caps).packet.changes as {
+    evidence: Record<string, DeepReadonly<ChangeEvidence>>;
+  }[];
+  expect(first.evidence.upstream.disposition).toHaveLength(
+    Math.max(...longest.map((value) => value.length)),
+  );
   // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
-  expect(bytes).toEqual({ npm: 5_285_027, actions: 4_189_503, uv: 20_881_508 });
+  expect(bytes).toEqual({ npm: 5_289_027, actions: 4_189_503, uv: 20_885_508 });
   expect(limit('packet.floorBytes')).toBe(bytes.uv);
   // One more change is past the change cap.
   const more = floorPacket(changes + 1, caps);
