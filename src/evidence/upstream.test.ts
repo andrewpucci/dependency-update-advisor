@@ -434,7 +434,7 @@ test("a repeat run whose member's metadata changed rolls back only that member a
   });
   for (const index of [0, 2, 3]) expect(result.changes[index]).toEqual(known.changes[index]);
 });
-test("a member's attempt overflow rolls back only that member's research", async () => {
+test("a member's attempt overflow drops only the stage that overflowed", async () => {
   const input = await fixture(3);
   const probe = registryReader({});
   const normal = await enrichUpstream(input, { reader: probe.reader });
@@ -448,8 +448,9 @@ test("a member's attempt overflow rolls back only that member's research", async
   r.reader.close();
   if (result.kind !== 'enriched') throw new Error('enrichment');
   expect(result).not.toHaveProperty('stopped');
-  // Research overflows after metadata, so the member keeps its metadata and identity only.
+  // Its last optional stage overflows, so what the member had by then is kept.
   const upstream = result.changes[3].evidence.upstream;
+  expect(upstream.disposition).toBe('failed');
   expect(upstream.status).toBe('partial');
   expect(upstream.reasons).toEqual(['unsupported', 'budget']);
   expect(upstream.sourceIds).toEqual(normal.changes[3].evidence.upstream.sourceIds);
@@ -458,6 +459,9 @@ test("a member's attempt overflow rolls back only that member's research", async
   );
   expect(result.attempts.filter((a) => a.memberId === last.id).map((a) => a.stage)).toEqual([
     'metadata',
+    'release',
+    'compare',
+    'range',
   ]);
   expect(result.attempts.length).toBeLessThanOrEqual(maxAttempts);
   for (const index of [0, 1, 2]) expect(result.changes[index]).toEqual(normal.changes[index]);
@@ -837,6 +841,9 @@ type OrbitTag = 'missing' | 'refused' | 'other' | 'no notes' | { notes: string }
 type Orbit = {
   /** The proposed version's two tags, `v` form first. */
   head?: [OrbitTag, OrbitTag];
+  /** Researches the updated member after every other one. */
+  last?: boolean;
+  packetBytes?: number;
   /** The old version's `v` tag; its other tag is always missing. */
   base?: 'missing' | 'refused' | 'proven';
   /** Overrides of the comparison page: one commit and one patched file by default. */
@@ -856,8 +863,14 @@ const ORBIT_LIMITS = { maxRequests: 200, maxAttempts: 1000 };
 async function enrichOrbit(orbit: Orbit) {
   const { head = ['missing', 'missing'], base = 'missing', compared = {} } = orbit;
   const overrides = { ...ORBIT_LIMITS, ...orbit.limits };
-  const input = await fixture(3, overrides);
-  const index = input.changes.findIndex((c) => c.from && c.to);
+  const collected = await fixture(3, overrides);
+  const updated = (c: (typeof collected.changes)[number]) => !!(c.from && c.to);
+  const changes = orbit.last
+    ? [...collected.changes].sort((a, b) => Number(updated(a)) - Number(updated(b)))
+    : collected.changes;
+  const { packetBytes } = orbit;
+  const input = { ...collected, changes, ...(packetBytes ? { packetBytes } : {}) };
+  const index = changes.findIndex(updated);
   const { name, version } = input.changes[index].to as Instance;
   const old = (input.changes[index].from as Instance).version;
   const commit = { base: 'd'.repeat(40), tags: ['a'.repeat(40), 'b'.repeat(40)] };
@@ -939,6 +952,132 @@ async function enrichOrbit(orbit: Orbit) {
     attempts: result.attempts.filter((a) => a.memberId === change.id),
   };
 }
+
+describe('evidence a change keeps when a later stage stops or does not fit', () => {
+  const noPatch = { files: [{ filename: 'image.png' }] };
+  // Every stage runs, each with a source, and the deciding ones end as `limited`.
+  const full: Orbit = {
+    head: ['no notes', 'missing'],
+    base: 'proven',
+    compared: noPatch,
+    changelog: '# Changes',
+    releases: () =>
+      Response.json([
+        {
+          id: 9,
+          tag_name: 'v1.0.5',
+          draft: false,
+          published_at: '2026-10-01T00:00:00Z',
+          name: 'v1.0.5',
+          body: 'Intermediate notes.',
+          html_url: 'https://github.com/fixture/orbit/releases/tag/v1.0.5',
+        },
+      ]),
+    last: true,
+  };
+  type Run = Awaited<ReturnType<typeof enrichOrbit>>;
+  const stages = (run: Run) => new Set(run.attempts.map((a) => a.stage));
+  /** Attempts recorded, over every member, before the updated one's first of `stage`. */
+  const before = (run: Run, stage: string) =>
+    run.result.attempts.findIndex(
+      (a) => a.memberId === run.result.changes[run.index].id && a.stage === stage,
+    );
+  const read = (run: Run, path: string) =>
+    run.calls.findIndex((url) => new URL(url).pathname === '/repos/fixture/orbit' + path);
+
+  test.each(['release', 'compare'])('an overflow in the %s stage fails it', async (stage) => {
+    const normal = await enrichOrbit(full);
+    expect(normal.upstream.disposition).toBe('limited');
+    const maxAttempts = before(normal, stage);
+    const run = await enrichOrbit({ ...full, limits: { maxAttempts } });
+    expect(run.result.attempts.length).toBeLessThanOrEqual(maxAttempts);
+    // Its metadata stays. A missing disposition counts as failed.
+    expect(stages(run)).toEqual(new Set(['metadata']));
+    expect(run.upstream.status).toBe('partial');
+    expect(run.upstream.reasons).toContain('budget');
+    expect(run.upstream).not.toHaveProperty('disposition');
+    expect(run.result).not.toHaveProperty('stopped');
+    // Nothing optional is read for it.
+    expect(read(run, '/releases')).toBe(-1);
+    expect(read(run, '/contents/CHANGELOG.md')).toBe(-1);
+  });
+
+  test('notes that do not fit the packet by one byte are dropped and fail it', async () => {
+    const reviewed: Orbit = { head: [{ notes: 'Fixed a bug.' }, 'missing'], last: true };
+    const packetBytes = packetPart((await enrichOrbit(reviewed)).result);
+    expect((await enrichOrbit({ ...reviewed, packetBytes })).upstream.disposition).toBe('reviewed');
+    const run = await enrichOrbit({ ...reviewed, packetBytes: packetBytes - 1 });
+    expect(run.upstream).not.toHaveProperty('disposition');
+    expect(packetPart(run.result)).toBeLessThan(packetBytes);
+  });
+
+  test.each<[string, string[]]>([
+    ['range', ['metadata', 'release', 'compare']],
+    ['changelog', ['metadata', 'release', 'compare', 'range']],
+  ])('an overflow in the %s stage drops only that stage', async (stage, kept) => {
+    const normal = await enrichOrbit(full);
+    const run = await enrichOrbit({ ...full, limits: { maxAttempts: before(normal, stage) } });
+    expect([...stages(run)]).toEqual(kept);
+    expect(run.upstream).toMatchObject({ status: 'partial', disposition: 'limited' });
+    expect(run.upstream.reasons).toContain('budget');
+    // Its sources are the first ones of the full run, in order.
+    const { sourceIds } = run.upstream;
+    expect(sourceIds.length).toBeLessThan(normal.upstream.sourceIds.length);
+    expect(normal.upstream.sourceIds.slice(0, sourceIds.length)).toEqual(sourceIds);
+  });
+
+  test('decided evidence that fits exactly is kept without the reason for the drop', async () => {
+    const normal = await enrichOrbit(full);
+    const cut = await enrichOrbit({ ...full, limits: { maxAttempts: before(normal, 'range') } });
+    // One byte short of the decided evidence with `budget` added.
+    const packetBytes = packetPart(cut.result) - 1;
+    const run = await enrichOrbit({ ...full, packetBytes });
+    expect(packetPart(run.result)).toBeLessThanOrEqual(packetBytes);
+    const reasons = cut.upstream.reasons.filter((reason) => reason !== 'budget');
+    expect(run.upstream).toEqual({ ...cut.upstream, reasons });
+  });
+
+  test('metadata that fits exactly goes too when the reason does not fit beside it', async () => {
+    const normal = await enrichOrbit(full);
+    const cut = await enrichOrbit({ ...full, limits: { maxAttempts: before(normal, 'release') } });
+    const packetBytes = packetPart(cut.result) - 1;
+    const run = await enrichOrbit({ ...full, packetBytes });
+    expect(packetPart(run.result)).toBeLessThanOrEqual(packetBytes);
+    expect(run.upstream).toEqual({ status: 'unavailable', reasons: ['budget'], sourceIds: [] });
+  });
+
+  test.each([
+    ['range', '/releases'],
+    ['changelog', '/contents/CHANGELOG.md'],
+  ])('a stop in the %s stage leaves it decided, and later changes undecided', async (_, path) => {
+    const stopped = async (last: boolean) => {
+      const normal = await enrichOrbit({ ...full, last });
+      const maxRequests = read(normal, path);
+      expect(maxRequests).toBeGreaterThan(0);
+      const run = await enrichOrbit({ ...full, last, limits: { maxRequests } });
+      expect(run.result.stopped).toBe('budget');
+      expect(run.upstream.disposition).toBe('limited');
+      return run.result;
+    };
+    const none = await stopped(true);
+    expect(none.changes.every((c) => c.evidence.upstream.disposition)).toBe(true);
+    expect(none.everyChangeDecided).toBe(true);
+    const later = await stopped(false);
+    expect(later.changes.at(-1)!.evidence.upstream).toEqual({
+      status: 'unavailable',
+      reasons: ['budget'],
+      sourceIds: [],
+    });
+    expect(later).not.toHaveProperty('everyChangeDecided');
+  });
+
+  test('a stop while metadata is read ahead leaves every change undecided', async () => {
+    const { result } = await enrichOrbit({ ...full, limits: { maxRequests: 2 } });
+    expect(result.stopped).toBe('budget');
+    expect(result.changes.some((c) => c.evidence.upstream.disposition)).toBe(false);
+    expect(result).not.toHaveProperty('everyChangeDecided');
+  });
+});
 
 describe('the disposition of an npm or uv change', () => {
   const notes = { notes: 'Fixed a bug.' };

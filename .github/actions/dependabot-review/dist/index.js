@@ -24815,6 +24815,19 @@ async function collectActionResearch(change, reader) {
 }
 
 // src/evidence/upstream-disposition.ts
+/**
+* Whether the upstream stage had decided every change when its reader stopped at change `stoppedAt`.
+* An npm or uv change is decided once it has a disposition. An Actions change has none, so one that
+* was reached last or never must be fully available.
+*/
+function everyChangeDecided(changes, stoppedAt) {
+	return changes.every((change, index) => {
+		if ("basis" in change) return true;
+		const { upstream } = change.evidence;
+		if (change.ecosystem === "actions") return index < stoppedAt || upstream.status === "available";
+		return upstream.disposition !== void 0;
+	});
+}
 /** The release stage also proves the tag; what it says of the notes is not the comparison's. */
 const proof = ({ outcome }) => outcome === "notes" || outcome === "no_notes" ? "proven" : outcome;
 /** Whether the comparison stage read a tag the release stage did and got another answer. */
@@ -25447,12 +25460,13 @@ function decide(change, lookups, stages = {}) {
 		...stages
 	});
 }
-async function packageResearch(input, output, change, lookups, reader) {
+async function packageResearch(input, output, change, lookups, reader, save) {
 	if (change.ecosystem === "actions" || "basis" in change) return;
 	const instance = change.to ?? change.from, lookup = lookups.get(change.to ? "head" : "base");
 	if (!instance) return;
 	if (!lookup?.data) {
 		decide(change, lookups);
+		save();
 		skippedStages(output, change, [
 			"release",
 			"compare",
@@ -25470,6 +25484,7 @@ async function packageResearch(input, output, change, lookups, reader) {
 	attachUpstreamResearch(input, output, change, research);
 	if (upstreamComplete(change)) {
 		decide(change, lookups, { release: research });
+		save();
 		skippedStages(output, change, [
 			"compare",
 			"range",
@@ -25497,6 +25512,7 @@ async function packageResearch(input, output, change, lookups, reader) {
 		release: research,
 		comparison: compared
 	});
+	save();
 	if (upstreamComplete(change)) {
 		skippedStages(output, change, ["range", "changelog"], [], "Comparison satisfied upstream research");
 		return;
@@ -25514,6 +25530,7 @@ async function packageResearch(input, output, change, lookups, reader) {
 		metadata: base.data
 	}, target, reader));
 	else skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
+	save();
 	attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
 	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === lookup.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === (change.to ? "head" : "base"))).map((s) => s.id);
 	output.attempts.push({
@@ -25605,22 +25622,45 @@ function checkpoint(output, index) {
 		lengths: lists(output).map((l) => l.length)
 	};
 }
+/** Drops everything the member added after `point`. */
+function restore(output, point) {
+	lists(output).forEach((list, i) => list.length = point.lengths[i]);
+	return output.changes[point.index] = structuredClone(point.change);
+}
 /** Drops everything the member added after `point`, then records why its research stopped. */
 function rollback(output, point, reason) {
-	lists(output).forEach((list, i) => list.length = point.lengths[i]);
-	const change = structuredClone(point.change);
+	const change = restore(output, point);
 	const previous = change.evidence.upstream;
+	const { sourceIds, disposition } = previous;
+	if (disposition === "reviewed") return;
 	const reasons = [.../* @__PURE__ */ new Set([...priorReasons(previous), reason])];
-	change.evidence.upstream = previous.sourceIds.length > 0 ? {
-		status: "partial",
-		sourceIds: previous.sourceIds,
-		reasons
-	} : {
-		status: "unavailable",
-		sourceIds: [],
-		reasons: [reason]
+	change.evidence.upstream = {
+		...sourceIds.length > 0 ? {
+			status: "partial",
+			sourceIds,
+			reasons
+		} : {
+			status: "unavailable",
+			sourceIds: [],
+			reasons: [reason]
+		},
+		...disposition ? { disposition } : {}
 	};
-	output.changes[point.index] = change;
+}
+/**
+* Rolls the member back to its last saved point, with the reason if that still fits. A decided
+* change keeps its evidence without the reason; any other goes back further. Without its deciding
+* stages' evidence a change has no disposition, which counts as `failed`.
+*/
+function dropToFit(input, output, marks, reason) {
+	for (const point of [...marks].reverse()) {
+		rollback(output, point, reason);
+		try {
+			return bounds(output, input, output.changes[point.index]);
+		} catch {
+			if (point.change.evidence.upstream.disposition) return restore(output, point);
+		}
+	}
 }
 function markUnresearched(output, from, reason) {
 	for (let index = from; index < output.changes.length; index++) if (!("basis" in output.changes[index])) rollback(output, checkpoint(output, index), reason);
@@ -25747,7 +25787,10 @@ async function enrichChange(input, output, change, reader, prefetched, index, ma
 	mark(checkpoint(output, index));
 	const lookups = attachMetadata(input, output, change, prefetched);
 	mark(checkpoint(output, index));
-	await packageResearch(input, output, change, lookups, reader);
+	await packageResearch(input, output, change, lookups, reader, () => {
+		bounds(output, input, change);
+		mark(checkpoint(output, index));
+	});
 	bounds(output, input, change);
 }
 /** Researches each member in order, from its read-ahead metadata, until the reader stops. */
@@ -25757,13 +25800,13 @@ async function researchMembers(input, output, members, reader) {
 		try {
 			await enrichChange(input, output, output.changes[index], reader, members.get(index), index, (p) => marks.push(p));
 		} catch (error) {
-			const point = marks.at(-1);
-			if (point) rollback(output, point, upstreamFailureReason(error));
+			dropToFit(input, output, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
 			markUnresearched(output, index + 1, stopped);
+			if (everyChangeDecided(output.changes, index)) output.everyChangeDecided = true;
 			return;
 		}
 	}
@@ -25794,6 +25837,7 @@ async function enrichUpstream(value, dependencies) {
 		publicIdentities: [],
 		actionVersions: []
 	};
+	for (const change of output.changes) if (!("basis" in change)) delete change.evidence.upstream.disposition;
 	try {
 		bounds(output, input);
 		const { reader, pypiReader } = dependencies;
@@ -39457,7 +39501,7 @@ async function enrichUpstreamStage(input, dependencies, readers, progress, fail,
 	progress.publicIdentities = upstream.publicIdentities;
 	progress.actionVersions = upstream.actionVersions;
 	progress.upstreamAttempts = upstream.attempts;
-	if (upstream.stopped) fail("upstream", upstream.stopped, opened.reader.stopLimit?.());
+	if (upstream.stopped) fail("upstream", upstream.stopped, opened.reader.stopLimit?.(), upstream.everyChangeDecided);
 }
 async function enrichAdvisoryStage(input, dependencies, readers, progress, fail, shares) {
 	const limitsForStage = limits(shares.advisory, input);
@@ -39586,10 +39630,11 @@ async function runResearch(input) {
 			upstreamAttempts: [],
 			signalAttempts: []
 		};
-		const fail = (stage, reason, limit) => {
+		const fail = (stage, reason, limit, everyChangeDecided) => {
 			unavailable.push({
 				stage,
-				reason
+				reason,
+				...everyChangeDecided ? { everyChangeDecided } : {}
 			});
 			if (limit) stopLimits.set(stage, limit);
 			markStage(progress, stage, reason);

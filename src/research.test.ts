@@ -1356,6 +1356,28 @@ test("applies a stopped stage's retained members and records the stop", async ()
   expect(evidenceOf(result.packet, 'upstream')).toEqual(evidenceOf(complete.packet, 'upstream'));
 });
 
+test('records that an upstream stop left every change decided, only when the stage says so', async () => {
+  const { fixture, packet } = await scenario();
+  const stage = async (returns: (result: object) => object) => {
+    const actual =
+      await vi.importActual<typeof import('./evidence/upstream.js')>('./evidence/upstream.js');
+    vi.mocked(upstreamModule.enrichUpstream).mockImplementationOnce(
+      async (...args) => returns(await actual.enrichUpstream(...args)) as never,
+    );
+    const result = await runResearch(base(fixture, packet));
+    if (result.kind !== 'ready') throw new Error('research');
+    return result.unavailable;
+  };
+  const stopped = { stage: 'upstream', reason: 'timeout' };
+  const decided = { stopped: 'timeout', everyChangeDecided: true };
+  expect(await stage((result) => ({ ...result, ...decided }))).toEqual([
+    { ...stopped, everyChangeDecided: true },
+  ]);
+  expect(await stage((result) => ({ ...result, stopped: 'timeout' }))).toEqual([stopped]);
+  // A stage that returned nothing decided nothing.
+  expect(await stage(() => ({ kind: 'unavailable', reason: 'timeout' }))).toEqual([stopped]);
+});
+
 test('runs advisory lookups for members with retained identities after an upstream stop', async () => {
   const { fixture, packet } = await scenario({ vulnerableNpm: true });
   await stopStageOnce('upstream', 'timeout');

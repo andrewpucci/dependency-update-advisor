@@ -1,4 +1,4 @@
-import type { UpstreamDisposition } from '../schema.js';
+import type { DeepReadonly, PacketChange, UpstreamDisposition } from '../schema.js';
 import type { TagRead, UpstreamResearch } from './upstream-github.js';
 
 /** What the deciding stages of one npm or uv change found. */
@@ -12,6 +12,23 @@ export type DecidingLookups = Readonly<{
   /** Absent for an addition or a removal, and when metadata is missing. */
   comparison?: UpstreamResearch;
 }>;
+
+/**
+ * Whether the upstream stage had decided every change when its reader stopped at change `stoppedAt`.
+ * An npm or uv change is decided once it has a disposition. An Actions change has none, so one that
+ * was reached last or never must be fully available.
+ */
+export function everyChangeDecided(
+  changes: readonly DeepReadonly<PacketChange>[],
+  stoppedAt: number,
+): boolean {
+  return changes.every((change, index) => {
+    if ('basis' in change) return true;
+    const { upstream } = change.evidence;
+    if (change.ecosystem === 'actions') return index < stoppedAt || upstream.status === 'available';
+    return upstream.disposition !== undefined;
+  });
+}
 
 /** The release stage also proves the tag; what it says of the notes is not the comparison's. */
 const proof = ({ outcome }: TagRead) =>

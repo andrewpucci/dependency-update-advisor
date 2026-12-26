@@ -1,5 +1,10 @@
 import { expect, test } from 'vite-plus/test';
-import { upstreamDisposition, type DecidingLookups } from './upstream-disposition.js';
+import type { PacketChange } from '../schema.js';
+import {
+  everyChangeDecided,
+  upstreamDisposition,
+  type DecidingLookups,
+} from './upstream-disposition.js';
 import type { ComparisonEnd, TagOutcome, UpstreamResearch } from './upstream-github.js';
 
 const SHA = 'a'.repeat(40);
@@ -89,4 +94,21 @@ test.each<[TagOutcome[], string]>([
   expect(decide({ release })).toBe(expected);
   for (const end of ['unneeded', 'empty'] as const)
     expect(decide({ release, comparison: stage([], end) }), end).toBe(expected);
+});
+
+test('a stop leaves every change decided only when none lacks a result', () => {
+  const change = (ecosystem: string, upstream: object, extra: object = {}) =>
+    ({ ecosystem, evidence: { upstream }, ...extra }) as unknown as PacketChange;
+  const npm = change('npm', { status: 'partial', disposition: 'none' });
+  const failed = change('uv', { status: 'partial', disposition: 'failed' });
+  const undecided = change('uv', { status: 'unavailable' });
+  const declaration = change('npm', {}, { basis: 'declaration', evidence: {} });
+  const action = (status: string) => change('actions', { status });
+  expect(everyChangeDecided([npm, failed, declaration], 1)).toBe(true);
+  expect(everyChangeDecided([npm, undecided], 0)).toBe(false);
+  // An Actions gap found before the stop is a result; one at or after it may not be.
+  expect(everyChangeDecided([action('partial'), npm], 1)).toBe(true);
+  expect(everyChangeDecided([npm, action('partial')], 1)).toBe(false);
+  expect(everyChangeDecided([npm, action('unavailable')], 0)).toBe(false);
+  expect(everyChangeDecided([npm, action('available')], 1)).toBe(true);
 });

@@ -208,8 +208,18 @@ test('the retained-output budget admits the exact enriched size and rolls back o
   if (full.kind !== 'enriched') throw new Error('upstream');
   const exact = Buffer.byteLength(JSON.stringify(full));
   expect(await run(exact)).toEqual(full);
-  // One byte less rolls back only the member that crossed the limit, never the whole stage.
-  const short = await run(exact - 1);
+  // One byte less drops only the records of the stages the last member's notes made unneeded.
+  const trimmed = await run(exact - 1);
+  if (trimmed.kind !== 'enriched') throw new Error('upstream');
+  expect({ ...trimmed, attempts: [] }).toEqual({ ...full, attempts: [] });
+  const last = full.changes.at(-1)!;
+  expect(last.evidence.upstream.disposition).toBe('reviewed');
+  expect(full.attempts.slice(0, trimmed.attempts.length)).toEqual(trimmed.attempts);
+  const dropped = full.attempts.slice(trimmed.attempts.length);
+  expect(dropped.length).toBeGreaterThan(0);
+  expect(dropped.every((a) => a.memberId === last.id && a.outcome === 'skipped')).toBe(true);
+  // One byte less again rolls back only the member that crossed the limit, never the whole stage.
+  const short = await run(Buffer.byteLength(JSON.stringify(trimmed)) - 1);
   if (short.kind !== 'enriched') throw new Error('upstream');
   expect(short).not.toHaveProperty('stopped');
   expect(Buffer.byteLength(JSON.stringify(short))).toBeLessThan(exact);
