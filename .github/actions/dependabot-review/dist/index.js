@@ -24345,6 +24345,10 @@ async function chooseTag(repository, candidates, sha, isTarget, reader) {
 		release
 	};
 	const found = other && await readTagRelease(repository, other.tag, reader);
+	if (found?.kind === "failed" && release.kind === "none") return {
+		...first,
+		release: found
+	};
 	if (found?.kind !== "published") return {
 		...first,
 		release

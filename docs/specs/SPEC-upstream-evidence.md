@@ -862,7 +862,9 @@ of a criss-cross comparison has been run.
    request and byte shares, refused or not. A refused page charges the bytes
    it streamed, up to the per-response cap. Files-free compare pages and
    candidate checks carry a page number, so each counts against `maxPages`;
-   the commit object read does not. A read the share refuses is not sent.
+   the commit object read does not. A page the run's cache answers doesn't
+   count (approved by the maintainer on 2026-12-25). A read the share refuses is
+   not sent.
 10. **Cost.** With the file list dropped and more than one commit, a
     comparison reads, in order: page 1 at the start size (refused), page 1
     at one commit (refused), the files-free pages, any candidate checks, and
@@ -1558,11 +1560,13 @@ six Actions tried below, alone and as a group.
    maintainer approved this paragraph on 2026-12-25, after the review of
    [#613](https://github.com/andrewpucci/dependency-update-advisor/pull/613).
 
-   The rechecks stay as they are, with one change. If the reader has stopped, or
-   GitHub is refusing requests, a recheck of a ref this run already read uses
-   that earlier answer. Today the refusal counts as a moved tag and discards a
-   proven version. Within a run the run's cache answers the rechecks, so they
-   don't notice a tag that moves during the run.
+   The rechecks change in two ways. Refs are rechecked once both sides' versions
+   have been looked up, and again after a comparison, instead of after each
+   lookup as well. And if the reader has stopped, or GitHub is refusing requests,
+   a recheck of a ref this run already read uses that earlier answer. Today the
+   refusal counts as a moved tag and discards a proven version. Within a run the
+   run's cache answers the rechecks, so they don't notice a tag that moves during
+   the run.
 
 5. **A version doesn't need a release.** One proven tag is enough. The code
    today demands a release, so an update to a tag that never had one fails, and
@@ -1581,6 +1585,12 @@ six Actions tried below, alone and as a group.
    release can't be read, the notes stand too, and the publish time carries the
    reason. A target without a release has no notes, so the comparison is tried,
    as today, and its publish time stays unchecked.
+
+   If the chosen tag has no release and reading the release of another tag for
+   the same version fails, the notes carry that failure's reason, not `missing`.
+   The maintainer approved this paragraph and the wording of the two recheck
+   changes in rule 4 on 2026-12-25, after the second review of
+   [#613](https://github.com/andrewpucci/dependency-update-advisor/pull/613).
 
 7. **Find the proposed version first.** The vulnerability and malware checks
    require it. The old side uses the requests that are left.
@@ -1683,6 +1693,8 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
 - With two tags for the proposed version, only the second released, a refused read
   of the second keeps the version the first proved, and the notes carry that
   read's reason. If the second leads to another commit, the version is unknown.
+- With two tags for the proposed version, the first proved to have no release and
+  the second's release unreadable, the notes carry that read's reason.
 - Two released tags for the proposed version give the earlier publish time, and
   that tag must lead to the recorded commit. If only the other tag's release
   can't be read, the version and notes stand, and the publish time has that

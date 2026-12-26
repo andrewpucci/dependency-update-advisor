@@ -19,7 +19,9 @@ type Served = {
   /** Whether the signals stage shares the run's cache, as in a review; true unless given. */
   shared?: boolean;
   /** Answers a path of the Action's repository in place of GitHub. */
-  answer?: (path: string) => Response | undefined;
+  answer?: (path: string, stage: 'upstream' | 'signals') => Response | undefined;
+  /** A tag the update moves to, in place of its commit. */
+  ref?: string;
 };
 const proposedSha = '2'.repeat(40);
 /** The publish time the signals stage gives one Action update, with every request it sent. */
@@ -29,11 +31,17 @@ async function publishTime({
   mapped = true,
   shared = true,
   answer,
+  ref,
 }: Served) {
   const f = await upstreamScenario();
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
   const action = f.input.changes.find((c) => c.ecosystem === 'actions')!;
   if (!action.to || !('action' in action.to)) throw new Error('action');
+  const moved = ref ? { ...action, to: { ...action.to, ref, refKind: 'tag' } } : action;
+  const input = {
+    ...f.input,
+    changes: f.input.changes.map((c) => (c === action ? moved : c)),
+  } as typeof f.input;
   const prefix = `/repos/${action.to.action}`;
   let stage: 'upstream' | 'signals' = 'upstream';
   const calls = { upstream: [] as string[], signals: [] as string[] };
@@ -42,7 +50,7 @@ async function publishTime({
     if (!url.pathname.startsWith(prefix)) return f.fetch(value, init);
     const path = url.pathname.slice(prefix.length);
     calls[stage].push(path);
-    const given = answer?.(path);
+    const given = answer?.(path, stage);
     if (given) return given;
     if (path === '/tags')
       return Response.json([
@@ -76,7 +84,7 @@ async function publishTime({
     return opened;
   };
   const first = open();
-  const upstream = await enrichUpstream(f.input, first);
+  const upstream = await enrichUpstream(input, first);
   first.reader.close();
   if (upstream.kind !== 'enriched') throw new Error('upstream');
   stage = 'signals';
@@ -221,6 +229,26 @@ test('one tag whose release cannot be read gives the publish time that reason', 
   });
   expect(versions).toContainEqual(['head', '2.0.0']);
   expect(evidence).toMatchObject({ status: 'unavailable', reasons: ['unknown'] });
+});
+
+test('a proposed tag that moves while its release is read leaves the publish time unchecked', async () => {
+  let reads = 0;
+  const { evidence } = await publishTime({
+    published: { 'v2.0.0': '2026-11-01T00:00:00Z' },
+    shared: false,
+    ref: 'v2',
+    answer: (path, stage) => {
+      if (path === '/git/ref/heads/v2') return Response.json({}, { status: 404 });
+      if (path !== '/git/ref/tags/v2') return undefined;
+      const moved = stage === 'signals' && ++reads > 1;
+      return Response.json({
+        ref: 'refs/tags/v2',
+        object: { type: 'commit', sha: moved ? '3'.repeat(40) : proposedSha },
+      });
+    },
+  });
+  expect(reads).toBe(2);
+  expect(evidence).toMatchObject({ status: 'unavailable', reasons: ['conflict'] });
 });
 
 test('the signals stage reuses what the upstream stage already read', async () => {

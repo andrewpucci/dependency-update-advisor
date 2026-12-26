@@ -609,6 +609,8 @@ test('a tag the list puts at the recorded commit must lead there by its exact re
   expect(result.calls).not.toContain('/releases/tags/v2.0.0');
 });
 
+const comparePath = `/compare/${pinnedBase}...${sha}`;
+const movingTags = { kind: 'tag', shas: { v1: pinnedBase, v2: sha } } as const;
 const limited = (refusedPath: string) => ({
   answer: (path: string) => (path === refusedPath ? Response.json({}, { status: 429 }) : undefined),
 });
@@ -804,6 +806,43 @@ test('the request held for the comparison is freed once the notes make it unneed
   expect(calls).toHaveLength(7);
 });
 
+test('the comparison keeps its request when the release has no usable notes', async () => {
+  // The requests that suffice when the notes are usable.
+  const { research, lost } = await reviewed({
+    maxRequests: 7,
+    answer: (path) =>
+      path === '/releases/tags/v2.0.0'
+        ? Response.json(releaseBody('fixture/action', 'v2.0.0', ''))
+        : undefined,
+  });
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  expect(lost).toEqual([['base', 'budget']]);
+});
+
+/** Answers `ref` as GitHub does once, and with another commit after that. */
+const movesAfterFirstRead = (ref: string) => {
+  let reads = 0;
+  return (path: string) =>
+    path === '/git/ref/' + ref && ++reads > 1
+      ? Response.json({ ref: 'refs/' + ref, object: { type: 'commit', sha: other } })
+      : undefined;
+};
+test.each<[string, string, ReviewOptions, string[]]>([
+  ['proposed ref', 'tags/v2', { refs: movingTags }, []],
+  // The commits are still exact, so they can be compared.
+  ['version tag', 'tags/v2.0.0', {}, ['compare']],
+])('a %s that moves takes its release notes with it', async (_, ref, options, kinds) => {
+  const { versions, research } = await reviewed({
+    ...options,
+    cached: false,
+    maxRequests: 50,
+    answer: movesAfterFirstRead(ref),
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+  expect(research.sources.map((source) => source.kind)).toEqual(kinds);
+  expect(research.status).toBe(kinds.length ? 'available' : 'unavailable');
+});
+
 test('running short of requests never looks like a moved ref', async () => {
   for (let maxRequests = 1; maxRequests <= 25; maxRequests++) {
     const { lost, research } = await reviewed({ refs: movingTags, cached: false, maxRequests });
@@ -876,6 +915,28 @@ test.each<[string, string, ReviewOptions]>([
   );
 });
 
+test.each<[string, string, ReviewOptions]>([
+  ['a rate limit', 'rate_limit', limited('/releases/tags/1.2.3')],
+  [
+    'a server error',
+    'unknown',
+    {
+      answer: (path) =>
+        path === '/releases/tags/1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+  ],
+  // The repository, the commit, the list, the first tag and its release.
+  ['a spent budget', 'budget', { maxRequests: 5 }],
+])("%s on the other tag's release is not reported as no release", async (_, reason, options) => {
+  const tags = only('1.2.3', 'v1.2.3');
+  const { mappings, research } = await reviewed({ tags, released: [], ...options }, 'addition');
+  expect(mappings).toMatchObject([{ tag: 'v1.2.3', version: '1.2.3' }]);
+  expect(mappings[0].document.text).toContain('could not be confirmed');
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: [reason] }),
+  );
+});
+
 test('a released tag that leads to another commit leaves the version unknown', async () => {
   const { mappings, lost, research } = await reviewed(
     {
@@ -906,8 +967,6 @@ test("a second tag's release is used when the first tag's can't be read", async 
   expect(research).toMatchObject({ status: 'available', sources: [{ title: '1.2.3' }] });
 });
 
-const comparePath = `/compare/${pinnedBase}...${sha}`;
-const movingTags = { kind: 'tag', shas: { v1: pinnedBase, v2: sha } } as const;
 test.each<[string, ReviewOptions['refs']]>([
   ['commits', undefined],
   ['tags', movingTags],

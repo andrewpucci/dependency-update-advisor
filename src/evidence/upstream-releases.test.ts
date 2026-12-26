@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import type { EvidenceReason } from '../schema.js';
 import {
   createUpstreamReader,
@@ -330,6 +331,17 @@ describe('readTagList', () => {
     const { reader, read } = serve(pages(2), { last: 9_007_199_254_740_991 });
     expect(await rejectionReason(readTagList(reader, repository))).toBe('budget');
     expect(read).toEqual([1]);
+  });
+
+  test('a list is read up to the most pages a run can hold, and refused one past it', async () => {
+    const most = limit('evidence.allocation.upstream.maxRequests');
+    // More requests than either list needs, so only the page bound can refuse one.
+    const maxRequests = most + 50;
+    const fits = serve(pages(most), { maxRequests });
+    expect(await readTagList(fits.reader, repository)).toHaveLength(2 * most);
+    const past = serve(pages(most + 1), { maxRequests });
+    expect(await rejectionReason(readTagList(past.reader, repository))).toBe('budget');
+    expect(past.read).toEqual([1]);
   });
 
   test('pages the run or the reader already holds cost nothing', async () => {

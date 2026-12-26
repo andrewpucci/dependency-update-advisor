@@ -179,6 +179,8 @@ async function chooseTag(
   if (release.kind === 'published') return { ...first, release };
   // One version has at most two tags, with and without the `v`.
   const found = other && (await readTagRelease(repository, other.tag, reader));
+  // An unread release could exist, so it is the reason there are no notes.
+  if (found?.kind === 'failed' && release.kind === 'none') return { ...first, release: found };
   if (found?.kind !== 'published') return { ...first, release };
   const read = await resolveUpstreamRef(repository, 'tags/' + other.tag, reader);
   // The first tag already proves the version, so only the notes are lost.
