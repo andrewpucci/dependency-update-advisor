@@ -863,6 +863,27 @@ describe('a refusal names the per-read limit behind it (#472)', () => {
     reader.close();
   });
 
+  test('a page the run already holds does not count against the page count', async () => {
+    const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 20 });
+    const answer = async () => Response.json([]);
+    const fetch = vi.fn(answer);
+    const open = (maxPages: number) => {
+      const opened = createUpstreamReader({ ...limits, maxPages }, { fetch, now: () => 0, cache });
+      if (opened.kind !== 'ready') throw new Error('reader');
+      return opened.reader;
+    };
+    const first = open(3);
+    for (const n of [1, 2, 3]) await first.read(page(n));
+    first.close();
+    fetch.mockClear();
+    const reader = open(1);
+    for (const n of [1, 2, 3, 4])
+      expect(await reader.read(page(n))).toMatchObject({ status: 'available' });
+    expect(await reader.read(page(5))).toMatchObject({ refusedBy: 'maxPages' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    reader.close();
+  });
+
   test('a repeated read of an oversized response names the same limit', async () => {
     const { reader, fetch } = setup(async () => Response.json(['x'.repeat(200)]), {
       maxResponseBytes: 100,
@@ -1458,6 +1479,64 @@ describe('GitHub next-page links', () => {
     const { reader } = linked(link);
     await reader.read(repository());
     expect(await reader.read(releases)).toMatchObject({ status: 'available', nextPage: false });
+  });
+
+  describe('a tag list page and its last page', () => {
+    const tags = { ...releases, resource: 'tags' };
+    const page = (n: number, rel: string, at = `${API}/repositories/101/tags`) =>
+      `<${at}?per_page=100&page=${n}>; rel="${rel}"`;
+    async function answer(link: string, target = tags) {
+      const { reader, fetch } = linked(link);
+      await reader.read(repository());
+      const lookup = await reader.read(target);
+      return { lookup, url: fetch.mock.calls.at(-1)![0] };
+    }
+
+    test('reports the page its last link names, by id or by name', async () => {
+      const byId = await answer(`${page(2, 'next')}, ${page(7, 'last')}`);
+      expect(byId.url).toBe(`${API}/repos/fixture/orbit/tags?per_page=100&page=1`);
+      expect(byId.lookup).toMatchObject({ status: 'available', nextPage: true, lastPage: 7 });
+      const named = `${API}/repos/fixture/orbit/tags`;
+      const byName = await answer(`${page(2, 'next', named)}, ${page(2, 'last', named)}`);
+      expect(byName.lookup).toMatchObject({ nextPage: true, lastPage: 2 });
+      const none = await answer(page(2, 'next'));
+      expect(none.lookup).toMatchObject({ status: 'available', nextPage: true });
+      expect(none.lookup).not.toHaveProperty('lastPage');
+      const end = await answer(page(1, 'prev'), { ...tags, page: 2 });
+      expect(end.lookup).toMatchObject({ status: 'available', nextPage: false });
+    });
+
+    test.each([
+      [
+        'another list',
+        `${page(2, 'next')}, ${page(3, 'last', `${API}/repositories/101/releases`)}`,
+      ],
+      [
+        'another repository',
+        `${page(2, 'next')}, ${page(3, 'last', `${API}/repositories/202/tags`)}`,
+      ],
+      [
+        'another page size',
+        `${page(2, 'next')}, <${API}/repositories/101/tags?per_page=30&page=3>; rel="last"`,
+      ],
+      ['no page', `${page(2, 'next')}, <${API}/repositories/101/tags?per_page=100>; rel="last"`],
+      [
+        'a page that is no number',
+        `${page(2, 'next')}, <${API}/repositories/101/tags?per_page=100&page=x>; rel="last"`,
+      ],
+      ['no URL', `${page(2, 'next')}, </page/3>; rel="last"`],
+      ['two last pages', `${page(2, 'next')}, ${page(3, 'last')}, ${page(4, 'last')}`],
+      ['a last page before the next one', `${page(2, 'next')}, ${page(1, 'last')}`],
+      ['a later last page but no next one', page(3, 'last')],
+    ])('a last link naming %s is a conflict', async (_, link) => {
+      const { lookup } = await answer(link);
+      expect(lookup).toMatchObject({ status: 'unavailable', reasons: ['conflict'] });
+    });
+
+    test('has one page size', async () => {
+      const { lookup } = await answer('', { ...tags, perPage: 50 });
+      expect(lookup).toMatchObject({ status: 'unavailable', reasons: ['unsupported'] });
+    });
   });
 
   test('a next link by id is a conflict until the repository was read with a numeric id', async () => {

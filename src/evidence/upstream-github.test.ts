@@ -103,6 +103,21 @@ test('target notes require exact immutable package correspondence', async () => 
   expect(f.calls.filter((url) => url.includes('/git/ref/'))).toHaveLength(2);
   f.reader.close();
 });
+test('a refused recheck of a package tag still discards its notes', async () => {
+  // Only Actions rechecks fall back to the run's earlier answer.
+  let reads = 0;
+  const f = setup({
+    '/git/ref/tags/v2.0.0': () =>
+      ++reads > 1
+        ? Response.json({}, { status: 429 })
+        : Response.json({ ref: 'refs/tags/v2.0.0', object: { type: 'commit', sha } }),
+  });
+  const result = await collectTargetRelease(target, f.reader);
+  expect(reads).toBe(2);
+  expect(result.status).toBe('unavailable');
+  expect(result.reasons).toContain('conflict');
+  f.reader.close();
+});
 test('canonical repository case in release URLs is accepted while tag case stays exact', async () => {
   const release = (html_url: string) => ({
     '/releases/tags/v2.0.0': {

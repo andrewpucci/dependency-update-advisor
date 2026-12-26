@@ -297,6 +297,103 @@ test('an unchanged Docker reference in a selected workflow prevents complete cov
   expect(result.changes).toHaveLength(1);
   expect(result.changes[0]).toMatchObject({ kind: 'update', to: { jobId: 'build', ref: 'v2' } });
 });
+/** A one-job workflow whose steps, none with an id, use these references in order. */
+const steps = (...uses: string[]) =>
+  `jobs:\n  build:\n    steps:\n${uses.map((u) => `      - uses: ${u}\n`).join('')}`;
+const call = (uses: string) => `jobs:\n  build:\n    uses: ${uses}\n`;
+const between = async (base: string, head: string) => {
+  const f = fixture();
+  f.files[`base:${workflow}`] = base;
+  f.files[`head:${workflow}`] = head;
+  const result = inventory(await collectActionsInventory(f.input, { session: f.session }));
+  return {
+    status: result.coverage.status,
+    gaps: result.gaps.map((g) => g.reason),
+    changes: result.changes.map((c) => {
+      if (c.ecosystem !== 'actions') throw new Error('expected an Actions change');
+      return [
+        c.kind,
+        c.from && `${c.from.action}@${c.from.ref}`,
+        c.to && `${c.to.action}@${c.to.ref}`,
+      ];
+    }),
+  };
+};
+const update = ['update', 'example/action@v1', 'example/action@v2'];
+test.each([
+  [
+    'a self reference step',
+    steps('$/a', 'example/action@v1'),
+    steps('$/a', 'example/action@v2'),
+    [update],
+  ],
+  [
+    'a self reference job',
+    call('$/.github/workflows/x.yml'),
+    call('$/.github/workflows/x.yml'),
+    [],
+  ],
+  [
+    './ to $/ beside an unchanged step',
+    steps('./a', 'example/action@v1'),
+    steps('$/a', 'example/action@v1'),
+    [],
+  ],
+  [
+    '$/ to ./ beside an unchanged step',
+    steps('$/a', 'example/action@v1'),
+    steps('./a', 'example/action@v1'),
+    [],
+  ],
+  [
+    './ to $/ beside an updated step',
+    steps('./a', 'example/action@v1'),
+    steps('$/a', 'example/action@v2'),
+    [update],
+  ],
+  [
+    'a job moving from ./ to $/',
+    call('./.github/workflows/x.yml'),
+    call('$/.github/workflows/x.yml'),
+    [],
+  ],
+  [
+    'a job moving from $/ to external',
+    call('$/.github/workflows/x.yml'),
+    call('example/action@v2'),
+    [['addition', null, 'example/action@v2']],
+  ],
+  [
+    'a job moving from external to $/',
+    call('example/action@v1'),
+    call('$/.github/workflows/x.yml'),
+    [['removal', 'example/action@v1', null]],
+  ],
+])(
+  'pairs local references by path, whichever prefix they use: %s',
+  async (_name, base, head, changes) => {
+    expect(await between(base, head)).toEqual({ status: 'complete', gaps: [], changes });
+  },
+);
+test('a self reference is never the external action its path spells, and a different path does not pair', async () => {
+  const addition = ['addition', null, 'a/b@v1'];
+  expect(await between(steps('$/a/b'), steps('a/b@v1'))).toEqual({
+    status: 'partial',
+    gaps: ['conflict'],
+    changes: [addition],
+  });
+  // With an id that is unique on both sides the step pairs, so only the external side is recorded.
+  const withId = (uses: string) => steps(uses).replace('- uses', '- id: only\n        uses');
+  expect(await between(withId('$/a/b'), withId('a/b@v1'))).toEqual({
+    status: 'complete',
+    gaps: [],
+    changes: [addition],
+  });
+  const moved = await between(steps('./a', 'example/action@v1'), steps('$/b', 'example/action@v2'));
+  expect(moved.gaps).toEqual(['conflict']);
+  expect(moved.changes.map(([kind]) => kind).sort()).toEqual(['addition', 'removal']);
+});
+
 test('unreadable, syntactically malformed or unexpectedly absent sides are never proven removals', async () => {
   for (const bad of [
     'jobs: [',

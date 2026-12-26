@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { collectActionResearch, matchingReleases } from './upstream-actions.js';
+import { collectActionResearch } from './upstream-actions.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { researchShares } from '../budget.js';
 import { limit } from '../limits.js';
@@ -7,11 +7,24 @@ import { forEachRelease } from './upstream-releases.js';
 import { createResearchCache } from './research-cache.js';
 import type { PacketChange, ActionsSide } from '../schema.js';
 import { collectAdvisoryActions } from '../../tests/parity/advisories.js';
-import { enrichUpstream } from './upstream.js';
+import { enrichUpstream, identityGaps } from './upstream.js';
 import { enrichAdvisories } from './advisories.js';
 import { createAdvisoryReader } from './advisory-read.js';
 
 const sha = 'a'.repeat(40);
+/** A release as GitHub's API returns it. */
+const releaseBody = (repository: string, tag: string, body = 'Release notes.') => ({
+  id: 1,
+  tag_name: tag,
+  draft: false,
+  published_at: '2026-10-01T00:00:00Z',
+  name: tag,
+  body,
+  html_url: `https://github.com/${repository}/releases/tag/${tag}`,
+});
+/** A tag list page as GitHub's API returns it. */
+const tagEntries = (tags: Record<string, string>) =>
+  Object.entries(tags).map(([name, commit]) => ({ name, commit: { sha: commit } }));
 const limits = {
   maxRequests: 100,
   maxPages: 20,
@@ -48,18 +61,11 @@ function fixture(
           ref: 'refs/heads/main',
           object: { type: 'commit', sha: moved && ++observed > 1 ? 'b'.repeat(40) : sha },
         });
-      if (path === '/releases')
-        return Response.json(
-          versions.map((tag_name, i) => ({
-            id: i + 1,
-            tag_name,
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            name: tag_name,
-            body,
-            html_url: 'https://github.com/fixture/action/releases/tag/' + tag_name,
-          })),
-        );
+      if (path === '/tags')
+        return Response.json(versions.flatMap((name) => tagEntries({ [name]: sha })));
+      const released = path.split('/releases/tags/')[1];
+      if (versions.includes(released))
+        return Response.json(releaseBody('fixture/action', released, body));
       const tag = path.split('/git/ref/tags/')[1];
       if (versions.includes(tag))
         return Response.json({ ref: 'refs/tags/' + tag, object: { type: 'commit', sha } });
@@ -138,8 +144,8 @@ test('tag/branch collisions cannot establish a mapping', async () => {
   expect((await collectActionResearch(f.change, f.reader)).mappings).toHaveLength(0);
   f.reader.close();
 });
-test.each(['Notes.', ''])(
-  'actual X1 -> S2 mappings satisfy the existing S1 handoff (body %j)',
+test.each(['Notes.', '', null])(
+  'actual X1 -> S2 mappings satisfy the existing S1 handoff (release body %j, null for no release)',
   async (body) => {
     const f = await collectAdvisoryActions(false);
     const selected = f.input.changes.find(
@@ -163,18 +169,10 @@ test.each(['Notes.', ''])(
         const path = new URL(url).pathname.replace('/repos/' + repository, '');
         if (!path) return Response.json({ private: false, full_name: repository });
         if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/').at(-1) });
-        if (path === '/releases')
-          return Response.json(
-            ['v1.0.0', 'v2.0.0'].map((tag_name, i) => ({
-              id: i + 1,
-              tag_name,
-              draft: false,
-              published_at: '2026-10-01T00:00:00Z',
-              body,
-              name: tag_name,
-              html_url: 'https://github.com/' + repository + '/releases/tag/' + tag_name,
-            })),
-          );
+        if (path === '/tags')
+          return Response.json(tagEntries({ 'v1.0.0': '1'.repeat(40), 'v2.0.0': '2'.repeat(40) }));
+        if (path === '/releases/tags/v2.0.0' && body !== null)
+          return Response.json(releaseBody(repository, 'v2.0.0', body));
         const tag = path.split('/git/ref/tags/')[1];
         if (tag === 'v1.0.0' || tag === 'v2.0.0')
           return Response.json({
@@ -248,28 +246,20 @@ test('a selected release tag moving during another side invalidates the earlier 
       const path = new URL(url).pathname.replace('/repos/fixture/action', '');
       if (!path) return Response.json({ private: false, full_name: 'fixture/action' });
       if (path.startsWith('/commits/')) {
-        const commit = path.split('/').at(-1);
-        if (commit === head) moved = true;
-        return Response.json({ sha: commit });
+        return Response.json({ sha: path.split('/').at(-1) });
       }
-      if (path === '/releases')
-        return Response.json(
-          ['v1.0.0', 'v2.0.0'].map((tag_name, i) => ({
-            id: i + 1,
-            tag_name,
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            body: 'Notes',
-            html_url: 'https://github.com/fixture/action/releases/tag/' + tag_name,
-          })),
-        );
+      if (path === '/tags') return Response.json(tagEntries({ 'v1.0.0': base, 'v2.0.0': head }));
+      if (path === '/releases/tags/v2.0.0')
+        return Response.json(releaseBody('fixture/action', 'v2.0.0'));
       const tag = path.split('/git/ref/tags/')[1];
+      // The proposed side is mapped first, so its tag moves while the old side is mapped.
+      if (tag === 'v1.0.0') moved = true;
       if (tag)
         return Response.json({
           ref: 'refs/tags/' + tag,
           object: {
             type: 'commit',
-            sha: tag === 'v1.0.0' ? (moved ? 'e'.repeat(40) : base) : head,
+            sha: tag === 'v1.0.0' ? base : moved ? 'e'.repeat(40) : head,
           },
         });
       return Response.json({}, { status: 404 });
@@ -295,75 +285,8 @@ test('a selected release tag moving during another side invalidates the earlier 
     evidence: {},
   };
   const result = await collectActionResearch(change, opened.reader);
-  expect(result.mappings.some((m) => m.side === 'base')).toBe(false);
-  expect(result.mappings.some((m) => m.side === 'head')).toBe(true);
-  opened.reader.close();
-});
-test('both sides of one update share release-enumeration tag reads', async () => {
-  const base = 'c'.repeat(40),
-    head = 'd'.repeat(40),
-    tags = ['v1.0.0', 'v1.1.0', 'v1.2.0', 'v2.0.0'];
-  const calls: string[] = [];
-  const opened = createUpstreamReader(limits, {
-    now: () => 0,
-    fetch: async (url) => {
-      calls.push(url);
-      const path = new URL(url).pathname.replace('/repos/fixture/action', '');
-      if (!path) return Response.json({ private: false, full_name: 'fixture/action' });
-      if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/').at(-1) });
-      if (path === '/releases')
-        return Response.json(
-          tags.map((tag_name, i) => ({
-            id: i + 1,
-            tag_name,
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            body: 'Notes',
-            html_url: 'https://github.com/fixture/action/releases/tag/' + tag_name,
-          })),
-        );
-      const tag = path.split('/git/ref/tags/')[1];
-      if (tag)
-        return Response.json({
-          ref: 'refs/tags/' + tag,
-          object: {
-            type: 'commit',
-            sha: tag === 'v1.0.0' ? base : tag === 'v2.0.0' ? head : 'e'.repeat(40),
-          },
-        });
-      return Response.json({}, { status: 404 });
-    },
-  });
-  if (opened.kind !== 'ready') throw new Error('reader');
-  const side = (ref: string): ActionsSide => ({
-    workflow: '.github/workflows/ci.yml',
-    jobId: 'job',
-    stepIndex: 0,
-    sourceId: 'file',
-    action: 'fixture/action',
-    ref,
-    refKind: 'sha',
-  });
-  const result = await collectActionResearch(
-    {
-      id: 'action',
-      ecosystem: 'actions',
-      kind: 'update',
-      role: 'direct',
-      from: side(base),
-      to: side(head),
-      evidence: {},
-    },
-    opened.reader,
-  );
-  expect(result.mappings.map((m) => [m.side, m.version])).toEqual([
-    ['base', '1.0.0'],
-    ['head', '2.0.0'],
-  ]);
-  const reads = (tag: string) => calls.filter((c) => c.endsWith('/git/ref/tags/' + tag)).length;
-  // Unselected tags are enumerated once for both sides; selected tags still get fresh rechecks.
-  expect(reads('v1.1.0')).toBe(1);
-  expect(reads('v1.2.0')).toBe(1);
+  expect(result.mappings.some((m) => m.side === 'base')).toBe(true);
+  expect(result.mappings.some((m) => m.side === 'head')).toBe(false);
   opened.reader.close();
 });
 test('base branch movement during comparison invalidates its applicable ref range', async () => {
@@ -381,7 +304,7 @@ test('base branch movement during comparison invalidates its applicable ref rang
           object: { type: 'commit', sha: moved ? 'c'.repeat(40) : base },
         });
       if (path === '/commits/' + head) return Response.json({ sha: head });
-      if (path === '/releases') return Response.json([]);
+      if (path === '/tags') return Response.json([]);
       if (path.startsWith('/compare/')) {
         moved = true;
         return Response.json({
@@ -435,17 +358,7 @@ test('moving a selected version tag preserves an independent exact-SHA compariso
       const path = new URL(url).pathname.replace('/repos/fixture/action', '');
       if (!path) return Response.json({ private: false, full_name: 'fixture/action' });
       if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/').at(-1) });
-      if (path === '/releases')
-        return Response.json(
-          ['v1.0.0', 'v2.0.0'].map((tag_name, i) => ({
-            id: i + 1,
-            tag_name,
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            body: '',
-            html_url: 'https://github.com/fixture/action/releases/tag/' + tag_name,
-          })),
-        );
+      if (path === '/tags') return Response.json(tagEntries({ 'v1.0.0': base, 'v2.0.0': head }));
       const tag = path.split('/git/ref/tags/')[1];
       if (tag)
         return Response.json({
@@ -510,21 +423,26 @@ test('moving a selected version tag preserves an independent exact-SHA compariso
   opened.reader.close();
 });
 
-// A pinned Action whose tags the request share can't cover can't be mapped to a version, but its
-// comparison is still exact evidence, so the refused list must not use up the shared requests.
-const releaseCap = limit('research.maxTagCandidates');
 const pinnedBase = 'b'.repeat(40);
-type PinnedOptions = {
-  releases: number;
-  /** Bytes in each release's notes. */
-  body?: number;
-  /** The commit of each release tag that isn't unrelated to the update. */
-  tagged?: Record<string, string>;
+const other = 'd'.repeat(40);
+type ReviewOptions = {
+  /** Every tag and the commit its exact ref leads to. */
+  tags?: Record<string, string>;
+  /** Commits the tag list gives in place of the ones the exact refs lead to. */
+  listed?: Record<string, string>;
+  /** The tags with a published release; all of them unless given. */
+  released?: string[];
   /** Refs the update moves between, in place of two commits. */
   refs?: { kind: 'tag' | 'branch'; shas: Record<string, string> };
   annotated?: boolean;
   /** How many direct Actions updates the review has, which sets the request share. */
   direct?: number;
+  maxRequests?: number;
+  requestTimeoutMs?: number;
+  /** Whether the run's cache answers repeated reads, as in a review; true unless given. */
+  cached?: boolean;
+  /** Answers a path of the repository in place of GitHub. */
+  answer?: (path: string) => Response | Promise<Response> | undefined;
 };
 const upstreamShare = (direct: number) =>
   researchShares({
@@ -534,90 +452,93 @@ const upstreamShare = (direct: number) =>
     removed: 0,
     eligible: { malware: 0, publishTimes: 0, registry: 0, metadata: 0, upstream: direct },
   }).upstream.maxRequests;
+const bothTags = { 'v1.0.0': pinnedBase, 'v2.0.0': sha };
+/** One page of a list, with the links GitHub gives it. */
+function listPage<T>(url: URL, id: number, items: readonly T[]) {
+  const perPage = Number(url.searchParams.get('per_page')),
+    page = Number(url.searchParams.get('page')),
+    last = Math.ceil(items.length / perPage);
+  const link = (n: number, rel: string) =>
+    `<https://api.github.com/repositories/${id}/${url.pathname.split('/').at(-1)}?per_page=${perPage}&page=${n}>; rel="${rel}"`;
+  return Response.json(items.slice((page - 1) * perPage, page * perPage), {
+    headers: page < last ? { link: `${link(page + 1, 'next')}, ${link(last, 'last')}` } : {},
+  });
+}
 /** One update of an Action, read as a review does: with its request share and the run's cache. */
-function pinnedReview(options: PinnedOptions) {
-  const { releases, body = 10, tagged = {}, refs, annotated = false, direct = 1 } = options;
+function actionReview(options: ReviewOptions = {}) {
+  const { listed = {}, refs, annotated = false, direct = 1, answer } = options;
+  const tags: Record<string, string> = options.tags ?? bothTags;
+  const released = options.released ?? Object.keys(tags);
   const calls: string[] = [];
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
-  const commitOf = (tag: string) => tagged[tag] ?? 'd'.repeat(40);
-  const reader = (maxRequests: number) => {
-    const opened = createUpstreamReader(
-      {
-        ...limits,
-        maxTagCandidates: releaseCap,
-        maxResponseBytes: 1 << 20,
-        maxTotalBytes: 10_000_000,
-        maxRetainedBytes: 10_000_000,
-        maxWork: 10_000_000,
-        maxRequests,
+  // An annotated tag's object is addressed by its position in the list.
+  const names = Object.keys(tags);
+  const object = (name: string) => names.indexOf(name).toString(16).padStart(40, '0');
+  function respond(url: URL): Response | Promise<Response> {
+    const repository = url.pathname.split('/').slice(2, 4).join('/'),
+      id = repository === 'fixture/action' ? 101 : 202,
+      path = url.pathname.replace('/repos/' + repository, '');
+    const given = answer?.(path);
+    if (given) return given;
+    if (!path) return Response.json({ id, private: false, full_name: repository });
+    if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
+    if (path === `/compare/${pinnedBase}...${sha}`)
+      return Response.json({
+        base_commit: { sha: pinnedBase },
+        merge_base_commit: { sha: pinnedBase },
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        total_commits: 1,
+        commits: [{ sha, commit: { message: 'Change' } }],
+        files: [{ filename: 'index.js', patch: '+change' }],
+      });
+    if (path.startsWith('/git/tags/')) {
+      const tag = names[Number.parseInt(path.split('/')[3], 16)];
+      return Response.json({ sha: object(tag), object: { type: 'commit', sha: tags[tag] } });
+    }
+    const [, namespace, name] = /^\/git\/ref\/(heads|tags)\/(.+)$/u.exec(path) ?? [];
+    if (refs?.shas[name] && namespace === (refs.kind === 'tag' ? 'tags' : 'heads'))
+      return Response.json({
+        ref: `refs/${namespace}/${name}`,
+        object: { type: 'commit', sha: refs.shas[name] },
+      });
+    if (namespace === 'tags' && tags[name])
+      return Response.json({
+        ref: 'refs/tags/' + name,
+        object: annotated
+          ? { type: 'tag', sha: object(name) }
+          : { type: 'commit', sha: tags[name] },
+      });
+    if (path === '/tags') return listPage(url, id, tagEntries({ ...tags, ...listed }));
+    const notes = released.map((tag) => releaseBody(repository, tag));
+    if (path === '/releases') return listPage(url, id, notes);
+    const release = notes.find((n) => path === '/releases/tags/' + n.tag_name);
+    return release ? Response.json(release) : Response.json({}, { status: 404 });
+  }
+  const maxRequests = options.maxRequests ?? upstreamShare(direct);
+  const opened = createUpstreamReader(
+    {
+      ...limits,
+      maxPages: maxRequests,
+      maxTagCandidates: limit('research.maxTagCandidates'),
+      maxResponseBytes: 1 << 20,
+      maxTotalBytes: 10_000_000,
+      maxRetainedBytes: 10_000_000,
+      maxWork: 10_000_000,
+      maxRequests,
+      requestTimeoutMs: options.requestTimeoutMs ?? limits.requestTimeoutMs,
+    },
+    {
+      now: () => 0,
+      ...(options.cached === false ? {} : { cache }),
+      fetch: async (url) => {
+        calls.push(url.replace(/^.*\/repos\/[^/]+\/[^/]+/u, ''));
+        return respond(new URL(url));
       },
-      {
-        now: () => 0,
-        cache,
-        fetch: async (url) => {
-          calls.push(url);
-          const u = new URL(url),
-            repository = u.pathname.split('/').slice(2, 4).join('/'),
-            id = repository === 'fixture/action' ? 101 : 202,
-            path = u.pathname.replace('/repos/' + repository, '');
-          if (!path) return Response.json({ id, private: false, full_name: repository });
-          if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
-          if (path === `/compare/${pinnedBase}...${sha}`)
-            return Response.json({
-              base_commit: { sha: pinnedBase },
-              merge_base_commit: { sha: pinnedBase },
-              status: 'ahead',
-              ahead_by: 1,
-              behind_by: 0,
-              total_commits: 1,
-              commits: [{ sha, commit: { message: 'Change' } }],
-              files: [{ filename: 'index.js', patch: '+change' }],
-            });
-          if (path.startsWith('/git/tags/')) {
-            const object = path.split('/')[3];
-            const tag = `v1.0.${Number(object.slice(0, 8))}`;
-            return Response.json({ sha: object, object: { type: 'commit', sha: commitOf(tag) } });
-          }
-          const [, namespace, name] = /^\/git\/ref\/(heads|tags)\/(.+)$/u.exec(path) ?? [];
-          if (refs?.shas[name] && namespace === (refs.kind === 'tag' ? 'tags' : 'heads'))
-            return Response.json({
-              ref: `refs/${namespace}/${name}`,
-              object: { type: 'commit', sha: refs.shas[name] },
-            });
-          if (namespace === 'tags' && name.startsWith('v1.0.'))
-            return Response.json({
-              ref: 'refs/tags/' + name,
-              object: annotated
-                ? { type: 'tag', sha: name.split('.')[2].padStart(8, '0') + 'e'.repeat(32) }
-                : { type: 'commit', sha: commitOf(name) },
-            });
-          if (path !== '/releases') return Response.json({}, { status: 404 });
-          const perPage = Number(u.searchParams.get('per_page')),
-            page = Number(u.searchParams.get('page')),
-            start = (page - 1) * perPage;
-          const items = Array.from(
-            { length: Math.min(perPage, Math.max(0, releases - start)) },
-            (_, i) => ({
-              id: start + i + 1,
-              tag_name: `v1.0.${start + i}`,
-              draft: false,
-              published_at: '2026-10-01T00:00:00Z',
-              name: `v1.0.${start + i}`,
-              body: 'x'.repeat(body),
-              html_url: `https://github.com/${repository}/releases/tag/v1.0.${start + i}`,
-            }),
-          );
-          const next = `https://api.github.com/repositories/${id}/releases?per_page=${perPage}&page=${page + 1}`;
-          return Response.json(
-            items,
-            start + perPage >= releases ? {} : { headers: { link: `<${next}>; rel="next"` } },
-          );
-        },
-      },
-    );
-    if (opened.kind !== 'ready') throw new Error('reader');
-    return opened.reader;
-  };
+    },
+  );
+  if (opened.kind !== 'ready') throw new Error('reader');
   const { change } = fixture();
   const to = change.to as ActionsSide;
   const [from, head] = refs
@@ -625,112 +546,510 @@ function pinnedReview(options: PinnedOptions) {
     : [{ ...to, ref: pinnedBase }, to];
   return {
     change: { ...change, kind: 'update', from, to: head } as PacketChange,
-    reader,
-    upstream: reader(upstreamShare(direct)),
+    upstream: opened.reader,
     calls,
-    releaseTagReads: () => calls.filter((url) => url.includes('/git/ref/tags/v1.0.')),
   };
 }
-async function pinnedUpdate(options: PinnedOptions) {
-  const review = pinnedReview(options);
-  const result = await collectActionResearch(review.change, review.upstream);
+async function reviewed(options: ReviewOptions = {}, kind: PacketChange['kind'] = 'update') {
+  const review = actionReview(options);
+  const { from, to } = review.change;
+  const sides = { from: kind === 'addition' ? null : from, to: kind === 'removal' ? null : to };
+  const change = { ...review.change, kind, ...sides } as PacketChange;
+  const result = await collectActionResearch(change, review.upstream);
   review.upstream.close();
-  return { ...result, tagReads: review.releaseTagReads() };
+  return {
+    ...result,
+    change,
+    calls: review.calls,
+    versions: result.mappings.map((m) => [m.side, m.version]),
+    /** Why each side has no version. */
+    lost: result.research.attempts
+      .filter((a) => a.stage === 'mapping' && a.outcome === 'unavailable')
+      .map((a) => [a.side, ...a.reasons]),
+  };
 }
-const bothTagged = { 'v1.0.0': pinnedBase, 'v1.0.1': sha };
+const bothVersions = [
+  ['head', '2.0.0'],
+  ['base', '1.0.0'],
+];
+/** `count` version tags at commits the update doesn't touch. */
+const history = (count: number) =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [`v0.${i}.0`, other]));
+
 test.each([
-  { releases: 11, body: 10 },
-  { releases: 60, body: 10 },
-  { releases: 60, body: 20_000 },
-  { releases: releaseCap, body: 10 },
-  { releases: releaseCap + 1, body: 10 },
+  ['lightweight', false],
+  ['annotated', true],
 ])(
-  'an Action with $releases releases of $body bytes still gets its comparison',
-  async ({ releases, body }) => {
-    const { research, tagReads } = await pinnedUpdate({ releases, body });
-    expect(research).toMatchObject({ status: 'available', reasons: [] });
-    expect(research.attempts.filter((a) => a.stage === 'mapping').map((a) => a.reasons)).toEqual([
-      ['budget'],
-      ['budget'],
-    ]);
-    expect(tagReads).toEqual([]);
+  'an Action with more releases than the request share gets both versions from %s tags',
+  async (_, annotated) => {
+    const tags = { ...history(80), ...bothTags };
+    expect(Object.keys(tags).length).toBeGreaterThan(upstreamShare(1));
+    const { versions, research, calls } = await reviewed({ tags, annotated });
+    expect(versions).toEqual(bothVersions);
+    expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+    expect(calls.length).toBeLessThanOrEqual(upstreamShare(1));
+    expect(calls.filter((path) => path.startsWith('/tags'))).toHaveLength(1);
   },
 );
 
-// Rereading a tag costs nothing in a review, so only the first read of each counts. These are the
-// longest lists that fit: refusing one would lose a version mapping.
-const longestLists: (PinnedOptions & { from: string })[] = [
-  { from: 'commits', releases: 10 },
-  { from: 'tags', releases: 8, refs: { kind: 'tag', shas: { v4: pinnedBase, v5: sha } } },
-  { from: 'branches', releases: 8, refs: { kind: 'branch', shas: { one: pinnedBase, two: sha } } },
-];
-test.each(longestLists)('an update between $from maps both sides', async ({ releases, refs }) => {
-  const result = await pinnedUpdate({ releases, refs, tagged: bothTagged });
-  expect(result.mappings.map((m) => m.side)).toEqual(['base', 'head']);
-  expect(result.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
-  const longer = await pinnedUpdate({ releases: releases + 1, refs, tagged: bothTagged });
-  expect(longer.mappings).toEqual([]);
-  expect(longer.research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
-  expect(longer.tagReads).toEqual([]);
+test.each([
+  ['tag', { v1: pinnedBase, v2: sha }],
+  ['branch', { one: pinnedBase, two: sha }],
+] as const)('an update between %s refs gets both versions', async (kind, shas) => {
+  const tags = { ...history(80), ...bothTags };
+  expect((await reviewed({ tags, refs: { kind, shas } })).versions).toEqual(bothVersions);
 });
 
-// An annotated tag takes a second read, which isn't known until the first one answers.
-test('annotated tags that use up the share still leave the comparison', async () => {
-  const { research, mappings, tagReads } = await pinnedUpdate({
-    releases: 30,
-    annotated: true,
-    direct: 6,
-    tagged: bothTagged,
+test('a tag the list puts at the recorded commit must lead there by its exact ref', async () => {
+  const listed = { 'v1.0.0': pinnedBase, 'v2.0.0': sha };
+  const result = await reviewed({ tags: { 'v1.0.0': pinnedBase, 'v2.0.0': other }, listed });
+  expect(result.versions).toEqual([['base', '1.0.0']]);
+  expect(result.lost).toEqual([['head', 'conflict']]);
+  // Nothing is read about a tag before it is proved.
+  expect(result.calls).not.toContain('/releases/tags/v2.0.0');
+});
+
+const comparePath = `/compare/${pinnedBase}...${sha}`;
+const movingTags = { kind: 'tag', shas: { v1: pinnedBase, v2: sha } } as const;
+const limited = (refusedPath: string) => ({
+  answer: (path: string) => (path === refusedPath ? Response.json({}, { status: 429 }) : undefined),
+});
+const only = (...names: string[]) => Object.fromEntries(names.map((name) => [name, sha]));
+test.each<[string, string[], string[], string | null, string | null]>([
+  ['a floating major tag', ['v3', 'v3.5.0'], ['v3.5.0'], '3.5.0', 'v3.5.0'],
+  ['a name that is not a full version', ['v3', 'latest'], ['v3', 'latest'], null, 'missing'],
+  ['one version twice, no release', ['1.2.3', 'v1.2.3'], [], '1.2.3', 'v1.2.3'],
+  ['one version twice, both released', ['1.2.3', 'v1.2.3'], ['1.2.3', 'v1.2.3'], '1.2.3', 'v1.2.3'],
+  ['one version twice, one released', ['1.2.3', 'v1.2.3'], ['1.2.3'], '1.2.3', '1.2.3'],
+  ['two versions, one released', ['v4.10.2', 'v5.0.0'], ['v4.10.2'], '4.10.2', 'v4.10.2'],
+  ['two versions, both released', ['v1.0.0', 'v2.0.0'], ['v1.0.0', 'v2.0.0'], null, 'conflict'],
+  ['two versions, no release', ['v1.0.0', 'v2.0.0'], [], null, 'missing'],
+  ['a version twice beside another', ['v1.0.0', '2.0.0', 'v2.0.0'], ['2.0.0'], '2.0.0', '2.0.0'],
+])(
+  'the version is chosen among the tags on one commit: %s',
+  async (_, names, released, version, tagOrReason) => {
+    for (const kind of ['addition', 'removal'] as const) {
+      // A removal's old side reads as the target, so both sides are held to the same rule.
+      const tags =
+        kind === 'addition'
+          ? only(...names)
+          : Object.fromEntries(names.map((n) => [n, pinnedBase]));
+      const { mappings, lost } = await reviewed({ tags, released }, kind);
+      const side = kind === 'addition' ? 'head' : 'base';
+      if (version) expect(mappings).toMatchObject([{ side, version, tag: tagOrReason }]);
+      else expect([mappings, lost]).toEqual([[], [[side, tagOrReason]]]);
+    }
+  },
+);
+
+test('the old side of an update compares releases only between versions', async () => {
+  const tags = { 'v2.0.0': sha, 'v1.0.0': pinnedBase, 'v1.1.0': pinnedBase };
+  const { versions, mappings, calls } = await reviewed({ tags, released: ['v2.0.0', 'v1.1.0'] });
+  expect(versions).toEqual([
+    ['head', '2.0.0'],
+    ['base', '1.1.0'],
+  ]);
+  expect(mappings[1].document.text).toContain('published tag v1.1.0');
+  expect(calls).toContain('/releases/tags/v1.0.0');
+});
+
+test.each([
+  ['a release', ['v1.1.0', 'v2.0.0'], { kind: 'release', title: 'v2.0.0' }],
+  ['no release', ['v1.1.0'], { kind: 'compare' }],
+])("the old side's release never stands in for a target with %s", async (_, released, source) => {
+  // Two versions share the old commit, so the old side's releases are read to choose between them.
+  const tags = { 'v2.0.0': sha, 'v1.0.0': pinnedBase, 'v1.1.0': pinnedBase };
+  const { versions, research } = await reviewed({ tags, released });
+  expect(versions).toEqual([
+    ['head', '2.0.0'],
+    ['base', '1.1.0'],
+  ]);
+  expect(research.status).toBe('available');
+  expect(research.sources).toHaveLength(1);
+  expect(research.sources[0]).toMatchObject(source);
+});
+
+test.each([
+  ['a timeout', 'timeout', () => new Promise<Response>(() => {})],
+  ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 })],
+  ['a refused permission', 'unknown', () => Response.json({}, { status: 403 })],
+  [
+    'a release that contradicts its tag',
+    'conflict',
+    () => Response.json(releaseBody('fixture/action', 'v9.9.9')),
+  ],
+])('%s on either of two versions leaves the version unknown', async (_, reason, refuse) => {
+  for (const [failed, released] of [
+    ['v1.0.0', 'v2.0.0'],
+    ['v2.0.0', 'v1.0.0'],
+  ]) {
+    const { lost, mappings } = await reviewed(
+      {
+        tags: only('v1.0.0', 'v2.0.0'),
+        released: [released],
+        requestTimeoutMs: 20,
+        answer: (path) => (path === '/releases/tags/' + failed ? refuse() : undefined),
+      },
+      'addition',
+    );
+    expect([mappings, lost]).toEqual([[], [['head', reason]]]);
+  }
+});
+
+test('two versions are not compared when the requests cover one release', async () => {
+  const tags = only('v1.0.0', 'v2.0.0');
+  // The repository, the commit and the list, then one release or both and the exact read.
+  const short = await reviewed({ tags, released: ['v2.0.0'], maxRequests: 4 }, 'addition');
+  expect(short.lost).toEqual([['head', 'budget']]);
+  expect(short.calls.filter((path) => path.startsWith('/releases'))).toEqual([]);
+  const enough = await reviewed({ tags, released: ['v2.0.0'], maxRequests: 6 }, 'addition');
+  expect(enough.versions).toEqual([['head', '2.0.0']]);
+});
+
+test('the candidate limit counts the version tags on the commit, not every tag', async () => {
+  const cap = limit('research.maxTagCandidates');
+  const builds = (count: number) => Array.from({ length: count }, (_, i) => `v1.0.0-rc.${i}`);
+  const read = (count: number) =>
+    reviewed(
+      {
+        tags: { ...history(cap), ...only(...builds(count)) },
+        released: ['v1.0.0-rc.7'],
+        maxRequests: cap * 2,
+      },
+      'addition',
+    );
+  expect((await read(cap)).versions).toEqual([['head', '1.0.0-rc.7']]);
+  const past = await read(cap + 1);
+  expect(past.lost).toEqual([['head', 'budget']]);
+  expect(past.calls.filter((path) => path.startsWith('/releases'))).toEqual([]);
+});
+
+test.each<[string, string, () => ReturnType<NonNullable<ReviewOptions['answer']>>, ReviewOptions]>([
+  ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 }), {}],
+  ['a timeout', 'timeout', () => new Promise<Response>(() => {}), { requestTimeoutMs: 20 }],
+  // The repository, both commits and the list, and the request held for the comparison.
+  ['a spent budget', 'budget', () => undefined, { maxRequests: 5 }],
+])(
+  '%s on the exact read keeps its reason, on the mapping and on the vulnerability gap',
+  async (_, reason, refuse, options) => {
+    const { change, lost, research } = await reviewed({
+      ...options,
+      answer: (path) => (path === '/git/ref/tags/v2.0.0' ? refuse() : undefined),
+    });
+    expect(lost).toContainEqual(['head', reason]);
+    const gaps = identityGaps({
+      changes: [change],
+      sources: [],
+      publicIdentities: [],
+      actionVersions: [],
+      attempts: research.attempts.map((a) => ({
+        ...a,
+        memberId: change.id,
+        side: a.side ?? 'head',
+        sourceIds: [],
+        truncated: false,
+      })),
+    });
+    expect(gaps).toContainEqual({ memberId: change.id, side: 'head', reasons: [reason] });
+  },
+);
+
+test('a failed release read keeps the proposed version and gives the notes its reason', async () => {
+  const { versions, research, mappings } = await reviewed({
+    answer: (path) =>
+      path === '/releases/tags/v2.0.0' ? Response.json({}, { status: 500 }) : undefined,
   });
-  expect(tagReads.length).toBeGreaterThan(0);
+  expect(versions).toEqual(bothVersions);
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: ['unknown'] }),
+  );
+  expect(research.sources.map((s) => s.kind)).toEqual(['compare']);
+  expect(mappings[0].document.text).toContain("The version's release could not be confirmed.");
+});
+
+test('a tag without a release gives a version, no notes and a comparison', async () => {
+  const { versions, research, mappings, calls } = await reviewed({ released: [] });
+  expect(versions).toEqual(bothVersions);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ side: 'head', stage: 'release', reasons: ['missing'] }),
+  );
+  const [head, base] = mappings.map((m) => m.document);
+  expect(head).toMatchObject({
+    url: 'https://github.com/fixture/action/releases/tag/v2.0.0',
+    title: 'v2.0.0',
+    text: expect.stringContaining('No published release was found for the tag.'),
+  });
+  // Only the proposed side's release is used, so the old side's isn't read.
+  expect(base.text).toContain('Whether the tag has a published release was not checked.');
+  expect(calls.filter((path) => path.startsWith('/releases/'))).toEqual(['/releases/tags/v2.0.0']);
+});
+
+test('the proposed version is found first when the requests cover one side', async () => {
+  // The repository, both commits, the list, the proposed tag, and the held comparison.
+  const { versions, lost, research } = await reviewed({ maxRequests: 6 });
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(lost).toEqual([['base', 'budget']]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  // The repository and one ref.
+  const one = await reviewed({ maxRequests: 2 });
+  expect(one.calls).toEqual(['', '/commits/' + sha]);
+  const removal = await reviewed({ maxRequests: 5 }, 'removal');
+  expect(removal.versions).toEqual([['base', '1.0.0']]);
+  expect(removal.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+});
+
+test('the request held for the comparison is freed once the notes make it unneeded', async () => {
+  // The repository, both commits, the list, the proposed tag and its release, and the old tag.
+  const { versions, calls } = await reviewed({ maxRequests: 7 });
+  expect(versions).toEqual(bothVersions);
+  expect(calls).toHaveLength(7);
+});
+
+test('the comparison keeps its request when the release has no usable notes', async () => {
+  // The requests that suffice when the notes are usable.
+  const { research, lost } = await reviewed({
+    maxRequests: 7,
+    answer: (path) =>
+      path === '/releases/tags/v2.0.0'
+        ? Response.json(releaseBody('fixture/action', 'v2.0.0', ''))
+        : undefined,
+  });
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  expect(lost).toEqual([['base', 'budget']]);
+});
+
+/** Answers `ref` as GitHub does once, and with another commit after that. */
+const movesAfterFirstRead = (ref: string) => {
+  let reads = 0;
+  return (path: string) =>
+    path === '/git/ref/' + ref && ++reads > 1
+      ? Response.json({ ref: 'refs/' + ref, object: { type: 'commit', sha: other } })
+      : undefined;
+};
+test.each<[string, string, ReviewOptions, string[]]>([
+  ['proposed ref', 'tags/v2', { refs: movingTags }, []],
+  // The commits are still exact, so they can be compared.
+  ['version tag', 'tags/v2.0.0', {}, ['compare']],
+])('a %s that moves takes its release notes with it', async (_, ref, options, kinds) => {
+  const { versions, research } = await reviewed({
+    ...options,
+    cached: false,
+    maxRequests: 50,
+    answer: movesAfterFirstRead(ref),
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+  expect(research.sources.map((source) => source.kind)).toEqual(kinds);
+  expect(research.status).toBe(kinds.length ? 'available' : 'unavailable');
+});
+
+test('running short of requests never looks like a moved ref', async () => {
+  for (let maxRequests = 1; maxRequests <= 25; maxRequests++) {
+    const { lost, research } = await reviewed({ refs: movingTags, cached: false, maxRequests });
+    const reasons = [...lost.flat(), ...research.attempts.flatMap((a) => a.reasons)];
+    expect(reasons, `${maxRequests} requests`).not.toContain('conflict');
+  }
+});
+
+test.each([
+  ['a server error', () => Response.json({}, { status: 500 })],
+  ['a timeout', () => new Promise<Response>(() => {})],
+])('a recheck that fails with %s discards the version', async (_, fail) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    released: [],
+    cached: false,
+    requestTimeoutMs: 20,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      return compared && path === '/git/ref/tags/v2.0.0' ? fail() : undefined;
+    },
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+});
+
+test.each([
+  ['appears', () => Response.json({ ref: 'refs/heads/v2', object: { type: 'commit', sha } })],
+  ["can't be read", () => Response.json({}, { status: 500 })],
+])('a tag loses its version when a branch of the same name %s later', async (_, branch) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    refs: movingTags,
+    released: [],
+    cached: false,
+    // Enough for every uncached recheck, so none is skipped for lack of requests.
+    maxRequests: 50,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      return compared && path === '/git/ref/heads/v2' ? branch() : undefined;
+    },
+  });
+  expect(versions).toEqual([['base', '1.0.0']]);
+});
+
+test.each<[string, string, ReviewOptions]>([
+  ['a rate limit', 'rate_limit', limited('/git/ref/tags/1.2.3')],
+  [
+    'a server error',
+    'unknown',
+    {
+      answer: (path) =>
+        path === '/git/ref/tags/1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+  ],
+  // The repository, the commit, the list, the first tag and both releases.
+  ['a spent budget', 'budget', { maxRequests: 6 }],
+])('%s on the released tag keeps the version its other tag proved', async (_, reason, options) => {
+  const tags = only('1.2.3', 'v1.2.3');
+  const { mappings, lost, research } = await reviewed(
+    { tags, released: ['1.2.3'], ...options },
+    'addition',
+  );
+  expect(mappings).toMatchObject([{ tag: 'v1.2.3', version: '1.2.3' }]);
+  expect(mappings[0].document.text).toContain('could not be confirmed');
+  expect(lost).toEqual([]);
+  // The unproved tag's notes are not used.
+  expect(research.sources).toEqual([]);
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: [reason] }),
+  );
+});
+
+test.each<[string, string, ReviewOptions]>([
+  ['a rate limit', 'rate_limit', limited('/releases/tags/1.2.3')],
+  [
+    'a server error',
+    'unknown',
+    {
+      answer: (path) =>
+        path === '/releases/tags/1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+  ],
+  // The repository, the commit, the list, the first tag and its release.
+  ['a spent budget', 'budget', { maxRequests: 5 }],
+])("%s on the other tag's release is not reported as no release", async (_, reason, options) => {
+  const tags = only('1.2.3', 'v1.2.3');
+  const { mappings, research } = await reviewed({ tags, released: [], ...options }, 'addition');
+  expect(mappings).toMatchObject([{ tag: 'v1.2.3', version: '1.2.3' }]);
+  expect(mappings[0].document.text).toContain('could not be confirmed');
+  expect(research.attempts).toContainEqual(
+    expect.objectContaining({ stage: 'release', outcome: 'unavailable', reasons: [reason] }),
+  );
+});
+
+test('a released tag that leads to another commit leaves the version unknown', async () => {
+  const { mappings, lost, research } = await reviewed(
+    {
+      tags: { 'v1.2.3': sha, '1.2.3': other },
+      listed: { '1.2.3': sha },
+      released: ['1.2.3'],
+    },
+    'addition',
+  );
   expect(mappings).toEqual([]);
+  expect(lost).toEqual([['head', 'conflict']]);
+  // It is refused when it is read, not accepted and then dropped by the final recheck, which a rate
+  // limit would skip.
+  expect(research.attempts.map((a) => a.outcome)).toEqual(['unavailable']);
+});
+
+test("a second tag's release is used when the first tag's can't be read", async () => {
+  const { mappings, research } = await reviewed(
+    {
+      tags: only('1.2.3', 'v1.2.3'),
+      released: ['1.2.3'],
+      answer: (path) =>
+        path === '/releases/tags/v1.2.3' ? Response.json({}, { status: 500 }) : undefined,
+    },
+    'addition',
+  );
+  expect(mappings).toMatchObject([{ tag: '1.2.3', version: '1.2.3' }]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ title: '1.2.3' }] });
+});
+
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a rate-limited release read keeps the version it follows, between %s', async (_, refs) => {
+  const { versions, lost, research } = await reviewed({
+    refs,
+    ...limited('/releases/tags/v2.0.0'),
+  });
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(lost).toEqual([['base', 'rate_limit']]);
+  expect(research.reasons).toContain('rate_limit');
+});
+
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a rate-limited comparison keeps both versions, between %s', async (_, refs) => {
+  const { versions, research } = await reviewed({ refs, released: [], ...limited(comparePath) });
+  expect(versions).toEqual(bothVersions);
+  expect(research).toMatchObject({ status: 'unavailable', reasons: ['rate_limit', 'missing'] });
+});
+
+test.each<[string, ReviewOptions['refs']]>([
+  ['commits', undefined],
+  ['tags', movingTags],
+])('a comparison that uses the last request keeps both versions, between %s', async (_, refs) => {
+  // Without the run's cache every recheck needs a request of its own.
+  const options = { refs, released: [], cached: false };
+  const { calls } = await reviewed({ ...options, maxRequests: 100 });
+  const { versions, research } = await reviewed({
+    ...options,
+    maxRequests: calls.findIndex((path) => path.startsWith(comparePath)) + 1,
+  });
+  expect(versions).toEqual(bothVersions);
   expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
 });
 
-test('tags already read in this run cost a later change and a later stage nothing', async () => {
-  const review = pinnedReview({ releases: 30, direct: 5, tagged: bothTagged });
-  await collectActionResearch(review.change, review.upstream);
-  const live = review.calls.length;
-  const second = await collectActionResearch(review.change, review.upstream);
-  expect(second.mappings.map((m) => m.side)).toEqual(['base', 'head']);
-  // Publish times are read by a reader with a share of its own, smaller than this list.
-  const signals = review.reader(16);
-  const matches = await matchingReleases('fixture/action', sha, new Map(), signals);
-  expect(matches.map((m) => m.tag)).toEqual(['v1.0.1']);
-  expect(review.calls).toHaveLength(live);
-  review.upstream.close();
-  signals.close();
-});
-
-// The first change reads every tag, and the second's two commits are the last requests of the share.
-test('a cached list is still read when no request is left', async () => {
-  const review = pinnedReview({
-    releases: 15,
-    direct: 2,
-    tagged: bothTagged,
-    refs: { kind: 'tag', shas: { v4: pinnedBase, v5: sha } },
+test.each([
+  ['leads to another commit', () => ({ type: 'commit', sha: other })],
+  ['is gone', () => null],
+])('a version is discarded when the final recheck finds its tag %s', async (_, moved) => {
+  let compared = false;
+  const { versions } = await reviewed({
+    released: [],
+    cached: false,
+    answer: (path) => {
+      if (path === comparePath) compared = true;
+      if (!compared || path !== '/git/ref/tags/v2.0.0') return undefined;
+      const object = moved();
+      return object
+        ? Response.json({ ref: 'refs/tags/v2.0.0', object })
+        : Response.json({}, { status: 404 });
+    },
   });
-  const addition = { ...review.change, kind: 'addition', from: null } as PacketChange;
-  await collectActionResearch(addition, review.upstream);
-  const update = pinnedReview({ releases: 0 }).change;
-  const result = await collectActionResearch(update, review.upstream);
-  expect(review.calls).toHaveLength(upstreamShare(2));
-  expect(result.mappings.map((m) => m.side)).toEqual(['base', 'head']);
-  expect(result.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+  expect(versions).toEqual([['base', '1.0.0']]);
+});
+
+test('both sides, and two updates in one repository, share one list read', async () => {
+  const review = actionReview({ tags: { ...history(150), ...bothTags }, direct: 2 });
+  for (const id of ['first', 'second']) {
+    const { mappings } = await collectActionResearch({ ...review.change, id }, review.upstream);
+    expect(mappings.map((m) => [m.side, m.version])).toEqual(bothVersions);
+  }
+  const lists = review.calls.filter((path) => path.startsWith('/tags'));
+  expect(lists).toEqual(['/tags?per_page=100&page=1', '/tags?per_page=100&page=2']);
+  expect(new Set(review.calls).size).toBe(review.calls.length);
   review.upstream.close();
 });
 
-test('an addition has no comparison, so its tags may use the whole share', async () => {
-  const review = pinnedReview({ releases: 12, tagged: bothTagged });
-  const addition = { ...review.change, kind: 'addition', from: null } as PacketChange;
-  const result = await collectActionResearch(addition, review.upstream);
-  expect(review.calls).toHaveLength(upstreamShare(1));
-  expect(result.mappings.map((m) => m.side)).toEqual(['head']);
-  review.upstream.close();
+test('a tag list too long for the share leaves both versions unknown and still gets its comparison', async () => {
+  const { lost, research, calls } = await reviewed({
+    tags: { ...history(100 * upstreamShare(1)), ...bothTags },
+  });
+  expect(lost).toEqual([
+    ['head', 'budget'],
+    ['base', 'budget'],
+  ]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  expect(calls.filter((path) => path.startsWith('/tags'))).toHaveLength(1);
 });
 
 test('an update to another repository is never compared across the two', async () => {
-  const review = pinnedReview({ releases: 2 });
+  const review = actionReview({ tags: history(2) });
   const from = { ...(review.change.from as ActionsSide), action: 'fixture/other' };
   const moved = { ...review.change, from } as PacketChange;
   const { research } = await collectActionResearch(moved, review.upstream);
@@ -751,14 +1070,14 @@ test('each side reports why its own ref could not be read', async () => {
   } as PacketChange;
   const { research } = await collectActionResearch(update, reader);
   expect(research.attempts.map((a) => [a.side, a.reasons])).toEqual([
-    ['base', ['missing']],
     ['head', ['unsupported']],
+    ['base', ['missing']],
   ]);
   reader.close();
 });
 
 test('a release list refused for the held request is not retried in smaller pages', async () => {
-  const { change, reader, calls } = fixture();
+  const { reader, calls } = fixture();
   reader.hold?.(limits.maxRequests);
   let reads = 0;
   const counted = {
@@ -773,24 +1092,14 @@ test('a release list refused for the held request is not retried in smaller page
   });
   expect(reads).toBe(1);
   expect(calls).toEqual([]);
-  reader.hold?.(0);
-  expect((await collectActionResearch(change, reader)).mappings).toHaveLength(1);
   reader.close();
 });
 
-test('a release list that names one tag twice is a conflict', async () => {
+test('a tag list that names one tag twice is a conflict', async () => {
   const { change, reader, calls } = fixture('fixture/action', sha, false, ['v1.2.3', 'v1.2.3']);
   const result = await collectActionResearch(change, reader);
   expect(result.mappings).toEqual([]);
   expect(result.research.reasons).toContain('conflict');
   expect(calls.filter((url) => url.includes('/git/ref/tags/'))).toEqual([]);
-  reader.close();
-});
-
-test('exactly as many releases as the candidate cap are read when the share covers them', async () => {
-  const listed = Array.from({ length: limits.maxTagCandidates }, (_, i) => `v1.2.${i}`);
-  const { change, reader } = fixture('fixture/action', sha, false, listed);
-  const result = await collectActionResearch(change, reader);
-  expect(result.research.attempts.map((a) => a.reasons)).not.toContainEqual(['budget']);
   reader.close();
 });

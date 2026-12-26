@@ -28,6 +28,7 @@ export type YamlLimits = {
 export type YamlBudget = { nodes: number; aliases: number; occurrences: number; held?: number };
 export type WorkflowUse =
   | { kind: 'external'; action: string; ref: string; refKind: 'sha' | 'unknown' }
+  /** `./path` or `$/path`, as written: both name this path in the workflow's own repository. */
   | { kind: 'local'; path: string }
   | { kind: 'unsupported' };
 export type WorkflowStep = { id: string | null; use: WorkflowUse | null };
@@ -242,7 +243,9 @@ function use(value: Value, budget: YamlBudget, limits: YamlLimits): WorkflowUse 
   // UTF-8 bytes), so it is also the code-unit bound; the default would be the 256-unit id cap.
   need(safeIdentity(value, limit('packet.identityBytes')));
   need(!value.includes('${{') && !value.startsWith('docker:'), 'unsupported');
-  if (value.startsWith('./')) {
+  if (value.startsWith('./') || value.startsWith('$/')) {
+    // GitHub says a `$/` reference must not carry a ref; `./` keeps allowing an `@` in its path.
+    need(value.startsWith('./') || !value.includes('@'));
     need(
       value
         .slice(2)

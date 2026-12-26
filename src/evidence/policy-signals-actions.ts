@@ -1,8 +1,13 @@
 import type { PacketChange } from '../schema.js';
 import { resolveAdvisoryTarget } from './advisories.js';
-import { observeRef, matchingReleases, recheck } from './upstream-actions.js';
-import { resolveUpstreamRef, publicRepository, releaseIdentity } from './upstream-github.js';
-import { requireUpstream, upstreamFailureReason, type UpstreamReader } from './upstream-read.js';
+import { observeRef, proveTag, readTagRelease, recheck, versionTags } from './upstream-actions.js';
+import { publicRepository } from './upstream-github.js';
+import {
+  requireUpstream,
+  upstreamFailureReason,
+  UpstreamFailure,
+  type UpstreamReader,
+} from './upstream-read.js';
 import { publishTimestamp } from './npm-publish-times.js';
 import { byCodeUnit } from './common.js';
 import {
@@ -57,25 +62,27 @@ async function releaseTime(input: PolicySignalInput, change: PacketChange, reade
   requireUpstream(instance.action === repository, 'unsupported');
   await publicRepository(repository, reader);
   const observed = await observeRef(repository, instance, reader);
-  const releases = await matchingReleases(repository, observed.sha, new Map(), reader);
-  requireUpstream(releases.length > 0, 'missing');
-  requireUpstream(
-    releases.some((r) => r.version === target.version),
-    'conflict',
+  const tags = (await versionTags(repository, observed.sha, reader)).filter(
+    ({ version }) => version === target.version,
   );
-  const dated = releases.map((release) => {
+  requireUpstream(tags.length > 0, 'conflict');
+  const dated = [];
+  for (const { tag } of tags) {
+    const release = await readTagRelease(repository, tag, reader);
+    // An unread release could be the earliest.
+    if (release.kind === 'failed') throw new UpstreamFailure(release.reason);
+    if (release.kind === 'none') continue;
     const publishedAt = publishTimestamp(release.data.published_at, input.evaluationTime);
     requireUpstream(publishedAt !== null, 'conflict');
-    return { ...release, publishedAt };
-  });
+    dated.push({ tag, publishedAt, url: release.identity.url });
+  }
+  requireUpstream(dated.length > 0, 'missing');
   dated.sort((a, b) => a.publishedAt - b.publishedAt || byCodeUnit(a.tag, b.tag));
   const selected = dated[0];
-  const proof = await resolveUpstreamRef(repository, 'tags/' + selected.tag, reader);
-  requireUpstream(proof.status === 'available' && proof.sha === observed.sha, 'conflict');
+  await proveTag(repository, selected.tag, observed.sha, reader);
   await recheck(repository, observed, reader);
-  const identity = releaseIdentity(selected.data, repository, selected.tag);
   return {
-    url: identity.url,
+    url: selected.url,
     publishedAt: selected.publishedAt,
     selectedTag: selected.tag,
     commit: observed.sha,

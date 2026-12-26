@@ -82,7 +82,7 @@ if (oldRef === null) return { kind: 'addition', fromRef: null, toRef: newRef };
 2. Parse workflow YAML as untrusted data without running expressions or
    actions. Inventory external `jobs[*].steps[*].uses` actions and
    `jobs[*].uses` reusable workflows, including repository subpaths. Ignore
-   unchanged local `./` references as dependencies; a changed reference
+   unchanged local `./` and `$/` references as dependencies; a changed reference
    whose identity or ref cannot be interpreted stays an explicit coverage
    issue rather than disappearing.
 3. Compare occurrences across the two immutable versions. Keep distinct

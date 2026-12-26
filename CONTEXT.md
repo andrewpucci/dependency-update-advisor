@@ -30,9 +30,8 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its success case waits on plans for four approved amendments (self references,
-Actions tag lists, unchanged overrides, answered release lookups), all indexed
-in the [capability map](docs/specs/README.md).
+its success case waits on its sub-issues, which build the approved amendments
+marked in the [capability map](docs/specs/README.md).
 A local R1 measurement or replay accepts each change before any re-pin (waived
 2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
 Adoption, parity, and cutover remain separate gates.

@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import type { EvidenceReason } from '../schema.js';
 import {
   createUpstreamReader,
@@ -8,7 +9,8 @@ import {
   type UpstreamLookup,
   type UpstreamReader,
 } from './upstream-read.js';
-import { forEachLadderPage, forEachRelease } from './upstream-releases.js';
+import { createResearchCache } from './research-cache.js';
+import { forEachLadderPage, forEachRelease, readTagList } from './upstream-releases.js';
 
 const limits: UpstreamLimits = {
   maxRequests: 500,
@@ -215,5 +217,144 @@ describe('releases request shape', () => {
       reasons: ['unsupported'],
     });
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('readTagList', () => {
+  const repository = 'fixture/orbit';
+  const API = `https://api.github.com/repos/${repository}/tags?per_page=100&page=`;
+  const sha = (n: number) => n.toString(16).padStart(40, '0');
+  type Page = { names: string[]; status?: number; items?: unknown };
+  const names = (page: number, count = 2) =>
+    Array.from({ length: count }, (_, i) => `v${page}.${i}.0`);
+  type Setup = {
+    /** The page the first page's `last` link names; none when null. */
+    last?: number | null;
+    maxRequests?: number;
+    cache?: ReturnType<typeof createResearchCache>;
+  };
+  /** Serves `pages` as GitHub does, over the real reader. */
+  function serve(pages: Page[], { last = pages.length, maxRequests = 20, cache }: Setup = {}) {
+    const read: number[] = [];
+    const fetch = async (url: string) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      read.push(page);
+      const { names: listed, status = 200, items } = pages[page - 1];
+      const links = [
+        ...(page < pages.length ? [`<${API}${page + 1}>; rel="next"`] : []),
+        ...(page < pages.length && last !== null ? [`<${API}${last}>; rel="last"`] : []),
+      ];
+      return Response.json(
+        items ?? listed.map((name, i) => ({ name, commit: { sha: sha(page * 1000 + i) } })),
+        { status, headers: links.length ? { link: links.join(', ') } : {} },
+      );
+    };
+    // As in a review, where a reader's page count is its request share.
+    const opened = createUpstreamReader(
+      { ...limits, maxRequests, maxPages: maxRequests },
+      { fetch, now: () => 0, cache },
+    );
+    if (opened.kind !== 'ready') throw new Error('reader');
+    return { reader: opened.reader, read };
+  }
+  const pages = (count: number): Page[] =>
+    Array.from({ length: count }, (_, i) => ({ names: names(i + 1) }));
+
+  test.each([
+    ['with', 3],
+    ['without', null],
+  ])('reads every page %s a last link', async (_, last) => {
+    const { reader, read } = serve(pages(3), { last });
+    expect(await readTagList(reader, repository)).toEqual(
+      [1, 2, 3].flatMap((p) => names(p).map((name, i) => ({ name, sha: sha(p * 1000 + i) }))),
+    );
+    expect(read).toEqual([1, 2, 3]);
+  });
+
+  test.each([
+    [404, 'missing'],
+    [429, 'rate_limit'],
+    [500, 'unknown'],
+  ] as const)(
+    'a second page answered %s gives %s, whatever page 1 held',
+    async (status, reason) => {
+      const { reader } = serve([{ names: names(1) }, { names: [], status }, { names: names(3) }]);
+      expect(await rejectionReason(readTagList(reader, repository))).toBe(reason);
+    },
+  );
+
+  test('every listed tag is charged as work', async () => {
+    const { reader } = serve(pages(3));
+    let spent = 0;
+    await readTagList({ ...reader, spend: (amount) => void (spent += amount) }, repository);
+    expect(spent).toBe(6);
+  });
+
+  test('a repeated name, on one page or two, is a conflict', async () => {
+    const twice = serve([{ names: ['v1.0.0', 'v1.0.0'] }]);
+    expect(await rejectionReason(readTagList(twice.reader, repository))).toBe('conflict');
+    const across = serve([{ names: ['v1.0.0'] }, { names: ['v2.0.0', 'v1.0.0'] }]);
+    expect(await rejectionReason(readTagList(across.reader, repository))).toBe('conflict');
+  });
+
+  test.each([
+    ['an entry with no commit', [{ name: 'v1.0.0' }]],
+    ['a commit that is no SHA', [{ name: 'v1.0.0', commit: { sha: 'main' } }]],
+    ['an entry with no name', [{ commit: { sha: sha(1) } }]],
+    ['a body that is no list', { name: 'v1.0.0' }],
+  ])('%s is malformed', async (_, items) => {
+    const { reader } = serve([{ names: [], items }]);
+    expect(await rejectionReason(readTagList(reader, repository))).toBe('malformed');
+  });
+
+  test('stops after one page unless every page and one exact read fit the requests left', async () => {
+    const fits = serve(pages(3), { maxRequests: 4 });
+    expect(await readTagList(fits.reader, repository)).toHaveLength(6);
+    // Three requests cover the three pages, and leave none for the exact read.
+    for (const maxRequests of [3, 2]) {
+      const short = serve(pages(3), { maxRequests });
+      expect(await rejectionReason(readTagList(short.reader, repository))).toBe('budget');
+      expect(short.read).toEqual([1]);
+    }
+    // A held request isn't left.
+    const held = serve(pages(3), { maxRequests: 4 });
+    held.reader.hold!(1);
+    expect(await rejectionReason(readTagList(held.reader, repository))).toBe('budget');
+    expect(held.read).toEqual([1]);
+    // Without a last link, each page is checked before it is read.
+    const unknown = serve(pages(3), { maxRequests: 3, last: null });
+    expect(await rejectionReason(readTagList(unknown.reader, repository))).toBe('budget');
+    expect(unknown.read).toEqual([1, 2]);
+  });
+
+  test('a last page far past what the reader can read is refused without listing its pages', async () => {
+    const { reader, read } = serve(pages(2), { last: 9_007_199_254_740_991 });
+    expect(await rejectionReason(readTagList(reader, repository))).toBe('budget');
+    expect(read).toEqual([1]);
+  });
+
+  test('a list is read up to the most pages a run can hold, and refused one past it', async () => {
+    const most = limit('evidence.allocation.upstream.maxRequests');
+    // More requests than either list needs, so only the page bound can refuse one.
+    const maxRequests = most + 50;
+    const fits = serve(pages(most), { maxRequests });
+    expect(await readTagList(fits.reader, repository)).toHaveLength(2 * most);
+    const past = serve(pages(most + 1), { maxRequests });
+    expect(await rejectionReason(readTagList(past.reader, repository))).toBe('budget');
+    expect(past.read).toEqual([1]);
+  });
+
+  test('pages the run or the reader already holds cost nothing', async () => {
+    const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 22 });
+    await readTagList(serve(pages(3), { cache }).reader, repository);
+    const later = serve(pages(3), { cache, maxRequests: 1 });
+    later.reader.hold!(1);
+    expect(await readTagList(later.reader, repository)).toHaveLength(6);
+    expect(later.read).toEqual([]);
+    const { reader, read } = serve(pages(3), { maxRequests: 4 });
+    await readTagList(reader, repository);
+    reader.hold!(1);
+    expect(await readTagList(reader, repository)).toHaveLength(6);
+    expect(read).toEqual([1, 2, 3]);
   });
 });

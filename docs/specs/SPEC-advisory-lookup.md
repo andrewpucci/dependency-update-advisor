@@ -106,12 +106,14 @@ public package. Unknown public-source eligibility remains unknown.
 
 Actions SHAs, branches, major-only tags, and other floating refs do not become
 semantic versions. A comment, PR title, or version-looking tag alone cannot
-prove a ref-to-version mapping. S1 may consume an attributable mapping supplied
-by trusted research, bound to this exact recorded ref and action identity; it
-does not discover that mapping or execute action code. Without it, retain
-`unsupported` vulnerability coverage. Do not reinterpret a SHA as a version
-or infer safety from absent Dependabot alerts. Packet subjects continue to use
-the exact inventory ref, retaining the mapping in bounded provenance.
+prove a ref-to-version mapping. A tag read by its exact ref and shown to lead
+to the recorded commit can, with or without a release. S1 may consume an
+attributable mapping supplied by trusted research, bound to this exact recorded
+ref and action identity; it does not discover that mapping or execute action
+code. Without it, retain `unsupported` vulnerability coverage. Do not
+reinterpret a SHA as a version or infer safety from absent Dependabot alerts.
+Packet subjects continue to use the exact inventory ref, retaining the mapping
+in bounded provenance.
 
 ### Exact GitHub advisory queries
 

@@ -221,6 +221,10 @@ function githubResponse(url: URL, options: Options) {
       ref: 'refs/' + ref,
       object: { type: 'commit', sha: (ref.endsWith('1.0.0') ? '1' : '2').repeat(40) },
     });
+  if (tail === 'tags')
+    return Response.json(
+      ['1', '2'].map((n) => ({ name: `v${n}.0.0`, commit: { sha: n.repeat(40) } })),
+    );
   if (tail === 'releases')
     return Response.json(['1.0.0', '2.0.0'].map((v) => release(repository, v)));
   if (tail.startsWith('releases/tags/v')) {

@@ -222,6 +222,38 @@ test('keeps independent jobs after an unsupported semantic use without retaining
   expect(JSON.stringify(result)).not.toContain('TOKEN');
 });
 
+test('reads a self repository reference as a local one, with the ./ path rules and no ref', () => {
+  const kinds = (uses: string) => {
+    const result = read(`jobs:
+  step:
+    steps:
+      - uses: ${uses}
+  call:
+    uses: ${uses}
+`);
+    if (result.kind !== 'parsed') throw new Error('expected a parsed workflow');
+    const [call, step] = result.jobs;
+    return { uses: [step.steps?.[0].use, call.use], gaps: result.gaps.map((g) => g.reason) };
+  };
+  for (const path of ['$/.github/actions/review', '$/a', './a@b']) {
+    const local = { kind: 'local', path };
+    expect(kinds(path)).toEqual({ uses: [local, local], gaps: [] });
+  }
+  const refused = { kind: 'unsupported' };
+  for (const [uses, reason] of [
+    ['$/', 'malformed'],
+    ['$/../x', 'malformed'],
+    ['$/./x', 'malformed'],
+    ['$/a//b', 'malformed'],
+    ['$/a\\b', 'malformed'],
+    ['$/a:b', 'malformed'],
+    ['$/a@v1', 'malformed'],
+    ['$x/a', 'malformed'],
+    ['$/${{ inputs.path }}', 'unsupported'],
+  ])
+    expect(kinds(uses), uses).toEqual({ uses: [refused, refused], gaps: [reason, reason] });
+});
+
 test('enforces byte, node, nesting and occurrence limits with fatal UTF-8 decoding', () => {
   const bytes = new TextEncoder().encode(ordinary);
   expect(read(ordinary, { maxFileBytes: bytes.byteLength }).kind).toBe('parsed');

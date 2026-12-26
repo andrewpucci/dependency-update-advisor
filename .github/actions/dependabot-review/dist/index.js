@@ -4406,11 +4406,11 @@ const DEFINITIONS = [
 	},
 	configured("research.maxTagCandidates", 100, "count", {
 		setting: "limits.coverage.tagCandidates",
-		tradeoff: "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories.",
+		tradeoff: "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories. For GitHub Actions it counts only the version tags on the updated commit, so it rarely matters there.",
 		maximum: "evidence.allocation.upstream.maxRequests"
-	}, "The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources.", {
+	}, "The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources. For Actions it counts the version tags on the recorded commit, not every release (Actions tag list amendment, #597).", {
 		protects: "Release and tag candidates from untrusted upstream data are bounded, so tag matching cannot grow requests or CPU without limit (requests and CPU).",
-		effect: "The candidate past the cap fails with reason budget; the upstream stage stops with that reason.",
+		effect: "For a package, the candidate past the cap fails with reason budget. For an Action, no candidate is read and that version is unknown with reason budget. Research goes on.",
 		test: "src/evidence/upstream-range.test.ts > range release candidates are counted up to the register cap and refused one past it"
 	}),
 	{
@@ -13992,7 +13992,8 @@ function use(value, budget, limits) {
 	need$5(typeof value === "string");
 	need$5(safeIdentity(value, limit("packet.identityBytes")));
 	need$5(!value.includes("${{") && !value.startsWith("docker:"), "unsupported");
-	if (value.startsWith("./")) {
+	if (value.startsWith("./") || value.startsWith("$/")) {
+		need$5(value.startsWith("./") || !value.includes("@"));
 		need$5(value.slice(2).split("/").every((s) => s && s !== "." && s !== ".." && !/[\\:]/u.test(s)));
 		return {
 			kind: "local",
@@ -19441,6 +19442,7 @@ function githubTarget(value) {
 		"contents",
 		"compare",
 		"releases",
+		"tags",
 		"gitCommit"
 	].includes(String(value.resource)), "unsupported");
 	if (["ref", "release"].includes(String(value.resource))) requireUpstream(upstreamText(value.ref) && isEvidencePath(value.ref), "unsupported");
@@ -19453,14 +19455,19 @@ function githubTarget(value) {
 	].includes(String(value.resource))) requireUpstream(typeof value.sha === "string" && /^[a-f\d]{40}$/u.test(value.sha), "unsupported");
 	if (value.resource === "contents") requireUpstream(isEvidencePath(value.path), "unsupported");
 	if (value.resource === "compare") requireUpstream([value.base, value.head].every((sha) => typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha)), "unsupported");
-	if (["compare", "releases"].includes(String(value.resource))) requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, "unsupported");
+	if ([
+		"compare",
+		"releases",
+		"tags"
+	].includes(String(value.resource))) requireUpstream(Number.isSafeInteger(value.page) && Number(value.page) > 0, "unsupported");
+	if (value.resource === "tags") requireUpstream(value.perPage === limit("github.pageSize"), "unsupported");
 	if (["compare", "releases"].includes(String(value.resource))) requireUpstream((value.resource === "compare" ? COMPARE_PAGE_SIZES : RELEASE_PAGE_SIZES).includes(value.perPage), "unsupported");
 	return value;
 }
 const LINK_VALUE = /\s*<([^<>]*)>((?:\s*;\s*[\w*-]+(?:\s*=\s*(?:"[^"]*"|[^\s"',;]+))?)*)\s*(?:,|$)/uy;
 const LINK_PARAMETER = /;\s*([\w*-]+)(?:\s*=\s*(?:"([^"]*)"|([^\s"',;]+)))?/gu;
-/** The targets a `Link` header gives the `next` relation, or null when it isn't a readable header. */
-function nextTargets(header) {
+/** The targets a `Link` header gives `rel`, or null when it isn't a readable header. */
+function linkTargets(header, rel) {
 	const targets = [];
 	LINK_VALUE.lastIndex = 0;
 	while (LINK_VALUE.lastIndex < header.length) {
@@ -19469,30 +19476,33 @@ function nextTargets(header) {
 		const relation = [...value[2].matchAll(LINK_PARAMETER)].find(([, name]) => name.toLowerCase() === "rel");
 		const names = relation?.[2] ?? relation?.[3];
 		if (!names) return null;
-		if (names.toLowerCase().split(/\s+/u).includes("next")) targets.push(value[1]);
+		if (names.toLowerCase().split(/\s+/u).includes(rel)) targets.push(value[1]);
 	}
 	return targets;
 }
 /**
-* Whether a paged read's link header names the next page, which must be `original` one page on.
-* GitHub addresses that page by repository id (`/repositories/<id>/…`), so the id must be the one
-* its own repository read reported; a link by name is accepted too. A header that can't be read is
-* a conflict, because taking it as the last page would pass a partial list off as whole.
+* The page a paged read's link header names as `rel`, or null when it names none. The link must be
+* `original` at that page, and `next` must be one page on. GitHub addresses that page by
+* repository id (`/repositories/<id>/…`), so the id must be the one its own repository read
+* reported; a link by name is accepted too. A header that can't be read is a conflict, because
+* taking it as the last page would pass a partial list off as whole.
 */
-function githubNext(link, original, repository, id) {
-	if (!link?.trim()) return false;
-	const targets = nextTargets(link);
+function githubPage(link, rel, original, repository, id) {
+	if (!link?.trim()) return null;
+	const targets = linkTargets(link, rel);
 	requireUpstream(targets !== null && targets.length <= 1, "conflict");
-	if (!targets.length) return false;
+	if (!targets.length) return null;
 	requireUpstream(URL.canParse(targets[0]), "conflict");
-	const next = new URL(targets[0]), expected = new URL(original);
-	expected.searchParams.set("page", String(Number(expected.searchParams.get("page")) + 1));
-	next.searchParams.sort();
+	const named = new URL(targets[0]), expected = new URL(original);
+	const page = rel === "next" ? Number(expected.searchParams.get("page")) + 1 : Number(named.searchParams.get("page"));
+	requireUpstream(Number.isSafeInteger(page) && page > 0, "conflict");
+	expected.searchParams.set("page", String(page));
+	named.searchParams.sort();
 	expected.searchParams.sort();
 	const byName = GITHUB_API_ORIGIN + "/repos/" + repository + "/";
 	const byId = id === void 0 ? null : expected.href.replace(byName, GITHUB_API_ORIGIN + "/repositories/" + id + "/");
-	requireUpstream(next.href === expected.href || next.href === byId, "conflict");
-	return true;
+	requireUpstream(named.href === expected.href || named.href === byId, "conflict");
+	return page;
 }
 function upstreamGithubUrl(t) {
 	const base = GITHUB_API_ORIGIN + "/repos/" + t.repository;
@@ -19505,6 +19515,7 @@ function upstreamGithubUrl(t) {
 		case "contents": return base + "/contents/" + t.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + t.sha;
 		case "compare": return base + "/compare/" + t.base + "..." + t.head + "?per_page=" + t.perPage + "&page=" + t.page;
 		case "releases": return base + "/releases?per_page=" + t.perPage + "&page=" + t.page;
+		case "tags": return base + "/tags?per_page=" + t.perPage + "&page=" + t.page;
 		case "gitCommit": return base + "/git/commits/" + t.sha;
 	}
 }
@@ -19621,6 +19632,8 @@ var Reader = class {
 	retained = 0;
 	effort = 0;
 	nextPages = /* @__PURE__ */ new Map();
+	/** The page each tag list page's `last` link names. */
+	lastPages = /* @__PURE__ */ new Map();
 	/** Each repository's id, by lowercased name, as its own repository read reported it. */
 	repositoryIds = /* @__PURE__ */ new Map();
 	pages = 0;
@@ -19683,6 +19696,7 @@ var Reader = class {
 		this.failures.clear();
 		this.npmRetained.clear();
 		this.nextPages.clear();
+		this.lastPages.clear();
 		this.repositoryIds.clear();
 	}
 	spend(amount) {
@@ -19737,14 +19751,15 @@ var Reader = class {
 	hold(requests) {
 		this.held = requests;
 	}
-	affords(targets) {
+	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
-		return live === 0 || live <= this.limits.maxRequests - this.requests - this.held;
+		return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
 	}
 	answeredByRun(target) {
 		const cache = this.deps.cache;
-		if (!cache) return false;
 		const url = targetUrl(githubTarget(target));
+		if (this.cache.has(url)) return true;
+		if (!cache) return false;
 		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
 	}
 	charge() {
@@ -19882,16 +19897,26 @@ var Reader = class {
 	async githubData(t, url) {
 		const cached = t.resource === "ref" ? null : this.cached(url);
 		if (cached) return cached;
-		if (t.page !== void 0 && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
+		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
 		const response = await this.fetchBounded(url, {});
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
 		requireUpstream(isPlainObject(data));
 		const name = t.repository.toLowerCase();
 		if (t.resource === "repository" && Number.isSafeInteger(data.id)) this.repositoryIds.set(name, Number(data.id));
-		if (t.page !== void 0) this.nextPages.set(url, githubNext(response.headers.get("link"), url, t.repository, this.repositoryIds.get(name)));
+		if (t.page !== void 0) this.recordPages(t, url, response.headers.get("link"));
 		if (t.resource !== "ref") this.remember(url, data);
 		return data;
+	}
+	recordPages(t, url, link) {
+		const id = this.repositoryIds.get(t.repository.toLowerCase());
+		const next = githubPage(link, "next", url, t.repository, id);
+		this.nextPages.set(url, next !== null);
+		if (t.resource !== "tags") return;
+		const last = githubPage(link, "last", url, t.repository, id);
+		if (last === null) return;
+		requireUpstream(next === null ? last === t.page : last >= next, "conflict");
+		this.lastPages.set(url, last);
 	}
 	async targetData(t, url) {
 		if (t.kind === "github") return this.githubData(t, url);
@@ -20055,7 +20080,8 @@ var Reader = class {
 				url,
 				data,
 				reasons: [],
-				nextPage: this.nextPages.get(url) ?? false
+				nextPage: this.nextPages.get(url) ?? false,
+				...this.lastPages.has(url) ? { lastPage: this.lastPages.get(url) } : {}
 			});
 		} catch (error) {
 			return this.failedLookup(error, before, url, key);
@@ -20078,7 +20104,7 @@ function createUpstreamReader(value, deps) {
 				spend: (amount) => reader.spend(amount),
 				stopped: () => reader.stopReason(),
 				hold: (requests) => reader.hold(requests),
-				affords: (targets) => reader.affords(targets),
+				affords: (targets, after) => reader.affords(targets, after),
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -21566,6 +21592,50 @@ async function forEachRelease(reader, repository, visit) {
 		for (const item of data.items) await visit(item);
 		return data.items.length;
 	});
+}
+function listedTag(item) {
+	requireUpstream(isPlainObject(item) && upstreamText(item.name) && isPlainObject(item.commit));
+	const { sha } = item.commit;
+	requireUpstream(typeof sha === "string" && /^[a-f\d]{40}$/u.test(sha));
+	return {
+		name: item.name,
+		sha
+	};
+}
+/** The list only finds a tag; reading it by its exact ref costs at least one more request. */
+const EXACT_TAG_READ = 1;
+/**
+* Every tag of a repository, or a failure: a partial list proves nothing, so one bad page or a
+* repeated name refuses the whole list. Before each further page, the requests left (not counting
+* a held one) must cover every page up to the `last` one and the exact read of the tag it finds,
+* or the list ends with `budget`. A page the run already holds costs nothing.
+*/
+async function readTagList(reader, repository) {
+	const perPage = limit("github.pageSize");
+	const target = (page) => ({
+		kind: "github",
+		repository,
+		resource: "tags",
+		page,
+		perPage
+	});
+	const tags = /* @__PURE__ */ new Map();
+	for (let page = 1;; page++) {
+		const lookup = await reader.read(target(page));
+		requireUpstream(lookup.status === "available" && lookup.data, lookup.reasons[0] ?? "unknown");
+		const { items } = lookup.data;
+		requireUpstream(Array.isArray(items));
+		reader.spend(items.length);
+		for (const tag of items.map(listedTag)) {
+			requireUpstream(!tags.has(tag.name), "conflict");
+			tags.set(tag.name, tag);
+		}
+		if (!lookup.nextPage) return [...tags.values()];
+		const last = Math.max(lookup.lastPage ?? 0, page + 1);
+		requireUpstream(last <= limit("evidence.allocation.upstream.maxRequests"), "budget");
+		const pages = Array.from({ length: last - page }, (_, i) => target(page + 1 + i));
+		requireUpstream(reader.affords?.(pages, EXACT_TAG_READ) ?? true, "budget");
+	}
 }
 
 // src/evidence/upstream-github.ts
@@ -24170,85 +24240,175 @@ async function observeRef(repository, instance, reader) {
 	};
 	throw new UpstreamFailure(tag.status === "unavailable" ? tag.reason : "unknown");
 }
+/**
+* Fails when a ref this run already read no longer gives the same answer: `sha`, or no such ref for
+* null. A read refused because the reader has stopped or GitHub is limiting requests says nothing
+* about the ref, so the earlier answer stands.
+*/
+async function recheckRef(repository, ref, sha, reader) {
+	const next = await resolveUpstreamRef(repository, ref, reader);
+	if (next.status === "available") return requireUpstream(next.sha === sha, "conflict");
+	if (next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
+	requireUpstream(sha === null && next.reason === "missing", "conflict");
+}
 async function recheck(repository, observed, reader) {
 	if (!observed.namespace) return;
-	const next = await resolveUpstreamRef(repository, observed.namespace, reader);
-	requireUpstream(next.status === "available" && next.sha === observed.sha, "conflict");
-	const opposite = observed.namespace.startsWith("tags/") ? "heads/" : "tags/";
-	const collision = await resolveUpstreamRef(repository, opposite + observed.namespace.slice(observed.namespace.indexOf("/") + 1), reader);
-	requireUpstream(collision.status === "unavailable" && collision.reason === "missing", "conflict");
-}
-/** The published releases with one concrete version each, checked before any tag is read. */
-function versionedReleases(repository, items) {
-	const listed = /* @__PURE__ */ new Map();
-	for (const item of items) {
-		requireUpstream(isPlainObject(item) && upstreamText(item.tag_name));
-		if (item.draft === true) continue;
-		const tag = item.tag_name, version = tag.replace(/^v/u, "");
-		if (compareUpstreamVersions("npm", version, version) !== 0) continue;
-		requireUpstream(!listed.has(tag), "conflict");
-		releaseIdentity(item, repository, tag);
-		listed.set(tag, {
-			version,
-			tag,
-			data: item
-		});
-	}
-	return [...listed.values()];
+	await recheckRef(repository, observed.namespace, observed.sha, reader);
+	await recheckRef(repository, (observed.namespace.startsWith("tags/") ? "heads/" : "tags/") + observed.namespace.slice(observed.namespace.indexOf("/") + 1), null, reader);
 }
 /**
-* The releases whose tag resolves to `sha`. Each costs a tag read, so none is sent unless the whole
-* list fits the candidate cap and the reader can afford it.
+* The version tags the repository's whole tag list gives for `sha`, `v` tags first. They are
+* candidates only: `proveTag` must read the one that is used.
 */
-async function matchingReleases(repository, sha, tags, reader) {
-	const items = [];
-	await forEachRelease(reader, repository, async (item) => {
-		reader.spend(1);
-		requireUpstream(items.length < reader.limits.maxTagCandidates, "budget");
-		items.push(item);
-	});
-	const releases = versionedReleases(repository, items);
-	const key = (tag) => repository + "\n" + tag;
-	const unread = releases.filter((r) => !tags.has(key(r.tag))).map((r) => ({
+async function versionTags(repository, sha, reader) {
+	const found = (await readTagList(reader, repository)).filter((listed) => listed.sha === sha).map(({ name }) => ({
+		tag: name,
+		version: name.replace(/^v/u, "")
+	})).filter(({ version }) => compareUpstreamVersions("npm", version, version) === 0);
+	requireUpstream(found.length <= reader.limits.maxTagCandidates, "budget");
+	const plain = ({ tag, version }) => Number(tag === version);
+	return found.sort((a, b) => plain(a) - plain(b));
+}
+/** Reads a tag by its exact ref, which must lead to `sha`; otherwise fails with that read's reason. */
+async function proveTag(repository, tag, sha, reader) {
+	const read = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+	if (read.status === "unavailable") throw new UpstreamFailure(read.reason);
+	requireUpstream(read.sha === sha, "conflict");
+}
+async function readTagRelease(repository, tag, reader) {
+	let data;
+	try {
+		data = await githubData(reader, {
+			repository,
+			resource: "release",
+			ref: tag
+		});
+	} catch (error) {
+		const reason = upstreamFailureReason(error);
+		return reason === "missing" ? { kind: "none" } : {
+			kind: "failed",
+			reason
+		};
+	}
+	try {
+		return {
+			kind: "published",
+			data,
+			identity: releaseIdentity(data, repository, tag)
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			reason: upstreamFailureReason(error)
+		};
+	}
+}
+/**
+* The tags of the one version that has a published release, when `tags` name several versions. Only
+* a proven absence rules a version out, so any other failed read leaves the version unknown.
+*/
+async function releasedTags(repository, tags, reader) {
+	const reads = tags.map(({ tag }) => ({
 		kind: "github",
 		repository,
-		resource: "ref",
-		ref: "tags/" + r.tag
+		resource: "release",
+		ref: tag
 	}));
-	requireUpstream(reader.affords?.(unread) ?? true, "budget");
-	const matches = [];
-	for (const release of releases) {
-		const resolved = tags.get(key(release.tag)) ?? await resolveUpstreamRef(repository, "tags/" + release.tag, reader);
-		tags.set(key(release.tag), resolved);
-		requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
-		if (resolved.sha === sha) matches.push(release);
+	requireUpstream(reader.affords?.(reads) ?? true, "budget");
+	const released = [];
+	for (const candidate of tags) {
+		const release = await readTagRelease(repository, candidate.tag, reader);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		if (release.kind === "published") released.push(candidate);
 	}
-	return matches;
+	const versions = new Set(released.map((t) => t.version));
+	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
+	return released;
 }
-async function mapping(instance, side, observed, tags, reader) {
+/**
+* The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
+* between versions, and for the target side's notes, where a tag known to have one is preferred.
+* With one version the first tag is proved before any release is read, so a refused release can't
+* cost the version.
+*/
+async function chooseTag(repository, candidates, sha, isTarget, reader) {
+	const several = new Set(candidates.map((t) => t.version)).size > 1;
+	const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
+	await proveTag(repository, first.tag, sha, reader);
+	if (!isTarget && !several) return {
+		...first,
+		release: null
+	};
+	const release = await readTagRelease(repository, first.tag, reader);
+	if (release.kind === "published") return {
+		...first,
+		release
+	};
+	const found = other && await readTagRelease(repository, other.tag, reader);
+	if (found?.kind === "failed" && release.kind === "none") return {
+		...first,
+		release: found
+	};
+	if (found?.kind !== "published") return {
+		...first,
+		release
+	};
+	const read = await resolveUpstreamRef(repository, "tags/" + other.tag, reader);
+	if (read.status === "unavailable") return {
+		...first,
+		release: {
+			kind: "failed",
+			reason: read.reason
+		}
+	};
+	requireUpstream(read.sha === sha, "conflict");
+	return {
+		...other,
+		release: found
+	};
+}
+/** The mapping source's identity and what it says about the tag's release. */
+function mappingProof(repository, chosen) {
+	const { tag, release } = chosen;
+	if (release?.kind === "published") return {
+		...release.identity,
+		matched: "published tag " + tag,
+		note: ""
+	};
+	const url = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag);
+	const note = release === null ? " Whether the tag has a published release was not checked." : release.kind === "none" ? " No published release was found for the tag." : " The version's release could not be confirmed.";
+	return {
+		url,
+		title: tag,
+		matched: "tag " + tag,
+		note
+	};
+}
+/** The side whose release notes and publish time the review uses: a removal has no proposed one. */
+function targetSide(change) {
+	return change.to ? "head" : "base";
+}
+async function mapping(instance, side, observed, isTarget, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
-	const releases = await matchingReleases(repository, observed.sha, tags, reader);
-	const versions = new Set(releases.map((r) => r.version));
-	requireUpstream(versions.size === 1, versions.size ? "conflict" : "missing");
-	const selected = releases[0];
-	const current = await resolveUpstreamRef(repository, "tags/" + selected.tag, reader);
-	requireUpstream(current.status === "available" && current.sha === observed.sha, "conflict");
-	await recheck(repository, observed, reader);
-	const identity = releaseIdentity(selected.data, repository, selected.tag);
+	const tags = await versionTags(repository, observed.sha, reader);
+	requireUpstream(tags.length > 0, "missing");
+	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
+	const { url, title, matched, note } = mappingProof(repository, chosen);
 	return {
 		draft: {
-			tag: selected.tag,
+			tag: chosen.tag,
 			sha: observed.sha,
 			side,
 			action: instance.action,
 			ref: instance.ref,
 			name: repository,
-			version: selected.version,
+			version: chosen.version,
 			document: {
 				kind: "metadata",
-				...identity,
-				text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching published tag ${selected.tag} and concrete version ${selected.version}.`,
+				url,
+				title,
+				text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
 				range: side === "base" ? {
 					from: instance.ref,
 					to: null
@@ -24258,36 +24418,39 @@ async function mapping(instance, side, observed, tags, reader) {
 				}
 			}
 		},
-		release: selected
+		release: isTarget ? chosen.release : null
 	};
 }
-function retainTargetRelease(change, side, mapped, research) {
-	if (change.to ? side !== "head" : side !== "base") return;
-	const target = mapped.draft.action + "@" + mapped.release.tag;
+/** Keeps the target's release notes, or records and returns why there are none. */
+function retainTargetRelease(side, { draft, release }, research, reader) {
+	if (release === null) return;
 	try {
-		const doc = releaseDocument(mapped.release.data, mapped.draft.name, mapped.release.tag);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		requireUpstream(release.kind === "published", "missing");
+		const doc = releaseDocument(release.data, draft.name, draft.tag);
 		research.sources.push({
 			...doc,
-			text: mapped.draft.document.text + "\n" + doc.text,
+			text: draft.document.text + "\n" + doc.text,
 			range: {
 				from: null,
-				to: mapped.draft.ref
+				to: draft.ref
 			}
 		});
 		research.status = "available";
 		research.reasons = [];
+		reader.hold?.(0);
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
 		research.attempts.push({
 			side,
 			stage: "release",
-			target,
-			url: mapped.draft.document.url,
+			target: draft.action + "@" + draft.tag,
+			url: draft.document.url,
 			outcome: "unavailable",
 			reasons: [reason],
 			range: {
 				from: null,
-				to: mapped.draft.ref
+				to: draft.ref
 			}
 		});
 		return reason;
@@ -24320,16 +24483,13 @@ function invalidateComparison(research, reason) {
 	research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, reason])];
 }
 async function mappingTagsStable(repository, side, mappings, reader) {
-	for (const proof of mappings.filter((m) => m.side === side)) {
-		const release = await resolveUpstreamRef(repository, "tags/" + proof.tag, reader);
-		requireUpstream(release.status === "available" && release.sha === proof.sha, "conflict");
-	}
+	for (const proof of mappings.filter((m) => m.side === side)) await recheckRef(repository, "tags/" + proof.tag, proof.sha, reader);
 }
 async function finalMappingCheck(change, side, mappings, research, reader) {
 	const instance = side === "base" ? change.from : change.to;
 	if (!instance) return;
 	const repository = instance.action.split("/").slice(0, 2).join("/");
-	const requiredSide = change.to ? side === "head" : side === "base";
+	const requiredSide = side === targetSide(change);
 	try {
 		await mappingTagsStable(repository, side, mappings, reader);
 	} catch (error) {
@@ -24348,7 +24508,7 @@ async function finalRefChecks(change, observed, mappings, research, reader) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		const repository = instance.action.split("/").slice(0, 2).join("/");
-		const requiredSide = change.to ? side === "head" : side === "base";
+		const requiredSide = side === targetSide(change);
 		try {
 			await recheck(repository, value, reader);
 		} catch (error) {
@@ -24393,11 +24553,14 @@ async function compareActionFallback(change, observed, mappings, research, reade
 		await finalRefChecks(change, observed, mappings, research, reader);
 	}
 }
-/** The commit each side's ref names; `refOf` throws why a side's couldn't be read. */
+/**
+* The commit each side's ref names, the proposed side's first; `refOf` throws why a side's couldn't
+* be read.
+*/
 async function observeSides(change, reader) {
 	const observed = /* @__PURE__ */ new Map();
 	const unobserved = /* @__PURE__ */ new Map();
-	for (const [side, instance] of [["base", change.from], ["head", change.to]]) {
+	for (const [side, instance] of [["head", change.to], ["base", change.from]]) {
 		if (!instance) continue;
 		try {
 			const repository = instance.action.split("/").slice(0, 2).join("/");
@@ -24430,14 +24593,14 @@ async function collectActionResearch(change, reader) {
 		mappings
 	};
 	const sideErrors = [];
-	const tags = /* @__PURE__ */ new Map();
 	const { observed, refOf } = await observeSides(change, reader);
 	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
-	for (const side of ["base", "head"]) {
+	for (const side of ["head", "base"]) {
 		const instance = side === "base" ? change.from : change.to;
 		if (!instance) continue;
 		try {
-			const mapped = await mapping(instance, side, refOf(side), tags, reader);
+			const isTarget = side === targetSide(change);
+			const mapped = await mapping(instance, side, refOf(side), isTarget, reader);
 			mappings.push(mapped.draft);
 			attempts.push({
 				side,
@@ -24448,7 +24611,7 @@ async function collectActionResearch(change, reader) {
 				reasons: [],
 				range: mapped.draft.document.range
 			});
-			const notesFailure = retainTargetRelease(change, side, mapped, research);
+			const notesFailure = retainTargetRelease(side, mapped, research, reader);
 			if (notesFailure) sideErrors.push(notesFailure);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);
@@ -26713,24 +26876,28 @@ async function releaseTime(input, change, reader) {
 	requireUpstream(instance.action === repository, "unsupported");
 	await publicRepository(repository, reader);
 	const observed = await observeRef(repository, instance, reader);
-	const releases = await matchingReleases(repository, observed.sha, /* @__PURE__ */ new Map(), reader);
-	requireUpstream(releases.length > 0, "missing");
-	requireUpstream(releases.some((r) => r.version === target.version), "conflict");
-	const dated = releases.map((release) => {
+	const tags = (await versionTags(repository, observed.sha, reader)).filter(({ version }) => version === target.version);
+	requireUpstream(tags.length > 0, "conflict");
+	const dated = [];
+	for (const { tag } of tags) {
+		const release = await readTagRelease(repository, tag, reader);
+		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
+		if (release.kind === "none") continue;
 		const publishedAt = publishTimestamp(release.data.published_at, input.evaluationTime);
 		requireUpstream(publishedAt !== null, "conflict");
-		return {
-			...release,
-			publishedAt
-		};
-	});
+		dated.push({
+			tag,
+			publishedAt,
+			url: release.identity.url
+		});
+	}
+	requireUpstream(dated.length > 0, "missing");
 	dated.sort((a, b) => a.publishedAt - b.publishedAt || byCodeUnit$1(a.tag, b.tag));
 	const selected = dated[0];
-	const proof = await resolveUpstreamRef(repository, "tags/" + selected.tag, reader);
-	requireUpstream(proof.status === "available" && proof.sha === observed.sha, "conflict");
+	await proveTag(repository, selected.tag, observed.sha, reader);
 	await recheck(repository, observed, reader);
 	return {
-		url: releaseIdentity(selected.data, repository, selected.tag).url,
+		url: selected.url,
 		publishedAt: selected.publishedAt,
 		selectedTag: selected.tag,
 		commit: observed.sha
@@ -32308,9 +32475,13 @@ function emit(state, from, to) {
 		}]))
 	});
 }
+/**
+* What a step must keep for steps to pair by index. `./path` and `$/path` are the same local
+* reference; its `./` prefix keeps it apart from the external action `path` could spell.
+*/
 function signature(use) {
 	if (use?.kind === "external") return use.action;
-	if (use?.kind === "local") return use.path;
+	if (use?.kind === "local") return `./${use.path.slice(2)}`;
 	return use?.kind ?? null;
 }
 function uniqueIds(steps) {

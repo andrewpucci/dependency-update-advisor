@@ -6723,15 +6723,15 @@ export const DEFINITIONS = [
     {
       setting: 'limits.coverage.tagCandidates',
       tradeoff:
-        "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories.",
+        "Raise it when release notes go unchecked for packages with long release histories, at the cost of quota, CPU and time; it can't exceed limits.githubRequests.upstream. Lower it to spend less on matching releases in such repositories. For GitHub Actions it counts only the version tags on the updated commit, so it rarely matters there.",
       maximum: 'evidence.allocation.upstream.maxRequests',
     },
-    'The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources.',
+    'The adopter: no registry or GitHub document bounds how many releases a repository has, so a larger setting buys coverage of longer release histories with quota, CPU and time. Coverage bound category (L11, Q9(a)); its hard maximum is the upstream request ceiling. That is not a per-candidate request bound: the range stage lists releases limit:upstream.releasePageSize (100) to a page, and a release outside the range costs no request beyond its page, so 240 requests could list about 24,000 candidates; only a release inside the range costs its tag, correspondence and recheck reads, and those stop once a member has limit:packet.listEntries range sources. For Actions it counts the version tags on the recorded commit, not every release (Actions tag list amendment, #597).',
     {
       protects:
         'Release and tag candidates from untrusted upstream data are bounded, so tag matching cannot grow requests or CPU without limit (requests and CPU).',
       effect:
-        'The candidate past the cap fails with reason budget; the upstream stage stops with that reason.',
+        'For a package, the candidate past the cap fails with reason budget. For an Action, no candidate is read and that version is unknown with reason budget. Research goes on.',
       test: 'src/evidence/upstream-range.test.ts > range release candidates are counted up to the register cap and refused one past it',
     },
   ),
