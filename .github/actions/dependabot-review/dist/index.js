@@ -24409,7 +24409,7 @@ async function mapping(instance, side, observed, isTarget, reader) {
 				}
 			}
 		},
-		release: chosen.release
+		release: isTarget ? chosen.release : null
 	};
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
@@ -24601,7 +24601,7 @@ async function collectActionResearch(change, reader) {
 				reasons: [],
 				range: mapped.draft.document.range
 			});
-			const notesFailure = isTarget ? retainTargetRelease(side, mapped, research) : void 0;
+			const notesFailure = retainTargetRelease(side, mapped, research);
 			if (notesFailure) sideErrors.push(notesFailure);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);

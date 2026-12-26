@@ -235,7 +235,8 @@ async function mapping(
       range: side === 'base' ? { from: instance.ref, to: null } : { from: null, to: instance.ref },
     },
   };
-  return { draft, release: chosen.release };
+  // The old side can hold a release too, read only to choose between versions.
+  return { draft, release: isTarget ? chosen.release : null };
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
 function retainTargetRelease(
@@ -475,8 +476,7 @@ export async function collectActionResearch(
         reasons: [],
         range: mapped.draft.document.range,
       });
-      // The old side can hold a release too, read only to choose between versions.
-      const notesFailure = isTarget ? retainTargetRelease(side, mapped, research) : undefined;
+      const notesFailure = retainTargetRelease(side, mapped, research);
       if (notesFailure) sideErrors.push(notesFailure);
     } catch (error) {
       const reason = upstreamFailureReason(error);
