@@ -12,8 +12,9 @@ async function collect(
   rangeChange = false,
   comparison = 'empty',
   lifecycle: boolean | 'no-scripts' = false,
+  overrides?: object,
 ) {
-  const fixture = npmScenario(additions, rangeChange, comparison, lifecycle);
+  const fixture = npmScenario(additions, rangeChange, comparison, lifecycle, overrides);
   const ready = await createGithubReadSession(
     {
       binding: fixture.binding,
@@ -197,6 +198,30 @@ test('real N1 graph proofs validate through T4 and group exact changed members i
   expect(units.units[0]).toMatchObject({ kind: 'direct_group', memberCount: 3 });
   expect(units.units[0].memberIds.slice().sort()).toEqual(f.result.changes.map((c) => c.id).sort());
   expect(graph.changes.every((c) => c.evidence.installScript.status === 'unavailable')).toBe(true);
+});
+
+test.each([
+  ['an unrelated package', { unrelated: { nested: '1.0.0' } }, 3],
+  ['one of the members', { 'synthetic-child-0': '1.0.0' }, 2],
+])('unchanged overrides of %s still let the other members group', async (_, overrides, grouped) => {
+  const f = await collect(2, false, 'empty', false, overrides);
+  expect(f.result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  const graph = proveNpmRelationships({
+    inventory: f.result,
+    binding: f.fixture.binding,
+    limits: { maxGraphWork: 100_000, maxRetainedBytes: 2_000_000 },
+  });
+  if (graph.kind !== 'inventory') throw new Error('expected graph');
+  const { relationships, reachability, findings } = graph;
+  const packet = validateReviewPacket(
+    { ...f.candidate, relationships, reachability, findings },
+    f.fixture.expected,
+  );
+  expect(packet.ok, JSON.stringify(packet)).toBe(true);
+  if (!packet.ok) throw new Error('expected packet');
+  const { units } = formDecisionUnits(packet.packet);
+  expect(units.find((u) => u.kind === 'direct_group')?.memberCount).toBe(grouped);
+  expect(units.flatMap((u) => u.memberIds)).toHaveLength(3);
 });
 
 const n2Limits = {

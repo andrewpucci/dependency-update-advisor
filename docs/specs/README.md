@@ -253,8 +253,8 @@ By convention, specs are value-free: they cite a register entry as
   [verification #131](https://github.com/andrewpucci/dependency-update-advisor/issues/131)
   retains separate N2, research, workflow, assessment/rendering, and cutover gates.
   An [unchanged overrides amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
-  is approved for planning, 2026-12-24, and not implemented: `overrides` equal
-  on both sides no longer leaves npm coverage incomplete.
+  is implemented (#600, #601): `overrides` equal on both sides no longer leaves
+  npm coverage incomplete.
 - [Proven npm relationships and lifecycle evidence](SPEC-npm-relationships.md) —
   implemented for N2 #15 and #133–#139 and on `main`.
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;

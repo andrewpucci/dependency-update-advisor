@@ -33120,6 +33120,29 @@ function overriddenNames(value) {
 		return [...name === null ? [] : [name], ...overriddenNames(nested)];
 	});
 }
+/** Whether every key but `.` names a package and every nested value is a string or an object. */
+function wellFormed(overrides) {
+	return Object.entries(overrides).every(([key, nested]) => (key === "." || overrideName(key) !== null) && (typeof nested === "string" || isPlainObject(nested) && wellFormed(nested)));
+}
+/** The names every `$name` value refers to; npm replaces each with the root's own entry for it. */
+function overrideReferences(overrides) {
+	return Object.values(overrides).flatMap((value) => {
+		if (isPlainObject(value)) return overrideReferences(value);
+		return typeof value === "string" && value.startsWith("$") ? [value.slice(1)] : [];
+	});
+}
+/**
+* Whether both manifests' `overrides` mean the same thing. Key order counts, because npm uses the
+* first key that matches an edge.
+*/
+function sameOverrides(base, head) {
+	const [before, after] = [base.side.declarations, head.side.declarations];
+	if (!isPlainObject(base.overrides) || !isPlainObject(head.overrides) || !before || !after) return false;
+	return wellFormed(base.overrides) && JSON.stringify(base.overrides) === JSON.stringify(head.overrides) && overrideReferences(base.overrides).every((name) => {
+		const entry = own$1(before, name);
+		return entry !== void 0 && isDeepStrictEqual(entry, own$1(after, name));
+	});
+}
 function reason(error) {
 	return error instanceof InventoryError ? error.reason : error instanceof SyntaxError || error instanceof TypeError ? "malformed" : "unknown";
 }
@@ -33272,7 +33295,6 @@ function lockPackages(state, root, side, data, id, manifest, result) {
 		}
 	}
 }
-/** One side of a root, with its manifest's `overrides` as written; undefined without the field. */
 async function rootSide$1(state, root, side) {
 	const prefix = root === "." ? "" : root + "/";
 	const manifest = await read(state, root, side, prefix + "package.json");
@@ -33299,7 +33321,6 @@ async function rootSide$1(state, root, side) {
 			result.declarations = declarations$2(manifest.data);
 			if ([
 				"workspaces",
-				"overrides",
 				"peerDependenciesMeta",
 				"bundleDependencies",
 				"bundledDependencies"
@@ -33659,6 +33680,9 @@ async function collectRoot$1(state, root) {
 	if (!state.input.roots.includes(root)) gap$1(state, root, null, null, "conflict");
 	const base = await rootSide$1(state, root, "base");
 	const head = await rootSide$1(state, root, "head");
+	if (!sameOverrides(base, head)) {
+		for (const [side, { overrides }] of [["base", base], ["head", head]]) if (overrides !== void 0) gap$1(state, root, side, (root === "." ? "" : root + "/") + "package.json", "unsupported");
+	}
 	const names = [base, head].flatMap(({ overrides }) => overriddenNames(overrides));
 	const snapshot = {
 		root,

@@ -289,6 +289,43 @@ function overriddenNames(value: unknown): string[] {
     return [...(name === null ? [] : [name]), ...overriddenNames(nested)];
   });
 }
+/** Whether every key but `.` names a package and every nested value is a string or an object. */
+function wellFormed(overrides: Record<string, unknown>): boolean {
+  return Object.entries(overrides).every(
+    ([key, nested]) =>
+      (key === '.' || overrideName(key) !== null) &&
+      (typeof nested === 'string' || (isPlainObject(nested) && wellFormed(nested))),
+  );
+}
+/** The names every `$name` value refers to; npm replaces each with the root's own entry for it. */
+function overrideReferences(overrides: Record<string, unknown>): string[] {
+  return Object.values(overrides).flatMap((value) => {
+    if (isPlainObject(value)) return overrideReferences(value);
+    return typeof value === 'string' && value.startsWith('$') ? [value.slice(1)] : [];
+  });
+}
+type RootRead = Readonly<{
+  side: NpmRootSide;
+  /** The manifest's `overrides` as written; undefined without the field or a readable manifest. */
+  overrides: unknown;
+}>;
+/**
+ * Whether both manifests' `overrides` mean the same thing. Key order counts, because npm uses the
+ * first key that matches an edge.
+ */
+function sameOverrides(base: RootRead, head: RootRead) {
+  const [before, after] = [base.side.declarations, head.side.declarations];
+  if (!isPlainObject(base.overrides) || !isPlainObject(head.overrides) || !before || !after)
+    return false;
+  return (
+    wellFormed(base.overrides) &&
+    JSON.stringify(base.overrides) === JSON.stringify(head.overrides) &&
+    overrideReferences(base.overrides).every((name) => {
+      const entry = own(before, name);
+      return entry !== undefined && isDeepStrictEqual(entry, own(after, name));
+    })
+  );
+}
 function reason(error: unknown): EvidenceReason {
   return error instanceof InventoryError
     ? error.reason
@@ -460,12 +497,7 @@ function lockPackages(
     }
   }
 }
-/** One side of a root, with its manifest's `overrides` as written; undefined without the field. */
-async function rootSide(
-  state: State,
-  root: string,
-  side: 'base' | 'head',
-): Promise<{ side: NpmRootSide; overrides: unknown }> {
+async function rootSide(state: State, root: string, side: 'base' | 'head'): Promise<RootRead> {
   const prefix = root === '.' ? '' : root + '/';
   const manifest = await read(state, root, side, prefix + 'package.json');
   const lock = await read(state, root, side, prefix + 'package-lock.json');
@@ -498,13 +530,9 @@ async function rootSide(
     if (manifest.data) {
       result.declarations = declarations(manifest.data);
       if (
-        [
-          'workspaces',
-          'overrides',
-          'peerDependenciesMeta',
-          'bundleDependencies',
-          'bundledDependencies',
-        ].some((k) => manifest.data![k] !== undefined)
+        ['workspaces', 'peerDependenciesMeta', 'bundleDependencies', 'bundledDependencies'].some(
+          (k) => manifest.data![k] !== undefined,
+        )
       )
         gap(state, root, side, prefix + 'package.json', 'unsupported');
     }
@@ -895,6 +923,13 @@ async function collectRoot(state: State, root: string) {
   if (!state.input.roots.includes(root)) gap(state, root, null, null, 'conflict');
   const base = await rootSide(state, root, 'base');
   const head = await rootSide(state, root, 'head');
+  if (!sameOverrides(base, head))
+    for (const [side, { overrides }] of [
+      ['base', base],
+      ['head', head],
+    ] as const)
+      if (overrides !== undefined)
+        gap(state, root, side, (root === '.' ? '' : root + '/') + 'package.json', 'unsupported');
   const names = [base, head].flatMap(({ overrides }) => overriddenNames(overrides));
   const snapshot = {
     root,

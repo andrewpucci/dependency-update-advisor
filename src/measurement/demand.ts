@@ -5,7 +5,7 @@ import { isGithubApi, quotaReading, type QuotaReading } from '../evidence/github
 import { limit, runLimits, type RunLimits } from '../limits.js';
 import type { PacketAssemblyResult } from '../packet.js';
 import type { ResearchObservation, ResearchResult, ResearchStage } from '../research.js';
-import type { DeepReadonly, PacketChange } from '../schema.js';
+import type { DeepReadonly, InventoryCoverage, PacketChange } from '../schema.js';
 
 export type DemandPhase = ResearchStage | 'pre-research' | 'post-research';
 
@@ -81,11 +81,27 @@ export function researchedCounts(packet: {
     packetBytes: Buffer.byteLength(JSON.stringify(packet)),
   };
 }
+/** Per ecosystem, whether its inventory is complete, and why not. */
+export type DemandInventory = Readonly<
+  Record<string, Pick<InventoryCoverage, 'status' | 'reasons'>>
+>;
+export function inventoryCoverage(
+  coverage: Readonly<Record<string, DeepReadonly<InventoryCoverage>>>,
+): DemandInventory {
+  return Object.fromEntries(
+    Object.entries(coverage).map(([ecosystem, { status, reasons }]) => [
+      ecosystem,
+      { status, reasons: [...reasons] },
+    ]),
+  );
+}
 /** What one measured run records about its packet and its research, before timing and settings. */
 export type MeasuredAssembly = {
   /** The run's outcome as the report's `result` gives it, and as `incompleteRunMessage` reads it. */
   result: Readonly<Record<string, unknown>>;
   units: DemandUnits;
+  /** From the packet before research; empty when no packet was ready. */
+  inventory: DemandInventory;
   researched: DemandUnits;
   coverage: DemandCoverage;
   /** True only when research returned ready, whatever units the packet gave. */
@@ -103,7 +119,7 @@ export async function measureAssembled(
   ) => Promise<ResearchResult>,
   session: () => string,
 ): Promise<MeasuredAssembly> {
-  const none = { units: {}, researched: {}, coverage: {}, completed: false };
+  const none = { units: {}, inventory: {}, researched: {}, coverage: {}, completed: false };
   if (assembled.kind === 'incomplete')
     return { ...none, result: { packet: assembled.kind, gaps: assembled.gaps } };
   if (assembled.kind === 'context-failure')
@@ -111,11 +127,14 @@ export async function measureAssembled(
   if (assembled.kind !== 'ready')
     return { ...none, result: { packet: assembled.kind, session: session() } };
   const units = measuredUnits(assembled.packet.changes);
+  const inventory = inventoryCoverage(assembled.packet.coverage);
   const researched = await research(assembled.packet);
-  if (researched.kind !== 'ready') return { ...none, units, result: { research: researched.kind } };
+  if (researched.kind !== 'ready')
+    return { ...none, units, inventory, result: { research: researched.kind } };
   return {
     result: { unavailable: researched.unavailable },
     units,
+    inventory,
     researched: researchedCounts(researched.packet),
     coverage: coverageCounts(researched.packet.changes),
     completed: true,

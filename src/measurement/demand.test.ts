@@ -4,6 +4,7 @@ import {
   createDemandRecorder,
   graphqlCost,
   incompleteRunMessage,
+  inventoryCoverage,
   labelReader,
   labelShare,
   measureAssembled,
@@ -1131,6 +1132,20 @@ test('measured units stay the same whatever research finds, unlike the researche
   expect(measuredUnits(after.changes)).toEqual(measuredUnits(before.changes));
 });
 
+test('the inventory coverage gives each ecosystem its status and reasons, and no source id', () => {
+  expect(
+    inventoryCoverage({
+      npm: { status: 'partial', reasons: ['unsupported'], sourceIds: ['npm:inventory'] },
+      actions: { status: 'not_applicable', reasons: [], sourceIds: [] },
+      uv: { status: 'complete', reasons: [], sourceIds: [] },
+    }),
+  ).toEqual({
+    npm: { status: 'partial', reasons: ['unsupported'] },
+    actions: { status: 'not_applicable', reasons: [] },
+    uv: { status: 'complete', reasons: [] },
+  });
+});
+
 // The measured run around research: what `run.demand.ts` reports for each packet and research outcome.
 // The ready packet is validated, as packet assembly hands it to research, and carries a declaration
 // record, which units never count.
@@ -1157,7 +1172,7 @@ async function assembledReady() {
     droppedOptional: [],
   } as const satisfies PacketAssemblyResult;
 }
-const notReady = { units: {}, researched: {}, coverage: {}, completed: false };
+const notReady = { units: {}, inventory: {}, researched: {}, coverage: {}, completed: false };
 const researchReady = (
   packet: Awaited<ReturnType<typeof assembledReady>>['packet'],
   unavailable: Extract<ResearchResult, { kind: 'ready' }>['unavailable'] = [],
@@ -1200,6 +1215,7 @@ test('a run whose research fails keeps the packet units but is not completed', a
   expect(run).toEqual({
     ...notReady,
     units: measuredUnits(assembled.packet.changes),
+    inventory: inventoryCoverage(assembled.packet.coverage),
     result: { research: 'internal-failure' },
   });
 });
@@ -1258,6 +1274,7 @@ test('a completed run takes units from the packet and the rest from research', a
   expect(run).toEqual({
     result: { unavailable },
     units: measuredUnits(packet.changes),
+    inventory: inventoryCoverage(packet.coverage),
     researched: researchedCounts(researchedPacket),
     coverage: coverageCounts(researchedPacket.changes),
     completed: true,

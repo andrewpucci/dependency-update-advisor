@@ -12,6 +12,7 @@
  * Its `units` are the counts research shares scale with, from the packet before research, so a
  * re-measure at the same revision gives the same units; `researched` holds counts read off the
  * researched packet, which follow upstream data (see `measureAssembled`, which also decides `completed`).
+ * Its `inventory` gives each ecosystem's inventory status and reasons before research.
  * The report holds no URL, token, or response body, and header values appear only in the opt-in
  * quota trace below; otherwise it holds counts. Its `coverage` field counts members' evidence
  * states and reasons per category, which shows members a share stopped one at a time while the
@@ -82,6 +83,7 @@ import {
   measureAssembled,
   newestDependabotRun,
   type DemandCoverage,
+  type DemandInventory,
   type DemandPhase,
 } from '../../src/measurement/demand.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
@@ -419,6 +421,7 @@ async function measurePr(
   let researchCounts: Record<string, number> = {};
   let completed = false;
   let coverage: DemandCoverage = {};
+  let inventory: DemandInventory = {};
   // Packet assembly turns a thrown session failure into internal-failure; keep why it failed.
   let sessionOutcome = 'not opened';
   // The limits the run evaluated: the snapshot's, at the config's settings, once it starts one.
@@ -479,7 +482,7 @@ async function measurePr(
           }),
         () => sessionOutcome,
       );
-      ({ units: measured, researched: researchCounts, coverage, completed } = run);
+      ({ units: measured, researched: researchCounts, coverage, inventory, completed } = run);
       return run.result;
     },
   );
@@ -509,6 +512,7 @@ async function measurePr(
       researchMaxAttempts: limit('research.maxAttempts'),
       researchMaxRetainedBytes: limit('research.maxRetainedBytes'),
     },
+    inventory,
     researched: researchCounts,
     ...recorder.report(measured, quota, coverage),
   };
