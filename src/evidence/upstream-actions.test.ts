@@ -649,6 +649,22 @@ test('the old side of an update compares releases only between versions', async 
 });
 
 test.each([
+  ['a release', ['v1.1.0', 'v2.0.0'], { kind: 'release', title: 'v2.0.0' }],
+  ['no release', ['v1.1.0'], { kind: 'compare' }],
+])("the old side's release never stands in for a target with %s", async (_, released, source) => {
+  // Two versions share the old commit, so the old side's releases are read to choose between them.
+  const tags = { 'v2.0.0': sha, 'v1.0.0': pinnedBase, 'v1.1.0': pinnedBase };
+  const { versions, research } = await reviewed({ tags, released });
+  expect(versions).toEqual([
+    ['head', '2.0.0'],
+    ['base', '1.1.0'],
+  ]);
+  expect(research.status).toBe('available');
+  expect(research.sources).toHaveLength(1);
+  expect(research.sources[0]).toMatchObject(source);
+});
+
+test.each([
   ['a timeout', 'timeout', () => new Promise<Response>(() => {})],
   ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 })],
   ['a refused permission', 'unknown', () => Response.json({}, { status: 403 })],

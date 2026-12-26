@@ -475,7 +475,8 @@ export async function collectActionResearch(
         reasons: [],
         range: mapped.draft.document.range,
       });
-      const notesFailure = retainTargetRelease(side, mapped, research);
+      // The old side can hold a release too, read only to choose between versions.
+      const notesFailure = isTarget ? retainTargetRelease(side, mapped, research) : undefined;
       if (notesFailure) sideErrors.push(notesFailure);
     } catch (error) {
       const reason = upstreamFailureReason(error);

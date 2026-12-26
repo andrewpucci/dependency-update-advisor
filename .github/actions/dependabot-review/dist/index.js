@@ -24601,7 +24601,7 @@ async function collectActionResearch(change, reader) {
 				reasons: [],
 				range: mapped.draft.document.range
 			});
-			const notesFailure = retainTargetRelease(side, mapped, research);
+			const notesFailure = isTarget ? retainTargetRelease(side, mapped, research) : void 0;
 			if (notesFailure) sideErrors.push(notesFailure);
 		} catch (error) {
 			const reason = upstreamFailureReason(error);

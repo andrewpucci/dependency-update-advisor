@@ -16,12 +16,20 @@ type Served = {
   /** When each tag's release was published; a tag without one has no release. */
   published?: Record<string, string>;
   mapped?: boolean;
+  /** Whether the signals stage shares the run's cache, as in a review; true unless given. */
+  shared?: boolean;
   /** Answers a path of the Action's repository in place of GitHub. */
   answer?: (path: string) => Response | undefined;
 };
 const proposedSha = '2'.repeat(40);
 /** The publish time the signals stage gives one Action update, with every request it sent. */
-async function publishTime({ tags = ['v2.0.0'], published = {}, mapped = true, answer }: Served) {
+async function publishTime({
+  tags = ['v2.0.0'],
+  published = {},
+  mapped = true,
+  shared = true,
+  answer,
+}: Served) {
   const f = await upstreamScenario();
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
   const action = f.input.changes.find((c) => c.ecosystem === 'actions')!;
@@ -59,7 +67,11 @@ async function publishTime({ tags = ['v2.0.0'], published = {}, mapped = true, a
     });
   };
   const open = () => {
-    const opened = createUpstreamReader(upstreamTestLimits, { now: () => 0, fetch, cache });
+    const opened = createUpstreamReader(upstreamTestLimits, {
+      now: () => 0,
+      fetch,
+      ...(stage === 'upstream' || shared ? { cache } : {}),
+    });
     if (opened.kind !== 'ready') throw new Error('reader');
     return opened;
   };
@@ -143,11 +155,19 @@ test('releases published together select the code-unit-first tag', async () => {
 });
 
 test('only releases of the chosen version count', async () => {
-  // v1.9.0 shares the commit, but without a release it is not the version.
-  const { publishedAt } = await publishTime({
+  // v1.9.0 shares the commit. Its older release appears only after the version was chosen, and the
+  // signals stage reads it afresh.
+  let asked = 0;
+  const { publishedAt, calls } = await publishTime({
     tags: ['v1.9.0', 'v2.0.0'],
-    published: { 'v2.0.0': '2026-11-01T00:00:00Z' },
+    published: { 'v1.9.0': '2026-10-01T00:00:00Z', 'v2.0.0': '2026-11-01T00:00:00Z' },
+    shared: false,
+    answer: (path) =>
+      path === '/releases/tags/v1.9.0' && ++asked === 1
+        ? Response.json({}, { status: 404 })
+        : undefined,
   });
+  expect(calls.upstream).toContain('/releases/tags/v1.9.0');
   expect(publishedAt).toBe(Date.parse('2026-11-01T00:00:00Z'));
 });
 
