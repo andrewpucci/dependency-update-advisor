@@ -190,12 +190,12 @@ test('the corpus file is a JSON array of distinct positive PR numbers', () => {
 test('the summary and table name the adopter settings the run measured at', () => {
   const settings = {
     'limits.analysis.maxConcurrentCalls': 1,
-    'limits.coverage.packetChanges': 160,
+    'limits.coverage.packetChanges': 320,
   };
   const summary = summarizeCorpus([row(1, 100, 2)], 1, 556, settings);
   expect(summary.settings).toEqual(settings);
   expect(corpusTable(summary).split('\n')).toContain(
-    'Settings: limits.analysis.maxConcurrentCalls = 1, limits.coverage.packetChanges = 160.',
+    'Settings: limits.analysis.maxConcurrentCalls = 1, limits.coverage.packetChanges = 320.',
   );
   expect(summarizeCorpus([row(1, 100, 2)], 1, 556).settings).toEqual({});
 });
@@ -205,7 +205,7 @@ test('the table names the settings each run used, once when every PR used the sa
     ...entry,
     settings,
   });
-  const requested = { 'limits.coverage.packetChanges': 160 };
+  const requested = { 'limits.coverage.packetChanges': 320 };
   const same = summarizeCorpus(
     [at(row(1, 100, 2), requested), at(row(2, 200, 2), requested)],
     2,
@@ -213,7 +213,7 @@ test('the table names the settings each run used, once when every PR used the sa
     requested,
   );
   expect(corpusTable(same).split('\n')).toContain(
-    'Effective settings: limits.coverage.packetChanges = 160.',
+    'Effective settings: limits.coverage.packetChanges = 320.',
   );
   // A config setting in place of a requested one, or a scaled read-budget setting, shows per PR.
   const varied = summarizeCorpus(
@@ -223,7 +223,7 @@ test('the table names the settings each run used, once when every PR used the sa
     requested,
   );
   expect(corpusTable(varied).split('\n')).toContain(
-    'Effective settings: PR 1: limits.coverage.packetChanges = 160; PR 2: limits.coverage.packetChanges = 140.',
+    'Effective settings: PR 1: limits.coverage.packetChanges = 320; PR 2: limits.coverage.packetChanges = 140.',
   );
   expect(corpusTable(summarizeCorpus([row(1, 100, 2)], 1, 556)).split('\n')).not.toContainEqual(
     expect.stringMatching(/^Effective/u),

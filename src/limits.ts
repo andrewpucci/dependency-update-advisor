@@ -2993,7 +2993,7 @@ export const DEFINITIONS = [
       description:
         'At most two proofs per member, the claimed anchor and one more to evidence ambiguity (docs/specs/SPEC-reachability-evidence.md, Bounds), over at most limit:packet.changes members, so twice the change cap holds every proof the collectors emit. Approved by the maintainer on 2026-11-27, #383.',
     },
-    test: 'src/schema.test.ts > accepts 256 distinct proofs and rejects the overflow proof',
+    test: 'src/schema.test.ts > accepts distinct proofs up to the cap and rejects the overflow proof',
   },
   derived(
     'packet.reachability',
@@ -3111,7 +3111,7 @@ export const DEFINITIONS = [
       description:
         "The whole source context is sent with the analysis input, so it must fit one unit's attributable byte budget, limit:analysis.unitBytes. Approved by the maintainer on 2026-11-27, #383.",
     },
-    test: 'src/schema.test.ts > enforces exactly the serialized context byte cap across 128 dependencies',
+    test: 'src/schema.test.ts > enforces exactly the serialized context byte cap at the most dependencies',
   },
   configured(
     'packet.excerptCodeUnits',

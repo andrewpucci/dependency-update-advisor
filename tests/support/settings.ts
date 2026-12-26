@@ -1,5 +1,5 @@
 import { configRegister, parseReviewConfig, type ReviewConfig } from '../../src/config.js';
-import { runLimits, withRunLimits } from '../../src/limits.js';
+import { limit, runLimits, withRunLimits } from '../../src/limits.js';
 
 /** A v1 config document setting each `limits.<group>.<name>` field given. */
 export function settingsDocument(settings: Readonly<Record<string, number>>, extra: object = {}) {
@@ -27,17 +27,18 @@ export function atSettings<T>(
   return withRunLimits({ definitions, register }, () => work(parsed.config));
 }
 
+const EACH = limit('packet.changes');
 /** A change large enough that every scaled research share reaches its ceiling. */
 export const LARGE_CHANGE = Object.freeze({
-  direct: 128,
-  transitive: 128,
-  added: 128,
-  removed: 128,
+  direct: EACH,
+  transitive: EACH,
+  added: EACH,
+  removed: EACH,
   eligible: Object.freeze({
-    malware: 128,
-    publishTimes: 128,
-    registry: 128,
-    metadata: 128,
-    upstream: 128,
+    malware: EACH,
+    publishTimes: EACH,
+    registry: EACH,
+    metadata: EACH,
+    upstream: EACH,
   }),
 });

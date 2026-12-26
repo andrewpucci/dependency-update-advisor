@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
+import { limit } from './limits.js';
 import { assembleReviewPacket } from './packet.js';
 import * as optionalEvidence from './optional-evidence.js';
 import * as schema from './schema.js';
@@ -497,8 +498,10 @@ test('second proofs are dropped after the proof cap, keeping every required proo
         });
       }
   const key = (p: Record<string, unknown>) => JSON.stringify(['npm', p.fromId, p.toId, p.side]);
+  const cap = limit('packet.relationships');
+  const over = 54;
   const required = proofs.slice(0, 10),
-    optional = proofs.slice(10, 310);
+    optional = proofs.slice(10, cap + over);
   validations().mockClear();
   const result = ready(
     await assembleMixed(
@@ -507,11 +510,11 @@ test('second proofs are dropped after the proof cap, keeping every required proo
     ),
   );
   expect(validations()).toHaveBeenCalledTimes(1);
-  expect(result.packet.relationships).toHaveLength(256);
+  expect(result.packet.relationships).toHaveLength(cap);
   for (const proof of required)
     expect(result.packet.relationships.map((p) => key(p))).toContain(key(proof));
   const dropped = result.droppedOptional.filter((d) => d.kind === 'proof').map((d) => d.key);
-  expect(dropped).toEqual(optional.map(key).sort().reverse().slice(0, 54));
+  expect(dropped).toEqual(optional.map(key).sort().reverse().slice(0, over));
 });
 
 function groupable(chunks: number) {
@@ -739,9 +742,10 @@ test('passes the collected changes, in collector order, to context collection', 
 });
 
 test('names a packet that exceeds its size limits as a budget gap', async () => {
+  const count = limit('packet.changes') + 1;
   const tooMany = async () => ({
     ...(await collector('npm')()),
-    changes: Array.from({ length: 129 }, (_, index) => ({ id: `change-${index}` })),
+    changes: Array.from({ length: count }, (_, index) => ({ id: `change-${index}` })),
   });
   const result = await assembleReviewPacket({
     trusted,
@@ -753,7 +757,7 @@ test('names a packet that exceeds its size limits as a budget gap', async () => 
   // The gap names the packet cap the assembled changes exceed, with their count (#469).
   expect(result).toEqual({
     kind: 'incomplete',
-    gaps: [{ source: 'packet', reason: 'budget', limit: 'packet.changes', count: 129 }],
+    gaps: [{ source: 'packet', reason: 'budget', limit: 'packet.changes', count }],
   });
 });
 

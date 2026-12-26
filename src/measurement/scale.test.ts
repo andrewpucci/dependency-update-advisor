@@ -185,15 +185,15 @@ test('a scaled run holds the adopter settings to the production bounds', () => {
 test('MEASURE_SETTINGS names adopter settings by config field, as the config parser reads them', () => {
   expect(parseMeasureSettings(undefined, REGISTER)).toEqual(new Map());
   expect(parseMeasureSettings(' ', REGISTER)).toEqual(new Map());
-  const parsed = parseMeasureSettings('{"limits.coverage.packetChanges": 160}', REGISTER);
-  expect(parsed).toEqual(new Map([['packet.changes', 160]]));
-  expect(settingsByField(parsed, REGISTER)).toEqual({ 'limits.coverage.packetChanges': 160 });
-  for (const text of ['[160]', '160', 'null'])
+  const parsed = parseMeasureSettings('{"limits.coverage.packetChanges": 320}', REGISTER);
+  expect(parsed).toEqual(new Map([['packet.changes', 320]]));
+  expect(settingsByField(parsed, REGISTER)).toEqual({ 'limits.coverage.packetChanges': 320 });
+  for (const text of ['[320]', '320', 'null'])
     expect(() => parseMeasureSettings(text, REGISTER), text).toThrow(/JSON object/u);
-  expect(() => parseMeasureSettings('{"packet.changes": 160}', REGISTER)).toThrow(
+  expect(() => parseMeasureSettings('{"packet.changes": 320}', REGISTER)).toThrow(
     /not an adopter setting/u,
   );
-  for (const value of ['0', '1.5', '"160"'])
+  for (const value of ['0', '1.5', '"320"'])
     expect(() =>
       parseMeasureSettings(`{"limits.coverage.packetChanges": ${value}}`, REGISTER),
     ).toThrow(/safe integer/u);
@@ -201,7 +201,7 @@ test('MEASURE_SETTINGS names adopter settings by config field, as the config par
 
 test('a run at measured settings uses the production register at them, scaled, and refuses a broken bound', () => {
   const production = definitionsOf(REGISTER);
-  const applied = new Map([['packet.changes', 160]]);
+  const applied = new Map([['packet.changes', 320]]);
   const atSettings = checkSettings(production, applied).register;
   for (const factor of [1, 10]) {
     const { definitions, register } = measuredLimits(
@@ -211,7 +211,7 @@ test('a run at measured settings uses the production register at them, scaled, a
       checkSettings,
       buildRegister,
     );
-    expect(register.get('packet.changes')?.value).toBe(160);
+    expect(register.get('packet.changes')?.value).toBe(320);
     // The held packet cap is production's at the settings, below its default value.
     expect(register.get('packet.bytes')?.value).toBe(atSettings.get('packet.bytes')?.value);
     expect(register.get('packet.bytes')?.value).toBeLessThan(
@@ -221,7 +221,7 @@ test('a run at measured settings uses the production register at them, scaled, a
       factor * (atSettings.get('evidence.allocation.session.maxRequests')?.value ?? 0),
     );
     // A config read later keeps the measured settings where it sets none of its own.
-    expect(buildRegister(definitions, new Map()).get('packet.changes')?.value).toBe(160);
+    expect(buildRegister(definitions, new Map()).get('packet.changes')?.value).toBe(320);
   }
   // At no settings the run is the scaled defaults.
   const values = (register: ReadonlyMap<string, { value: number }>) =>
@@ -243,18 +243,20 @@ test('a run at measured settings uses the production register at them, scaled, a
 
 test('a config read at measured settings is checked together with them', () => {
   const production = definitionsOf(REGISTER);
-  const calls = new Map([['analysis.maxConcurrentCalls', 8]]);
-  // Eight concurrent calls fit at the default change limit, but not at 160 changes.
+  const calls = new Map([
+    ['analysis.maxConcurrentCalls', REGISTER.get('analysis.maxConcurrentCallsMax')?.value ?? 0],
+  ]);
+  // The most concurrent calls that fit at the default change limit don't fit at 320 changes.
   expect(checkSettings(production, calls).problems).toEqual([]);
   const check = measuredSettingsCheck(
     checkSettings,
     production,
     buildRegister,
-    new Map([['packet.changes', 160]]),
+    new Map([['packet.changes', 320]]),
   );
   const { problems } = check(scaledDefinitions(REGISTER, 1, buildRegister), calls);
   expect(problems).toEqual(
-    checkSettings(production, new Map([['packet.changes', 160], ...calls])).problems,
+    checkSettings(production, new Map([['packet.changes', 320], ...calls])).problems,
   );
   expect(problems).not.toEqual([]);
 });
@@ -263,12 +265,12 @@ test('the effective settings are the run register values, read budgets at their 
   const production = definitionsOf(REGISTER);
   const share = 'evidence.allocation.transport.snapshot.maxRequests';
   const field = REGISTER.get(share)?.configurable?.setting ?? '';
-  const applied = new Map([['packet.changes', 160]]);
+  const applied = new Map([['packet.changes', 320]]);
   const { definitions } = measuredLimits(production, 10, applied, checkSettings, buildRegister);
   // A config that sets the change limit too takes the requested value's place.
-  const run = buildRegister(definitions, new Map([['packet.changes', 140]]));
+  const run = buildRegister(definitions, new Map([['packet.changes', 280]]));
   expect(effectiveSettings(['packet.changes', share, 'packet.changes'], run)).toEqual({
-    'limits.coverage.packetChanges': 140,
+    'limits.coverage.packetChanges': 280,
     [field]: 10 * (REGISTER.get(share)?.value ?? 0),
   });
 });

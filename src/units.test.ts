@@ -1095,7 +1095,9 @@ test.each(['proof_count', 'path_length'])(
     const inventory = formDecisionUnits(accepted(f));
     expect(inventory.units).toHaveLength(1);
     expect(inventory.units[0].memberCount).toBe(2);
-    expect(inventory.units[0].proofKeys).toHaveLength(limit === 'proof_count' ? 256 : 1);
+    expect(inventory.units[0].proofKeys).toHaveLength(
+      limit === 'proof_count' ? packetLimits().relationships : 1,
+    );
     const states = {
       [inventory.units[0].id]: { state: 'assessed' as const, verdict: 'merge' as const },
     };

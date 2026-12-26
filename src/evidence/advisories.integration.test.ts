@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import { enrichAdvisories } from './advisories.js';
 import { createAdvisoryReader } from './advisory-read.js';
 import { validateReviewPacket } from '../schema.js';
@@ -376,8 +377,10 @@ test.each(['high', 'critical'])(
   },
 );
 
-test.each([125, 126])(
-  'combined %s npm children respect the unchanged 128-change T4 ceiling',
+// The scenario adds three changes to the children.
+const MOST_CHILDREN = limit('packet.changes') - 3;
+test.each([MOST_CHILDREN, MOST_CHILDREN + 1])(
+  'combined %s npm children respect the T4 change limit',
   async (count) => {
     const f = await collectMixedAdvisoryInventories(count);
     expect(f.input.changes).toHaveLength(count + 3);
@@ -388,7 +391,7 @@ test.each([125, 126])(
     if (reader.kind !== 'ready') throw new Error('reader');
     const result = await enrichAdvisories(f.input, { reader });
     reader.close();
-    expect(result.kind).toBe(count === 125 ? 'enriched' : 'invalid');
+    expect(result.kind).toBe(count === MOST_CHILDREN ? 'enriched' : 'invalid');
     const changes = result.kind === 'enriched' ? result.changes : f.input.changes;
     const packet = validateReviewPacket(
       {
@@ -404,7 +407,7 @@ test.each([125, 126])(
       },
       f.expected,
     );
-    expect(packet.ok).toBe(count === 125);
+    expect(packet.ok).toBe(count === MOST_CHILDREN);
   },
 );
 

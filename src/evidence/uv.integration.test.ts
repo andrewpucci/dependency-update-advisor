@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import { createGithubReadSession } from '../github-read.js';
 import { collectUvMetadata } from './uv.js';
 import { reconcileUvGraph } from './uv-graph.js';
@@ -340,13 +341,15 @@ test.each(['missing', 'malformed', 'unsupported'] as const)(
     if (coverage.ok) expect(coverage.inventoryGaps.some((g) => g.ecosystem === 'uv')).toBe(true);
   },
 );
-test.each([126, 127])(
+// The scenario adds two changes to the uv ones.
+const MOST_UV = limit('packet.changes') - 2;
+test.each([MOST_UV, MOST_UV + 1])(
   'real mixed T4 accepts only the combined ceiling with %s uv changes',
   async (count) => {
     const h = await handoff('permission403', { count });
     expect(h.uv.changes).toHaveLength(count);
     expect(h.candidate.changes).toHaveLength(count + 2);
-    expect(h.validated.ok).toBe(count === 126);
+    expect(h.validated.ok).toBe(count === MOST_UV);
   },
 );
 test('zero-member prose conflict survives the actual mixed collector handoff', async () => {

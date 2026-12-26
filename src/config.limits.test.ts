@@ -546,19 +546,22 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
     expect(problems, String(changes)).toEqual([]);
     return heapBounds.map((id) => built.get(id)!.value);
   };
-  const [base, raised, top] = [limit('packet.changes'), 160, maximum].map(atChanges);
+  // Above the default by enough to lower the concurrency maximum.
+  const example = 320;
+  const [base, raised, top] = [limit('packet.changes'), example, maximum].map(atChanges);
   for (const [i, id] of heapBounds.entries()) {
     expect(raised[i], id).toBeLessThanOrEqual(base[i]);
     expect(top[i], id).toBeLessThanOrEqual(raised[i]);
   }
   expect(raised[0]).toBeLessThan(base[0]);
   expect(top[0]).toBeLessThan(raised[0]);
+  expect(raised[1]).toBeLessThan(base[1]);
   // At the change maximum the other heap settings are held at their defaults: one more call in
-  // flight breaks its own maximum, and the change setting at 160 with the concurrency maximum of
+  // flight breaks its own maximum, and the change setting at the example with the concurrency maximum of
   // the defaults is refused on the change maximum it lowers, naming both.
   expect(top[1]).toBe(limit('analysis.maxConcurrentCalls'));
   expect(
-    parseReviewConfig(document({ [name]: 160, 'limits.analysis.maxConcurrentCalls': base[1] })),
+    parseReviewConfig(document({ [name]: example, 'limits.analysis.maxConcurrentCalls': base[1] })),
   ).toEqual(
     limitsError(name, 'packet.changesMax', [
       'inputs.job_timeout_minutes',

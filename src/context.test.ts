@@ -85,16 +85,17 @@ test('caller metadata fields cannot enter the source-context result', async () =
   expect(JSON.stringify(result)).not.toContain('synthetic-private-detail');
 });
 
-test('128 identities and 256-unit strings remain accepted when metadata fits', async () => {
+test('the most identities and 256-unit strings remain accepted when metadata fits', async () => {
+  const count = limit('context.maxDependencies');
   const root = await fixture();
   const request = enabled(root);
-  request.dependencies = Array.from({ length: 128 }, (_, i) => ({
+  request.dependencies = Array.from({ length: count }, (_, i) => ({
     id: String(i),
     name: 'example-package',
   }));
   const result = await collectSourceContext(request);
   if (!result.ok) throw new Error('expected context');
-  expect(result.dependencies).toHaveLength(128);
+  expect(result.dependencies).toHaveLength(count);
   const name = 'e'.repeat(256);
   await source(root, 'src/a.ts', name);
   request.dependencies = [{ id: 'i'.repeat(256), name }];
@@ -518,7 +519,7 @@ test('changed parser arrays cannot expand C1 count limits before metadata I/O', 
 test('JSON-escaped identity metadata overflows before contents or inventory are read', async () => {
   const root = await fixture();
   const request = enabled(root);
-  request.dependencies = Array.from({ length: 128 }, (_, i) => ({
+  request.dependencies = Array.from({ length: limit('context.maxDependencies') }, (_, i) => ({
     id: `${i}${'"'.repeat(240)}`,
     name: '"'.repeat(256),
   }));
@@ -1120,7 +1121,10 @@ test('dependency identities are bounded and cannot share IDs', async () => {
       { id: 'a', name: 'x' },
       { id: 'a', name: 'y' },
     ],
-    Array.from({ length: 129 }, (_, i) => ({ id: String(i), name: 'example-package' })),
+    Array.from({ length: limit('context.maxDependencies') + 1 }, (_, i) => ({
+      id: String(i),
+      name: 'example-package',
+    })),
   ]) {
     expect(await validateSourceContextInput({ ...input(root), dependencies })).toMatchObject({
       ok: false,

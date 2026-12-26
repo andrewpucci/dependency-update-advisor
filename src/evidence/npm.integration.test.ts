@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import { createGithubReadSession } from '../github-read.js';
 import { collectNpmInventory } from './npm.js';
 import { proveNpmRelationships, enrichNpmEvidence } from './npm-graph.js';
@@ -117,20 +118,21 @@ test('a declaration-only packet has complete inventory without invented research
   expect(coverage.policyProvenance.assessments.units[0].gaps).toEqual([]);
 });
 
+const CHANGE_LIMIT = limit('packet.changes');
 test.each([
-  [126, true],
-  [127, false],
+  [CHANGE_LIMIT - 2, true],
+  [CHANGE_LIMIT - 1, false],
 ] as const)(
-  'accepts a combined 128-record inventory (%s additions, declarations %s)',
+  'accepts an inventory at the change limit (%s additions, declarations %s)',
   async (count, range) => {
     const f = await collect(count, range);
-    expect(f.result.changes).toHaveLength(128);
+    expect(f.result.changes).toHaveLength(CHANGE_LIMIT);
     expect(f.packet.ok, JSON.stringify(f.packet)).toBe(true);
   },
 );
-test('129 records retain the full collector inventory and reject without a usable packet', async () => {
-  const f = await collect(127, true);
-  expect(f.result.changes).toHaveLength(129);
+test('one record past the change limit keeps the full collector inventory and rejects without a usable packet', async () => {
+  const f = await collect(CHANGE_LIMIT - 1, true);
+  expect(f.result.changes).toHaveLength(CHANGE_LIMIT + 1);
   expect(f.packet).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
   expect(f.packet).not.toHaveProperty('packet');
 });

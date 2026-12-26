@@ -704,14 +704,15 @@ test('T4 accepts repeated occurrences with bounded file and comparison source sc
     ),
   ).toBe(true);
 });
-test('the existing combined 128-record ceiling accepts its boundary and rejects overflow without collector trimming', async () => {
-  for (const count of [128, 129]) {
+test('the combined change limit accepts its boundary and rejects overflow without collector trimming', async () => {
+  const cap = limit('packet.changes');
+  for (const count of [cap, cap + 1]) {
     const f = fixture();
     many(f, count);
     const result = inventory(await collectActionsInventory(f.input, { session: f.session }));
     expect(result.changes).toHaveLength(count);
     expect(result.coverage.status).toBe('complete');
-    expect(packet(result).validated.ok).toBe(count === 128);
+    expect(packet(result).validated.ok).toBe(count === cap);
   }
 });
 test('retention bounds preserve explicit incompleteness, valid packet references and a detached immutable result', async () => {
@@ -934,13 +935,15 @@ test('real N1 plus Actions contributions preserve zero-member gaps and unperform
       expect(validateReviewPacket(wrong, mixed.expected).ok).toBe(false);
     }
   }
-  for (const count of [127, 128]) {
+  // The npm inventory adds one change.
+  const cap = limit('packet.changes');
+  for (const count of [cap - 1, cap]) {
     const actions = fixture();
     many(actions, count);
     const result = inventory(
       await collectActionsInventory(actions.input, { session: actions.session }),
     );
-    expect(packet(result, npm).validated.ok).toBe(count === 127);
+    expect(packet(result, npm).validated.ok).toBe(count === cap - 1);
   }
 });
 
