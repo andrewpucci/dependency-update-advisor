@@ -235,7 +235,10 @@ milliseconds stay a safe integer.
 
 `incompleteEvidence` applies to an assessed decision unit with a visible
 evidence gap. It cannot turn an unassessed unit's `decision_incomplete` state
-into a merge recommendation or a successful review execution status.
+into a merge recommendation or a successful review execution status. No config
+field changes an upstream disposition, so local policy can't make a failed
+lookup count as answered ([Answered Release Lookup
+Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
 
 ### Source excerpts
 

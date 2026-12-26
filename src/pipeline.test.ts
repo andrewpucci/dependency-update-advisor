@@ -1068,13 +1068,156 @@ test.each([
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
 
-test('reports success only when the review body itself says required evidence is complete', async () => {
+type Answer = (url: URL) => Response;
+const respond =
+  (status: number, body: unknown = {}): Answer =>
+  () =>
+    Response.json(body, { status });
+/** Runs the `changes` repository with some GitHub answers for the direct npm update replaced. */
+async function reviewWith(answers: Readonly<Record<string, Answer>>) {
   const { input } = await setup({ evidence: 'changes' });
-  const result = await runReview(input);
+  const served = new Set<string>();
+  const result = await runReview({
+    ...input,
+    publicFetch: async (value, init) => {
+      const url = new URL(value);
+      const path = decodeURIComponent(url.pathname).replace('/repos/fixture/npm-orbit/', '');
+      if (!(path in answers)) return input.publicFetch(value, init);
+      served.add(path);
+      return answers[path](url);
+    },
+  });
+  // Every replaced answer was really asked for.
+  expect([...served].sort()).toEqual(Object.keys(answers).sort());
   if (result.kind !== 'handed-off') throw new Error('expected a handoff');
-  expect(result.outcome === 'complete').toBe(
-    result.body?.includes('Required evidence: Complete') === true,
-  );
+  const line = (start: string) => result.body?.split('\n').find((entry) => entry.startsWith(start));
+  return {
+    outcome: result.outcome,
+    status: result.handoff.status,
+    evidence: line('Required evidence: '),
+    recommendation: line('**Recommendation:** '),
+    next: line('**Next action:** '),
+  };
+}
+const TAG = 'git/ref/tags/v2.0.0';
+const RELEASE = 'releases/tags/v2.0.0';
+const MANIFEST = 'contents/package.json';
+const COMPARE = `compare/${'1'.repeat(40)}...${'2'.repeat(40)}`;
+const manifest = (value: object, sha?: string) => {
+  const bytes = Buffer.from(JSON.stringify(value));
+  const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  return respond(200, {
+    type: 'file',
+    encoding: 'base64',
+    size: bytes.length,
+    content: bytes.toString('base64'),
+    sha: sha ?? hash,
+  });
+};
+const comparison = (files: object[]) =>
+  respond(200, {
+    base_commit: { sha: '1'.repeat(40) },
+    merge_base_commit: { sha: '1'.repeat(40) },
+    status: 'ahead',
+    ahead_by: 1,
+    behind_by: 0,
+    total_commits: 1,
+    commits: [{ sha: '2'.repeat(40), commit: { message: 'Change' } }],
+    files,
+  });
+const longNotes = respond(200, {
+  id: 2,
+  tag_name: 'v2.0.0',
+  draft: false,
+  published_at: '2026-10-01T00:00:00Z',
+  html_url: 'https://github.com/fixture/npm-orbit/releases/tag/v2.0.0',
+  name: 'Long notes',
+  body: 'Changed. '.repeat(5_000),
+});
+
+test('a review whose upstream lookups all found whole notes succeeds as plain complete', async () => {
+  expect(await reviewWith({})).toMatchObject({
+    outcome: 'complete',
+    status: 'success',
+    evidence: 'Required evidence: Complete.',
+  });
+});
+
+test.each<[string, Record<string, Answer>, string, string]>([
+  [
+    'clipped',
+    { [RELEASE]: longNotes },
+    '1 package has notes kept or read only in part.',
+    'only a shortened excerpt was kept.',
+  ],
+  [
+    'limited',
+    { [RELEASE]: respond(404), [COMPARE]: comparison([{ filename: 'image.png' }]) },
+    '1 package has notes kept or read only in part.',
+    'could be read only in part.',
+  ],
+  [
+    'unlinked',
+    { [MANIFEST]: manifest({ name: 'another-package', version: '2.0.0' }) },
+    '1 package has no reviewed notes.',
+    "doesn't prove it is this package and version.",
+  ],
+  [
+    'none',
+    { [TAG]: respond(404) },
+    '1 package has no reviewed notes.',
+    'in the repository the package names.',
+  ],
+])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
+  const review = await reviewWith(answers);
+  expect(review).toMatchObject({
+    outcome: 'complete',
+    status: 'success',
+    evidence: `Required evidence: Lookups finished, but ${counted}`,
+    // The gap still limits the verdict.
+    recommendation: '**Recommendation:** Merge with follow-ups.',
+  });
+  expect(review.next).toMatch(/^\*\*Next action:\*\* orbit: upstream evidence is /u);
+  expect(review.next).toContain(said);
+  expect(review.next?.endsWith(" Read the project's own notes.")).toBe(true);
+});
+
+test.each<[string, Record<string, Answer>]>([
+  ['a tag read that failed', { [TAG]: respond(500) }],
+  ['a rate-limited tag read', { [TAG]: respond(429) }],
+  ['a refused tag read', { [TAG]: respond(403) }],
+  ['a manifest read that failed', { [MANIFEST]: respond(500) }],
+  [
+    'a manifest that does not match its hash',
+    { [MANIFEST]: manifest({ name: 'another-package', version: '2.0.0' }, '9'.repeat(40)) },
+  ],
+  ['a release read that failed', { [RELEASE]: respond(500) }],
+  ['a release that contradicts its tag', { [RELEASE]: respond(200, { id: 2, tag_name: 'v9' }) }],
+  ['a missing comparison', { [RELEASE]: respond(404), [COMPARE]: respond(404) }],
+])('%s still fails the review', async (_case, answers) => {
+  const review = await reviewWith(answers);
+  expect(review).toMatchObject({
+    outcome: 'incomplete-evidence',
+    status: 'failure',
+    evidence: 'Required evidence: Incomplete.',
+  });
+});
+
+test('an upstream stop succeeds only when it says every change was already decided', async () => {
+  const stopped = async (stage: object) => {
+    const actual = await vi.importActual<typeof researchModule>('./research.js');
+    vi.mocked(researchModule.runResearch).mockImplementationOnce(async (...args) => {
+      const result = await actual.runResearch(...args);
+      return { ...result, unavailable: [stage] } as never;
+    });
+    return reviewWith({});
+  };
+  const decided = { reason: 'timeout', everyChangeDecided: true };
+  expect(await stopped({ stage: 'upstream', ...decided })).toMatchObject({ outcome: 'complete' });
+  const failed = { outcome: 'incomplete-evidence', evidence: 'Required evidence: Incomplete.' };
+  expect(await stopped({ stage: 'upstream', reason: 'timeout' })).toMatchObject(failed);
+  for (const stage of ['advisories', 'signals', 'revalidation'])
+    expect(await stopped({ stage, ...decided }), stage).toMatchObject(failed);
 });
 
 test('gives every change, including a GitHub Action, one source-context entry when excerpts are opted in', async () => {

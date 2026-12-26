@@ -10,6 +10,7 @@ import {
 } from './schema.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type DecisionUnit } from './units.js';
 import { digestLine, evidenceGap, renderDecisionBrief } from './reporting.js';
+import type { UnavailableStage } from './research.js';
 import { limit } from './limits.js';
 import { atSettings } from '../tests/support/settings.js';
 
@@ -2605,6 +2606,102 @@ test('says which answered case each package is, and never to rerun CI for one', 
   expect(new Set(upstream.map((_, index) => lineOf(index))).size).toBe(5);
 });
 
+const headerOf = (body: string, start: string) =>
+  body.split('\n').find((line) => line.startsWith(start));
+
+test('counts each package without reviewed notes, or with part of them, once by name', async () => {
+  const cases = ['none', 'unlinked', 'clipped', 'limited', 'clipped'] as const;
+  const names = new Map<string, Set<string>>([
+    ['without', new Set()],
+    ['partly', new Set()],
+  ]);
+  const { body, render } = await renderLargeInventory({
+    evidence: (index, category) =>
+      category === 'upstream' && index < cases.length ? upstreamGap(cases[index]) : null,
+  });
+  for (const change of render.coverage.inventory.packet.changes) {
+    const { disposition } = change.evidence.upstream ?? {};
+    const group = disposition === 'none' || disposition === 'unlinked' ? 'without' : 'partly';
+    if (disposition && disposition !== 'reviewed') names.get(group)!.add(changeName(change)!);
+  }
+  const [without, partly] = [names.get('without')!.size, names.get('partly')!.size];
+  expect([without, partly]).toEqual([2, 3]);
+  expect(headerOf(body, 'Required evidence: ')).toBe(
+    'Required evidence: Lookups finished, but 2 packages have no reviewed notes and 3 packages have notes kept or read only in part.',
+  );
+});
+
+test('two changes of one package without notes are counted as one package', async () => {
+  const { render } = await renderLargeInventory();
+  const twins = render.coverage.inventory.packet.changes.filter(
+    (change) => changeName(change) === 'child-0',
+  );
+  expect(twins).toHaveLength(2);
+  const { packet } = await renderLargeInventory();
+  const indexes = packet.changes
+    .filter((change) => changeName(change)?.startsWith('child-'))
+    .flatMap((change, index) => (changeName(change) === 'child-0' ? [index] : []));
+  const { body } = await renderLargeInventory({
+    evidence: (index, category) =>
+      category === 'upstream' && indexes.includes(index) ? upstreamGap('none') : null,
+  });
+  expect(headerOf(body, 'Required evidence: ')).toBe(
+    'Required evidence: Lookups finished, but 1 package has no reviewed notes.',
+  );
+});
+
+test('the next action is a blocking gap, then a blocking stage, then an answered gap', async () => {
+  const next = async (evidence: LargeInventoryOptions['evidence'], stages: UnavailableStage[]) => {
+    const { render } = await renderLargeInventory({ members: 6, evidence });
+    const result = renderDecisionBrief({ ...render, unavailableStages: stages });
+    if (!result.ok) throw new Error(result.category);
+    return {
+      next: headerOf(result.body, '**Next action:** '),
+      evidence: headerOf(result.body, 'Required evidence: '),
+    };
+  };
+  const answered = (_: number, category: string) =>
+    category === 'upstream' ? upstreamGap('none') : null;
+  const stage: UnavailableStage = { stage: 'signals', reason: 'timeout' };
+  const incomplete = 'Required evidence: Incomplete.';
+  // The last child's vulnerability gap follows five answered ones, and its own upstream gap.
+  for (const stages of [[], [stage]]) {
+    const blocked = await next(
+      (index, category) =>
+        index === 5 && category === 'vulnerability' ? upstreamGap() : answered(index, category),
+      stages,
+    );
+    expect(blocked.next).toContain('vulnerability evidence is unavailable (timeout). Rerun CI');
+    expect(blocked.evidence).toBe(incomplete);
+  }
+  const stopped = await next(answered, [stage]);
+  expect(stopped.next).toContain('Package signal research did not finish (timeout). Rerun CI');
+  expect(stopped.evidence).toBe(incomplete);
+  const none = await next(answered, []);
+  expect(none.next).toContain(`${ANSWERED_TEXT.none} Read the project's own notes.`);
+  expect(none.evidence).toBe(
+    'Required evidence: Lookups finished, but 6 packages have no reviewed notes.',
+  );
+});
+
+test('a stop that left every change decided is reported and does not make evidence incomplete', async () => {
+  const { render } = await renderLargeInventory({ members: 3 });
+  const stop = { stage: 'upstream', reason: 'timeout' } as const;
+  const sentence =
+    "- Upstream research stopped early (timeout), after every package's deciding lookups had ended.";
+  const rendered = (unavailableStages: UnavailableStage[]) => {
+    const result = renderDecisionBrief({ ...render, unavailableStages });
+    if (!result.ok) throw new Error(result.category);
+    return result.body;
+  };
+  const decided = rendered([{ ...stop, everyChangeDecided: true }]);
+  expect(coverageSectionOf(decided)).toContain(sentence);
+  expect(headerOf(decided, 'Required evidence: ')).toBe('Required evidence: Complete.');
+  const blocking = rendered([stop]);
+  expect(blocking).not.toContain('stopped early');
+  expect(headerOf(blocking, 'Required evidence: ')).toBe('Required evidence: Incomplete.');
+});
+
 test('the decision queue keeps answered cases apart from each other and from other gaps', async () => {
   // Every child's upstream and vulnerability gaps share a status and reasons.
   const { body } = await renderLargeInventory({
@@ -4632,6 +4729,18 @@ test('the decision digest at the change cap fits the comment beside the largest 
     2 * (1 + longestRecovery.length);
   expect(next.length - prefix.length).toBeGreaterThan(0);
   expect(next.length - prefix.length).toBeLessThanOrEqual(nextAction);
+  // An answered gap's action, for a name at its cap that escapes the same way, is no longer.
+  const longName = '&amp;'.repeat(limit('packet.identityBytes'));
+  const answeredTexts = Object.values(ANSWERED_TEXT).map((value) => value.length);
+  expect(
+    `${longName}: upstream evidence is unavailable (). Read the project's own notes. `.length +
+      EVIDENCE_REASONS.join(', ').length +
+      Math.max(...answeredTexts),
+  ).toBeLessThanOrEqual(nextAction);
+  // The longest evidence line: every change counted on both sides.
+  const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
+  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes and ${changes} packages have notes kept or read only in part.`;
+  expect(evidence.length).toBeGreaterThan(0);
   // The widest line the digest can hold: the last position, the most blockers (every packet
   // finding and every model blocker) and follow-ups (every evidence category of every member, and
   // every model follow-up) one unit can carry, every change in one unit, and an id at the cap made
@@ -4652,7 +4761,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
   expect(
     head.length -
       (next.length - prefix.length) +
-      nextAction +
+      nextAction -
+      evidence.length +
+      longestEvidence.length +
       pullDigits +
       digestText.length +
       changes * (widest.length + 1) +

@@ -273,7 +273,9 @@ entry, worked out by `src/evidence/upstream-disposition.ts` from what each
 lookup recorded, never from reason codes (the
 [Answered Release Lookup Amendment](#answered-release-lookup-amendment), rules
 1 to 4). It is set once the registry metadata, target release, and comparison
-stages are done, and the in-range and changelog stages leave it alone.
+stages are done, and the in-range and changelog stages leave it alone. A
+disposition of `clipped`, `limited`, `unlinked`, or `none` isn't complete
+upstream coverage, but it doesn't block a successful review.
 
 For example, a target-only source uses existing T4 fields:
 
@@ -1165,8 +1167,11 @@ can reverse any of them in review.
 [#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588),
 with all four [decisions](#decisions-for-approval) as recommended. It changes
 what complete upstream coverage means, which this spec leaves Ask first; the
-approval covers that change. The plan needs its own approval, and nothing here
-is implemented yet. The
+approval covers that change. It is implemented by
+[#605](https://github.com/andrewpucci/dependency-update-advisor/issues/605)
+through
+[#612](https://github.com/andrewpucci/dependency-update-advisor/issues/612).
+The model run that the last success criterion asks for is still open. The
 [Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
 was approved separately;
 the R1 live trial

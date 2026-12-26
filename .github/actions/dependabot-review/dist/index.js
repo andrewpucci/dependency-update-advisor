@@ -30962,17 +30962,33 @@ function answeredCase(packet, link) {
 }
 /**
 * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
-* rule 8). The status and the comment both use it, so they cannot disagree.
+* rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
+* answer does not block success, even when it found no usable notes.
 */
 function requiredEvidence(coverage, unavailableStages) {
-	const blockingGaps = coverage.policyProvenance.assessments.units.flatMap((unit, unitIndex) => unit.gaps.map((gap) => ({
-		unitIndex,
-		gap
-	})));
+	const { packet, units } = coverage.inventory;
+	const blockingGaps = [];
+	const answeredGaps = [];
+	for (const [unitIndex, unit] of coverage.policyProvenance.assessments.units.entries()) for (const gap of unit.gaps) {
+		const link = units[unitIndex]?.evidenceLinks.find((entry) => entry.id === gap.sourceId);
+		const answered = answeredCase(packet, link);
+		if (link && answered) answeredGaps.push({
+			unitIndex,
+			gap,
+			memberId: link.memberId,
+			answered
+		});
+		else blockingGaps.push({
+			unitIndex,
+			gap
+		});
+	}
+	const blockingStages = unavailableStages.filter(({ stage, everyChangeDecided }) => !(stage === "upstream" && everyChangeDecided));
 	return {
-		complete: coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && blockingGaps.length === 0 && unavailableStages.length === 0,
+		complete: coverage.outcome.kind !== "decision_incomplete" && coverage.counts.unresolvedUnits === 0 && coverage.inventoryGaps.length === 0 && blockingGaps.length === 0 && blockingStages.length === 0,
 		blockingGaps,
-		blockingStages: unavailableStages
+		answeredGaps,
+		blockingStages
 	};
 }
 
@@ -31422,10 +31438,14 @@ function nextAction({ input, units, holds, modelHolds, evidence }, firstUnresolv
 		return input.analysisUnavailable && inventoryGaps.length ? `${text(inventoryGaps[0].nextActions[0] ?? "")} ${action}` : action;
 	}
 	if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? "");
+	const retryAfter = input.retryAfter ?? null;
+	const gapAction = ({ unitIndex, gap }) => evidenceGap(units[unitIndex], gap.sourceId, retryAfter, input.coverage.inventory.packet);
 	const [firstGap] = evidence.blockingGaps;
-	if (firstGap) return evidenceGap(units[firstGap.unitIndex], firstGap.gap.sourceId, input.retryAfter ?? null, input.coverage.inventory.packet);
+	if (firstGap) return gapAction(firstGap);
 	const [firstStage] = evidence.blockingStages;
-	if (firstStage) return stageAction(firstStage, input.retryAfter ?? null);
+	if (firstStage) return stageAction(firstStage, retryAfter);
+	const [firstAnswered] = evidence.answeredGaps;
+	if (firstAnswered) return gapAction(firstAnswered);
 	const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
 	if (firstFollowup) return text(firstFollowup.description);
 	return "Review the evidence, then merge.";
@@ -31445,8 +31465,26 @@ function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
 	return [`Reviewed head: [${binding.headSha}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${input.generatedAt}`];
 }
+/**
+* How complete the required evidence is. Answered lookups that found nothing usable do not block
+* success, but they never read as plain "Complete": their packages are counted, once by name.
+*/
+function evidenceState({ evidence, units }) {
+	const { complete, answeredGaps } = evidence;
+	if (!complete) return "Incomplete.";
+	if (!answeredGaps.length) return "Complete.";
+	const partly = /* @__PURE__ */ new Set();
+	const without = /* @__PURE__ */ new Set();
+	for (const { unitIndex, memberId, answered } of answeredGaps) {
+		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+		if (!member) throw new RenderFailure("reference");
+		(answered === "clipped" || answered === "limited" ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+	}
+	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
+	return `Lookups finished, but ${listOf([...without.size ? [`${have(without.size)} no reviewed notes`] : [], ...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []])}.`;
+}
 function headerLines(r) {
-	const { input, binding, evidence } = r;
+	const { input, binding } = r;
 	const { outcome } = input.coverage;
 	const firstUnresolved = input.records.find((record) => record.state.state !== "assessed");
 	const next = nextAction(r, firstUnresolved);
@@ -31455,7 +31493,7 @@ function headerLines(r) {
 		...metadataLines(input, binding),
 		`**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? " Analysis is unavailable." : ""}`,
 		`**Next action:** ${next}${input.analysisUnavailable && outcome.kind === "advice" && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ""}`,
-		`Required evidence: ${evidence.complete ? "Complete." : "Incomplete."}`,
+		`Required evidence: ${evidenceState(r)}`,
 		"",
 		...attributionLines(input, binding)
 	];
@@ -31600,6 +31638,7 @@ function checkedNoneFoundLines(r) {
 }
 function coverageLines(r) {
 	const { counts, inventoryGaps } = r.input.coverage;
+	const harmless = r.input.unavailableStages.filter((stage) => !r.evidence.blockingStages.includes(stage));
 	return [
 		"",
 		"## Decision coverage",
@@ -31607,6 +31646,7 @@ function coverageLines(r) {
 		`${plural(counts.changedMembers, "changed update")}; ${plural(counts.assessedUnits, "assessed decision unit")}; ${plural(counts.unresolvedUnits, "unresolved decision unit")}.`,
 		...counts.groupedUnits ? ["A direct-update group is assessed as one unit, not as separately researched members."] : [],
 		...checkedNoneFoundLines(r),
+		...harmless.map(({ stage, reason }) => `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), after every package's deciding lookups had ended.`),
 		...inventoryGaps.map((gap) => `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(", ")}. ${gap.nextActions.map(text).join(" ")}`)
 	];
 }

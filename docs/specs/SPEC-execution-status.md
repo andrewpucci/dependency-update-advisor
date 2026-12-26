@@ -146,6 +146,9 @@ always-run recovery attempt, described under
    is a status-write error. Invalid config and other pre-analysis failures
    leave the prior comment intact.
    An incomplete current-head comment may accompany failure under T3/W2.
+   Required evidence is incomplete here when a lookup failed, not when an
+   upstream lookup was answered without usable notes ([Answered Release Lookup
+   Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
 4. T2 cannot independently prove review completeness or comment recording.
    W2 owns those facts and must not provide a success outcome prematurely.
    Reject missing, malformed, or inconsistent outcome input before writing.

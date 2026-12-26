@@ -102,7 +102,15 @@ is a planning choice.
      so they can't disagree. A research stage that stopped or returned nothing
      counts, even when no unit has a gap and even in an empty inventory. The
      next action then names that stage, unless a blocker, an unresolved unit,
-     an inventory gap, or a unit's evidence gap comes first.
+     an inventory gap, or a unit's blocking evidence gap comes first.
+   - Amended (the same amendment, rules 5 and 7): an upstream gap whose lookup
+     was answered doesn't make evidence incomplete, and its action comes after
+     every blocking one. When only such gaps remain, the evidence line never
+     says plain "Complete". It says the lookups finished, how many packages
+     have no reviewed notes, and how many have notes kept or read only in
+     part; a package counts once, by name. A stop of the upstream reader that
+     left every change decided doesn't count either, and Decision coverage
+     reports it.
 3. Show applicable sections in the approved order: Reasons not to merge,
    Decision queue, Decision coverage, Package assessments, Non-blocking
    follow-ups, New capabilities to adopt now, and lower-priority detail.

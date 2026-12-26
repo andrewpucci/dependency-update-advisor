@@ -5,11 +5,15 @@ import type { DecisionCoverage, EvidenceLink } from './units.js';
 type UnitGap = DecisionCoverage['policyProvenance']['assessments']['units'][number]['gaps'][number];
 /** An evidence gap and the index of its unit, in inventory order. */
 export type RequiredGap = Readonly<{ unitIndex: number; gap: UnitGap }>;
+/** A gap that does not block success, because its lookup was answered. */
+export type AnsweredGap = RequiredGap & Readonly<{ memberId: string; answered: AnsweredCase }>;
 /** What keeps a review from success, for the status and the comment alike. */
 export type RequiredEvidence = Readonly<{
   complete: boolean;
   /** Every unit's evidence gaps that block success. */
   blockingGaps: readonly RequiredGap[];
+  /** Every unit's other gaps. They stay visible and still limit the verdict. */
+  answeredGaps: readonly AnsweredGap[];
   /** The research stages that block success because they stopped or returned nothing. */
   blockingStages: readonly UnavailableStage[];
 }>;
@@ -40,14 +44,27 @@ export function answeredCase(
 
 /**
  * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
- * rule 8). The status and the comment both use it, so they cannot disagree.
+ * rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
+ * answer does not block success, even when it found no usable notes.
  */
 export function requiredEvidence(
   coverage: DecisionCoverage,
   unavailableStages: readonly UnavailableStage[],
 ): RequiredEvidence {
-  const blockingGaps = coverage.policyProvenance.assessments.units.flatMap((unit, unitIndex) =>
-    unit.gaps.map((gap) => ({ unitIndex, gap })),
+  const { packet, units } = coverage.inventory;
+  const blockingGaps: RequiredGap[] = [];
+  const answeredGaps: AnsweredGap[] = [];
+  for (const [unitIndex, unit] of coverage.policyProvenance.assessments.units.entries())
+    for (const gap of unit.gaps) {
+      const link = units[unitIndex]?.evidenceLinks.find((entry) => entry.id === gap.sourceId);
+      const answered = answeredCase(packet, link);
+      if (link && answered)
+        answeredGaps.push({ unitIndex, gap, memberId: link.memberId, answered });
+      else blockingGaps.push({ unitIndex, gap });
+    }
+  // An upstream stop blocks through the changes it left undecided; every other stage blocks itself.
+  const blockingStages = unavailableStages.filter(
+    ({ stage, everyChangeDecided }) => !(stage === 'upstream' && everyChangeDecided),
   );
   return {
     complete:
@@ -55,8 +72,9 @@ export function requiredEvidence(
       coverage.counts.unresolvedUnits === 0 &&
       coverage.inventoryGaps.length === 0 &&
       blockingGaps.length === 0 &&
-      unavailableStages.length === 0,
+      blockingStages.length === 0,
     blockingGaps,
-    blockingStages: unavailableStages,
+    answeredGaps,
+    blockingStages,
   };
 }

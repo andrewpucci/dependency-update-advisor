@@ -12,6 +12,7 @@ import {
   requiredEvidence,
   type AnsweredCase,
   type RequiredEvidence,
+  type RequiredGap,
 } from './required-evidence.js';
 import type { ResearchStage, UnavailableStage } from './research.js';
 import type { EvidenceReason, PacketSource } from './schema.js';
@@ -754,16 +755,15 @@ function nextAction(
       : action;
   }
   if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? '');
+  const retryAfter = input.retryAfter ?? null;
+  const gapAction = ({ unitIndex, gap }: RequiredGap) =>
+    evidenceGap(units[unitIndex], gap.sourceId, retryAfter, input.coverage.inventory.packet);
   const [firstGap] = evidence.blockingGaps;
-  if (firstGap)
-    return evidenceGap(
-      units[firstGap.unitIndex],
-      firstGap.gap.sourceId,
-      input.retryAfter ?? null,
-      input.coverage.inventory.packet,
-    );
+  if (firstGap) return gapAction(firstGap);
   const [firstStage] = evidence.blockingStages;
-  if (firstStage) return stageAction(firstStage, input.retryAfter ?? null);
+  if (firstStage) return stageAction(firstStage, retryAfter);
+  const [firstAnswered] = evidence.answeredGaps;
+  if (firstAnswered) return gapAction(firstAnswered);
   const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
   if (firstFollowup) return text(firstFollowup.description);
   return 'Review the evidence, then merge.';
@@ -789,8 +789,32 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
   ];
 }
 
+/**
+ * How complete the required evidence is. Answered lookups that found nothing usable do not block
+ * success, but they never read as plain "Complete": their packages are counted, once by name.
+ */
+function evidenceState({ evidence, units }: Review): string {
+  const { complete, answeredGaps } = evidence;
+  if (!complete) return 'Incomplete.';
+  if (!answeredGaps.length) return 'Complete.';
+  const partly = new Set<string>();
+  const without = new Set<string>();
+  for (const { unitIndex, memberId, answered } of answeredGaps) {
+    const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+    if (!member) throw new RenderFailure('reference');
+    const kept = answered === 'clipped' || answered === 'limited';
+    (kept ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+  }
+  const have = (count: number) => `${plural(count, 'package')} ${count === 1 ? 'has' : 'have'}`;
+  const counts = [
+    ...(without.size ? [`${have(without.size)} no reviewed notes`] : []),
+    ...(partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []),
+  ];
+  return `Lookups finished, but ${listOf(counts)}.`;
+}
+
 function headerLines(r: Review): string[] {
-  const { input, binding, evidence } = r;
+  const { input, binding } = r;
   const { outcome } = input.coverage;
   const firstUnresolved = input.records.find((record) => record.state.state !== 'assessed');
   const next = nextAction(r, firstUnresolved);
@@ -799,7 +823,7 @@ function headerLines(r: Review): string[] {
     ...metadataLines(input, binding),
     `**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? ' Analysis is unavailable.' : ''}`,
     `**Next action:** ${next}${input.analysisUnavailable && outcome.kind === 'advice' && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ''}`,
-    `Required evidence: ${evidence.complete ? 'Complete.' : 'Incomplete.'}`,
+    `Required evidence: ${evidenceState(r)}`,
     '',
     ...attributionLines(input, binding),
   ];
@@ -990,6 +1014,9 @@ function checkedNoneFoundLines(r: Review): string[] {
 
 function coverageLines(r: Review): string[] {
   const { counts, inventoryGaps } = r.input.coverage;
+  const harmless = r.input.unavailableStages.filter(
+    (stage) => !r.evidence.blockingStages.includes(stage),
+  );
   return [
     '',
     '## Decision coverage',
@@ -999,6 +1026,10 @@ function coverageLines(r: Review): string[] {
       ? ['A direct-update group is assessed as one unit, not as separately researched members.']
       : []),
     ...checkedNoneFoundLines(r),
+    ...harmless.map(
+      ({ stage, reason }) =>
+        `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), after every package's deciding lookups had ended.`,
+    ),
     ...inventoryGaps.map(
       (gap) =>
         `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(', ')}. ${gap.nextActions.map(text).join(' ')}`,

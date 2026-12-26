@@ -59,6 +59,11 @@ to replace the default verdict of any rule above with `merge`,
 - Unresolved units and evidence gaps remain visible whatever the overrides.
   A relaxed outcome never turns an unresolved or failed review into a merge
   recommendation.
+- With `incompleteEvidence` set to `merge`, a review can recommend merging and
+  also report success for packages whose release notes nobody read. That
+  happens when the lookup got an answer but found no notes it could use. The
+  comment says how many packages that covers and names each one. A lookup that
+  failed still makes the review fail.
 - Malware holds cannot be overridden.
 
 To see which settings your repository uses, read its own

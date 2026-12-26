@@ -3737,9 +3737,7 @@ Verification on the implementation revision: `npm test -- --run`,
      [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
      covers it.
 
-   The first is implemented. The second is approved for planning and not
-   implemented, so until it is, a PR like #579 still fails closed at any change
-   default. How requests are shared in
+   Both are implemented. How requests are shared in
    large groups is tracked in
    [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
 
