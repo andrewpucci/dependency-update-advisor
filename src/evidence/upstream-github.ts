@@ -85,8 +85,9 @@ export type UpstreamResearch = {
 export async function githubData(
   reader: UpstreamReader,
   target: Omit<GithubUpstreamTarget, 'kind'>,
+  fresh = false,
 ) {
-  const result = await reader.read({ kind: 'github', ...target });
+  const result = await reader.read({ kind: 'github', ...target }, fresh);
   requireUpstream(result.status === 'available' && result.data, result.reasons[0] ?? 'unknown');
   return result.data;
 }
@@ -95,9 +96,10 @@ async function githubAnswer(
   reader: UpstreamReader,
   target: Omit<GithubUpstreamTarget, 'kind'>,
   answer: TagAnswered,
+  fresh = false,
 ) {
   try {
-    return await githubData(reader, target);
+    return await githubData(reader, target, fresh);
   } catch (error) {
     if (upstreamFailureReason(error) === 'missing') throw new AnsweredFailure('missing', answer);
     throw error;
@@ -208,10 +210,12 @@ export function packageTagCandidates(
 function invalidUrl(error: unknown) {
   return error instanceof TypeError && (error as { code?: unknown }).code === 'ERR_INVALID_URL';
 }
+/** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
 export async function resolveUpstreamRef(
   repository: string,
   ref: string,
   reader: UpstreamReader,
+  fresh = false,
 ): Promise<
   | { status: 'available'; sha: string; ref: string }
   /** `absent` when GitHub answered that the tag itself does not exist. */
@@ -225,7 +229,7 @@ export async function resolveUpstreamRef(
   )
     return { status: 'unavailable', reason: 'missing', absent: true };
   try {
-    const data = await githubAnswer(reader, { repository, resource: 'ref', ref }, 'no_tag');
+    const data = await githubAnswer(reader, { repository, resource: 'ref', ref }, 'no_tag', fresh);
     requireUpstream(data.ref === 'refs/' + ref && isPlainObject(data.object), 'conflict');
     let object = data.object;
     const seen = new Set<string>();
@@ -399,9 +403,15 @@ async function tagCommit(repository: string, tag: string, reader: UpstreamReader
     ? new AnsweredFailure(resolved.reason, 'no_tag')
     : new UpstreamFailure(resolved.reason);
 }
-/** Whether the tag, read again, still leads to the commit it was proven at. */
-async function unmoved(repository: string, tag: string, sha: string, reader: UpstreamReader) {
-  const again = await resolveUpstreamRef(repository, 'tags/' + tag, reader);
+/** Whether the tag, asked for again, still leads to the commit it was proven at. */
+async function unmoved(
+  repository: string,
+  tag: string,
+  sha: string,
+  reader: UpstreamReader,
+  fresh: boolean,
+) {
+  const again = await resolveUpstreamRef(repository, 'tags/' + tag, reader, fresh);
   return again.status === 'available' && again.sha === sha;
 }
 export async function targetAtTag(
@@ -412,7 +422,7 @@ export async function targetAtTag(
 ) {
   const resolved = await tagCommit(repo.repository, tag, reader);
   await packageCorrespondence(target, repo, resolved.sha, reader);
-  const still = () => unmoved(repo.repository, tag, resolved.sha, reader);
+  const still = (fresh: boolean) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
   let document: Omit<UpstreamDocument, 'range'>;
   try {
     const release = await githubAnswer(
@@ -424,11 +434,12 @@ export async function targetAtTag(
   } catch (error) {
     if (!(error instanceof AnsweredFailure)) throw error;
     // A tag without notes is an answer only while it is still proven; the reason stays either way.
-    throw (await still())
+    throw (await still(true))
       ? new AnsweredFailure(error.reason, error.answer, resolved.sha)
       : new UpstreamFailure(error.reason);
   }
-  requireUpstream(await still(), 'conflict');
+  // The run cache may answer this one, so whole notes cost no request beyond their fitted share.
+  requireUpstream(await still(false), 'conflict');
   return { document, resolved };
 }
 export async function collectTargetRelease(
@@ -861,7 +872,8 @@ export async function packageVersionTags(
     try {
       const { sha } = await tagCommit(repo.repository, tag, reader);
       await packageCorrespondence(target, repo, sha, reader);
-      requireUpstream(await unmoved(repo.repository, tag, sha, reader), 'conflict');
+      // The run cache may answer this one: a comparison asks for both its tags again at its end.
+      requireUpstream(await unmoved(repo.repository, tag, sha, reader, false), 'conflict');
       tags.push({ tag, outcome: 'proven', sha });
       return { proven: { sha, value: target.version, ref: tag }, tags, failure };
     } catch (error) {
@@ -947,8 +959,8 @@ export async function collectPackageComparison(
     const end = compared.comparison;
     try {
       for (const endpoint of [from, to]) {
-        const check = await resolveUpstreamRef(before.repository, 'tags/' + endpoint.ref, reader);
-        requireUpstream(check.status === 'available' && check.sha === endpoint.sha, 'conflict');
+        const { ref, sha } = endpoint;
+        requireUpstream(await unmoved(before.repository, ref, sha, reader, true), 'conflict');
       }
       return {
         ...compared,

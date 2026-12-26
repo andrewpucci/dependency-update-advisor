@@ -1331,7 +1331,19 @@ describe('how a comparison ended', () => {
     ],
     ['a corrupt file entry', files([{ patch: '+change' }])],
     ['a patch that is not text', files([{ filename: 'index.js', patch: 7 }])],
-    ['a list that does not end at the head', { ...three, identity: { commits: [] } }],
+    ['a list shorter than its count', { ...three, identity: { commits: [] } }],
+    [
+      'a list of the right length that does not end at the head',
+      {
+        ...three,
+        identity: {
+          commits: ['c', 'd', 'e'].map((letter) => ({
+            sha: letter.repeat(40),
+            commit: { message: 'Change' },
+          })),
+        },
+      },
+    ],
   ])('%s is failed', async (_, paged) => {
     expect((await end(paged))[0]).toBe('failed');
   });

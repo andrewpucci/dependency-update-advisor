@@ -1028,7 +1028,7 @@ function coverageLines(r: Review): string[] {
     ...checkedNoneFoundLines(r),
     ...harmless.map(
       ({ stage, reason }) =>
-        `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), after every package's deciding lookups had ended.`,
+        `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`,
     ),
     ...inventoryGaps.map(
       (gap) =>

@@ -2688,7 +2688,7 @@ test('a stop that left every change decided is reported and does not make eviden
   const { render } = await renderLargeInventory({ members: 3 });
   const stop = { stage: 'upstream', reason: 'timeout' } as const;
   const sentence =
-    "- Upstream research stopped early (timeout), after every package's deciding lookups had ended.";
+    '- Upstream research stopped early (timeout), but only after it had reached every package.';
   const rendered = (unavailableStages: UnavailableStage[]) => {
     const result = renderDecisionBrief({ ...render, unavailableStages });
     if (!result.ok) throw new Error(result.category);
@@ -2697,6 +2697,21 @@ test('a stop that left every change decided is reported and does not make eviden
   const decided = rendered([{ ...stop, everyChangeDecided: true }]);
   expect(coverageSectionOf(decided)).toContain(sentence);
   expect(headerOf(decided, 'Required evidence: ')).toBe('Required evidence: Complete.');
+  // The stop can end the last package's own lookup. That package is then the incomplete part, and
+  // the line about the stop must not say its lookups had ended.
+  const interrupted = await renderLargeInventory({
+    members: 3,
+    evidence: (index, category) =>
+      category === 'upstream' && index === 2 ? upstreamGap('failed') : null,
+  });
+  const last = renderDecisionBrief({
+    ...interrupted.render,
+    unavailableStages: [{ ...stop, everyChangeDecided: true }],
+  });
+  if (!last.ok) throw new Error(last.category);
+  expect(coverageSectionOf(last.body)).toContain(sentence);
+  expect(headerOf(last.body, 'Required evidence: ')).toBe('Required evidence: Incomplete.');
+  expect(headerOf(last.body, '**Next action:** ')).toContain('upstream evidence is unavailable');
   const blocking = rendered([stop]);
   expect(blocking).not.toContain('stopped early');
   expect(headerOf(blocking, 'Required evidence: ')).toBe('Required evidence: Incomplete.');

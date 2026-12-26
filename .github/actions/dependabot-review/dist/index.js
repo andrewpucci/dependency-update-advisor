@@ -19663,6 +19663,8 @@ var Reader = class {
 	npm;
 	/** Responses served from the run cache; a hit is a read for attempt outcomes, not a charge. */
 	hits = 0;
+	/** The read in flight must reach its source; `busy` keeps it to that one read. */
+	fresh = false;
 	deps;
 	constructor(limits, deps) {
 		this.limits = limits;
@@ -19863,7 +19865,10 @@ var Reader = class {
 	async fetchOnce(url, init) {
 		this.rateLimited = null;
 		this.dispatch(url);
-		return await boundedGet(this.deps, {
+		return await boundedGet(this.fresh ? {
+			...this.deps,
+			cache: void 0
+		} : this.deps, {
 			url,
 			accept: JSON_ACCEPT,
 			timeoutMs: Math.min(this.remaining(), this.limits.requestTimeoutMs),
@@ -20073,7 +20078,7 @@ var Reader = class {
 		}
 		return answers();
 	}
-	async read(value) {
+	async read(value, fresh = false) {
 		const before = this.reads;
 		let url = null;
 		let key = null;
@@ -20085,6 +20090,7 @@ var Reader = class {
 			reasons: ["conflict"]
 		};
 		this.busy = true;
+		this.fresh = fresh;
 		this.networkReason = null;
 		try {
 			this.remaining();
@@ -20107,6 +20113,7 @@ var Reader = class {
 		} catch (error) {
 			return this.failedLookup(error, before, url, key);
 		} finally {
+			this.fresh = false;
 			this.busy = false;
 		}
 	}
@@ -20119,7 +20126,7 @@ function createUpstreamReader(value, deps) {
 			kind: "ready",
 			reader: Object.freeze({
 				limits,
-				read: (t) => reader.read(t),
+				read: (t, fresh) => reader.read(t, fresh),
 				tagExistence: (candidates) => reader.tagExistence(candidates),
 				close: () => reader.close(),
 				spend: (amount) => reader.spend(amount),
@@ -21685,18 +21692,18 @@ function failedTag(tag, error) {
 		sha: null
 	};
 }
-async function githubData(reader, target) {
+async function githubData(reader, target, fresh = false) {
 	const result = await reader.read({
 		kind: "github",
 		...target
-	});
+	}, fresh);
 	requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
 	return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
-async function githubAnswer(reader, target, answer) {
+async function githubAnswer(reader, target, answer, fresh = false) {
 	try {
-		return await githubData(reader, target);
+		return await githubData(reader, target, fresh);
 	} catch (error) {
 		if (upstreamFailureReason(error) === "missing") throw new AnsweredFailure("missing", answer);
 		throw error;
@@ -21783,7 +21790,8 @@ function packageTagCandidates(target, reader) {
 function invalidUrl(error) {
 	return error instanceof TypeError && error.code === "ERR_INVALID_URL";
 }
-async function resolveUpstreamRef(repository, ref, reader) {
+/** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
+async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
 	if (ref.startsWith("tags/") && reader.existence?.get(existenceKey(repository, ref.slice(5))) === "absent") return {
 		status: "unavailable",
 		reason: "missing",
@@ -21794,7 +21802,7 @@ async function resolveUpstreamRef(repository, ref, reader) {
 			repository,
 			resource: "ref",
 			ref
-		}, "no_tag");
+		}, "no_tag", fresh);
 		requireUpstream(data.ref === "refs/" + ref && isPlainObject(data.object), "conflict");
 		let object = data.object;
 		const seen = /* @__PURE__ */ new Set();
@@ -21913,15 +21921,15 @@ async function tagCommit(repository, tag, reader) {
 	if (resolved.status === "available") return resolved;
 	throw resolved.absent ? new AnsweredFailure(resolved.reason, "no_tag") : new UpstreamFailure(resolved.reason);
 }
-/** Whether the tag, read again, still leads to the commit it was proven at. */
-async function unmoved(repository, tag, sha, reader) {
-	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+/** Whether the tag, asked for again, still leads to the commit it was proven at. */
+async function unmoved(repository, tag, sha, reader, fresh) {
+	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader, fresh);
 	return again.status === "available" && again.sha === sha;
 }
 async function targetAtTag(target, repo, tag, reader) {
 	const resolved = await tagCommit(repo.repository, tag, reader);
 	await packageCorrespondence(target, repo, resolved.sha, reader);
-	const still = () => unmoved(repo.repository, tag, resolved.sha, reader);
+	const still = (fresh) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
 	let document;
 	try {
 		document = releaseDocument(await githubAnswer(reader, {
@@ -21931,9 +21939,9 @@ async function targetAtTag(target, repo, tag, reader) {
 		}, "no_notes"), repo.repository, tag);
 	} catch (error) {
 		if (!(error instanceof AnsweredFailure)) throw error;
-		throw await still() ? new AnsweredFailure(error.reason, error.answer, resolved.sha) : new UpstreamFailure(error.reason);
+		throw await still(true) ? new AnsweredFailure(error.reason, error.answer, resolved.sha) : new UpstreamFailure(error.reason);
 	}
-	requireUpstream(await still(), "conflict");
+	requireUpstream(await still(false), "conflict");
 	return {
 		document,
 		resolved
@@ -22279,7 +22287,7 @@ async function packageVersionTags(target, repo, reader) {
 		try {
 			const { sha } = await tagCommit(repo.repository, tag, reader);
 			await packageCorrespondence(target, repo, sha, reader);
-			requireUpstream(await unmoved(repo.repository, tag, sha, reader), "conflict");
+			requireUpstream(await unmoved(repo.repository, tag, sha, reader, false), "conflict");
 			tags.push({
 				tag,
 				outcome: "proven",
@@ -22359,8 +22367,8 @@ async function collectPackageComparison(base, head, reader) {
 		const end = compared.comparison;
 		try {
 			for (const endpoint of [from, to]) {
-				const check = await resolveUpstreamRef(before.repository, "tags/" + endpoint.ref, reader);
-				requireUpstream(check.status === "available" && check.sha === endpoint.sha, "conflict");
+				const { ref, sha } = endpoint;
+				requireUpstream(await unmoved(before.repository, ref, sha, reader, true), "conflict");
 			}
 			return {
 				...compared,
@@ -31646,7 +31654,7 @@ function coverageLines(r) {
 		`${plural(counts.changedMembers, "changed update")}; ${plural(counts.assessedUnits, "assessed decision unit")}; ${plural(counts.unresolvedUnits, "unresolved decision unit")}.`,
 		...counts.groupedUnits ? ["A direct-update group is assessed as one unit, not as separately researched members."] : [],
 		...checkedNoneFoundLines(r),
-		...harmless.map(({ stage, reason }) => `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), after every package's deciding lookups had ended.`),
+		...harmless.map(({ stage, reason }) => `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`),
 		...inventoryGaps.map((gap) => `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(", ")}. ${gap.nextActions.map(text).join(" ")}`)
 	];
 }

@@ -1135,6 +1135,17 @@ const longNotes = respond(200, {
   body: 'Changed. '.repeat(5_000),
 });
 
+/** A tag that leads to `from` when first asked for and to another commit after that. */
+function movingTag(version: string, from: string): Answer {
+  let asked = 0;
+  return () =>
+    Response.json({
+      ref: `refs/tags/v${version}`,
+      object: { type: 'commit', sha: asked++ === 0 ? from : '7'.repeat(40) },
+    });
+}
+const OLD_TAG = 'git/ref/tags/v1.0.0';
+
 test('a review whose upstream lookups all found whole notes succeeds as plain complete', async () => {
   expect(await reviewWith({})).toMatchObject({
     outcome: 'complete',
@@ -1183,6 +1194,31 @@ test.each<[string, Record<string, Answer>, string, string]>([
 });
 
 test.each<[string, Record<string, Answer>]>([
+  // The run keeps each answer, so only a recheck that asks GitHub again can see these.
+  [
+    'a tag without notes that moved',
+    {
+      [TAG]: movingTag('2.0.0', '2'.repeat(40)),
+      [RELEASE]: respond(404),
+      [COMPARE]: comparison([{ filename: 'image.png' }]),
+    },
+  ],
+  [
+    'a tag without notes that moved, with no old tag to compare',
+    {
+      [TAG]: movingTag('2.0.0', '2'.repeat(40)),
+      [OLD_TAG]: respond(404),
+      [RELEASE]: respond(404),
+    },
+  ],
+  [
+    'an old tag that moved during the comparison',
+    {
+      [OLD_TAG]: movingTag('1.0.0', '1'.repeat(40)),
+      [RELEASE]: respond(404),
+      [COMPARE]: comparison([{ filename: 'image.png' }]),
+    },
+  ],
   ['a tag read that failed', { [TAG]: respond(500) }],
   ['a rate-limited tag read', { [TAG]: respond(429) }],
   ['a refused tag read', { [TAG]: respond(403) }],
