@@ -21639,6 +21639,31 @@ async function readTagList(reader, repository) {
 }
 
 // src/evidence/upstream-github.ts
+/**
+* A lookup that got its answer, and the answer rules this tag out. It is thrown only where the read
+* that proves it is made, because one reason covers both answers and failures: `missing` is a 404
+* for a tag and also for an annotated tag's object.
+*/
+var AnsweredFailure = class extends UpstreamFailure {
+	answer;
+	sha;
+	constructor(reason, answer, sha = null) {
+		super(reason);
+		this.answer = answer;
+		this.sha = sha;
+	}
+};
+function failedTag(tag, error) {
+	return error instanceof AnsweredFailure ? {
+		tag,
+		outcome: error.answer,
+		sha: error.sha
+	} : {
+		tag,
+		outcome: "failed",
+		sha: null
+	};
+}
 async function githubData(reader, target) {
 	const result = await reader.read({
 		kind: "github",
@@ -21646,6 +21671,15 @@ async function githubData(reader, target) {
 	});
 	requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
 	return result.data;
+}
+/** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
+async function githubAnswer(reader, target, answer) {
+	try {
+		return await githubData(reader, target);
+	} catch (error) {
+		if (upstreamFailureReason(error) === "missing") throw new AnsweredFailure("missing", answer);
+		throw error;
+	}
 }
 async function publicRepository(repository, reader) {
 	const data = await githubData(reader, {
@@ -21731,14 +21765,15 @@ function invalidUrl(error) {
 async function resolveUpstreamRef(repository, ref, reader) {
 	if (ref.startsWith("tags/") && reader.existence?.get(existenceKey(repository, ref.slice(5))) === "absent") return {
 		status: "unavailable",
-		reason: "missing"
+		reason: "missing",
+		absent: true
 	};
 	try {
-		const data = await githubData(reader, {
+		const data = await githubAnswer(reader, {
 			repository,
 			resource: "ref",
 			ref
-		});
+		}, "no_tag");
 		requireUpstream(data.ref === "refs/" + ref && isPlainObject(data.object), "conflict");
 		let object = data.object;
 		const seen = /* @__PURE__ */ new Set();
@@ -21765,7 +21800,8 @@ async function resolveUpstreamRef(repository, ref, reader) {
 	} catch (error) {
 		return {
 			status: "unavailable",
-			reason: upstreamFailureReason(error)
+			reason: upstreamFailureReason(error),
+			...error instanceof AnsweredFailure ? { absent: true } : {}
 		};
 	}
 }
@@ -21796,7 +21832,14 @@ function verifyContents(data, bytes) {
 	requireUpstream(data.sha === hash && (data.size === void 0 || data.size === bytes.length), "conflict");
 }
 async function packageManifest(target, repo, sha, reader) {
-	const bytes = await immutableContents(repo, sha, target.ecosystem === "npm" ? "package.json" : "pyproject.toml", reader);
+	const path = target.ecosystem === "npm" ? "package.json" : "pyproject.toml";
+	let bytes;
+	try {
+		bytes = await immutableContents(repo, sha, path, reader);
+	} catch (error) {
+		if (upstreamFailureReason(error) === "missing") throw otherPackage("missing");
+		throw error;
+	}
 	if (target.ecosystem === "npm") return upstreamCopy(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), reader.limits);
 	const n = reader.limits.maxJsonEntries;
 	const parsed = readToml(bytes, {
@@ -21813,15 +21856,16 @@ async function packageManifest(target, repo, sha, reader) {
 	requireUpstream(parsed.kind === "parsed", parsed.kind === "unavailable" ? parsed.reason : "malformed");
 	return parsed.value.project;
 }
+const otherPackage = (reason) => new AnsweredFailure(reason, "other_package");
 async function packageCorrespondence(target, repo, sha, reader) {
 	const manifest = await packageManifest(target, repo, sha, reader);
-	requireUpstream(isPlainObject(manifest) && typeof manifest.name === "string", "unsupported");
-	requireUpstream(typeof manifest.version === "string", "unsupported");
-	const name = target.ecosystem === "uv" ? manifest.name.toLowerCase().replace(/[-_.]+/gu, "-") : manifest.name;
-	requireUpstream(name === target.name && manifest.version === target.version, "conflict");
+	if (!isPlainObject(manifest) || typeof manifest.name !== "string") throw otherPackage("unsupported");
+	if (typeof manifest.version !== "string") throw otherPackage("unsupported");
+	if ((target.ecosystem === "uv" ? manifest.name.toLowerCase().replace(/[-_.]+/gu, "-") : manifest.name) !== target.name || manifest.version !== target.version) throw otherPackage("conflict");
 }
 function releaseIdentity(data, repository, tag) {
 	requireUpstream(Number.isSafeInteger(data.id) && Number(data.id) > 0 && data.tag_name === tag, "conflict");
+	if (data.draft === true) throw new AnsweredFailure("missing", "no_notes");
 	requireUpstream(data.draft === false && upstreamText(data.published_at) && Number.isFinite(Date.parse(data.published_at)), "missing");
 	const url = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag);
 	requireUpstream(typeof data.html_url === "string", "conflict");
@@ -21834,35 +21878,54 @@ function releaseIdentity(data, repository, tag) {
 }
 function releaseDocument(data, repository, tag) {
 	const identity = releaseIdentity(data, repository, tag);
-	requireUpstream(typeof data.body === "string" && data.body.trim().length > 0, "missing");
+	if (data.body === null || typeof data.body === "string" && !data.body.trim()) throw new AnsweredFailure("missing", "no_notes");
+	requireUpstream(typeof data.body === "string", "missing");
 	return {
 		kind: "release",
 		...identity,
 		text: data.body
 	};
 }
+/** A tag's commit, or the failure its read ended with. */
+async function tagCommit(repository, tag, reader) {
+	const resolved = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+	if (resolved.status === "available") return resolved;
+	throw resolved.absent ? new AnsweredFailure(resolved.reason, "no_tag") : new UpstreamFailure(resolved.reason);
+}
+/** Whether the tag, read again, still leads to the commit it was proven at. */
+async function unmoved(repository, tag, sha, reader) {
+	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader);
+	return again.status === "available" && again.sha === sha;
+}
 async function targetAtTag(target, repo, tag, reader) {
-	const resolved = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-	requireUpstream(resolved.status === "available", resolved.status === "unavailable" ? resolved.reason : "unknown");
+	const resolved = await tagCommit(repo.repository, tag, reader);
 	await packageCorrespondence(target, repo, resolved.sha, reader);
-	const document = releaseDocument(await githubData(reader, {
-		repository: repo.repository,
-		resource: "release",
-		ref: tag
-	}), repo.repository, tag);
-	const recheck = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-	requireUpstream(recheck.status === "available" && recheck.sha === resolved.sha, "conflict");
+	const still = () => unmoved(repo.repository, tag, resolved.sha, reader);
+	let document;
+	try {
+		document = releaseDocument(await githubAnswer(reader, {
+			repository: repo.repository,
+			resource: "release",
+			ref: tag
+		}, "no_notes"), repo.repository, tag);
+	} catch (error) {
+		if (!(error instanceof AnsweredFailure)) throw error;
+		throw await still() ? new AnsweredFailure(error.reason, error.answer, resolved.sha) : new UpstreamFailure(error.reason);
+	}
+	requireUpstream(await still(), "conflict");
 	return {
 		document,
 		resolved
 	};
 }
 async function collectTargetRelease(target, reader) {
+	const tags = [];
 	const result = {
 		status: "unavailable",
 		reasons: [],
 		sources: [],
-		attempts: []
+		attempts: [],
+		tags
 	};
 	try {
 		const repo = repositoryCandidate(target.metadata);
@@ -21881,6 +21944,11 @@ async function collectTargetRelease(target, reader) {
 						from: null,
 						to: target.version
 					}
+				});
+				tags.push({
+					tag,
+					outcome: "notes",
+					sha: resolved.sha
 				});
 				result.head = {
 					sha: resolved.sha,
@@ -21901,6 +21969,7 @@ async function collectTargetRelease(target, reader) {
 				return result;
 			} catch (error) {
 				const reason = upstreamFailureReason(error);
+				tags.push(failedTag(tag, error));
 				result.reasons.push(reason);
 				result.attempts.push({
 					stage: "release",
@@ -22149,31 +22218,56 @@ async function collectExactComparison(repository, base, head, reader) {
 function strongerFailure(previous, next) {
 	return next === "missing" ? previous : next;
 }
-async function resolvePackageVersion(target, repo, reader) {
-	const candidates = packageTags(target, repo);
+/** The first tag proven for this version, every tag read up to it, and why none was proven. */
+async function packageVersionTags(target, repo, reader) {
+	const tags = [];
 	let failure = "missing";
-	for (const [index, tag] of candidates.entries()) {
-		requireUpstream(index < reader.limits.maxTagCandidates, "budget");
-		const resolved = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-		if (resolved.status !== "available") {
-			failure = strongerFailure(failure, resolved.reason);
-			continue;
+	for (const [index, tag] of packageTags(target, repo).entries()) {
+		if (index >= reader.limits.maxTagCandidates) {
+			tags.push({
+				tag,
+				outcome: "failed",
+				sha: null
+			});
+			return {
+				proven: null,
+				tags,
+				failure: "budget"
+			};
 		}
 		try {
-			await packageCorrespondence(target, repo, resolved.sha, reader);
-			const check = await resolveUpstreamRef(repo.repository, "tags/" + tag, reader);
-			requireUpstream(check.status === "available" && check.sha === resolved.sha, "conflict");
+			const { sha } = await tagCommit(repo.repository, tag, reader);
+			await packageCorrespondence(target, repo, sha, reader);
+			requireUpstream(await unmoved(repo.repository, tag, sha, reader), "conflict");
+			tags.push({
+				tag,
+				outcome: "proven",
+				sha
+			});
+			return {
+				proven: {
+					sha,
+					value: target.version,
+					ref: tag
+				},
+				tags,
+				failure
+			};
 		} catch (error) {
+			tags.push(failedTag(tag, error));
 			failure = strongerFailure(failure, upstreamFailureReason(error));
-			continue;
 		}
-		return {
-			sha: resolved.sha,
-			value: target.version,
-			ref: tag
-		};
 	}
-	throw new UpstreamFailure(failure);
+	return {
+		proven: null,
+		tags,
+		failure
+	};
+}
+async function resolvePackageVersion(target, repo, reader) {
+	const { proven, failure } = await packageVersionTags(target, repo, reader);
+	if (!proven) throw new UpstreamFailure(failure);
+	return proven;
 }
 function packageTags(target, repo) {
 	return repo.directory ? [target.name + "@" + target.version] : ["v" + target.version, target.version];

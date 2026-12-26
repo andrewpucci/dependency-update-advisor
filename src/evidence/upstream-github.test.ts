@@ -16,6 +16,7 @@ import {
   resolveUpstreamRef,
   collectExactComparison,
   collectPackageComparison,
+  packageVersionTags,
   resolvePackageVersion,
   packageTagCandidates,
   packageTags,
@@ -225,6 +226,233 @@ test.each([{ body: '' }, { draft: true }, { tag_name: 'v9.0.0' }])(
     f.reader.close();
   },
 );
+
+describe('what each checked tag proved', () => {
+  const tagRef = (object: object) => ({ ref: 'refs/tags/v2.0.0', object });
+  const release = (override: object) => ({
+    '/releases/tags/v2.0.0': {
+      id: 1,
+      tag_name: 'v2.0.0',
+      draft: false,
+      published_at: '2026-10-01T00:00:00Z',
+      html_url: 'https://github.com/fixture/orbit/releases/tag/v2.0.0',
+      name: 'Orbit 2.0.0',
+      body: 'Notes',
+      ...override,
+    },
+  });
+  /** The tag's second read, after the release, leads somewhere else or is refused. */
+  const recheck = (second: () => Response) => {
+    let reads = 0;
+    return {
+      '/git/ref/tags/v2.0.0': () =>
+        ++reads > 1 ? second() : Response.json(tagRef({ type: 'commit', sha })),
+    };
+  };
+  const moved = () => Response.json(tagRef({ type: 'commit', sha: 'b'.repeat(40) }));
+  const refused = (status: number, headers = {}) => Response.json({}, { status, headers });
+  const manifest = '/contents/package.json';
+  const missing = () => refused(404);
+  const outcomes = async (
+    overrides: Record<string, unknown>,
+    readerLimits: Record<string, unknown> = {},
+    deps: Partial<UpstreamDependencies> = {},
+    wanted: Parameters<typeof collectTargetRelease>[0] = target,
+  ) => {
+    const f = setup(overrides, readerLimits, deps);
+    const { tags } = await collectTargetRelease(wanted, f.reader);
+    f.reader.close();
+    return tags?.map(({ tag, outcome }) => [tag, outcome]);
+  };
+
+  test('notes, and no tag for a tag GitHub answers 404 for', async () => {
+    expect(await outcomes({})).toEqual([['v2.0.0', 'notes']]);
+    expect(await outcomes({ '/git/ref/tags/v2.0.0': missing })).toEqual([
+      ['v2.0.0', 'no_tag'],
+      ['2.0.0', 'no_tag'],
+    ]);
+  });
+
+  test.each([
+    ['a manifest GitHub answers 404 for', { [manifest]: missing }],
+    ['a manifest without a name', { [manifest]: file({ version: '2.0.0' }) }],
+    ['a manifest without a version', { [manifest]: file({ name: 'orbit' }) }],
+    ['another name', { [manifest]: file({ name: 'comet', version: '2.0.0' }) }],
+    ['another version', { [manifest]: file({ name: 'orbit', version: '1.9.0' }) }],
+  ])('%s is another package', async (_, overrides) => {
+    expect((await outcomes(overrides))?.[0]).toEqual(['v2.0.0', 'other_package']);
+  });
+
+  test('a Python project without a fixed version is another package', async () => {
+    const text = Buffer.from('[project]\nname = "orbit"\ndynamic = ["version"]\n');
+    const pyproject = {
+      type: 'file',
+      encoding: 'base64',
+      content: text.toString('base64'),
+      sha: createHash('sha1')
+        .update('blob ' + text.length + '\0')
+        .update(text)
+        .digest('hex'),
+    };
+    const uv = {
+      ...target,
+      ecosystem: 'uv' as const,
+      metadata: { project_urls: { Source: 'https://github.com/fixture/orbit' } },
+    };
+    expect((await outcomes({ '/contents/pyproject.toml': pyproject }, {}, {}, uv))?.[0]).toEqual([
+      'v2.0.0',
+      'other_package',
+    ]);
+  });
+
+  test.each([
+    ['a release GitHub answers 404 for', { '/releases/tags/v2.0.0': missing }],
+    ['a draft', release({ draft: true })],
+    ['a release with an empty body', release({ body: '' })],
+    ['a release with a blank body', release({ body: ' \n' })],
+    ['a release with a null body', release({ body: null })],
+  ])('%s has no notes, after the tag is read again', async (_, overrides) => {
+    expect((await outcomes(overrides))?.[0]).toEqual(['v2.0.0', 'no_notes']);
+    for (const second of [moved, () => refused(500), missing])
+      expect((await outcomes({ ...overrides, ...recheck(second) }))?.[0]).toEqual([
+        'v2.0.0',
+        'failed',
+      ]);
+  });
+
+  test('the reasons of a missing release stay the same when its tag moved', async () => {
+    const f = setup({ '/releases/tags/v2.0.0': missing, ...recheck(moved) });
+    const result = await collectTargetRelease(target, f.reader);
+    expect(result).toMatchObject({ status: 'unavailable', reasons: ['missing'], sources: [] });
+    f.reader.close();
+  });
+
+  const reads: [string, string][] = [
+    ['tag', '/git/ref/tags/v2.0.0'],
+    ['manifest', manifest],
+    ['release', '/releases/tags/v2.0.0'],
+  ];
+  const refusals: [string, () => unknown][] = [
+    ['a server error', () => refused(500)],
+    ['a rate limit', () => refused(429)],
+    ['a refused permission', () => refused(401)],
+    ['a redirect', () => refused(301)],
+    ['a body that is not JSON', () => new Response('<html>')],
+    ['unexpected JSON', () => ({ surprise: true })],
+    [
+      'a response too large to read',
+      () => ({ ...release({ body: 'x'.repeat(limits.maxResponseBytes) }) }),
+    ],
+  ];
+  test.each(
+    reads.flatMap(([read, path]) =>
+      refusals.map(([what, answer]): [string, string, string, () => unknown] => [
+        what,
+        read,
+        path,
+        answer,
+      ]),
+    ),
+  )('%s for the %s read is failed', async (_, __, path, answer) => {
+    expect((await outcomes({ [path]: answer }))?.[0]).toEqual(['v2.0.0', 'failed']);
+  });
+
+  test.each(reads)('a timeout of the %s read is failed', async (_, path) => {
+    const timedOut = () => {
+      throw new DOMException('timed out', 'TimeoutError');
+    };
+    expect((await outcomes({ [path]: timedOut }))?.[0]).toEqual(['v2.0.0', 'failed']);
+  });
+
+  test.each([
+    ['tag', 1],
+    ['manifest', 2],
+    ['release', 3],
+    ['tag again', 4],
+  ])('a spent budget at the %s read is failed', async (_, maxRequests) => {
+    expect((await outcomes({}, { maxRequests }))?.[0]).toEqual(['v2.0.0', 'failed']);
+  });
+
+  test.each([
+    [
+      'a 404 for the object behind an annotated tag',
+      { '/git/ref/tags/v2.0.0': tagRef({ type: 'tag', sha }) },
+    ],
+    ['a manifest that does not match its hash', { [manifest]: { ...file({}), sha } }],
+    [
+      'a manifest that is not JSON',
+      {
+        [manifest]: {
+          type: 'file',
+          encoding: 'base64',
+          content: Buffer.from('{').toString('base64'),
+          sha: createHash('sha1').update('blob 1\0{').digest('hex'),
+        },
+      },
+    ],
+    [
+      'a manifest too large for GitHub to return',
+      { [manifest]: { type: 'file', encoding: 'none' } },
+    ],
+    ['a release for another tag', release({ tag_name: 'v9.0.0' })],
+    [
+      'a release at another address',
+      release({ html_url: 'https://github.com/a/b/releases/tag/x' }),
+    ],
+    ['a published release without a date', release({ published_at: null })],
+    ['a release whose body is not text', release({ body: 7 })],
+    ['a moved tag', recheck(moved)],
+  ])('%s is failed', async (_, overrides) => {
+    expect((await outcomes(overrides))?.[0]).toEqual(['v2.0.0', 'failed']);
+  });
+
+  test('a tag past the candidate cap is failed, not absent', async () => {
+    expect(await outcomes({ '/git/ref/tags/v2.0.0': missing }, { maxTagCandidates: 1 })).toEqual([
+      ['v2.0.0', 'no_tag'],
+      ['2.0.0', 'failed'],
+    ]);
+  });
+
+  test('a batched absent answer is no tag only in a repository just read as public', async () => {
+    const existence = (): TagExistenceMap =>
+      new Map(['v2.0.0', '2.0.0'].map((tag) => [JSON.stringify(['fixture/orbit', tag]), 'absent']));
+    expect(await outcomes({}, {}, { existence: existence() })).toEqual([
+      ['v2.0.0', 'no_tag'],
+      ['2.0.0', 'no_tag'],
+    ]);
+    for (const repository of [missing, { full_name: 'fixture/orbit', private: true }])
+      expect(await outcomes({ '': repository }, {}, { existence: existence() })).toEqual([]);
+  });
+
+  test('every tag keeps its own outcome', async () => {
+    const bare = 'b'.repeat(40);
+    const both = {
+      '/git/ref/tags/2.0.0': { ref: 'refs/tags/2.0.0', object: { type: 'commit', sha: bare } },
+    };
+    expect(await outcomes({ ...both, '/git/ref/tags/v2.0.0': () => refused(500) })).toEqual([
+      ['v2.0.0', 'failed'],
+      ['2.0.0', 'no_notes'],
+    ]);
+  });
+
+  test('a version is resolved with the outcome of every tag it read', async () => {
+    const repo = { repository: 'fixture/orbit', directory: '' };
+    const read = async (overrides: Record<string, unknown>) => {
+      const f = setup(overrides);
+      const { proven, tags } = await packageVersionTags(target, repo, f.reader);
+      f.reader.close();
+      return [proven?.ref ?? null, tags.map((t) => t.outcome)];
+    };
+    expect(await read({})).toEqual(['v2.0.0', ['proven']]);
+    expect(await read({ '/git/ref/tags/v2.0.0': missing })).toEqual([null, ['no_tag', 'no_tag']]);
+    expect(await read({ [manifest]: missing })).toEqual([null, ['other_package', 'no_tag']]);
+    expect(await read(recheck(moved))).toEqual([null, ['failed', 'no_tag']]);
+    expect(await read({ '/git/ref/tags/v2.0.0': () => refused(500) })).toEqual([
+      null,
+      ['failed', 'no_tag'],
+    ]);
+  });
+});
 
 test('complete comparison retains exact direction and reviewed commits', async () => {
   const base = 'c'.repeat(40);
@@ -1155,6 +1383,7 @@ describe('settling tag existence pairs answers by candidate, never by position',
     expect(await resolveUpstreamRef('FIXTURE/orbit', 'tags/v2.0.0', reader)).toEqual({
       status: 'unavailable',
       reason: 'missing',
+      absent: true,
     });
     expect(calls).toEqual([]);
     reader.close();
