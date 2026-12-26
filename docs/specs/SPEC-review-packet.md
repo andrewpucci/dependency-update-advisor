@@ -217,7 +217,13 @@ vulnerability, and
 malware evidence, plus install-script metadata for npm, under the
 [C3 evidence rules](SPEC-advisory-policy.md#1-classify-evidence-before-matching-rules).
 Each category has status `available`, `partial`, or `unavailable`, source IDs,
-and fixed reasons when incomplete. A failed lookup may omit a URL, but cannot
+and fixed reasons when incomplete. The upstream entry of a resolved npm or uv
+change may also carry a `disposition`: `reviewed`, `clipped`, `limited`,
+`unlinked`, `none`, or `failed`
+([Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
+rule 1). `reviewed` goes with `available` and only with it. A missing
+disposition means `failed`, and T4 rejects one anywhere else. The model isn't
+shown it. A failed lookup may omit a URL, but cannot
 claim successful evidence or zero findings. `group_backed` is reserved for
 T5's proven grouping; a collector packet cannot assert that grouping itself.
 T5 maps these category records onto C3's `EvidenceSource` shape, including

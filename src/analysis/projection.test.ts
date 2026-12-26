@@ -46,6 +46,33 @@ test('projects actual mixed collector units with short aliases and independent c
   expect(Object.isFrozen(batch.request.messages)).toBe(true);
 });
 
+test('the request is the same with and without an upstream disposition', async () => {
+  const { input, scenario } = await analysisScenario();
+  const request = (disposed: boolean) => {
+    const candidate = structuredClone(input.inventory.packet) as unknown as {
+      changes: { ecosystem: string; evidence: Record<string, Record<string, unknown>> }[];
+    };
+    let entries = 0;
+    for (const { ecosystem, evidence } of candidate.changes) {
+      if (ecosystem === 'actions' || !evidence.upstream) continue;
+      delete evidence.upstream.disposition;
+      if (!disposed) continue;
+      entries += 1;
+      evidence.upstream.disposition =
+        evidence.upstream.status === 'available' ? 'reviewed' : 'unlinked';
+    }
+    const result = validateReviewPacket(candidate, scenario.fixture.expected);
+    if (!result.ok) throw new Error('fixture packet rejected');
+    const inventory = formDecisionUnits(result.packet);
+    const prepared = prepareAnalysisBatch({ ...input, inventory, limits: analysisLimits() });
+    if (prepared.kind !== 'prepared') throw new Error('preparation');
+    return { entries, text: JSON.stringify(prepared.batch.request) };
+  };
+  const disposed = request(true);
+  expect(disposed.entries).toBeGreaterThan(0);
+  expect(disposed.text).toBe(request(false).text);
+});
+
 test('shortens multibyte upstream text without changing source identity or other evidence', async () => {
   const { input, scenario } = await analysisScenario();
   const candidate = {

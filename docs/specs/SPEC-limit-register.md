@@ -577,7 +577,8 @@ is a structural floor, not demand.
   an update with both sides and only its required evidence categories, each
   unavailable for every reason. Every id, path, version and identity is at
   `limit:packet.idCodeUnits` or `limit:packet.identityBytes`, and so are the
-  binding's strings.
+  binding's strings. Since #607 an npm or uv change also carries the longest
+  upstream disposition an unavailable entry admits.
 - The uv shape binds, at about 20.9 MB: its extras and groups each hold
   `limit:packet.listEntries` names. For context, the npm shape is about
   5.3 MB and the Actions shape about 4.2 MB. The proposal's estimate of 1 to
@@ -3543,6 +3544,15 @@ above 162 and the J2 test above 172.
     W2 retained caps it doesn't; the consumer lowers the share.
   - This is a conflict with section 5 that the maintainer accepts by
     approving this amendment, and K6 amends section 5 to name it.
+  - Amended 2026-12-25
+    ([#607](https://github.com/andrewpucci/dependency-update-advisor/issues/607),
+    approved by the maintainer the same day): the packet now also carries each
+    npm and uv change's upstream disposition. That adds 25 bytes a change to
+    `limit:packet.floorBytes`, so the joint maximum's drop for such a consumer
+    is 78,056 bytes instead of 76,343. A byte share at the old maximum still
+    fails with `limits`, now on `limit:packet.changesMax`. The highest
+    completion tokens fall by one more token, and the highest evidence
+    deadline by 7 ms more. No default or formula changes.
 - **The decision digest on PRs of about 145 to 160 units.** The #412 replay's
   required body was 63,477 code units for 105 units, about 605 a unit. At that
   rate the normal comment passes `limit:comment.maxBodyCodeUnits` at about 144
