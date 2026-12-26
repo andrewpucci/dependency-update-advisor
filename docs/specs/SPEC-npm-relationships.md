@@ -163,10 +163,11 @@ between anchors and must not cause exponential path enumeration.
    reason and next action. Keep more specific N2 observations attributable
    through bounded informational findings citing the immutable files. An orphan
    means no supported path was found; label it unproven when the graph search
-   was incomplete. When a search that finished its work met an overridden edge
-   and found no path, say so; do not report a spent budget. Ambiguity alone is
-   not a required-research gap; an independently complete assessment may resolve
-   a standalone unit.
+   was incomplete. When every search for the member finished and one met an
+   overridden edge without finding a path, say so; do not report a spent budget
+   (wording approved by the maintainer on 2026-12-25). Ambiguity alone is not a
+   required-research gap; an independently complete assessment may resolve a
+   standalone unit.
 
 Grouping changes decision counts, never change counts. Each input change must
 reach exactly one T5 unit. Findings and research requirements remain attached

@@ -584,7 +584,7 @@ both read 2026-12-24.
   through an overridden edge, the group's note says sharing is unknown. This
   holds with one changed direct dependency and with two.
 - A member left standalone because of an overridden edge isn't reported as a
-  spent budget, which is the reason given today for any unfinished traversal.
+  spent budget, which was the reason given for any unfinished traversal.
 
 ### Evidence
 

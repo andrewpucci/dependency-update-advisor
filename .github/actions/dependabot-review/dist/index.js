@@ -34193,7 +34193,6 @@ function noReach(candidates, claim, present) {
 	const closures = candidates.flatMap((c) => c.closures[claim] ?? []);
 	if (closures.some((c) => c.exhausted)) return "budget";
 	if (closures.some((c) => c.overridden)) return "overridden_edge";
-	if (closures.some((c) => c.limit)) return "budget";
 	return "missing_relationship";
 }
 function multiAnchor$1(member, candidates, present) {

@@ -1471,6 +1471,79 @@ test('an override the search never meets does not explain a missing path', async
   expect(detail).not.toContain('an npm override applies');
 });
 
+test('a path found past an overridden edge still groups the member', async () => {
+  const input = await onBothSides(
+    {
+      'node_modules/aaa': pkg('1.0.0'),
+      'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }),
+    },
+    { anchor: '^1' },
+    { anchor: { dependencies: { aaa: '^1', mid: '^1' } } },
+  );
+  const graph = inventoryGraph(overriding(input, 'aaa'));
+  expect(graph.relationships).toHaveLength(1);
+  expect(detailsFor(graph, 'child')).toBe('');
+});
+
+test('an overridden edge deep in the only search is still named', async () => {
+  const input = await onBothSides(
+    {
+      'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }),
+      'node_modules/zed': pkg('1.0.0'),
+    },
+    { anchor: '^1' },
+    { anchor: { dependencies: { mid: '^1', zed: '^1' } } },
+  );
+  expect(detailsFor(inventoryGraph(overriding(input, 'child')), 'child')).toContain(
+    'an npm override applies',
+  );
+});
+
+test.each([
+  ['a peer edge', { peerDependencies: { child: '^1' } }],
+  ['an unsupported specifier', { dependencies: { child: 'github:a/b' } }],
+])('%s is blamed on neither an override nor a spent budget', async (_, edge) => {
+  for (const [dependencies, changed] of [
+    [{ anchor: '^1' }, { anchor: edge }],
+    [
+      { anchor: '^1', other: '^1' },
+      { anchor: edge, other: {} },
+    ],
+  ] as [Record<string, string>, Record<string, object>][]) {
+    const input = await onBothSides({}, dependencies, changed);
+    const detail = detailsFor(inventoryGraph(overriding(input, 'unrelated')), 'child');
+    expect(detail).toContain('No supported immutable path');
+    expect(detail).not.toMatch(/npm override applies|budget/u);
+  }
+});
+
+test('the only search says it spent its budget, even past an overridden edge', async () => {
+  const chain = Object.fromEntries(
+    Array.from({ length: 8 }, (_, i) => [
+      `node_modules/m${i}`,
+      pkg('1.0.0', i < 7 ? { dependencies: { [`m${i + 1}`]: '^1' } } : {}),
+    ]),
+  );
+  const input = overriding(
+    await onBothSides(
+      chain,
+      { anchor: '^1' },
+      { anchor: { dependencies: { child: '^1', m0: '^1' } } },
+    ),
+    'child',
+  );
+  const seen = new Set<string>();
+  for (let maxGraphWork = 1; maxGraphWork < 3000; maxGraphWork++) {
+    const graph = proveNpmRelationships({ ...input, limits: { ...limits, maxGraphWork } });
+    if (graph.kind === 'inventory') seen.add(detailsFor(graph, 'child'));
+  }
+  // Cut short, the search names its budget; finished, the override. Nothing in between.
+  expect([...seen]).toEqual([
+    expect.stringContaining('budget was exhausted'),
+    expect.stringContaining('an npm override applies'),
+  ]);
+});
+
 test('a search that spends its budget says so, even past an overridden edge', async () => {
   const input = overriding(
     await onBothSides(
