@@ -1166,14 +1166,14 @@ test('a uv change whose advisory and malware lookups pass the former ceilings co
   // time, two per member, so advisory needs 80 OSV queries plus the npm batches and the Action's
   // lookups. That is above the former ceiling of 80 and under the ceiling of 221 the evidence
   // deadline derives. Malware takes a pip discovery batch and a versioned query per member, past
-  // the former malware ceiling of 40 and under the ceiling of 256 (#467).
+  // the former malware ceiling of 40 and under its ceiling of two requests per change (#467).
   const { fixture, packet } = await scenario({ uvDirect: 19, uvChildren: 20 });
   const uv = packet.changes.filter((c) => c.ecosystem === 'uv' && !('basis' in c));
   expect(uv).toHaveLength(40);
   const share = researchShares(researchShareUnits(packet.changes)).advisory.maxRequests;
   const ceiling = evidenceReadAllocation().advisory.maxRequests;
   expect(ceiling).toBe(221);
-  expect(evidenceReadAllocation().signals.readers.malware.maxRequests).toBe(256);
+  expect(evidenceReadAllocation().signals.readers.malware.maxRequests).toBe(320);
   let stage = 'none';
   let advisory = 0;
   let malware = 0;

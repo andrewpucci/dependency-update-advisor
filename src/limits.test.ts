@@ -540,7 +540,7 @@ test('the #413 category rule moves the fixed request and the limits derived from
 
 test('derived packet bounds keep their formulas and the values the analysis caps give', () => {
   const cases: [LimitId, LimitId[], number, number][] = [
-    ['packet.relationships', ['packet.changes'], 2 * limit('packet.changes'), 256],
+    ['packet.relationships', ['packet.changes'], 2 * limit('packet.changes'), 320],
     [
       'packet.textBytes',
       ['analysis.unitBytes', 'packet.listEntries'],
@@ -1510,7 +1510,7 @@ test('the analysis settings are bounded by the change limit, the calls it needs 
   expect(limitEntry('analysis.maxCalls').configurable).toMatchObject({
     maximum: 'analysis.maxCallsMax',
   });
-  expect(limit('analysis.maxCallsMax')).toBe(240);
+  expect(limit('analysis.maxCallsMax')).toBe(300);
   expect(limitEntry('analysis.requestTimeoutMs').configurable).toMatchObject({
     maximum: 'job.maxAnalysisTimeMs',
   });
@@ -1607,7 +1607,9 @@ test('the change maximum is the largest setting at which packet.bytes holds its 
   const maximum = limit('packet.changesMax');
   expect(maximum).toBeGreaterThanOrEqual(LEAST_CHANGE_MAXIMUM);
   expect(maximum).toBeLessThanOrEqual(limit('runner.unitExpansionMaxChanges'));
-  expect(limit('packet.changes')).toBe(128);
+  // Raising the default from 128 left it where it was (Change Default Amendment, #583).
+  expect(maximum).toBe(558);
+  expect(limit('packet.changes')).toBe(160);
   expect(limitEntry('packet.changes').configurable).toMatchObject({
     maximum: 'packet.changesMax',
   });
@@ -1669,7 +1671,7 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // Each heap maximum is the largest value at which the packet cap holds the floor, and one more
   // takes it below the floor.
   const cases: [LimitId, LimitId, number][] = [
-    ['analysis.maxConcurrentCalls', 'analysis.maxConcurrentCallsMax', 8],
+    ['analysis.maxConcurrentCalls', 'analysis.maxConcurrentCallsMax', 7],
     // 71,091 before the 25,000,001-byte event buffer was counted off heap (L11, item 11), 70,807
     // before its decoded text was (the item 11 review follow-up), and 70,535 beside the smallest
     // valid packet (27,052 bytes) rather than the largest required-only one (the A1 follow-up),
@@ -1677,8 +1679,8 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     // 66,965 before the structural series joined the expansion fit (the D1(b) review, S1), and
     // 66,951 before the publish-time share left the retained state (#480), and 66,975 before the
     // runtime baseline was re-measured (2026-11-30), and 66,765 before G1 counted the watch response
-    // and a comment-list response in the heap (#282).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 66_679],
+    // and a comment-list response in the heap (#282), and 66,679 at a change default of 128 (#583).
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 65_238],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1687,13 +1689,14 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     expect(at(id, value).get('packet.bytes')?.value, id).toBeGreaterThanOrEqual(floor);
     expect(at(id, value + 1).get('packet.bytes')?.value, id).toBeLessThan(floor);
   }
-  // At 8 calls the packet cap is 21,123,202 bytes (21,564,707 before G1 counted the supersession
+  // At 8 calls the packet cap is 18,583,296 bytes, under the floor. At a change default of 128 (#583)
+  // it was 21,123,202, over that floor (21,564,707 before G1 counted the supersession
   // watch response and a comment-list response in the heap, #282, 22,496,261 while the snapshot blob cap was
   // 1 MiB, L11 area 2, 22,551,449 before the expansion was measured against the change count,
   // L11 exit D1(b), 22,510,742 before the structural series joined the fit, 22,447,719 before
   // the publish-time share left the retained state, #480, and 22,502,907 before the runtime
-  // baseline was re-measured, 2026-11-30); at 9 it is negative.
-  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(21_123_202);
+  // baseline was re-measured, 2026-11-30).
+  expect(at('analysis.maxConcurrentCalls', 8).get('packet.bytes')?.value).toBe(18_583_296);
   // The concurrency maximum never passes the calls a run may make.
   expect(limit('analysis.maxConcurrentCallsMax')).toBeLessThanOrEqual(limit('analysis.maxCalls'));
   // The token maximum never passes the Q14(a) bound, the context less the smallest request.
@@ -1720,7 +1723,8 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // baseline re-measured on 2026-11-30 takes 648,918 (from 107,489,374). The workflow parse peak
   // confirmed by 20 runs on the CI runner (2026-12-13) takes 48,235 (from 106,840,456). G1's
   // supersession watch response and comment-list response (#282) take 305,373 (from 106,792,221).
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(106_486_848);
+  // The change default of 160 (#583) takes 4,549,348 (from 106,486,848).
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(101_937_500);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);
@@ -2011,8 +2015,9 @@ test('the publish-time reader stays within the work cap CPU on every probed shap
   }
   // By hand (H6): the bound is 2,280.4 ms at the defaults and 4,683.5 ms at the longest deadline
   // (4,640.6 before G1's 21-minute default and publication reserve, #282); the costliest shape is
-  // surrogate pairs in small chunks, 1,748.8 ms on one read at the defaults and 3,679.9 ms on the
-  // most reads at the longest deadline (3,638.0 before G1).
+  // surrogate pairs in small chunks, 1,748.8 ms on one read at the defaults and 3,451.1 ms on the
+  // most reads at the longest deadline (3,638.0 before G1, and 3,679.9 at a change default of 128,
+  // #583, whose fewer reads left more of the work cap for their bodies).
   expect(limit('research.maxWork') * PUBLISH_TIME_UNIT_MS).toBeCloseTo(2280.4, 1);
   expect(6_895_073 * PUBLISH_TIME_UNIT_MS).toBeCloseTo(4683.5, 1);
   const small = (register: ReadonlyMap<string, { value: number }>) =>
@@ -2020,7 +2025,7 @@ test('the publish-time reader stays within the work cap CPU on every probed shap
   expect(small(REGISTER).one).toMatchObject({ stop: 'share', bytes: 44_697_205 });
   expect(small(REGISTER).one.cpuMs).toBeCloseTo(1748.8, 1);
   expect(small(longest).most.stop).toBe('work');
-  expect(small(longest).most.cpuMs).toBeCloseTo(3679.9, 0);
+  expect(small(longest).most.cpuMs).toBeCloseTo(3451.1, 0);
 });
 
 test('the publish-time reader at the work cap takes at most a quarter of the evidence deadline on a slower runner', () => {

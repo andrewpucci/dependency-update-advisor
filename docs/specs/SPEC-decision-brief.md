@@ -157,7 +157,7 @@ is a planning choice.
      A full review over `limit:github.stepSummary.maxBytes` still fails as
      `size`: the digest replaces only the comment, and the step summary has
      no fallback of its own. At the caps the escaped follow-ups alone reach
-     about 1.43 MB, above that limit, so the largest groups still fail
+     about 1.79 MB, above that limit, so the largest groups still fail
      closed.
 
 **Comment Capacity Amendment companion (approved for planning, 2026-11-16):**

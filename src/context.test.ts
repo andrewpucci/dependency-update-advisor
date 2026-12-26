@@ -1169,14 +1169,34 @@ test.each([
 test('the serialized context cap admits a context of exactly the cap and drops the fact one byte past it', async () => {
   const cap = limit('context.maxSourceContextBytes');
   const maxIdCodeUnits = limit('context.maxIdCodeUnits');
-  const count = limit('context.maxDependencies');
+  // The most dependencies with ids and names at their cap whose empty reservation fits.
+  const count = 149;
   const excerptCodeUnits = limit('context.maxSourceExcerptCodeUnits');
   const root = await fixture();
   // Every identity at its maximum: the widest empty context the collector reserves.
-  const dependencies = Array.from({ length: count }, (_, i) => ({
-    id: `unit-${i}`.padEnd(maxIdCodeUnits, 'x'),
-    name: `p${i}`.padEnd(maxIdCodeUnits, 'x'),
-  }));
+  const widest = (length: number) =>
+    Array.from({ length }, (_, i) => ({
+      id: `unit-${i}`.padEnd(maxIdCodeUnits, 'x'),
+      name: `p${i}`.padEnd(maxIdCodeUnits, 'x'),
+    }));
+  // One more is refused with budget before any content is read, as is the change default (K4, #583).
+  const refused = async (length: number) => {
+    const request = enabled(root);
+    request.dependencies = widest(length);
+    const open = vi.spyOn(fs, 'open');
+    try {
+      expect(await collectSourceContext(request), String(length)).toMatchObject({
+        ok: false,
+        error: { category: 'budget' },
+      });
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  };
+  await refused(count + 1);
+  await refused(limit('context.maxDependencies'));
+  let dependencies = widest(count);
   const line = (i: number, pad: number) =>
     `import "${dependencies[i].name}"; //${pad > 0 ? ' ' : ''}${'x'.repeat(Math.max(pad - 1, 0))}`;
   const maxPad = excerptCodeUnits - line(0, 0).length;
@@ -1203,14 +1223,12 @@ test('the serialized context cap admits a context of exactly the cap and drops t
   };
   const empty = await probe([]);
   expect(empty.result).toMatchObject({ ok: true });
-  // The reservation of the widest identities fits, so no input reaches the budget refusal before
-  // reading (src/context.ts:319) at the register values.
-  expect(empty.largest).toBe(103_717);
+  expect(empty.largest).toBe(120_685);
   expect(empty.largest).toBeLessThan(cap);
-  const one = await probe([0]);
-  const fact = one.largest - empty.largest;
-  const files = Math.floor((cap - empty.largest) / fact);
-  expect(files).toBeLessThanOrEqual(count);
+  // That leaves less room than one fact naming a widest dependency, so the dependencies the files
+  // name get short names, and their facts then fill the room to the byte.
+  const files = 4;
+  dependencies = dependencies.map((d, i) => (i < files ? { ...d, name: `p${i}` } : d));
   const short = await probe(Array.from({ length: files }, () => 0));
   let missing = cap - short.largest;
   const pads = Array.from({ length: files }, () => {

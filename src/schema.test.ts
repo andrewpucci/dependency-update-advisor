@@ -2178,7 +2178,7 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
     }),
   );
   // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
-  expect(bytes).toEqual({ npm: 4_231_491, actions: 3_355_071, uv: 16_708_676 });
+  expect(bytes).toEqual({ npm: 5_285_027, actions: 4_189_503, uv: 20_881_508 });
   expect(limit('packet.floorBytes')).toBe(bytes.uv);
   // One more change is past the change cap.
   const more = floorPacket(changes + 1, caps);

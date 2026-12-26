@@ -337,7 +337,7 @@
             "packetChanges": {
               "type": "integer",
               "minimum": 1,
-              "default": 128,
+              "default": 160,
               "description": "Register entry packet.changes (count); its hard bounds are evaluated at the file's settings."
             },
             "excerptCodeUnits": {

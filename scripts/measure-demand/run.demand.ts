@@ -44,7 +44,7 @@
  * `summarizeCorpus`). MEASURE_TARGETS_OUT is refused in corpus mode.
  *
  * Optional: MEASURE_SETTINGS (a JSON object of adopter settings by config field, for example
- * `{"limits.coverage.packetChanges": 160}`) measures as if the adopter's config set them: the run
+ * `{"limits.coverage.packetChanges": 256}`) measures as if the adopter's config set them: the run
  * refuses settings that break a production bound, as the config parser would, and builds the
  * register at them before MEASURE_SCALE lifts the read budget (see `measuredLimits`). A config the
  * run reads is checked together with them. Each report's `settings` field holds the settings asked
