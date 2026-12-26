@@ -1307,3 +1307,171 @@ test('limits.evidenceBytes.graphRetained below its default: optional proofs drop
     });
   });
 });
+
+/** The input with `names` as each root's overridden names, as N1 gives them for equal overrides. */
+function overriding(input: Awaited<ReturnType<typeof graphFixture>>, ...names: string[]) {
+  const roots = input.inventory.roots.map((root) => ({ ...root, overridden: names }));
+  return { ...input, inventory: { ...input.inventory, roots } };
+}
+const detailsFor = (graph: Graph, name: string) =>
+  graph.findings
+    .filter((f) => f.memberId === idOf(graph, name))
+    .map((f) => ('detail' in f ? f.detail : ''))
+    .join(' ');
+/** The same installed packages on both sides, beside each side's `anchor` and `child`. */
+const onBothSides = (
+  packages: Record<string, unknown>,
+  dependencies: Record<string, string>,
+  changed: Record<string, object> = {},
+) => {
+  const side = (version: string) => ({
+    ...packages,
+    ...Object.fromEntries(
+      Object.entries(changed).map(([name, extra]) => ['node_modules/' + name, pkg(version, extra)]),
+    ),
+  });
+  return graphFixture(side('1.1.0'), side('1.0.0'), dependencies);
+};
+
+test('an edge into an overridden package proves no relationship and keeps the exact version', async () => {
+  const input = await graphFixture();
+  expect(inventoryGraph(input).relationships).toHaveLength(1);
+  const graph = inventoryGraph(overriding(input, 'child'));
+  expect(graph.relationships).toEqual([]);
+  expect(graph.changes).toEqual(input.inventory.changes);
+  expect(graph.changes.find((c) => c.id === idOf(graph, 'child'))).toMatchObject({
+    from: { version: '1.0.0' },
+    to: { version: '1.1.0' },
+  });
+});
+
+test('an override matches an alias by its slot, not by the package behind it', async () => {
+  const slots = (version: string) => ({
+    'node_modules/anchor': pkg(version, { dependencies: { nick: 'npm:real@^1' } }),
+    'node_modules/nick': pkg(version, { name: 'real' }),
+    'node_modules/child': undefined,
+  });
+  const input = await graphFixture(slots('1.1.0'), slots('1.0.0'));
+  expect(inventoryGraph(overriding(input, 'nick')).relationships).toEqual([]);
+  expect(inventoryGraph(overriding(input, 'real')).relationships).toHaveLength(1);
+});
+
+test('an anchor whose closure has an overridden edge proves no absence, so nothing is grouped', async () => {
+  const input = await onBothSides(
+    { 'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }) },
+    { anchor: '^1', other: '^1' },
+    { anchor: { dependencies: { child: '^1' } }, other: { dependencies: { mid: '^1' } } },
+  );
+  const graph = inventoryGraph(overriding(input, 'mid'));
+  const [other, child] = [idOf(graph, 'other'), idOf(graph, 'child')];
+  expect(graph.reachability.filter((v) => v.outcome === 'unreachable')).toEqual([]);
+  expect(graph.reachability.filter((v) => v.anchorId === other)).toMatchObject([
+    { side: 'base', memberId: null, outcome: 'unsupported', reasons: ['unsupported'] },
+    { side: 'head', memberId: null, outcome: 'unsupported', reasons: ['unsupported'] },
+  ]);
+  const units = multiUnits(graph);
+  expect(units.every((u) => u.kind === 'standalone')).toBe(true);
+  expect(units.flatMap((u) => u.memberIds)).toContain(child);
+});
+
+test.each([
+  ['one changed direct dependency', false],
+  ['two changed direct dependencies', true],
+])('sharing through an overridden edge is unknown with %s', async (_, two) => {
+  const input = await onBothSides(
+    {
+      'node_modules/keeper': pkg('1.0.0', { dependencies: { mid: '^1' } }),
+      'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }),
+    },
+    { anchor: '^1', keeper: '^1', ...(two ? { other: '^1' } : {}) },
+    two ? { other: {} } : {},
+  );
+  const known = inventoryGraph(input);
+  expect(detailsFor(known, 'child')).toContain('also reachable from an unchanged direct');
+  const graph = inventoryGraph(overriding(input, 'mid'));
+  const group = multiUnits(graph).find((u) => u.kind === 'direct_group')!;
+  expect(group.memberIds).toContain(idOf(graph, 'child'));
+  expect(detailsFor(graph, 'child')).toContain('unknown whether an unchanged direct dependency');
+  expect(detailsFor(graph, 'child')).not.toContain('also reachable');
+});
+
+test('an overridden edge may lead to its slot whatever its own specifier asks for', async () => {
+  const input = await onBothSides(
+    {
+      'node_modules/keeper': pkg('1.0.0', { dependencies: { mid: 'github:example/mid' } }),
+      'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }),
+    },
+    { anchor: '^1', keeper: '^1' },
+  );
+  const graph = inventoryGraph(overriding(input, 'mid'));
+  expect(detailsFor(graph, 'child')).toContain('unknown whether an unchanged direct dependency');
+});
+
+test('an inventory that does not say what its overrides name is rejected', async () => {
+  const input = await graphFixture();
+  const roots = input.inventory.roots.map(({ root, base, head }) => ({ root, base, head }));
+  expect(proveNpmRelationships({ ...input, inventory: { ...input.inventory, roots } })).toEqual({
+    kind: 'invalid',
+  });
+});
+
+test('sharing stays unmentioned when no overridden edge can lead to the member', async () => {
+  const input = await onBothSides(
+    {
+      'node_modules/keeper': pkg('1.0.0', { dependencies: { mid: '^1' } }),
+      'node_modules/mid': pkg('1.0.0'),
+    },
+    { anchor: '^1', keeper: '^1' },
+  );
+  const graph = inventoryGraph(overriding(input, 'mid'));
+  expect(graph.relationships).toHaveLength(1);
+  expect(detailsFor(graph, 'child')).toBe('');
+});
+
+test('sharing is still known when a supported path reaches the member too', async () => {
+  const input = await onBothSides(
+    {
+      'node_modules/keeper': pkg('1.0.0', { dependencies: { mid: '^1', child: '^1' } }),
+      'node_modules/mid': pkg('1.0.0', { dependencies: { child: '^1' } }),
+    },
+    { anchor: '^1', keeper: '^1' },
+  );
+  const graph = inventoryGraph(overriding(input, 'mid'));
+  expect(detailsFor(graph, 'child')).toContain('also reachable from an unchanged direct');
+});
+
+test.each([
+  ['the only limit', {}],
+  // The first limit a search meets is the one its scope record names.
+  ['met after another limit', { peerDependencies: { absent: '^1' } }],
+])('a member an overridden edge leaves standalone is not a spent budget: %s', async (_, extra) => {
+  const input = await onBothSides(
+    {},
+    { anchor: '^1', other: '^1' },
+    { anchor: { dependencies: { child: '^1' }, ...extra }, other: {} },
+  );
+  const graph = inventoryGraph(overriding(input, 'child'));
+  expect(multiUnits(graph).every((u) => u.kind === 'standalone')).toBe(true);
+  expect(detailsFor(graph, 'child')).toContain('an npm override applies');
+  expect(detailsFor(graph, 'child')).not.toContain('budget');
+});
+
+test('a search that spends its budget says so, even past an overridden edge', async () => {
+  const input = overriding(
+    await onBothSides(
+      {},
+      { anchor: '^1', other: '^1' },
+      { other: { dependencies: { far: '^1' } } },
+    ),
+    'child',
+  );
+  let cut = 0;
+  for (let maxGraphWork = 1; maxGraphWork < 2000; maxGraphWork++) {
+    const graph = proveNpmRelationships({ ...input, limits: { ...limits, maxGraphWork } });
+    if (graph.kind !== 'inventory') continue;
+    if (!graph.reachability.some((v) => v.side === 'head' && v.outcome === 'truncated')) continue;
+    cut++;
+    expect(detailsFor(graph, 'child')).toContain('budget was exhausted');
+  }
+  expect(cut).toBeGreaterThan(0);
+});

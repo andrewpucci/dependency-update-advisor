@@ -121,9 +121,11 @@ All of these must hold, otherwise it emits a non-proving outcome:
    covered its whole resolved closure in the single lock source for that root.
 2. Every edge in the closure was resolved to an exact instance or affirmatively
    absent under N2's lookup-chain rule. No unresolved chain position, unreadable
-   candidate, unsupported edge (peer-only, link, workspace, override,
+   candidate, unsupported edge (peer-only, link, workspace, overridden,
    shrinkwrap, unsupported source/specifier), or uv selector ambiguity remained
-   in the closure.
+   in the closure. An overridden edge is one an npm override names, by
+   [rule 5](SPEC-npm-inventory.md#unchanged-overrides-amendment) of N1's
+   amendment.
 3. Neither the N1/U1 work budget nor the verdict cap interrupted it.
 4. The lock source's own status is `available` with no reasons.
 5. For uv, the closure ignores marker and extras contexts: it contains every

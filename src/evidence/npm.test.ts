@@ -1127,3 +1127,21 @@ test('limits.evidenceBytes.npmRetained below its default: the inventory is trimm
     expect(Buffer.byteLength(JSON.stringify(trimmed))).toBeLessThanOrEqual(size - 1);
   });
 });
+
+test('each root names every package its overrides mention, on either side and at any depth', async () => {
+  const f = fixture();
+  Object.assign(f.files['base:package.json'] as object, {
+    overrides: { removed: '1.0.0', '@scope/pkg@^2': '2.1.0', nick: 'npm:real@1.0.0' },
+  });
+  Object.assign(f.files['head:package.json'] as object, {
+    overrides: { parent: { '.': '3.0.0', 'nested@<4': { deep: '1.0.0' } }, './path': '1.0.0' },
+  });
+  const [root] = inventory(await collectNpmInventory(f.input, { session: f.session })).roots;
+  expect(root.overridden).toEqual(['@scope/pkg', 'deep', 'nested', 'nick', 'parent', 'removed']);
+});
+
+test('a root without overrides names no overridden package', async () => {
+  const f = fixture();
+  const [root] = inventory(await collectNpmInventory(f.input, { session: f.session })).roots;
+  expect(root.overridden).toEqual([]);
+});

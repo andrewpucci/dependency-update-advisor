@@ -1,5 +1,5 @@
 import type { EvidenceReason, NpmSide } from '../schema.js';
-import type { NpmRootSide } from './npm.js';
+import type { NpmRoot, NpmRootSide } from './npm.js';
 
 /** Why a traversal could not prove absence. Only these three outcomes are non-proving here. */
 export type ReachLimit = Readonly<{
@@ -11,10 +11,30 @@ export type Closure = Readonly<{
   steps: ReadonlyMap<string, NpmSide>;
   parents: ReadonlyMap<string, string | null>;
   limit: ReachLimit | null;
+  /** Whether the traversal ran out of graph work, whatever limit it met first. */
+  exhausted: boolean;
+  /** Whether the traversal stopped at an edge an npm override applies to. */
+  overridden: boolean;
 }>;
+/** One side of a root as the traversals read it. */
+export type SideGraph = Readonly<{
+  snapshot: NpmRootSide;
+  unresolved: ReadonlySet<string>;
+  /** Names whose edges an override applies to, so the lockfile can't show what they asked for. */
+  overridden: ReadonlySet<string>;
+}>;
+export function sideGraph(root: NpmRoot, side: 'base' | 'head'): SideGraph {
+  return {
+    snapshot: root[side],
+    unresolved: new Set(root[side].unresolvedPaths),
+    overridden: new Set(root.overridden),
+  };
+}
 const UNKNOWN: ReachLimit = { outcome: 'unknown', reasons: ['unknown'] };
 const UNSUPPORTED: ReachLimit = { outcome: 'unsupported', reasons: ['unsupported'] };
 const TRUNCATED: ReachLimit = { outcome: 'truncated', reasons: ['budget'] };
+/** Its own object, so a traversal can tell this limit from other unsupported edges. */
+const OVERRIDDEN: ReachLimit = { outcome: 'unsupported', reasons: ['unsupported'] };
 
 function own<T>(map: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(map, key) ? map[key] : undefined;
@@ -39,8 +59,7 @@ type Slot =
   | Readonly<{ kind: 'limit'; limit: ReachLimit }>;
 /** Walks the install lookup chain; only a chain with no recorded slot and no unresolved position is absent. */
 function slot(
-  snapshot: NpmRootSide,
-  unresolved: ReadonlySet<string>,
+  { snapshot, unresolved }: SideGraph,
   path: string,
   key: string,
   spend: () => void,
@@ -62,14 +81,18 @@ function slot(
 }
 type NpmNode = NpmRootSide['packages'][string];
 export const PACKAGE_KEY = /^(?:@[a-z\d._-]+\/)?[a-z\d][a-z\d._-]*$/iu;
-/** The supported dependency targets of one node in canonical order; every skipped edge is noted. */
+/**
+ * The supported dependency targets of one node in canonical order; every skipped edge is noted. An
+ * edge is matched to an override by its own key, which for an alias is the alias. `follow` also
+ * takes overridden edges to whatever their slot holds, for asking what they might reach.
+ */
 function expand(
-  snapshot: NpmRootSide,
-  unresolved: ReadonlySet<string>,
+  graph: SideGraph,
   path: string,
   node: NpmNode,
   spend: () => void,
   note: (limit: ReachLimit) => void,
+  follow = false,
 ): NpmSide[] {
   const maps = { ...node.dependencies, ...node.optionalDependencies };
   if (Object.keys(node.peerDependencies).some((key) => own(maps, key) === undefined))
@@ -81,53 +104,60 @@ function expand(
       note(UNSUPPORTED);
       continue;
     }
-    const resolved = slot(snapshot, unresolved, path, key, spend);
+    const overridden = graph.overridden.has(key);
+    if (overridden && !follow) {
+      note(OVERRIDDEN);
+      continue;
+    }
+    const resolved = slot(graph, path, key, spend);
     if (resolved.kind === 'limit') note(resolved.limit);
     else if (resolved.kind === 'target')
-      if (supportedEdge(key, maps[key], resolved.target)) found.push(resolved.target);
+      if (overridden || supportedEdge(key, maps[key], resolved.target)) found.push(resolved.target);
       else note(UNSUPPORTED);
   }
   return found.sort((a, b) => (nodeKey(a) < nodeKey(b) ? -1 : nodeKey(a) > nodeKey(b) ? 1 : 0));
 }
 /** Supported dependency targets when a caller needs a path but not absence diagnostics. */
 export function supportedTargets(
-  snapshot: NpmRootSide,
-  unresolved: ReadonlySet<string>,
+  graph: SideGraph,
   path: string,
-  node: NpmRootSide['packages'][string],
+  node: NpmNode,
   spend: () => void,
+  follow = false,
 ) {
-  return expand(snapshot, unresolved, path, node, spend, () => undefined);
+  return expand(graph, path, node, spend, () => undefined, follow);
 }
 /**
  * Breadth-first closure from one anchor instance, with every skipped edge classified. A missing
  * slot is absence only under the lookup-chain rule; unresolved positions, instance-less entries,
- * linked entries (N1 records them without an instance), peer-only edges, unsupported specifiers, and exhausted work all make the closure
- * non-proving. Positive reachability found before the limit stays valid.
+ * linked entries (N1 records them without an instance), peer-only edges, overridden edges,
+ * unsupported specifiers, and exhausted work all make the closure non-proving. Positive reachability found before the limit stays valid.
  */
 export function closureFrom(
-  snapshot: NpmRootSide,
+  graph: SideGraph,
   start: NpmSide,
   spend: () => void,
   isBudget: (error: unknown) => boolean,
 ): Closure {
   const steps = new Map([[start.lockPath, start]]),
     parents = new Map<string, string | null>([[start.lockPath, null]]),
-    queue = [start.lockPath],
-    unresolved = new Set(snapshot.unresolvedPaths);
-  let limit: ReachLimit | null = null;
+    queue = [start.lockPath];
+  let limit: ReachLimit | null = null,
+    exhausted = false,
+    overridden = false;
   const note = (next: ReachLimit) => {
     limit ??= next;
+    overridden ||= next === OVERRIDDEN;
   };
   try {
     for (let i = 0; i < queue.length; i++) {
       spend();
-      const node = own(snapshot.packages, queue[i]);
+      const node = own(graph.snapshot.packages, queue[i]);
       if (!node) {
         note(UNKNOWN);
         continue;
       }
-      const found = expand(snapshot, unresolved, queue[i], node, spend, note);
+      const found = expand(graph, queue[i], node, spend, note);
       for (const target of found)
         if (!parents.has(target.lockPath)) {
           parents.set(target.lockPath, queue[i]);
@@ -138,8 +168,9 @@ export function closureFrom(
   } catch (error) {
     if (!isBudget(error)) throw error;
     note(TRUNCATED);
+    exhausted = true;
   }
-  return { steps, parents, limit };
+  return { steps, parents, limit, exhausted, overridden };
 }
 /** The shortest canonical path from the closure's start to `lockPath`, or undefined when unreached. */
 export function closurePath(closure: Closure, lockPath: string): NpmSide[] | undefined {

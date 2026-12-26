@@ -23,6 +23,7 @@ import {
 } from './common.js';
 import { limit } from '../limits.js';
 import { CHAR_CODE, FORMAT_VERSION } from '../format.js';
+import { PACKAGE_KEY } from './npm-reach.js';
 
 type Limits = Readonly<{
   maxFileBytes: number;
@@ -60,7 +61,13 @@ export type NpmRootSide = Readonly<{
   unresolvedPaths: readonly string[];
   declarations: Record<string, Record<string, string>> | null;
 }>;
-export type NpmRoot = Readonly<{ root: string; base: NpmRootSide; head: NpmRootSide }>;
+export type NpmRoot = Readonly<{
+  root: string;
+  base: NpmRootSide;
+  head: NpmRootSide;
+  /** Every package either manifest's `overrides` names, at any depth and without a selector. */
+  overridden: readonly string[];
+}>;
 export type NpmComparison = Readonly<{
   status: 'available' | 'partial' | 'unavailable';
   reasons: readonly EvidenceReason[];
@@ -268,6 +275,20 @@ function declarations(value: Record<string, unknown>) {
   }
   return result;
 }
+/** The package an `overrides` key names, without its version selector, or null when it names none. */
+function overrideName(key: string) {
+  const selector = key.indexOf('@', 1);
+  const name = selector < 0 ? key : key.slice(0, selector);
+  return PACKAGE_KEY.test(name) ? name : null;
+}
+/** Every package an `overrides` value names, at any depth. The key `.` names its container. */
+function overriddenNames(value: unknown): string[] {
+  if (!isPlainObject(value)) return [];
+  return Object.entries(value).flatMap(([key, nested]) => {
+    const name = overrideName(key);
+    return [...(name === null ? [] : [name]), ...overriddenNames(nested)];
+  });
+}
 function reason(error: unknown): EvidenceReason {
   return error instanceof InventoryError
     ? error.reason
@@ -439,7 +460,12 @@ function lockPackages(
     }
   }
 }
-async function rootSide(state: State, root: string, side: 'base' | 'head'): Promise<NpmRootSide> {
+/** One side of a root, with its manifest's `overrides` as written; undefined without the field. */
+async function rootSide(
+  state: State,
+  root: string,
+  side: 'base' | 'head',
+): Promise<{ side: NpmRootSide; overrides: unknown }> {
   const prefix = root === '.' ? '' : root + '/';
   const manifest = await read(state, root, side, prefix + 'package.json');
   const lock = await read(state, root, side, prefix + 'package-lock.json');
@@ -459,7 +485,7 @@ async function rootSide(state: State, root: string, side: 'base' | 'head'): Prom
     declarations: null,
   };
   if (manifest.kind === 'absent' && lock.kind === 'absent')
-    return { ...result, state: 'absent', declarations: {} };
+    return { side: { ...result, state: 'absent', declarations: {} }, overrides: undefined };
   if (manifest.kind === 'absent' || lock.kind === 'absent')
     gap(
       state,
@@ -485,14 +511,15 @@ async function rootSide(state: State, root: string, side: 'base' | 'head'): Prom
   } catch (error) {
     gap(state, root, side, prefix + 'package.json', reason(error));
   }
-  if (!lock.data) return result;
+  const overrides = manifest.data?.overrides;
+  if (!lock.data) return { side: result, overrides };
   try {
     lockPackages(state, root, side, lock.data, lock.id, manifest.data, result);
     result.state = 'present';
   } catch (error) {
     gap(state, root, side, prefix + 'package-lock.json', reason(error));
   }
-  return result;
+  return { side: result, overrides };
 }
 function changeId(state: State, basis: string, from: unknown, to: unknown) {
   return (
@@ -866,10 +893,14 @@ function candidateRoots(
 }
 async function collectRoot(state: State, root: string) {
   if (!state.input.roots.includes(root)) gap(state, root, null, null, 'conflict');
+  const base = await rootSide(state, root, 'base');
+  const head = await rootSide(state, root, 'head');
+  const names = [base, head].flatMap(({ overrides }) => overriddenNames(overrides));
   const snapshot = {
     root,
-    base: await rootSide(state, root, 'base'),
-    head: await rootSide(state, root, 'head'),
+    base: base.side,
+    head: head.side,
+    overridden: [...new Set(names)].sort(byCodeUnit),
   };
   state.roots.push(snapshot);
   resolved(state, snapshot);
