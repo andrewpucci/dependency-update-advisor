@@ -339,39 +339,47 @@ keep real packets far below it.
   the number of largest facts `limit:packet.contextBytes` holds.
 - Amended (L11, D1(b); approved by the maintainer on 2026-11-29,
   [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
-  `limit:packet.changes` is an adopter setting whose default is unchanged. Its
-  hard maximum, `limit:packet.changesMax`, is the largest change count at which
-  this cap stays at or above `limit:packet.floorBytes`, within the change
-  counts at which the decision-unit expansion was measured. The expansion term
-  `limit:runner.unitExpansionHeapBytes` follows the setting, as
-  SPEC-limit-register section 5 describes.
+  `limit:packet.changes` is an adopter setting whose default is unchanged (the
+  [Change Default Amendment](SPEC-limit-register.md#change-default-amendment)
+  later raised it). Its hard maximum, `limit:packet.changesMax`, is the largest
+  change count at which this cap stays at or above `limit:packet.floorBytes`,
+  within the change counts at which the decision-unit expansion was measured.
+  The expansion term `limit:runner.unitExpansionHeapBytes` follows the setting,
+  as SPEC-limit-register section 5 describes.
 
 The cap deliberately rejects PRs containing more than `limit:packet.changes`
 detected changes.
 [Public PR #307](../../tests/parity/scenarios.md#public-npm-unpaired-additions-pr-307)
-exceeds it: its pilot recorded 131 paired updates plus 20 unpaired additions.
-The exact packet count depends on collector rules, but any plausible count is
-over `limit:packet.changes`. The shared reviewer will therefore reject a PR
-like #307 with a `budget` error, publish a failed current-head status, and
-leave the prior comment unchanged.
-[Parity requirement 4](SPEC-parity-cutover.md#requirements) must record this
-as an intentional difference from the current reviewer; the synthetic
+exceeded it when this contract was approved: its pilot recorded 131 paired
+updates plus 20 unpaired additions. Since the
+[Change Default Amendment](SPEC-limit-register.md#change-default-amendment)
+raised the default, those 151 are under it. The exact packet count depends on
+collector rules and has not been measured, so whether #307 fits is not known.
+The shared reviewer rejects a PR over the setting with a `budget` error,
+publishes a failed current-head status, and leaves the prior comment unchanged.
+[Parity requirement 4](SPEC-parity-cutover.md#requirements) must record that
+rejection as an intentional difference from the current reviewer; the synthetic
 20-addition fixture still covers requirement 5. Never trim inventory to claim
 coverage; supporting larger packets requires a reviewed contract change.
 
 Dependabot PRs
 [#115](https://github.com/andrewpucci/dependency-update-advisor/pull/115)–[#118](https://github.com/andrewpucci/dependency-update-advisor/pull/118)
-and [#120](https://github.com/andrewpucci/dependency-update-advisor/pull/120)
-in this repository are further deliberate rejections, recorded as out of scope
+and [#120](https://github.com/andrewpucci/dependency-update-advisor/pull/120) in
+this repository were further deliberate rejections, recorded as out of scope
 like #307. Their `vite-plus` and `@vitest` bumps churn platform-specific
 optional binaries, so each inventory holds 143–157 detected changes, over
-`limit:packet.changes`. N2 rejects such an inventory before any registry read.
-The reason stays `budget`; the collector gap also names `packet.changes` as the
-stopping limit, with the measured count, so the rejection is identifiable
+`limit:packet.changes` at the time. The default the
+[Change Default Amendment](SPEC-limit-register.md#change-default-amendment) set
+is above all five. N2 rejects an inventory over the setting before any registry
+read. The reason stays `budget`; the collector gap also names `packet.changes`
+as the stopping limit, with the measured count, so the rejection is identifiable
 without a new evidence reason. See the
 [scenario record](../../tests/parity/scenarios.md#over-cap-dependabot-bumps-prs-115-to-118-and-120)
-and [issue #458](https://github.com/andrewpucci/dependency-update-advisor/issues/458).
-Status: approved by the maintainer on 2026-11-26.
+and
+[issue #458](https://github.com/andrewpucci/dependency-update-advisor/issues/458).
+Status: approved by the maintainer on 2026-11-26; the change default was
+approved on 2026-12-25
+([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583)).
 
 Paths are canonical repository-relative slash-separated strings. Root is
 represented explicitly as `.`; other paths reject absolute/drive paths,
@@ -631,8 +639,8 @@ verification history in this specification.
 
 The full revised contract is approved for planning, including all resource
 ceilings, source-ID references from findings, the collected-evidence boundary
-before T5 grouping, and rejection of a PR like #307 as an intentional parity
-difference. Three ecosystem slots and evidence-backed `not_applicable` remain
-mandatory. The eight-task implementation plan is approved for execution in
-one PR.
-No T4 contract question remains open.
+before T5 grouping, and rejection of a PR over `limit:packet.changes` as an
+intentional parity difference (#307 was the example at the default of the time).
+Three ecosystem slots and evidence-backed `not_applicable` remain mandatory. The
+eight-task implementation plan is approved for execution in one PR. No T4
+contract question remains open.

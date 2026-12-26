@@ -20,7 +20,14 @@ import {
   type CapStopResult,
 } from './common.js';
 import { resolveMultiAnchor } from './multi-anchor.js';
-import { closureFrom, closurePath, supportedTargets, type Closure } from './npm-reach.js';
+import {
+  closureFrom,
+  closurePath,
+  sideGraph,
+  supportedTargets,
+  type Closure,
+  type SideGraph,
+} from './npm-reach.js';
 import {
   createNpmRegistryReader,
   interpretNpmLifecycle,
@@ -213,6 +220,7 @@ function parse(value: unknown) {
     need(new Set(inventory.changes.map((c) => c.id)).size === inventory.changes.length);
     checkChanges(inventory);
     for (const root of inventory.roots) {
+      need(Array.isArray(root.overridden));
       checkSide(root.root, root.base, 'base', inventory);
       checkSide(root.root, root.head, 'head', inventory);
     }
@@ -241,6 +249,10 @@ const explanations = {
     'Relationship unproven because several changed direct dependencies can reach this member.',
   shared:
     'This member is also reachable from an unchanged direct dependency; grouping does not establish exclusive ownership or causation.',
+  sharing_unknown:
+    'It is unknown whether an unchanged direct dependency also reaches this member, because an npm override applies on the way; grouping does not establish exclusive ownership or causation.',
+  overridden_edge:
+    'Relationship unproven because an npm override applies to an edge the search could not follow.',
   budget: 'Relationship search is incomplete because its graph-work budget was exhausted.',
 } as const;
 type Observation = keyof typeof explanations;
@@ -272,29 +284,38 @@ function eligible(inventory: Inventory, member: Resolved): Resolved | Observatio
   if (anchors.length !== 1) return anchors.length ? 'multiple_direct_changes' : 'no_direct_change';
   return roots(anchors[0]).length === 1 ? anchors[0] : 'multiple_roots';
 }
-function pathTo(snapshot: NpmRootSide, start: NpmSide, end: NpmSide, spend: () => void) {
+/** The shortest canonical path, or why there is none. */
+function pathTo(
+  graph: SideGraph,
+  start: NpmSide,
+  end: NpmSide,
+  spend: () => void,
+): NpmSide[] | Observation {
   // First discovery keeps the shortest canonical parent; paths are rebuilt only on success.
   const queue = [start],
-    parents = new Map<string, NpmSide | null>([[start.lockPath, null]]),
-    unresolved = new Set(snapshot.unresolvedPaths);
+    parents = new Map<string, NpmSide | null>([[start.lockPath, null]]);
+  let overridden = false;
+  const onOverridden = () => {
+    overridden = true;
+  };
   for (let i = 0; i < queue.length; i++) {
     spend();
     const step = queue[i],
-      node = own(snapshot.packages, step.lockPath);
+      node = own(graph.snapshot.packages, step.lockPath);
     if (step.lockPath === end.lockPath) {
       const path: NpmSide[] = [];
       for (let at: NpmSide | null = step; at; at = parents.get(at.lockPath)!) path.unshift(at);
       return path;
     }
     if (!node) continue;
-    for (const target of supportedTargets(snapshot, unresolved, step.lockPath, node, spend)) {
+    for (const target of supportedTargets(graph, step.lockPath, node, spend, { onOverridden })) {
       if (!parents.has(target.lockPath)) {
         parents.set(target.lockPath, step);
         queue.push(target);
       }
     }
   }
-  return undefined;
+  return overridden ? 'overridden_edge' : 'missing_relationship';
 }
 function proofFor(
   inventory: Inventory,
@@ -308,10 +329,10 @@ function proofFor(
   const end = side === 'head' ? member.to : member.from;
   if (!start || !end) return 'wrong_side';
   if (start.sourceId !== end.sourceId) return 'source_split';
-  const snapshot = inventory.roots.find((r) => r.root === end.root)?.[side];
-  if (!snapshot || snapshot.state !== 'present') return 'snapshot_missing';
-  const path = pathTo(snapshot, start, end, spend);
-  if (!path) return 'missing_relationship';
+  const root = inventory.roots.find((r) => r.root === end.root);
+  if (root?.[side].state !== 'present') return 'snapshot_missing';
+  const path = pathTo(sideGraph(root, side), start, end, spend);
+  if (typeof path === 'string') return path;
   if (path.length > packetLimits().pathInstances) return 'path_limit';
   return {
     fromId: anchor.id,
@@ -323,35 +344,20 @@ function proofFor(
     path: path.map((step) => ({ ...step, sourceId: start.sourceId })),
   };
 }
-/** Instances reachable from unchanged direct slots of one root/side, computed once per attempt. */
-function unchangedReach(
-  inventory: Inventory,
-  root: string,
-  side: 'base' | 'head',
+/** The instances reachable from `starts`; `follow` also takes overridden edges. */
+function reachFrom(
+  graph: SideGraph,
+  starts: readonly NpmSide[],
   spend: () => void,
+  follow = false,
 ) {
-  const snapshot = inventory.roots.find((r) => r.root === root)![side];
-  const changedSlots = new Set(
-    inventory.changes
-      .filter(resolved)
-      .map((c) => (side === 'head' ? c.to : c.from))
-      .filter((s) => s?.root === root)
-      .map((s) => s!.lockPath),
-  );
-  const queue: NpmSide[] = [];
-  for (const key of Object.keys(snapshot.declarations ?? {}).sort()) {
-    spend();
-    const slot = 'node_modules/' + key;
-    const start = changedSlots.has(slot) ? undefined : own(snapshot.packages, slot)?.instance;
-    if (start) queue.push(start);
-  }
-  const seen = new Set(queue.map((s) => s.lockPath)),
-    unresolved = new Set(snapshot.unresolvedPaths);
+  const queue = [...starts],
+    seen = new Set(queue.map((s) => s.lockPath));
   for (let i = 0; i < queue.length; i++) {
     spend();
-    const node = own(snapshot.packages, queue[i].lockPath);
+    const node = own(graph.snapshot.packages, queue[i].lockPath);
     if (!node) continue;
-    for (const target of supportedTargets(snapshot, unresolved, queue[i].lockPath, node, spend)) {
+    for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, { follow })) {
       if (!seen.has(target.lockPath)) {
         seen.add(target.lockPath);
         queue.push(target);
@@ -359,6 +365,38 @@ function unchangedReach(
     }
   }
   return seen;
+}
+/**
+ * Instances the unchanged direct slots of one root/side reach, and those they might reach through
+ * overridden edges. Computed once per attempt.
+ */
+function unchangedReach(
+  inventory: Inventory,
+  root: string,
+  side: 'base' | 'head',
+  spend: () => void,
+) {
+  const graph = sideGraph(
+      inventory.roots.find((r) => r.root === root)!,
+      side,
+    ),
+    { snapshot } = graph;
+  const changedSlots = new Set(
+    inventory.changes
+      .filter(resolved)
+      .map((c) => (side === 'head' ? c.to : c.from))
+      .filter((s) => s?.root === root)
+      .map((s) => s!.lockPath),
+  );
+  const starts: NpmSide[] = [];
+  for (const key of Object.keys(snapshot.declarations ?? {}).sort()) {
+    spend();
+    const slot = 'node_modules/' + key;
+    const start = changedSlots.has(slot) ? undefined : own(snapshot.packages, slot)?.instance;
+    if (start) starts.push(start);
+  }
+  const known = reachFrom(graph, starts, spend);
+  return { known, possible: graph.overridden.size ? reachFrom(graph, starts, spend, true) : known };
 }
 /** A retained-bytes stop at `limit:w2.graph.maxRetainedBytes`, with the size it measured. */
 function failBudget(bytes: number): never {
@@ -384,11 +422,13 @@ function candidatesFor(
     const closures: Candidate['closures'] = {};
     for (const side of ['base', 'head'] as const) {
       const step = side === 'head' ? change.to : change.from,
-        snapshot = inventory.roots.find((r) => r.root === root)?.[side];
+        snapshots = inventory.roots.find((r) => r.root === root);
       if (!step || step.root !== root) continue;
       // An anchor whose traversal never started is still unfinished and keeps its own scope record.
       const closure =
-        snapshot?.state === 'present' ? closureFrom(snapshot, step, spend, isBudget) : undefined;
+        snapshots?.[side].state === 'present'
+          ? closureFrom(sideGraph(snapshots, side), step, spend, isBudget)
+          : undefined;
       if (closure) closures[side] = closure;
       const limit = closure
         ? closure.limit
@@ -463,7 +503,9 @@ function unreachableVerdicts(member: Resolved, other: Candidate): ReachabilityVe
 /** Why no candidate reaches the member: an unavailable snapshot or a cut-short search is not a missing path. */
 function noReach(candidates: readonly Candidate[], claim: Claim, present: boolean): Observation {
   if (!present) return 'snapshot_missing';
-  if (candidates.some((c) => c.closures[claim]?.limit)) return 'budget';
+  const closures = candidates.flatMap((c) => c.closures[claim] ?? []);
+  if (closures.some((c) => c.exhausted)) return 'budget';
+  if (closures.some((c) => c.overridden)) return 'overridden_edge';
   return 'missing_relationship';
 }
 function multiAnchor(member: Resolved, candidates: readonly Candidate[], present: boolean) {
@@ -516,7 +558,7 @@ function recordMember(
   spend: () => void,
   state: ProofState,
   relationships: NpmProof[],
-  shared: (proof: NpmProof) => boolean,
+  sharing: (proof: NpmProof) => Observation | null,
 ) {
   try {
     let result: NpmProof | Observation | null = proofFor(inventory, member, spend);
@@ -526,7 +568,8 @@ function recordMember(
     if (typeof result === 'string') state.findings.push(note(member, result));
     else {
       relationships.push(result);
-      if (shared(result)) state.findings.push(note(member, 'shared'));
+      const observed = sharing(result);
+      if (observed) state.findings.push(note(member, observed));
     }
   } catch (error) {
     if (!(error instanceof GraphFailure)) throw error;
@@ -535,22 +578,24 @@ function recordMember(
 }
 function collectProofs(inventory: Inventory, spend: () => void) {
   const relationships: NpmProof[] = [],
-    reach = new Map<string, Set<string>>(),
+    reach = new Map<string, ReturnType<typeof unchangedReach>>(),
     state: ProofState = {
       optionalRelationships: [],
       reachability: [],
       findings: [],
       candidatesByRoot: new Map(),
     };
-  const shared = (proof: NpmProof) => {
+  const sharing = (proof: NpmProof): Observation | null => {
     const end = proof.path.at(-1)!,
       key = JSON.stringify([end.root, proof.side]);
     if (!reach.has(key)) reach.set(key, unchangedReach(inventory, end.root, proof.side, spend));
-    return reach.get(key)!.has(end.lockPath);
+    const { known, possible } = reach.get(key)!;
+    if (known.has(end.lockPath)) return 'shared';
+    return possible.has(end.lockPath) ? 'sharing_unknown' : null;
   };
   for (const member of [...inventory.changes].sort(byId)) {
     if (resolved(member) && member.role !== 'direct')
-      recordMember(inventory, member, spend, state, relationships, shared);
+      recordMember(inventory, member, spend, state, relationships, sharing);
   }
   state.reachability.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   const { optionalRelationships, reachability, findings } = state;

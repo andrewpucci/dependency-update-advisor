@@ -113,12 +113,15 @@ Accept an alias edge only when its target identity is established from the
 retained immutable data. Unsupported source/specifier semantics leave that
 edge unproven rather than being approximated by a string or semver guess.
 
-Peer-only relationships, links, workspaces, overrides, shrinkwrap, and other
-layouts outside N1's supported conventional graph remain explicitly
-unsupported for proof construction. Retained peer maps are not ordinary
-child edges. A path containing an unsupported edge cannot become a proof;
-independent supported positive paths need not be discarded. No completeness
-or exclusive-reachability claim follows from this supported subset.
+Peer-only relationships, links, workspaces, overridden edges, shrinkwrap, and
+other layouts outside N1's supported conventional graph remain explicitly
+unsupported for proof construction. An overridden edge is one whose own key,
+in the parent's dependencies, is a name the root's `overrides` mention
+([rule 5](SPEC-npm-inventory.md#unchanged-overrides-amendment)).
+Retained peer maps are not ordinary child edges. A path containing an
+unsupported edge cannot become a proof; independent supported positive paths
+need not be discarded. No completeness or exclusive-reachability claim follows
+from this supported subset.
 
 Traverse exact instances, including unchanged intermediate packages. Handle
 cycles with a visited-instance set; proofs contain no repeated instance.
@@ -153,13 +156,18 @@ between anchors and must not cause exponential path enumeration.
 5. Sharing with unchanged direct dependencies does not prevent grouping when
    the existing single-changed-anchor rule is satisfied. Preserve observed
    sharing in an attributable explanation; do not claim exclusive ownership.
-   An incomplete search cannot establish that sharing is absent.
+   An incomplete search cannot establish that sharing is absent. If an unchanged
+   direct dependency might reach the member only through an overridden edge, say
+   that sharing is unknown.
 6. A member without an eligible path stays standalone, retaining T5's fixed
    reason and next action. Keep more specific N2 observations attributable
-   through bounded informational findings citing the immutable files. An
-   orphan means no supported path was found; label it unproven when the
-   graph search was incomplete. Ambiguity alone is not a required-research
-   gap; an independently complete assessment may resolve a standalone unit.
+   through bounded informational findings citing the immutable files. An orphan
+   means no supported path was found; label it unproven when the graph search
+   was incomplete. When every search for the member finished and one met an
+   overridden edge without finding a path, say so; do not report a spent budget
+   (wording approved by the maintainer on 2026-12-25). Ambiguity alone is not a
+   required-research gap; an independently complete assessment may resolve a
+   standalone unit.
 
 Grouping changes decision counts, never change counts. Each input change must
 reach exactly one T5 unit. Findings and research requirements remain attached
@@ -415,7 +423,7 @@ N2 instead:
   emits `unreachable` only after a complete, uninterrupted traversal in which
   every skipped edge was classified; a zero- or several-candidate resolution,
   an unresolved chain position, or an unsupported edge (peer-only, link,
-  workspace, override, shrinkwrap) makes the verdict `unknown` or
+  workspace, overridden edge, shrinkwrap) makes the verdict `unknown` or
   `unsupported`, never absence;
 - emits pair verdicts only for a member with exactly one reachable candidate,
   at most two proofs for a member with several, and a scope record for each

@@ -43,9 +43,10 @@ states and keeps completed results. A value outside its hard bounds, or a
 combination that breaks a joint bound or the packet floor, is invalid config
 under requirement 8 and is never clamped. Settings do not apply to the reads
 that load this file. A default change reaches only adopters who left that
-field unset. The job timeout is a workflow input, not a field. Parse-safety
-bounds, platform limits, schema and identity bounds, and freshness allowances
-are never fields.
+field unset, with one exception that
+[section 5](SPEC-limit-register.md#5-adopter-configuration) names. The job
+timeout is a workflow input, not a field. Parse-safety bounds, platform limits,
+schema and identity bounds, and freshness allowances are never fields.
 
 Amended (L12, [#384](https://github.com/andrewpucci/dependency-update-advisor/issues/384);
 the L11 exit decisions D1(a), D2(a) and D6(a), approved by the maintainer on

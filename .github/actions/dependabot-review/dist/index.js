@@ -1883,7 +1883,7 @@ const DEFINITIONS = [
 				idCodeUnits,
 				identityBytes
 			}),
-			description: "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 16.7 MB at the change cap, against about 4.2 MB for npm and 3.4 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
+			description: "The serialized bytes of the largest required-only packet T4 accepts with limit:packet.changes changes (floorPacket and floorBytes in src/limits.ts), so any valid PR at the change cap fits. Each change is an update with both sides and only its required evidence categories, each unavailable for all ten reasons; each side has its own base or head file source; every id, name, path, version, marker and identity sits at limit:packet.idCodeUnits or limit:packet.identityBytes in the characters that serialize longest (three-byte text under the code-unit cap, an escaped quote elsewhere); the binding's strings sit at their caps and its numbers at the largest safe integer; context is disabled; there is no finding, relationship or reachability verdict. The floor is the largest of the three ecosystem shapes, and uv binds: its extras and groups at limit:packet.listEntries each make it about 20.9 MB at the change cap, against about 5.3 MB for npm and 4.2 MB for Actions. The proposal's estimate of 1 to 10 MB was not part of the definition. Below the floor some valid change at the change cap cannot produce its packet, so it is a structural floor, not demand. A heap-spending setting's hard maximum is the largest value at which limit:packet.bytes stays at or above it (SPEC-limit-register section 5). Approved by the maintainer on 2026-11-28 (L11, A1, #383).",
 			structuralTest: "src/schema.test.ts > the packet floor is the largest required-only packet T4 accepts"
 		},
 		test: "src/limits.test.ts > no heap setting at its hard maximum takes packet.bytes below its floor"
@@ -2002,7 +2002,7 @@ const DEFINITIONS = [
 		"packet.changes",
 		"runner.unitExpansionHeapBytesPerLimit",
 		"runner.unitExpansionHeapBytesPerChange"
-	], expansionHeapBytesFor, `The heap the decision-unit expansion takes at limit:packet.changes changes, beyond what the packet costs per byte: limit:runner.unitExpansionHeapBytesPerLimit × the most relationship limits the setting allows, maxRelationshipLimits = 2 ⌊(n − 1) ÷ 2⌋ ⌈(n − 1) ÷ 2⌉ (src/units.ts excludeAnchor; 8,064 at 128), plus limit:runner.unitExpansionHeapBytesPerChange × n, rounded up. The largest-expansion packets reach fewer limits than that structural maximum (their non-npm changes cannot be anchors); the structural packets of the series reach it. maxRelationshipLimits does not count ambiguous_anchors limits: each names one relationship record, so there is at most one per relationship, and their bytes are charged with the relationship's by limit:runner.heapBytesPerPacketByte. Measured at 128 changes only it was 108,351,425 bytes (2026-11-28), which pinned limit:packet.changesMax at 128 (D1(a)). ${L11_D1B_APPROVAL}.`, {
+	], expansionHeapBytesFor, `The heap the decision-unit expansion takes at limit:packet.changes changes, beyond what the packet costs per byte: limit:runner.unitExpansionHeapBytesPerLimit × the most relationship limits the setting allows, maxRelationshipLimits = 2 ⌊(n − 1) ÷ 2⌋ ⌈(n − 1) ÷ 2⌉ (src/units.ts excludeAnchor; 12,640 at 160), plus limit:runner.unitExpansionHeapBytesPerChange × n, rounded up. The largest-expansion packets reach fewer limits than that structural maximum (their non-npm changes cannot be anchors); the structural packets of the series reach it. maxRelationshipLimits does not count ambiguous_anchors limits: each names one relationship record, so there is at most one per relationship, and their bytes are charged with the relationship's by limit:runner.heapBytesPerPacketByte. Measured at 128 changes only it was 108,351,425 bytes (2026-11-28), which pinned limit:packet.changesMax at 128 (D1(a)). ${L11_D1B_APPROVAL}.`, {
 		protects: "States the heap the decision-unit expansion (src/units.ts) takes at its structural maximum for the change setting, beyond what the packet costs per byte, so limit:packet.bytes can set it aside.",
 		effect: "Not enforced. limit:packet.bytes subtracts it from the analysis-phase heap; a larger value lowers the packet cap.",
 		test: "src/limits.test.ts > the unit expansion heap is the measured series bound at the change setting"
@@ -2263,11 +2263,11 @@ const DEFINITIONS = [
 		},
 		test: "src/limits.test.ts > no setting below its default raises the run heap above the relaunch heap"
 	},
-	configured("packet.changes", 128, "count", {
+	configured("packet.changes", 160, "count", {
 		setting: "limits.coverage.packetChanges",
 		tradeoff: "Raise it when PRs you want reviewed are rejected for having too many changes, at the cost of run time and model calls. Raise limits.analysis.maxCalls with it: each call carries at most limit:analysis.maxUnits units, and units past the last call go unassessed (call_budget). Lower it to stop spending run time and model calls on very large PRs; a PR over it is rejected whole, never reviewed in part.",
 		maximum: "packet.changesMax"
-	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now; the hard maximum derived from the expansion measured against the change count, D1(b), approved by the maintainer on 2026-11-29.`, {
+	}, `The adopter: a smaller setting rejects larger PRs with budget, never trimming them, so the adopter bears which PR sizes get a review. Section 5 admitted it as configuration (L11, Q27(a)); its dependents follow the setting (Q1(a)). ${L11_EXIT_APPROVAL}: D1(a), with the hard maximum at the default for now; the hard maximum derived from the expansion measured against the change count, D1(b), approved by the maintainer on 2026-11-29. The default was 128 until the maintainer approved 160 on 2026-12-25 (SPEC-limit-register, Change Default Amendment, #583): the largest round value at which the worst-case decision digest, the job timeout floor and the publish-time work cap all still hold.`, {
 		protects: "A PR with more changes than the reviewer can inventory would be reviewed partly; trimming would present a partial inventory as complete, so the packet is rejected instead.",
 		effect: "The packet is rejected with budget on changes, counted before reference resolution, and no usable packet is returned.",
 		test: "src/units.test.ts > keeps the entire accepted inventory at the change setting; T4 overflow has no usable packet"
@@ -2323,7 +2323,7 @@ const DEFINITIONS = [
 		effect: "Overflow rejects the whole packet with budget on findings; findings are never deleted to fit.",
 		basis: {
 			kind: "safety",
-			reason: "The largest legitimate use measured is 192 findings for the 105 members of #276 (https://github.com/andrewpucci/dependency-update-advisor/issues/350#issuecomment-6940522903); scaled to limit:packet.changes members that is about 234, so 512 leaves about 2× headroom. Above the cap, schema validation and finding-to-change linking work grow with the count of untrusted records, and limit:research.maxFindings copies this value, so a larger cap also lets one advisory reader retain and return more findings before it stops with budget. Approved by the maintainer on 2026-11-27, #383."
+			reason: "The largest legitimate use measured is 192 findings for the 105 members of #276 (https://github.com/andrewpucci/dependency-update-advisor/issues/350#issuecomment-6940522903); scaled to limit:packet.changes members that is about 293, so 512 leaves about 1.75× headroom. Above the cap, schema validation and finding-to-change linking work grow with the count of untrusted records, and limit:research.maxFindings copies this value, so a larger cap also lets one advisory reader retain and return more findings before it stops with budget. Approved by the maintainer on 2026-11-27, #383."
 		},
 		test: "src/schema.test.ts > accepts 512 findings and rejects the overflow record"
 	},
@@ -2338,7 +2338,7 @@ const DEFINITIONS = [
 			formula: (changes) => 2 * changes,
 			description: "At most two proofs per member, the claimed anchor and one more to evidence ambiguity (docs/specs/SPEC-reachability-evidence.md, Bounds), over at most limit:packet.changes members, so twice the change cap holds every proof the collectors emit. Approved by the maintainer on 2026-11-27, #383."
 		},
-		test: "src/schema.test.ts > accepts 256 distinct proofs and rejects the overflow proof"
+		test: "src/schema.test.ts > accepts distinct proofs up to the cap and rejects the overflow proof"
 	},
 	derived("packet.reachability", "count", [
 		"packet.bytes",
@@ -2426,7 +2426,7 @@ const DEFINITIONS = [
 			formula: copy,
 			description: "The whole source context is sent with the analysis input, so it must fit one unit's attributable byte budget, limit:analysis.unitBytes. Approved by the maintainer on 2026-11-27, #383."
 		},
-		test: "src/schema.test.ts > enforces exactly the serialized context byte cap across 128 dependencies"
+		test: "src/schema.test.ts > enforces exactly the serialized context byte cap at the most dependencies"
 	},
 	configured("packet.excerptCodeUnits", 500, "code units", {
 		setting: "limits.coverage.excerptCodeUnits",
@@ -2955,7 +2955,7 @@ const DEFINITIONS = [
 		effect: "Reached only when all five readers' byte caps are spent; each then returns budget.",
 		test: "none: sum of the five signal reader byte shares (src/budget.ts:71); the signals stage passes it to enrichPolicySignals (src/research.ts:275), which reads only maxFindings and maxRetainedBytes (src/evidence/policy-signals-evidence.ts:192-194), and each reader stops at its own byte share"
 	}),
-	derived("evidence.allocation.signals.readers.malware.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "An unpaginated, single-URL malware lookup takes 2 requests per change (an Actions or pip stored-name discovery, then the versioned query; npm takes 1), for at most limit:packet.changes changes: 2 × 128 = 256. A long pip spelling set that overflows the discovery URL cap, or a lookup that paginates, can take more; the fitted malware share binds long before this ceiling. Approved by the maintainer on 2026-11-27, #467.", {
+	derived("evidence.allocation.signals.readers.malware.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "An unpaginated, single-URL malware lookup takes 2 requests per change (an Actions or pip stored-name discovery, then the versioned query; npm takes 1), for at most limit:packet.changes changes: 2 × 160 = 320. A long pip spelling set that overflows the discovery URL cap, or a lookup that paginates, can take more; the fitted malware share binds long before this ceiling. Approved by the maintainer on 2026-11-27, #467.", {
 		protects: "Caps malware-signal lookups, the ceiling of the per-member malware share, so the signals stage cannot exhaust the envelope.",
 		effect: "The ceiling of the scaled malware request share; the lookup past the share returns budget and the malware reader stops, keeping results already read.",
 		test: "src/evidence/advisory-read.test.ts > malware reader spends exactly its request share and refuses the lookup past it"
@@ -3050,7 +3050,7 @@ const DEFINITIONS = [
 		effect: "Candidates are split into queries of at most this many; the next candidate starts another query.",
 		test: "src/evidence/batches.test.ts > a tag query holds exactly the register maximum of candidates, and one more starts another"
 	},
-	derived("evidence.allocation.signals.readers.publishTimes.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "At most one publish-time read per side of a change (src/evidence/policy-signals.ts:140-169 reads head, then base, and reuses the result for an equal name and version set), for at most limit:packet.changes changes: 2 × 128 = 256, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The fitted publish-time share binds long before this ceiling. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
+	derived("evidence.allocation.signals.readers.publishTimes.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "At most one publish-time read per side of a change (src/evidence/policy-signals.ts:140-169 reads head, then base, and reuses the result for an equal name and version set), for at most limit:packet.changes changes: 2 × 160 = 320, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The fitted publish-time share binds long before this ceiling. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Caps npm publish-time lookups, the ceiling of the per-member publish-time share, so the signals stage stays inside the envelope.",
 		effect: "The ceiling of the scaled publish-time request share; the lookup past the share is refused with budget and no request is sent.",
 		test: "src/evidence/npm-publish-times.test.ts > the publish-time request share allows exactly its count and refuses the next lookup unsent"
@@ -3093,7 +3093,7 @@ const DEFINITIONS = [
 		test: "src/limits.test.ts > the publish-time byte share is what the work cap lets the reader charge at the lowest measured packument rate"
 	},
 	...publishTimeCharge$1(),
-	derived("evidence.allocation.signals.readers.registry.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "One npm registry policy read per side of a change (npmSide, src/evidence/policy-signals-npm.ts:214-230), for at most limit:packet.changes changes: 2 × 128 = 256, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
+	derived("evidence.allocation.signals.readers.registry.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "One npm registry policy read per side of a change (npmSide, src/evidence/policy-signals-npm.ts:214-230), for at most limit:packet.changes changes: 2 × 160 = 320, the rule the malware and metadata ceilings use (#467). These are npm registry reads, not GitHub reads. The ceiling is a count with no time accounting: reads run one at a time on the shared limit:evidence.envelope.totalTimeoutMs, after upstream and advisories, so on a large npm change the reader can stop at the evidence deadline, refused with budget, before it reaches its share. Approved by the maintainer on 2026-11-27 (L11, #383).", {
 		protects: "Caps npm registry policy requests in the signals stage, separate from the W2 registry share, so the stage stays inside the envelope.",
 		effect: "The request past the cap returns budget and no request is sent.",
 		test: "src/evidence/npm-registry.test.ts > the signals registry request share allows exactly its count and refuses the next read unsent"
@@ -3104,7 +3104,7 @@ const DEFINITIONS = [
 		effect: "A response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/npm-registry.test.ts > the signals registry byte share allows exactly its total and refuses the read that exceeds it"
 	}),
-	derived("evidence.allocation.signals.readers.metadata.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "Two PyPI reads (base and head) per change, for at most limit:packet.changes changes: 2 × 128 = 256. Approved by the maintainer on 2026-11-27, #467.", {
+	derived("evidence.allocation.signals.readers.metadata.maxRequests", "count", ["packet.changes"], (changes) => 2 * changes, "Two PyPI reads (base and head) per change, for at most limit:packet.changes changes: 2 × 160 = 320. Approved by the maintainer on 2026-11-27, #467.", {
 		protects: "Caps PyPI metadata requests in the signals stage, the ceiling of the per-member metadata share, so the stage stays inside the envelope.",
 		effect: "The ceiling of the scaled metadata request share; the request past the share returns budget and the metadata reader stops.",
 		test: "src/evidence/policy-signals-read.test.ts > metadata reader spends exactly its request share and refuses the request past it"
@@ -3113,7 +3113,7 @@ const DEFINITIONS = [
 		"research.share.signals.metadata.bytes.base",
 		"research.share.signals.metadata.bytes.rate.eligible",
 		"packet.changes"
-	], (base, rate, changes) => base + rate * changes, "The largest share the metadata byte formula gives: its base plus its eligible rate for limit:packet.changes uv members, 2,097,152 + 70,000 × 128 = 11,057,152 bytes. Approved by the maintainer on 2026-11-27, #467; the base derived from the response cap on 2026-11-27 (L11, #383).", {
+	], (base, rate, changes) => base + rate * changes, "The largest share the metadata byte formula gives: its base plus its eligible rate for limit:packet.changes uv members, 2,097,152 + 70,000 × 160 = 13,297,152 bytes. Approved by the maintainer on 2026-11-27, #467; the base derived from the response cap on 2026-11-27 (L11, #383).", {
 		protects: "Caps PyPI metadata response bytes, the ceiling of the per-member metadata byte share, so they cannot exhaust runner memory.",
 		effect: "The ceiling of the scaled metadata byte share; a response past the share's remaining bytes returns budget and the reader stops.",
 		test: "src/evidence/policy-signals-read.test.ts > metadata reader accepts a byte share exactly and refuses the byte past it"
@@ -3673,12 +3673,12 @@ const DEFINITIONS = [
 	}),
 	{
 		id: "research.maxJsonEntries",
-		value: 1e6,
+		value: 125e4,
 		unit: "count",
 		protects: "Untrusted upstream JSON cannot make a research reader parse an unbounded number of entries (CPU and memory).",
 		basis: {
 			kind: "safety",
-			reason: "The largest legitimate use is limit:packet.changes members at the highest cumulative upstream entries per member measured on the #462 uv PRs. Those PRs used, in PR order, 251,223 entries for 34 members, 246,140 for 32, 240,318 for 31, and 225,529 for 29; the highest per member is 7,777 (the 29-member PR), so 128 × 7,777 = 995,456, under the cap. In practice the upstream byte ceiling stops reading at about 62 members, about 482,000 entries at 7,777 per member, so the practical margin is about 2×. Harm begins near 18 million: a bench on the development Mac on 2026-11-27 (#467) measured JSON copying at 33 ms per 100,000 entries, and with a 10× allowance for a slower runner, 18 million entries would spend a quarter of limit:evidence.envelope.totalTimeoutMs on JSON copy alone. The cap sits above the first and far below the second. The same value also caps TOML entries in upstream pyproject reads (src/evidence/upstream-github.ts:175) and license expression tokens (src/evidence/policy-signals-licenses.ts:64); there the per-response byte caps bound the input first. Approved by the maintainer on 2026-11-27, #467."
+			reason: "The largest legitimate use is limit:packet.changes members at the highest cumulative upstream entries per member measured on the #462 uv PRs. Those PRs used, in PR order, 251,223 entries for 34 members, 246,140 for 32, 240,318 for 31, and 225,529 for 29; the highest per member is 7,777 (the 29-member PR), so 160 × 7,777 = 1,244,320, under the cap. In practice the upstream byte ceiling stops reading at about 62 members, about 482,000 entries at 7,777 per member, so the practical margin is about 2.6×. Harm begins near 18 million: a bench on the development Mac on 2026-11-27 (#467) measured JSON copying at 33 ms per 100,000 entries, and with a 10× allowance for a slower runner, 18 million entries would spend a quarter of limit:evidence.envelope.totalTimeoutMs on JSON copy alone. The cap sits above the first and far below the second. The same value also caps TOML entries in upstream pyproject reads (src/evidence/upstream-github.ts:175) and license expression tokens (src/evidence/policy-signals-licenses.ts:64); there the per-response byte caps bound the input first. Approved by the maintainer on 2026-11-27, #467; raised from 1,000,000 for a change default of 160, approved on 2026-12-25 (SPEC-limit-register, K3, #583)."
 		},
 		effect: "Exceeding the cap fails that reader's read with reason budget; the stage stops and is recorded unavailable with its reason.",
 		test: "src/research.test.ts > the npm registry reader counts exactly research.maxJsonEntries entries and refuses one more"
@@ -3695,7 +3695,7 @@ const DEFINITIONS = [
 		effect: "Input nested deeper than the cap fails that reader's read with reason budget; the stage is recorded unavailable.",
 		test: "src/evidence/advisory-read.test.ts > advisory JSON depth accepts the register depth exactly and refuses one level deeper"
 	},
-	derived("research.maxRetainedBytes", "bytes", ["research.cache.maxTotalBytes"], copy, "A research reader may keep what research may read: the registry, upstream, advisory, and signals byte shares that bound the run's research cache. That is about 102 MB of raw cached bodies (about 104 MB before #480); parsed copies and V8 object overhead make the worst-case heap a few hundred MB to about 1 GB, still within the default Node heap on the smallest standard GitHub-hosted Linux runner (2 CPUs and 8 GB for private repositories, https://docs.github.com/en/actions/reference/runners/github-hosted-runners, checked 2026-11-27). Approved by the maintainer on 2026-11-27, #467. Since #480 (2026-11-29) the cache total leaves out the publish-time share, whose reader bypasses the cache and keeps only the times it asked for, inside this cap.", {
+	derived("research.maxRetainedBytes", "bytes", ["research.cache.maxTotalBytes"], copy, "A research reader may keep what research may read: the registry, upstream, advisory, and signals byte shares that bound the run's research cache. That is about 104 MB of raw cached bodies (about 102 MB at the change default of 128, before #583); parsed copies and V8 object overhead make the worst-case heap a few hundred MB to about 1 GB, still within the default Node heap on the smallest standard GitHub-hosted Linux runner (2 CPUs and 8 GB for private repositories, https://docs.github.com/en/actions/reference/runners/github-hosted-runners, checked 2026-11-27). Approved by the maintainer on 2026-11-27, #467. Since #480 (2026-11-29) the cache total leaves out the publish-time share, whose reader bypasses the cache and keeps only the times it asked for, inside this cap.", {
 		protects: "Bytes a research stage keeps from untrusted responses are bounded, so retained evidence cannot exhaust memory.",
 		effect: "Exceeding the cap sets the stage stop to budget; the stage stops, keeps the members it already retained, and records the stop.",
 		test: "src/research.test.ts > the npm registry reader retains exactly research.maxRetainedBytes and refuses one byte more"
@@ -3791,8 +3791,8 @@ const DEFINITIONS = [
 		test: "src/runtime.test.ts > limits a late request to the time left in the total deadline"
 	}),
 	derived("context.maxDependencies", "count", ["packet.changes"], copy, "The context dependency cap mirrors the packet's change cap.", {
-		protects: "The packet validator rejects a context with more than 128 dependency entries (the packet's change cap), so a longer list cannot be sent in a packet.",
-		effect: "More than 128 dependency identities fail the whole source context (category input) before any enumeration or content read; no partial result is kept.",
+		protects: "The packet validator rejects a context with more dependency entries than the packet's change cap, limit:packet.changes, so a longer list cannot be sent in a packet.",
+		effect: "More than limit:context.maxDependencies dependency identities fail the whole source context (category input) before any enumeration or content read; no partial result is kept.",
 		test: "src/context.test.ts > dependency identities are bounded and cannot share IDs"
 	}),
 	derived("context.maxIdCodeUnits", "code units", ["packet.idCodeUnits"], copy, "The context identifier cap mirrors the packet's identifier cap.", {
@@ -3807,7 +3807,7 @@ const DEFINITIONS = [
 	}),
 	derived("context.maxSourceContextBytes", "bytes", ["packet.contextBytes"], copy, "The serialized source-context cap mirrors the packet's context byte cap.", {
 		protects: "The packet rejects a context whose serialized JSON exceeds limit:packet.contextBytes (budget), so the collector must stop before that point.",
-		effect: "The empty-context check (src/context.ts:319) fails a context with category budget when its widest reservation is over the cap, but at limit:context.maxDependencies identities of limit:context.maxIdCodeUnits that reservation is 103,717 bytes (102,556 before the L11 budget reason, item 8), below the cap, so no input reaches it at the register values; the test pins that margin. During collection the fact that would overflow is dropped with reason context-byte-limit and collection stops, keeping facts already added (partial).",
+		effect: "The empty-context check (src/context.ts:319) fails a context with category budget, before any content is read, when its widest reservation is over the cap. With every id and name at limit:context.maxIdCodeUnits that reservation is 120,685 bytes at 149 dependencies, under the cap, and 121,493 at 150, over it, so 150 to limit:context.maxDependencies such dependencies are refused (accepted with the change default of 160, SPEC-limit-register K4, #583); the test pins both sides. Real ids are much shorter. During collection the fact that would overflow is dropped with reason context-byte-limit and collection stops, keeping facts already added (partial).",
 		test: "src/context.test.ts > the serialized context cap admits a context of exactly the cap and drops the fact one byte past it"
 	}),
 	derived("context.maxSourceExcerptCodeUnits", "code units", ["packet.excerptCodeUnits"], copy, "The excerpt cap mirrors the packet's excerpt code-unit cap.", {
@@ -3998,7 +3998,7 @@ const DEFINITIONS = [
 			platformValue: MiB,
 			margin: "none: \"each step is restricted to a maximum size of 1MiB\", read as 1,048,576 bytes; GitHub fails the upload of a larger summary. The renderer measures the summary in UTF-8 bytes against it. Approved by the maintainer on 2026-11-28 (L11, B1, #383)."
 		},
-		effect: "A review whose full text is larger is not rendered: the renderer returns size, which W2 reports as render-size, and the prior comment is kept. The digest replaces only the comment, so a full review over this cap still fails as size: at the caps, limit:packet.changes units × limit:analysis.steps follow-ups of limit:analysis.followupBytes, each byte escaped to at most 5 (&amp;), are 1,433,600 bytes alone, so the largest groups still fail closed (L11, item 1 review follow-up, 2026-11-28). Until D4 writes the summary, the handoff records its byte length and SHA-256.",
+		effect: "A review whose full text is larger is not rendered: the renderer returns size, which W2 reports as render-size, and the prior comment is kept. The digest replaces only the comment, so a full review over this cap still fails as size: at the caps, limit:packet.changes units × limit:analysis.steps follow-ups of limit:analysis.followupBytes, each byte escaped to at most 5 (&amp;), are 1,792,000 bytes alone, so the largest groups still fail closed (L11, item 1 review follow-up, 2026-11-28). Until D4 writes the summary, the handoff records its byte length and SHA-256.",
 		test: "src/reporting.test.ts > replaces required content too long for the comment with a digest and keeps the full review for the step summary"
 	},
 	derived("comment.maxBodyCodeUnits", "code units", ["github.comment.maxBodyBytes"], (bytes) => Math.floor(bytes / 3), "GitHub's byte limit divided by three, rounded down: one UTF-16 code unit is at most three UTF-8 bytes, so a body within this many code units never exceeds GitHub's limit, whatever its text.", {
@@ -4181,7 +4181,7 @@ const DEFINITIONS = [
 		protects: "Follow-up descriptions are capped at 280 bytes, which the spec says does not expand the baseline's 280-character bound.",
 		basis: {
 			kind: "safety",
-			reason: "Parse safety on untrusted model output, which section 5 makes never configurable. Largest legitimate use: one short follow-up sentence, the baseline's 280-character bound. Harm above: follow-ups are required content, so fitComment (src/reporting.ts) never drops them; limit:packet.changes units × limit:analysis.steps follow-ups × 280 bytes is 286,720 code units of description alone, above limit:comment.maxBodyCodeUnits (87,381). When required content does not fit, the comment carries the decision digest, one line per unit with its blocker and follow-up counts, at most about 50,000 code units at the change cap with ids at limit:packet.idCodeUnits (src/reporting.test.ts), and the full review goes to the step summary, limit:github.stepSummary.maxBytes. At the change cap with every follow-up unit at 8 follow-ups of 280 ASCII bytes, the comment is an 18,235-code-unit digest and the full review 364,664 bytes; with every character an & (5 code units escaped) the follow-up text alone is about 1.39 MB, above the step summary, so that run still fails with size (render-size). Approved by the maintainer on 2026-11-28 (L11, B1, #383)."
+			reason: "Parse safety on untrusted model output, which section 5 makes never configurable. Largest legitimate use: one short follow-up sentence, the baseline's 280-character bound. Harm above: follow-ups are required content, so fitComment (src/reporting.ts) never drops them; limit:packet.changes units × limit:analysis.steps follow-ups × 280 bytes is 358,400 code units of description alone, above limit:comment.maxBodyCodeUnits (87,381). When required content does not fit, the comment carries the decision digest, one line per unit with its blocker and follow-up counts, at most about 86,300 code units at the change cap with ids at limit:packet.idCodeUnits (src/reporting.test.ts), and the full review goes to the step summary, limit:github.stepSummary.maxBytes. At the change cap with every follow-up unit at 8 follow-ups of 280 ASCII bytes, the comment is a 22,610-code-unit digest and the full review 454,175 bytes (158 units with follow-ups at 160 changes, measured 2026-12-25); with every character an & (5 code units escaped) the follow-up text alone is about 1.77 MB, above the step summary, so that run still fails with size (render-size). Approved by the maintainer on 2026-11-28 (L11, B1, #383)."
 		},
 		effect: "An over-cap description fails validation of the whole reply (category schema), and no assessment is kept.",
 		test: "src/analysis/bounds.test.ts > follow-up descriptions and list lengths accept the byte ceiling and reject overflow"
@@ -4481,7 +4481,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["packet.changes", "research.maxTagCandidates"],
 			formula: (changes, candidates) => changes * (candidates + 1 + 11),
-			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 128 × (100 + 1 + ${11}) = 14,336 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 14,336 of them would need 173,307,904 bytes against the 103,585,792 limit:research.maxRetainedBytes allows, which holds about 8,568 (the count cap would bind only below about 7,225 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the defaults; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
+			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
 			structuralTest: "src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts"
 		},
 		test: "src/evidence/upstream.test.ts > upstream bounds keep exactly research.maxAttempts attempts and refuse one more"
@@ -32798,6 +32798,162 @@ async function collectActionsInventory(value, { session }) {
 	}
 }
 
+// src/evidence/npm-reach.ts
+function sideGraph(root, side) {
+	return {
+		snapshot: root[side],
+		unresolved: new Set(root[side].unresolvedPaths),
+		overridden: new Set(root.overridden)
+	};
+}
+const UNKNOWN$1 = {
+	outcome: "unknown",
+	reasons: ["unknown"]
+};
+const UNSUPPORTED$1 = {
+	outcome: "unsupported",
+	reasons: ["unsupported"]
+};
+const TRUNCATED$1 = {
+	outcome: "truncated",
+	reasons: ["budget"]
+};
+/** Its own object, so a traversal can tell this limit from other unsupported edges. */
+const OVERRIDDEN = {
+	outcome: "unsupported",
+	reasons: ["unsupported"]
+};
+function own$2(map, key) {
+	return Object.hasOwn(map, key) ? map[key] : void 0;
+}
+function nodeKey(node) {
+	return JSON.stringify([
+		node.root,
+		node.lockPath,
+		node.name,
+		node.version,
+		node.source
+	]);
+}
+function supportedEdge(key, specifier, target) {
+	const alias = /^npm:((?:@[^/]+\/)?[^@/]+)@(.+)$/u.exec(specifier);
+	const name = alias?.[1] ?? key;
+	const range = alias?.[2] ?? specifier;
+	return target.source.kind === "registry" && target.name === name && /^[a-z\d\s._^~<>=*|+-]+$/iu.test(range) && /[a-z\d*]/iu.test(range);
+}
+/** Walks the install lookup chain; only a chain with no recorded slot and no unresolved position is absent. */
+function slot({ snapshot, unresolved }, path, key, spend) {
+	let parent = path;
+	for (;;) {
+		spend();
+		const candidate = (parent ? parent + "/" : "") + "node_modules/" + key;
+		if (unresolved.has(candidate)) return {
+			kind: "limit",
+			limit: UNKNOWN$1
+		};
+		const node = own$2(snapshot.packages, candidate);
+		if (node) return node.instance ? {
+			kind: "target",
+			target: node.instance
+		} : {
+			kind: "limit",
+			limit: UNSUPPORTED$1
+		};
+		if (!parent) return { kind: "absent" };
+		const index = parent.lastIndexOf("/node_modules/");
+		parent = index < 0 ? "" : parent.slice(0, index);
+	}
+}
+const PACKAGE_KEY = /^(?:@[a-z\d._-]+\/)?[a-z\d][a-z\d._-]*$/iu;
+/**
+* The supported dependency targets of one node in canonical order; every skipped edge is noted. An
+* edge is matched to an override by its own key, which for an alias is the alias. `follow` also
+* takes overridden edges to whatever their slot holds, for asking what they might reach.
+*/
+function expand$1(graph, path, node, spend, note, follow = false) {
+	const maps = {
+		...node.dependencies,
+		...node.optionalDependencies
+	};
+	if (Object.keys(node.peerDependencies).some((key) => own$2(maps, key) === void 0)) note(UNSUPPORTED$1);
+	const found = [];
+	for (const key of Object.keys(maps).sort()) {
+		spend();
+		if (!PACKAGE_KEY.test(key)) {
+			note(UNSUPPORTED$1);
+			continue;
+		}
+		const overridden = graph.overridden.has(key);
+		if (overridden && !follow) {
+			note(OVERRIDDEN);
+			continue;
+		}
+		const resolved = slot(graph, path, key, spend);
+		if (resolved.kind === "limit") note(resolved.limit);
+		else if (resolved.kind === "target") if (overridden || supportedEdge(key, maps[key], resolved.target)) found.push(resolved.target);
+		else note(UNSUPPORTED$1);
+	}
+	return found.sort((a, b) => nodeKey(a) < nodeKey(b) ? -1 : nodeKey(a) > nodeKey(b) ? 1 : 0);
+}
+/**
+* Supported dependency targets when a caller needs a path but not absence diagnostics;
+* `onOverridden` hears of each overridden edge it skips.
+*/
+function supportedTargets(graph, path, node, spend, { follow = false, onOverridden } = {}) {
+	const note = (limit) => {
+		if (limit === OVERRIDDEN) onOverridden?.();
+	};
+	return expand$1(graph, path, node, spend, note, follow);
+}
+/**
+* Breadth-first closure from one anchor instance, with every skipped edge classified. A missing
+* slot is absence only under the lookup-chain rule; unresolved positions, instance-less entries,
+* linked entries (N1 records them without an instance), peer-only edges, overridden edges,
+* unsupported specifiers, and exhausted work all make the closure non-proving. Positive reachability found before the limit stays valid.
+*/
+function closureFrom(graph, start, spend, isBudget) {
+	const steps = /* @__PURE__ */ new Map([[start.lockPath, start]]), parents = /* @__PURE__ */ new Map([[start.lockPath, null]]), queue = [start.lockPath];
+	let limit = null, exhausted = false, overridden = false;
+	const note = (next) => {
+		limit ??= next;
+		overridden ||= next === OVERRIDDEN;
+	};
+	try {
+		for (let i = 0; i < queue.length; i++) {
+			spend();
+			const node = own$2(graph.snapshot.packages, queue[i]);
+			if (!node) {
+				note(UNKNOWN$1);
+				continue;
+			}
+			const found = expand$1(graph, queue[i], node, spend, note);
+			for (const target of found) if (!parents.has(target.lockPath)) {
+				parents.set(target.lockPath, queue[i]);
+				steps.set(target.lockPath, target);
+				queue.push(target.lockPath);
+			}
+		}
+	} catch (error) {
+		if (!isBudget(error)) throw error;
+		note(TRUNCATED$1);
+		exhausted = true;
+	}
+	return {
+		steps,
+		parents,
+		limit,
+		exhausted,
+		overridden
+	};
+}
+/** The shortest canonical path from the closure's start to `lockPath`, or undefined when unreached. */
+function closurePath(closure, lockPath) {
+	if (!closure.steps.has(lockPath)) return void 0;
+	const path = [];
+	for (let at = lockPath; at; at = closure.parents.get(at)) path.unshift(closure.steps.get(at));
+	return path;
+}
+
 // src/evidence/npm.ts
 const sections = [
 	"dependencies",
@@ -32814,7 +32970,7 @@ const roles = [
 const npmFile = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json)$/u;
 const comparedFile = /(?:^|\/)(?:package-lock\.json|package\.json)$/u;
 /** Reads only own keys so hostile names such as `toString` cannot resolve inherited members. */
-function own$2(map, key) {
+function own$1(map, key) {
 	return Object.hasOwn(map, key) ? map[key] : void 0;
 }
 function rootOf(file) {
@@ -32955,6 +33111,43 @@ function declarations$2(value) {
 		}
 	}
 	return result;
+}
+/** The package an `overrides` key names, without its version selector, or null when it names none. */
+function overrideName(key) {
+	const selector = key.indexOf("@", 1);
+	const name = selector < 0 ? key : key.slice(0, selector);
+	return PACKAGE_KEY.test(name) ? name : null;
+}
+/** Every package an `overrides` value names, at any depth. The key `.` names its container. */
+function overriddenNames(value) {
+	if (!isPlainObject(value)) return [];
+	return Object.entries(value).flatMap(([key, nested]) => {
+		const name = overrideName(key);
+		return [...name === null ? [] : [name], ...overriddenNames(nested)];
+	});
+}
+/** Whether every key but `.` names a package and every nested value is a string or an object. */
+function wellFormed(overrides) {
+	return Object.entries(overrides).every(([key, nested]) => (key === "." || overrideName(key) !== null) && (typeof nested === "string" || isPlainObject(nested) && wellFormed(nested)));
+}
+/** The names every `$name` value refers to; npm replaces each with the root's own entry for it. */
+function overrideReferences(overrides) {
+	return Object.values(overrides).flatMap((value) => {
+		if (isPlainObject(value)) return overrideReferences(value);
+		return typeof value === "string" && value.startsWith("$") ? [value.slice(1)] : [];
+	});
+}
+/**
+* Whether both manifests' `overrides` mean the same thing. Key order counts, because npm uses the
+* first key that matches an edge.
+*/
+function sameOverrides(base, head) {
+	const [before, after] = [base.side.declarations, head.side.declarations];
+	if (!isPlainObject(base.overrides) || !isPlainObject(head.overrides) || !before || !after) return false;
+	return wellFormed(base.overrides) && JSON.stringify(base.overrides) === JSON.stringify(head.overrides) && overrideReferences(base.overrides).every((name) => {
+		const entry = own$1(before, name);
+		return entry !== void 0 && isDeepStrictEqual(entry, own$1(after, name));
+	});
 }
 function reason(error) {
 	return error instanceof InventoryError ? error.reason : error instanceof SyntaxError || error instanceof TypeError ? "malformed" : "unknown";
@@ -33121,9 +33314,12 @@ async function rootSide$1(state, root, side) {
 		declarations: null
 	};
 	if (manifest.kind === "absent" && lock.kind === "absent") return {
-		...result,
-		state: "absent",
-		declarations: {}
+		side: {
+			...result,
+			state: "absent",
+			declarations: {}
+		},
+		overrides: void 0
 	};
 	if (manifest.kind === "absent" || lock.kind === "absent") gap$1(state, root, side, prefix + (manifest.kind === "absent" ? "package.json" : "package-lock.json"), "missing");
 	try {
@@ -33131,7 +33327,6 @@ async function rootSide$1(state, root, side) {
 			result.declarations = declarations$2(manifest.data);
 			if ([
 				"workspaces",
-				"overrides",
 				"peerDependenciesMeta",
 				"bundleDependencies",
 				"bundledDependencies"
@@ -33140,14 +33335,21 @@ async function rootSide$1(state, root, side) {
 	} catch (error) {
 		gap$1(state, root, side, prefix + "package.json", reason(error));
 	}
-	if (!lock.data) return result;
+	const overrides = manifest.data?.overrides;
+	if (!lock.data) return {
+		side: result,
+		overrides
+	};
 	try {
 		lockPackages(state, root, side, lock.data, lock.id, manifest.data, result);
 		result.state = "present";
 	} catch (error) {
 		gap$1(state, root, side, prefix + "package-lock.json", reason(error));
 	}
-	return result;
+	return {
+		side: result,
+		overrides
+	};
 }
 function changeId(state, basis, from, to) {
 	return "npm:" + basis + ":" + hash([
@@ -33173,7 +33375,7 @@ function research() {
 function classify(state, root, instance, side) {
 	const manifest = root[side].declarations;
 	if (!manifest) return { role: "unknown" };
-	const slot = slotName(instance.lockPath), membership = slot ? own$2(manifest, slot) : void 0;
+	const slot = slotName(instance.lockPath), membership = slot ? own$1(manifest, slot) : void 0;
 	if (!slot || !membership || instance.lockPath !== `node_modules/${slot}`) return { role: "transitive" };
 	const effective = membership.optionalDependencies ?? membership.dependencies ?? membership.devDependencies ?? membership.peerDependencies;
 	if ((effective?.startsWith("npm:") ? /^npm:((?:@[^/]+\/)?[^@/]+)(?:@.*)?$/u.exec(effective)?.[1] : slot) !== instance.name) {
@@ -33220,7 +33422,7 @@ function resolved$1(state, root) {
 	const unresolved = /* @__PURE__ */ new Set([...root.base.unresolvedPaths, ...root.head.unresolvedPaths]);
 	for (const key of keys) {
 		if (unresolved.has(key)) continue;
-		const before = own$2(root.base.packages, key), after = own$2(root.head.packages, key);
+		const before = own$1(root.base.packages, key), after = own$1(root.head.packages, key);
 		const from = before?.instance ?? null, to = after?.instance ?? null;
 		if (sameInstance(from, to)) {
 			if (!isDeepStrictEqual({
@@ -33243,7 +33445,7 @@ function declared(state, root) {
 	if (before === null || after === null) return;
 	const names = [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])].sort();
 	for (const name of names) {
-		const was = own$2(before, name), now = own$2(after, name);
+		const was = own$1(before, name), now = own$1(after, name);
 		if (isDeepStrictEqual(was, now)) continue;
 		const from = was ? {
 			root: root.root,
@@ -33482,10 +33684,17 @@ function candidateRoots$1(state, files) {
 }
 async function collectRoot$1(state, root) {
 	if (!state.input.roots.includes(root)) gap$1(state, root, null, null, "conflict");
+	const base = await rootSide$1(state, root, "base");
+	const head = await rootSide$1(state, root, "head");
+	if (!sameOverrides(base, head)) {
+		for (const [side, { overrides }] of [["base", base], ["head", head]]) if (overrides !== void 0) gap$1(state, root, side, (root === "." ? "" : root + "/") + "package.json", "unsupported");
+	}
+	const names = [base, head].flatMap(({ overrides }) => overriddenNames(overrides));
 	const snapshot = {
 		root,
-		base: await rootSide$1(state, root, "base"),
-		head: await rootSide$1(state, root, "head")
+		base: base.side,
+		head: head.side,
+		overridden: [...new Set(names)].sort(byCodeUnit$1)
 	};
 	state.roots.push(snapshot);
 	resolved$1(state, snapshot);
@@ -33606,131 +33815,6 @@ function resolveMultiAnchor(input) {
 		verdicts,
 		observation: null
 	};
-}
-
-// src/evidence/npm-reach.ts
-const UNKNOWN$1 = {
-	outcome: "unknown",
-	reasons: ["unknown"]
-};
-const UNSUPPORTED$1 = {
-	outcome: "unsupported",
-	reasons: ["unsupported"]
-};
-const TRUNCATED$1 = {
-	outcome: "truncated",
-	reasons: ["budget"]
-};
-function own$1(map, key) {
-	return Object.hasOwn(map, key) ? map[key] : void 0;
-}
-function nodeKey(node) {
-	return JSON.stringify([
-		node.root,
-		node.lockPath,
-		node.name,
-		node.version,
-		node.source
-	]);
-}
-function supportedEdge(key, specifier, target) {
-	const alias = /^npm:((?:@[^/]+\/)?[^@/]+)@(.+)$/u.exec(specifier);
-	const name = alias?.[1] ?? key;
-	const range = alias?.[2] ?? specifier;
-	return target.source.kind === "registry" && target.name === name && /^[a-z\d\s._^~<>=*|+-]+$/iu.test(range) && /[a-z\d*]/iu.test(range);
-}
-/** Walks the install lookup chain; only a chain with no recorded slot and no unresolved position is absent. */
-function slot(snapshot, unresolved, path, key, spend) {
-	let parent = path;
-	for (;;) {
-		spend();
-		const candidate = (parent ? parent + "/" : "") + "node_modules/" + key;
-		if (unresolved.has(candidate)) return {
-			kind: "limit",
-			limit: UNKNOWN$1
-		};
-		const node = own$1(snapshot.packages, candidate);
-		if (node) return node.instance ? {
-			kind: "target",
-			target: node.instance
-		} : {
-			kind: "limit",
-			limit: UNSUPPORTED$1
-		};
-		if (!parent) return { kind: "absent" };
-		const index = parent.lastIndexOf("/node_modules/");
-		parent = index < 0 ? "" : parent.slice(0, index);
-	}
-}
-const PACKAGE_KEY = /^(?:@[a-z\d._-]+\/)?[a-z\d][a-z\d._-]*$/iu;
-/** The supported dependency targets of one node in canonical order; every skipped edge is noted. */
-function expand$1(snapshot, unresolved, path, node, spend, note) {
-	const maps = {
-		...node.dependencies,
-		...node.optionalDependencies
-	};
-	if (Object.keys(node.peerDependencies).some((key) => own$1(maps, key) === void 0)) note(UNSUPPORTED$1);
-	const found = [];
-	for (const key of Object.keys(maps).sort()) {
-		spend();
-		if (!PACKAGE_KEY.test(key)) {
-			note(UNSUPPORTED$1);
-			continue;
-		}
-		const resolved = slot(snapshot, unresolved, path, key, spend);
-		if (resolved.kind === "limit") note(resolved.limit);
-		else if (resolved.kind === "target") if (supportedEdge(key, maps[key], resolved.target)) found.push(resolved.target);
-		else note(UNSUPPORTED$1);
-	}
-	return found.sort((a, b) => nodeKey(a) < nodeKey(b) ? -1 : nodeKey(a) > nodeKey(b) ? 1 : 0);
-}
-/** Supported dependency targets when a caller needs a path but not absence diagnostics. */
-function supportedTargets(snapshot, unresolved, path, node, spend) {
-	return expand$1(snapshot, unresolved, path, node, spend, () => void 0);
-}
-/**
-* Breadth-first closure from one anchor instance, with every skipped edge classified. A missing
-* slot is absence only under the lookup-chain rule; unresolved positions, instance-less entries,
-* linked entries (N1 records them without an instance), peer-only edges, unsupported specifiers, and exhausted work all make the closure
-* non-proving. Positive reachability found before the limit stays valid.
-*/
-function closureFrom(snapshot, start, spend, isBudget) {
-	const steps = /* @__PURE__ */ new Map([[start.lockPath, start]]), parents = /* @__PURE__ */ new Map([[start.lockPath, null]]), queue = [start.lockPath], unresolved = new Set(snapshot.unresolvedPaths);
-	let limit = null;
-	const note = (next) => {
-		limit ??= next;
-	};
-	try {
-		for (let i = 0; i < queue.length; i++) {
-			spend();
-			const node = own$1(snapshot.packages, queue[i]);
-			if (!node) {
-				note(UNKNOWN$1);
-				continue;
-			}
-			const found = expand$1(snapshot, unresolved, queue[i], node, spend, note);
-			for (const target of found) if (!parents.has(target.lockPath)) {
-				parents.set(target.lockPath, queue[i]);
-				steps.set(target.lockPath, target);
-				queue.push(target.lockPath);
-			}
-		}
-	} catch (error) {
-		if (!isBudget(error)) throw error;
-		note(TRUNCATED$1);
-	}
-	return {
-		steps,
-		parents,
-		limit
-	};
-}
-/** The shortest canonical path from the closure's start to `lockPath`, or undefined when unreached. */
-function closurePath(closure, lockPath) {
-	if (!closure.steps.has(lockPath)) return void 0;
-	const path = [];
-	for (let at = lockPath; at; at = closure.parents.get(at)) path.unshift(closure.steps.get(at));
-	return path;
 }
 
 // src/evidence/npm-graph.ts
@@ -33877,6 +33961,7 @@ function parse(value) {
 		need$1(new Set(inventory.changes.map((c) => c.id)).size === inventory.changes.length);
 		checkChanges(inventory);
 		for (const root of inventory.roots) {
+			need$1(Array.isArray(root.overridden));
 			checkSide(root.root, root.base, "base", inventory);
 			checkSide(root.root, root.head, "head", inventory);
 		}
@@ -33907,6 +33992,8 @@ const explanations = {
 	path_limit: "Relationship unproven because the full path exceeds the packet limit.",
 	ambiguous_anchors: "Relationship unproven because several changed direct dependencies can reach this member.",
 	shared: "This member is also reachable from an unchanged direct dependency; grouping does not establish exclusive ownership or causation.",
+	sharing_unknown: "It is unknown whether an unchanged direct dependency also reaches this member, because an npm override applies on the way; grouping does not establish exclusive ownership or causation.",
+	overridden_edge: "Relationship unproven because an npm override applies to an edge the search could not follow.",
 	budget: "Relationship search is incomplete because its graph-work budget was exhausted."
 };
 function note$1(member, reason) {
@@ -33934,22 +34021,28 @@ function eligible(inventory, member) {
 	if (anchors.length !== 1) return anchors.length ? "multiple_direct_changes" : "no_direct_change";
 	return roots(anchors[0]).length === 1 ? anchors[0] : "multiple_roots";
 }
-function pathTo$1(snapshot, start, end, spend) {
-	const queue = [start], parents = /* @__PURE__ */ new Map([[start.lockPath, null]]), unresolved = new Set(snapshot.unresolvedPaths);
+/** The shortest canonical path, or why there is none. */
+function pathTo$1(graph, start, end, spend) {
+	const queue = [start], parents = /* @__PURE__ */ new Map([[start.lockPath, null]]);
+	let overridden = false;
+	const onOverridden = () => {
+		overridden = true;
+	};
 	for (let i = 0; i < queue.length; i++) {
 		spend();
-		const step = queue[i], node = own(snapshot.packages, step.lockPath);
+		const step = queue[i], node = own(graph.snapshot.packages, step.lockPath);
 		if (step.lockPath === end.lockPath) {
 			const path = [];
 			for (let at = step; at; at = parents.get(at.lockPath)) path.unshift(at);
 			return path;
 		}
 		if (!node) continue;
-		for (const target of supportedTargets(snapshot, unresolved, step.lockPath, node, spend)) if (!parents.has(target.lockPath)) {
+		for (const target of supportedTargets(graph, step.lockPath, node, spend, { onOverridden })) if (!parents.has(target.lockPath)) {
 			parents.set(target.lockPath, step);
 			queue.push(target);
 		}
 	}
+	return overridden ? "overridden_edge" : "missing_relationship";
 }
 function proofFor$1(inventory, member, spend) {
 	const anchor = eligible(inventory, member);
@@ -33959,10 +34052,10 @@ function proofFor$1(inventory, member, spend) {
 	const end = side === "head" ? member.to : member.from;
 	if (!start || !end) return "wrong_side";
 	if (start.sourceId !== end.sourceId) return "source_split";
-	const snapshot = inventory.roots.find((r) => r.root === end.root)?.[side];
-	if (!snapshot || snapshot.state !== "present") return "snapshot_missing";
-	const path = pathTo$1(snapshot, start, end, spend);
-	if (!path) return "missing_relationship";
+	const root = inventory.roots.find((r) => r.root === end.root);
+	if (root?.[side].state !== "present") return "snapshot_missing";
+	const path = pathTo$1(sideGraph(root, side), start, end, spend);
+	if (typeof path === "string") return path;
 	if (path.length > packetLimits().pathInstances) return "path_limit";
 	return {
 		fromId: anchor.id,
@@ -33976,28 +34069,39 @@ function proofFor$1(inventory, member, spend) {
 		}))
 	};
 }
-/** Instances reachable from unchanged direct slots of one root/side, computed once per attempt. */
-function unchangedReach(inventory, root, side, spend) {
-	const snapshot = inventory.roots.find((r) => r.root === root)[side];
-	const changedSlots = new Set(inventory.changes.filter(resolved).map((c) => side === "head" ? c.to : c.from).filter((s) => s?.root === root).map((s) => s.lockPath));
-	const queue = [];
-	for (const key of Object.keys(snapshot.declarations ?? {}).sort()) {
-		spend();
-		const slot = "node_modules/" + key;
-		const start = changedSlots.has(slot) ? void 0 : own(snapshot.packages, slot)?.instance;
-		if (start) queue.push(start);
-	}
-	const seen = new Set(queue.map((s) => s.lockPath)), unresolved = new Set(snapshot.unresolvedPaths);
+/** The instances reachable from `starts`; `follow` also takes overridden edges. */
+function reachFrom(graph, starts, spend, follow = false) {
+	const queue = [...starts], seen = new Set(queue.map((s) => s.lockPath));
 	for (let i = 0; i < queue.length; i++) {
 		spend();
-		const node = own(snapshot.packages, queue[i].lockPath);
+		const node = own(graph.snapshot.packages, queue[i].lockPath);
 		if (!node) continue;
-		for (const target of supportedTargets(snapshot, unresolved, queue[i].lockPath, node, spend)) if (!seen.has(target.lockPath)) {
+		for (const target of supportedTargets(graph, queue[i].lockPath, node, spend, { follow })) if (!seen.has(target.lockPath)) {
 			seen.add(target.lockPath);
 			queue.push(target);
 		}
 	}
 	return seen;
+}
+/**
+* Instances the unchanged direct slots of one root/side reach, and those they might reach through
+* overridden edges. Computed once per attempt.
+*/
+function unchangedReach(inventory, root, side, spend) {
+	const graph = sideGraph(inventory.roots.find((r) => r.root === root), side), { snapshot } = graph;
+	const changedSlots = new Set(inventory.changes.filter(resolved).map((c) => side === "head" ? c.to : c.from).filter((s) => s?.root === root).map((s) => s.lockPath));
+	const starts = [];
+	for (const key of Object.keys(snapshot.declarations ?? {}).sort()) {
+		spend();
+		const slot = "node_modules/" + key;
+		const start = changedSlots.has(slot) ? void 0 : own(snapshot.packages, slot)?.instance;
+		if (start) starts.push(start);
+	}
+	const known = reachFrom(graph, starts, spend);
+	return {
+		known,
+		possible: graph.overridden.size ? reachFrom(graph, starts, spend, true) : known
+	};
 }
 /** A retained-bytes stop at `limit:w2.graph.maxRetainedBytes`, with the size it measured. */
 function failBudget(bytes) {
@@ -34012,9 +34116,9 @@ function candidatesFor$1(inventory, root, spend, reachability) {
 	return inventory.changes.filter(resolved).filter((c) => c.role === "direct" && roots(c).includes(root)).sort(byId).map((change) => {
 		const closures = {};
 		for (const side of ["base", "head"]) {
-			const step = side === "head" ? change.to : change.from, snapshot = inventory.roots.find((r) => r.root === root)?.[side];
+			const step = side === "head" ? change.to : change.from, snapshots = inventory.roots.find((r) => r.root === root);
 			if (!step || step.root !== root) continue;
-			const closure = snapshot?.state === "present" ? closureFrom(snapshot, step, spend, isBudget) : void 0;
+			const closure = snapshots?.[side].state === "present" ? closureFrom(sideGraph(snapshots, side), step, spend, isBudget) : void 0;
 			if (closure) closures[side] = closure;
 			const limit = closure ? closure.limit : {
 				outcome: "failed",
@@ -34086,7 +34190,9 @@ function unreachableVerdicts$1(member, other) {
 /** Why no candidate reaches the member: an unavailable snapshot or a cut-short search is not a missing path. */
 function noReach(candidates, claim, present) {
 	if (!present) return "snapshot_missing";
-	if (candidates.some((c) => c.closures[claim]?.limit)) return "budget";
+	const closures = candidates.flatMap((c) => c.closures[claim] ?? []);
+	if (closures.some((c) => c.exhausted)) return "budget";
+	if (closures.some((c) => c.overridden)) return "overridden_edge";
 	return "missing_relationship";
 }
 function multiAnchor$1(member, candidates, present) {
@@ -34123,7 +34229,7 @@ function resolveMulti(inventory, member, spend, state) {
 	return multi.proofs[0] ?? null;
 }
 /** Records the member's proof or finding; a budget failure becomes a finding. */
-function recordMember(inventory, member, spend, state, relationships, shared) {
+function recordMember(inventory, member, spend, state, relationships, sharing) {
 	try {
 		let result = proofFor$1(inventory, member, spend);
 		if (result === "multiple_direct_changes") result = resolveMulti(inventory, member, spend, state);
@@ -34131,7 +34237,8 @@ function recordMember(inventory, member, spend, state, relationships, shared) {
 		if (typeof result === "string") state.findings.push(note$1(member, result));
 		else {
 			relationships.push(result);
-			if (shared(result)) state.findings.push(note$1(member, "shared"));
+			const observed = sharing(result);
+			if (observed) state.findings.push(note$1(member, observed));
 		}
 	} catch (error) {
 		if (!(error instanceof GraphFailure)) throw error;
@@ -34145,12 +34252,14 @@ function collectProofs(inventory, spend) {
 		findings: [],
 		candidatesByRoot: /* @__PURE__ */ new Map()
 	};
-	const shared = (proof) => {
+	const sharing = (proof) => {
 		const end = proof.path.at(-1), key = JSON.stringify([end.root, proof.side]);
 		if (!reach.has(key)) reach.set(key, unchangedReach(inventory, end.root, proof.side, spend));
-		return reach.get(key).has(end.lockPath);
+		const { known, possible } = reach.get(key);
+		if (known.has(end.lockPath)) return "shared";
+		return possible.has(end.lockPath) ? "sharing_unknown" : null;
 	};
-	for (const member of [...inventory.changes].sort(byId)) if (resolved(member) && member.role !== "direct") recordMember(inventory, member, spend, state, relationships, shared);
+	for (const member of [...inventory.changes].sort(byId)) if (resolved(member) && member.role !== "direct") recordMember(inventory, member, spend, state, relationships, sharing);
 	state.reachability.sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
 	const { optionalRelationships, reachability, findings } = state;
 	return {

@@ -2161,7 +2161,15 @@ function withValues<T>(values: Readonly<Record<string, number>>, work: () => T):
   return withRunLimits({ definitions, register: buildRegister(definitions) }, work);
 }
 
-const FAST_WATCH = { 'freshness.watchIntervalMs': 1 };
+// The watch stops for good at its check cap. At a check a millisecond, a slow setup on a busy machine
+// reaches the register's cap before the model is called, and a test waiting on the watch then hangs.
+// So the cap is out of reach here, and the token limits derived from it keep their usual values.
+const FAST_WATCH = {
+  'freshness.watchIntervalMs': 1,
+  'freshness.watchChecks': 1_000_000,
+  'github.token.requestCapMax': limit('github.token.requestCapMax'),
+  'research.githubQuota.reserve': limit('research.githubQuota.reserve'),
+};
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Resolves once `condition` holds, checking every millisecond. */
 async function until(condition: () => boolean) {

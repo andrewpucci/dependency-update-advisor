@@ -87,9 +87,11 @@ test('records the evidence-read envelope', () => {
     // and the PyPI metadata byte base of two responses (L11, #383) adds 1.5 MiB. The publish-time
     // byte share derived from the work cap at the lowest probed rate (#480) adds 24,310,282 − 1.5 MiB,
     // and charging its tokens and bytes at their measured cost (#523) 44,697,205 − 24,310,282 more.
-    maxRequests: 2518,
+    // The change default of 160 (#583) adds 2 × 32 requests to each of the four signals readers that
+    // read twice per change, and 70,000 × 32 bytes to the metadata share.
+    maxRequests: 2774,
     maxResponseBytes: MiB,
-    maxTotalBytes: 186_556_021,
+    maxTotalBytes: 188_796_021,
     requestTimeoutMs: 11_639,
     totalTimeoutMs: 240_000,
   });
@@ -108,13 +110,13 @@ test('splits the envelope with nothing unallocated or over-allocated', () => {
     upstream: { maxRequests: 240, maxTotalBytes: 76_800_000 },
     advisory: { maxRequests: 221, maxTotalBytes: 5 * MiB },
     signals: {
-      maxRequests: 1_040,
-      maxTotalBytes: 60_472_949,
+      maxRequests: 1_296,
+      maxTotalBytes: 62_712_949,
       readers: {
-        malware: { maxRequests: 256, maxTotalBytes: 1.5 * MiB },
-        publishTimes: { maxRequests: 256, maxTotalBytes: 44_697_205 },
-        registry: { maxRequests: 256, maxTotalBytes: 2 * MiB },
-        metadata: { maxRequests: 256, maxTotalBytes: 11_057_152 },
+        malware: { maxRequests: 320, maxTotalBytes: 1.5 * MiB },
+        publishTimes: { maxRequests: 320, maxTotalBytes: 44_697_205 },
+        registry: { maxRequests: 320, maxTotalBytes: 2 * MiB },
+        metadata: { maxRequests: 320, maxTotalBytes: 13_297_152 },
         upstream: { maxRequests: 16, maxTotalBytes: MiB },
       },
     },
@@ -314,13 +316,13 @@ test('the upstream byte and PyPI metadata shares grow with uv members up to thei
   );
   expect(researchShares(uv(underUpstream + 1)).upstream.maxTotalBytes).toBe(upstream.maxTotalBytes);
   expect(researchShares(uv(changes)).upstream.maxTotalBytes).toBe(upstream.maxTotalBytes);
-  // Metadata requests: 2 + 2.5 × 101 = 254.5 stays under the ceiling of 256; 102 members pass it
-  // and are capped there.
-  const toCeiling = Math.ceil((metadata.maxRequests - requestBase) / requestRate);
-  expect(toCeiling).toBe(102);
-  expect(researchShares(uv(toCeiling - 1)).signals.readers.metadata.maxRequests).toBe(255);
-  expect(researchShares(uv(toCeiling)).signals.readers.metadata.maxRequests).toBe(256);
-  expect(researchShares(uv(changes)).signals.readers.metadata.maxRequests).toBe(256);
+  // Metadata requests: 2 + 2.5 × 126 = 317 stays under the ceiling of 320; 127 members give 319.5,
+  // which rounds up to it, and more are capped there.
+  const toCeiling = Math.floor((metadata.maxRequests - 1 - requestBase) / requestRate) + 1;
+  expect(toCeiling).toBe(127);
+  expect(researchShares(uv(toCeiling - 1)).signals.readers.metadata.maxRequests).toBe(317);
+  expect(researchShares(uv(toCeiling)).signals.readers.metadata.maxRequests).toBe(320);
+  expect(researchShares(uv(changes)).signals.readers.metadata.maxRequests).toBe(320);
   // Metadata bytes reach their ceiling exactly at the packet's change limit.
   expect(researchShares(uv(changes - 1)).signals.readers.metadata.maxTotalBytes).toBe(
     metadata.maxTotalBytes - byteRate,
@@ -353,11 +355,11 @@ test('the fitted values give a one-member change a smaller share than R1 #276', 
   const transitive = researchShares({ ...ONE_UNITS, direct: 0, transitive: 1 });
   expect(fittedRequests(transitive)).toMatchObject({ advisory: 5, malware: 3 });
   // 105 members, 2 direct: upstream passes its ceiling. Advisory is 3 + 3 × 2 + 2 × 103 = 215,
-  // under its ceiling of 221, malware 2 + 2 × 2 + 1 × 105 = 111, under its ceiling of 256 (#467),
-  // and publish times 2 + 1.25 × 105 = 133.25, rounded up to 134, under its ceiling of 256 (L11, #383).
+  // under its ceiling of 221, malware 2 + 2 × 2 + 1 × 105 = 111, under its ceiling of 320 (#467),
+  // and publish times 2 + 1.25 × 105 = 133.25, rounded up to 134, under its ceiling of 320 (L11, #383).
   expect(advisory.maxRequests).toBe(221);
-  expect(signals.readers.malware.maxRequests).toBe(256);
-  expect(signals.readers.publishTimes.maxRequests).toBe(256);
+  expect(signals.readers.malware.maxRequests).toBe(320);
+  expect(signals.readers.publishTimes.maxRequests).toBe(320);
   expect(fittedRequests(large)).toEqual({
     upstream: upstream.maxRequests,
     advisory: 215,

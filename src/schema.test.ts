@@ -1277,7 +1277,7 @@ test('rejects symbols, prototype-like keys, cycles, sparse arrays, and nested ho
     { ...f.packet, constructor: 'synthetic' },
     { ...f.packet, prototype: 'synthetic' },
     { ...f.packet, context: f.packet },
-    { ...f.packet, changes: sparseArray(128) },
+    { ...f.packet, changes: sparseArray(limit('packet.changes')) },
     { ...f.packet, changes: sparseArray(1_000_000) },
   ];
   for (const packet of hostile)
@@ -1369,9 +1369,10 @@ test('keeps unknown Actions refs explicit and rejects uv names that need normali
   ).toMatchObject({ ok: false });
 });
 
-test('accepts exactly 128 changes and rejects 129 before resolving references', () => {
-  expect(accepted(npmFixture(128)).changes).toHaveLength(128);
-  const f = npmFixture(128);
+test('accepts exactly the change limit and rejects one more before resolving references', () => {
+  const cap = limit('packet.changes');
+  expect(accepted(npmFixture(cap)).changes).toHaveLength(cap);
+  const f = npmFixture(cap);
   expect(
     validateReviewPacket({ ...f.packet, changes: [...f.changes, f.changes[0]] }, f.expected),
   ).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
@@ -1439,9 +1440,10 @@ test('accepts 512 findings and rejects the overflow record', () => {
   ).toEqual({ ok: false, error: { category: 'budget', field: 'findings' } });
 });
 
-test('accepts 256 distinct proofs and rejects the overflow proof', () => {
+test('accepts distinct proofs up to the cap and rejects the overflow proof', () => {
+  const cap = limit('packet.relationships');
   const f = npmFixture(32);
-  const relationships = Array.from({ length: 256 }, (_, i) => {
+  const relationships = Array.from({ length: cap }, (_, i) => {
     const from = f.changes[Math.floor(i / 31)],
       other = i % 31,
       to = f.changes[other >= Math.floor(i / 31) ? other + 1 : other];
@@ -1455,7 +1457,7 @@ test('accepts 256 distinct proofs and rejects the overflow proof', () => {
     };
   });
   expect(accepted({ ...f, packet: { ...f.packet, relationships } }).relationships).toHaveLength(
-    256,
+    cap,
   );
   expect(
     validateReviewPacket(
@@ -1742,11 +1744,12 @@ test('enforces the context fact count independently of excerpt and packet bounds
   });
 });
 
-test('enforces exactly the serialized context byte cap across 128 dependencies', () => {
-  const f = npmFixture(128);
+test('enforces exactly the serialized context byte cap at the most dependencies', () => {
+  const count = limit('packet.changes');
+  const f = npmFixture(count);
   const excerpt = packetLimits().excerptCodeUnits;
   // Enough facts per dependency that their excerpts can reach the cap.
-  const facts = Math.ceil(packetLimits().contextBytes / (128 * excerpt)) + 1;
+  const facts = Math.ceil(packetLimits().contextBytes / (count * excerpt)) + 1;
   const context = {
     ok: true,
     status: 'available',
@@ -1773,7 +1776,7 @@ test('enforces exactly the serialized context byte cap across 128 dependencies',
   expect(remaining).toBe(0);
   const packet = { ...f.packet, context },
     expected = { ...f.expected, context: structuredClone(context) };
-  expect(accepted({ packet, expected }).context.dependencies).toHaveLength(128);
+  expect(accepted({ packet, expected }).context.dependencies).toHaveLength(count);
   const last = context.dependencies
     .flatMap((d) => d.facts)
     .find((fact) => fact.excerpt.length < excerpt);
@@ -1788,7 +1791,7 @@ test('enforces exactly the serialized context byte cap across 128 dependencies',
 test('rejects context overflow dependencies, duplicate IDs, unsupported suffixes and bad flags', () => {
   const f = contextFixture();
   for (const dependencies of [
-    sparseArray(129),
+    sparseArray(limit('packet.changes') + 1),
     [...f.context.dependencies, ...f.context.dependencies],
   ]) {
     const context = { ...f.context, dependencies };
@@ -2175,7 +2178,7 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
     }),
   );
   // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
-  expect(bytes).toEqual({ npm: 4_231_491, actions: 3_355_071, uv: 16_708_676 });
+  expect(bytes).toEqual({ npm: 5_285_027, actions: 4_189_503, uv: 20_881_508 });
   expect(limit('packet.floorBytes')).toBe(bytes.uv);
   // One more change is past the change cap.
   const more = floorPacket(changes + 1, caps);

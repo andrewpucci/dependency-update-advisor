@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import {
   upstreamScenario,
   upstreamTestLimits,
@@ -128,8 +129,10 @@ test('unsupported Actions components remain unknown alongside complete npm evide
     'available',
   );
 });
-test.each([125, 126])(
-  'actual mixed inventory retains the 128-change boundary (%s children)',
+// The scenario adds three changes to the children.
+const MOST_CHILDREN = limit('packet.changes') - 3;
+test.each([MOST_CHILDREN, MOST_CHILDREN + 1])(
+  'actual mixed inventory retains the change limit (%s children)',
   async (children) => {
     const f = await upstreamScenario({ children, lifecycle: false });
     let requests = 0;
@@ -162,8 +165,8 @@ test.each([125, 126])(
         uv: f.uv.changes.length,
         actions: f.actions.changes.length,
       }),
-    ).toBe(children === 125 ? 'enriched' : 'invalid');
-    if (children === 126) expect(requests).toBe(0);
+    ).toBe(children === MOST_CHILDREN ? 'enriched' : 'invalid');
+    if (children > MOST_CHILDREN) expect(requests).toBe(0);
     opened.reader.close();
   },
 );

@@ -7,6 +7,7 @@ export function npmScenario(
   rangeChange = false,
   comparison = 'empty',
   lifecycle: boolean | 'no-scripts' = false,
+  overrides?: object,
 ) {
   const BASE = 'b'.repeat(40),
     HEAD = 'a'.repeat(40);
@@ -65,7 +66,8 @@ export function npmScenario(
       for (let i = 0; i < additions; i++)
         packages[`node_modules/synthetic-child-${i}`] = node(`synthetic-child-${i}`, '1.0.0');
     const files = {
-      'package.json': manifest,
+      // As npm does, the lockfile's root entry leaves `overrides` out.
+      'package.json': overrides ? { ...manifest, overrides } : manifest,
       'package-lock.json': { lockfileVersion: 3, packages },
     };
     const tree = Object.entries(files).map(([path, value]) => {

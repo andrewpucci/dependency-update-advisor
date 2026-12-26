@@ -546,25 +546,55 @@ test('limits.coverage.packetChanges at its maximum parses, and one more fails wi
     expect(problems, String(changes)).toEqual([]);
     return heapBounds.map((id) => built.get(id)!.value);
   };
-  const [base, raised, top] = [limit('packet.changes'), 160, maximum].map(atChanges);
+  // Above the default by enough to lower the concurrency maximum.
+  const example = 320;
+  const [base, raised, top] = [limit('packet.changes'), example, maximum].map(atChanges);
   for (const [i, id] of heapBounds.entries()) {
     expect(raised[i], id).toBeLessThanOrEqual(base[i]);
     expect(top[i], id).toBeLessThanOrEqual(raised[i]);
   }
   expect(raised[0]).toBeLessThan(base[0]);
   expect(top[0]).toBeLessThan(raised[0]);
+  expect(raised[1]).toBeLessThan(base[1]);
   // At the change maximum the other heap settings are held at their defaults: one more call in
-  // flight breaks its own maximum, and the change setting at 160 with the concurrency maximum of
+  // flight breaks its own maximum, and the change setting at the example with the concurrency maximum of
   // the defaults is refused on the change maximum it lowers, naming both.
   expect(top[1]).toBe(limit('analysis.maxConcurrentCalls'));
   expect(
-    parseReviewConfig(document({ [name]: 160, 'limits.analysis.maxConcurrentCalls': base[1] })),
+    parseReviewConfig(document({ [name]: example, 'limits.analysis.maxConcurrentCalls': base[1] })),
   ).toEqual(
     limitsError(name, 'packet.changesMax', [
       'inputs.job_timeout_minutes',
       'limits.analysis.maxConcurrentCalls',
     ]),
   );
+});
+
+// SPEC-limit-register, Change Default Amendment K4 (#583): the relaunch heap is sized at the defaults,
+// so raising the change default lowers the joint evidence maximum even where the config sets 128.
+test('a byte share at the joint maximum of the earlier change default fails with packetChanges at 128, and one at the current maximum passes', () => {
+  const changes = 'limits.coverage.packetChanges';
+  const share = 'limits.evidenceBytes.session';
+  const joint = 'runner.maxEvidenceRetainedBytes';
+  const register = configRegister(parsed(document({ [changes]: 128 })).config);
+  // What the other settings under the joint maximum leave for this share.
+  const others = [...register.values()]
+    .filter((entry) => entry.configurable?.joint && entry.configurable.maximum === joint)
+    .filter((entry) => entry.configurable?.setting !== share)
+    .reduce((sum, entry) => sum + entry.value, 0);
+  const current = register.get(joint)!.value - others;
+  // The joint maximum while the default was 128, as src/limits.test.ts pinned it.
+  const fall = 106_486_848 - register.get(joint)!.value;
+  expect(fall).toBeGreaterThan(0);
+  expect(parseReviewConfig(document({ [changes]: 128, [share]: current })).ok).toBe(true);
+  for (const over of [1, fall]) {
+    const failed = parseReviewConfig(document({ [changes]: 128, [share]: current + over }));
+    expect(failed, String(over)).toMatchObject({
+      ok: false,
+      error: { category: 'limits', bound: joint },
+    });
+    expect(JSON.stringify(failed)).toContain(share);
+  }
 });
 
 // SPEC-limit-register, Job Timeout Input Amendment J3 (#385): the job timeout input and the file's

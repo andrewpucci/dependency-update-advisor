@@ -1127,3 +1127,137 @@ test('limits.evidenceBytes.npmRetained below its default: the inventory is trimm
     expect(Buffer.byteLength(JSON.stringify(trimmed))).toBeLessThanOrEqual(size - 1);
   });
 });
+
+test('each root names every package its overrides mention, on either side and at any depth', async () => {
+  const f = fixture();
+  Object.assign(f.files['base:package.json'] as object, {
+    overrides: { removed: '1.0.0', '@scope/pkg@^2': '2.1.0', nick: 'npm:real@1.0.0' },
+  });
+  Object.assign(f.files['head:package.json'] as object, {
+    overrides: { parent: { '.': '3.0.0', 'nested@<4': { deep: '1.0.0' } }, './path': '1.0.0' },
+  });
+  const [root] = inventory(await collectNpmInventory(f.input, { session: f.session })).roots;
+  expect(root.overridden).toEqual(['@scope/pkg', 'deep', 'nested', 'nick', 'parent', 'removed']);
+});
+
+test('a root without overrides names no overridden package', async () => {
+  const f = fixture();
+  const [root] = inventory(await collectNpmInventory(f.input, { session: f.session })).roots;
+  expect(root.overridden).toEqual([]);
+});
+
+/** The inventory of one root whose manifests have these extra fields. */
+async function withManifests(base: object, head: object) {
+  const f = fixture();
+  Object.assign(f.files['base:package.json'] as object, base);
+  Object.assign(f.files['head:package.json'] as object, head);
+  // The lockfile's root entry repeats the declarations, and never `overrides`.
+  for (const side of ['base', 'head'] as const) {
+    const declared = { ...(f.files[`${side}:package.json`] as Record<string, unknown>) };
+    delete declared.overrides;
+    lock(f, side).packages[''] = declared;
+  }
+  return inventory(await collectNpmInventory(f.input, { session: f.session }));
+}
+const manifestGap = (side: 'base' | 'head') => ({
+  root: '.',
+  side,
+  path: 'package.json',
+  reason: 'unsupported',
+});
+const nestedOverrides = {
+  'parent@^1': { '.': '1.2.0', a: '1.0.0', b: { c: 'npm:d@1.0.0' } },
+  e: '',
+};
+
+test.each([
+  ['nested', nestedOverrides],
+  ['empty', {}],
+])('unchanged %s overrides leave npm coverage complete', async (_, overrides) => {
+  const result = await withManifests({ overrides }, { overrides: structuredClone(overrides) });
+  expect(result.gaps).toEqual([]);
+  expect(result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  accepted(result);
+});
+
+test.each<[string, unknown, unknown]>([
+  ['a changed value', { a: '1.0.0' }, { a: '2.0.0' }],
+  ['a changed key order', { a: '1.0.0', b: '1.0.0' }, { b: '1.0.0', a: '1.0.0' }],
+  [
+    'a changed nested key order',
+    { p: { a: '1.0.0', b: '1.0.0' } },
+    { p: { b: '1.0.0', a: '1.0.0' } },
+  ],
+  ['an added field', undefined, { a: '1.0.0' }],
+  ['a removed field', { a: '1.0.0' }, undefined],
+  ['a string value', '1.0.0', '1.0.0'],
+  ['a null value', null, null],
+  ['a list value', [], []],
+  ['a key without a package name', { './path': '1.0.0' }, { './path': '1.0.0' }],
+  ['a nested key without a package name', { a: { '': '1.0.0' } }, { a: { '': '1.0.0' } }],
+  ['a nested null', { a: { b: null } }, { a: { b: null } }],
+  ['a nested number', { a: 1 }, { a: 1 }],
+])('overrides with %s keep the gap', async (_, base, head) => {
+  const side = (overrides: unknown) => (overrides === undefined ? {} : { overrides });
+  const result = await withManifests(side(base), side(head));
+  expect(result.gaps).toEqual([
+    ...(base === undefined ? [] : [manifestGap('base')]),
+    ...(head === undefined ? [] : [manifestGap('head')]),
+  ]);
+  expect(result.coverage.status).toBe('partial');
+});
+
+test.each<[string, object, object, boolean]>([
+  ['an unchanged entry', {}, {}, true],
+  ['a changed entry', { dependencies: { widget: '^1.1' } }, {}, false],
+  ['an entry added in another section', { devDependencies: { widget: '^1' } }, {}, false],
+  ['an entry neither side declares', { dependencies: {} }, { dependencies: {} }, false],
+])('a $name override with %s', async (_, base, head, complete) => {
+  for (const overrides of [{ a: '$widget' }, { a: { '.': '1.0.0', b: '$widget' } }]) {
+    const result = await withManifests({ overrides, ...base }, { overrides, ...head });
+    expect(result.gaps).toEqual(complete ? [] : [manifestGap('base'), manifestGap('head')]);
+  }
+});
+
+test.each(['toString', 'constructor', '__proto__'])(
+  'a $name override naming the undeclared %s keeps the gap',
+  async (name) => {
+    const manifest = { overrides: { a: '$' + name } };
+    const result = await withManifests(manifest, manifest);
+    expect(result.gaps).toEqual([manifestGap('base'), manifestGap('head')]);
+  },
+);
+
+test.each(['base', 'head'] as const)(
+  'overrides keep their own gap when the %s manifest cannot be read',
+  async (unreadable) => {
+    const f = fixture();
+    const readable = unreadable === 'base' ? 'head' : 'base';
+    f.files[`${unreadable}:package.json`] = new TextEncoder().encode('{');
+    Object.assign(f.files[`${readable}:package.json`] as object, { overrides: { a: '1.0.0' } });
+    const result = inventory(await collectNpmInventory(f.input, { session: f.session }));
+    expect(result.gaps).toContainEqual(manifestGap(readable));
+    expect(result.gaps).toContainEqual({ ...manifestGap(unreadable), reason: 'malformed' });
+  },
+);
+
+test('an added root with overrides keeps the gap', async () => {
+  const f = fixture();
+  delete f.files['base:package.json'];
+  delete f.files['base:package-lock.json'];
+  Object.assign(f.files['head:package.json'] as object, { overrides: { a: '1.0.0' } });
+  const result = inventory(await collectNpmInventory(f.input, { session: f.session }));
+  expect(result.gaps).toEqual([manifestGap('head')]);
+});
+
+test.each(['workspaces', 'peerDependenciesMeta', 'bundleDependencies', 'bundledDependencies'])(
+  '%s keeps its gap beside unchanged overrides',
+  async (field) => {
+    const manifest = {
+      overrides: { a: '1.0.0' },
+      [field]: field === 'peerDependenciesMeta' ? {} : [],
+    };
+    const result = await withManifests(manifest, manifest);
+    expect(result.gaps).toEqual([manifestGap('base'), manifestGap('head')]);
+  },
+);

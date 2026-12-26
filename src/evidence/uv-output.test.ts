@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import { reconcileUvGraph } from './uv-graph.js';
 import { validateReviewPacket } from '../schema.js';
 import { uvGraphFixture, uvLock, uvPackage, uvPacket } from '../../tests/parity/uv-graph.js';
@@ -37,7 +38,8 @@ test('splits more than 32 changes into exact source memberships accepted by real
     p = validateReviewPacket(packet, expected);
   expect(p.ok, JSON.stringify(p)).toBe(true);
 });
-test.each([128, 129])(
+const MOST_CHANGES = limit('packet.changes');
+test.each([MOST_CHANGES, MOST_CHANGES + 1])(
   'retains %s known changes for authoritative combined packet accounting',
   async (count) => {
     const input = await uvGraphFixture(manyUvFiles(count));
@@ -47,7 +49,7 @@ test.each([128, 129])(
     if (r.kind !== 'inventory') throw new Error('inventory');
     expect(r.changes).toHaveLength(count);
     const { packet, expected } = uvPacket(r);
-    expect(validateReviewPacket(packet, expected).ok).toBe(count === 128);
+    expect(validateReviewPacket(packet, expected).ok).toBe(count === MOST_CHANGES);
   },
 );
 test('output and identities are invariant under unordered snapshot permutations', async () => {

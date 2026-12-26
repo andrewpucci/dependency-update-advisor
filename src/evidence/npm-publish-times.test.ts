@@ -627,7 +627,13 @@ test('the publish-time request share allows exactly its count and refuses the ne
   const cap = limit('evidence.allocation.signals.readers.publishTimes.maxRequests');
   const calls: string[] = [];
   const r = createNpmPublishTimeReader(
-    { ...limits, maxRequests: cap, maxRetainedBytes: 1 << 20 },
+    // The register's work cap covers every read of the share (#523, H6); the test cap may not.
+    {
+      ...limits,
+      maxRequests: cap,
+      maxRetainedBytes: 1 << 20,
+      maxWork: limit('research.maxWork'),
+    },
     { now: () => 0, fetch: npmCachedFetch(calls) },
   );
   if (r.kind !== 'ready') throw new Error('reader');

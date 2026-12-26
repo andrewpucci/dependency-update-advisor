@@ -129,8 +129,10 @@ Keep aliases distinguishable by installed slot and actual package identity
 when established. Preserve exact source kind and credential-free identity;
 do not collapse Git, URL, path, workspace, or registry changes into a
 name/version pair. Do not infer a public registry from a missing or ambiguous
-source. Links, workspace ownership, shrinkwrap precedence, overrides, and
-other resolution-affecting layouts not fully understood in v1 leave scoped
+source. Links, workspace ownership, shrinkwrap precedence, `overrides` that
+break rule 1 of the
+[Unchanged Overrides Amendment](#unchanged-overrides-amendment), and other
+resolution-affecting layouts not fully understood in v1 leave scoped
 `unsupported` coverage. Preserve representable instances without following
 links or reading the consumer filesystem. Independent nested v3 roots remain
 supported; treating every workspace as an independent root is not valid.
@@ -465,10 +467,12 @@ verify the collector or packet amendment.
 
 ## Unchanged Overrides Amendment
 
-**Status: approved for planning, 2026-12-24.** Drafted 2026-12-21 and revised
-2026-12-24. The maintainer approved it in review of
-[#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588). The
-plan needs its own approval, and nothing here is implemented yet. The
+**Status: implemented.** Drafted 2026-12-21, revised and approved for planning
+2026-12-24 in review of
+[#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588), and
+built as
+[#600](https://github.com/andrewpucci/dependency-update-advisor/issues/600) and
+[#601](https://github.com/andrewpucci/dependency-update-advisor/issues/601). The
 [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
 was approved separately;
 the R1 live trial
@@ -580,7 +584,7 @@ both read 2026-12-24.
   through an overridden edge, the group's note says sharing is unknown. This
   holds with one changed direct dependency and with two.
 - A member left standalone because of an overridden edge isn't reported as a
-  spent budget, which is the reason given today for any unfinished traversal.
+  spent budget, which was the reason given for any unfinished traversal.
 
 ### Evidence
 

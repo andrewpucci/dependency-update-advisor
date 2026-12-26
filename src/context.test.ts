@@ -85,16 +85,17 @@ test('caller metadata fields cannot enter the source-context result', async () =
   expect(JSON.stringify(result)).not.toContain('synthetic-private-detail');
 });
 
-test('128 identities and 256-unit strings remain accepted when metadata fits', async () => {
+test('the most identities and 256-unit strings remain accepted when metadata fits', async () => {
+  const count = limit('context.maxDependencies');
   const root = await fixture();
   const request = enabled(root);
-  request.dependencies = Array.from({ length: 128 }, (_, i) => ({
+  request.dependencies = Array.from({ length: count }, (_, i) => ({
     id: String(i),
     name: 'example-package',
   }));
   const result = await collectSourceContext(request);
   if (!result.ok) throw new Error('expected context');
-  expect(result.dependencies).toHaveLength(128);
+  expect(result.dependencies).toHaveLength(count);
   const name = 'e'.repeat(256);
   await source(root, 'src/a.ts', name);
   request.dependencies = [{ id: 'i'.repeat(256), name }];
@@ -518,7 +519,7 @@ test('changed parser arrays cannot expand C1 count limits before metadata I/O', 
 test('JSON-escaped identity metadata overflows before contents or inventory are read', async () => {
   const root = await fixture();
   const request = enabled(root);
-  request.dependencies = Array.from({ length: 128 }, (_, i) => ({
+  request.dependencies = Array.from({ length: limit('context.maxDependencies') }, (_, i) => ({
     id: `${i}${'"'.repeat(240)}`,
     name: '"'.repeat(256),
   }));
@@ -1120,7 +1121,10 @@ test('dependency identities are bounded and cannot share IDs', async () => {
       { id: 'a', name: 'x' },
       { id: 'a', name: 'y' },
     ],
-    Array.from({ length: 129 }, (_, i) => ({ id: String(i), name: 'example-package' })),
+    Array.from({ length: limit('context.maxDependencies') + 1 }, (_, i) => ({
+      id: String(i),
+      name: 'example-package',
+    })),
   ]) {
     expect(await validateSourceContextInput({ ...input(root), dependencies })).toMatchObject({
       ok: false,
@@ -1165,14 +1169,34 @@ test.each([
 test('the serialized context cap admits a context of exactly the cap and drops the fact one byte past it', async () => {
   const cap = limit('context.maxSourceContextBytes');
   const maxIdCodeUnits = limit('context.maxIdCodeUnits');
-  const count = limit('context.maxDependencies');
+  // The most dependencies with ids and names at their cap whose empty reservation fits.
+  const count = 149;
   const excerptCodeUnits = limit('context.maxSourceExcerptCodeUnits');
   const root = await fixture();
   // Every identity at its maximum: the widest empty context the collector reserves.
-  const dependencies = Array.from({ length: count }, (_, i) => ({
-    id: `unit-${i}`.padEnd(maxIdCodeUnits, 'x'),
-    name: `p${i}`.padEnd(maxIdCodeUnits, 'x'),
-  }));
+  const widest = (length: number) =>
+    Array.from({ length }, (_, i) => ({
+      id: `unit-${i}`.padEnd(maxIdCodeUnits, 'x'),
+      name: `p${i}`.padEnd(maxIdCodeUnits, 'x'),
+    }));
+  // One more is refused with budget before any content is read, as is the change default (K4, #583).
+  const refused = async (length: number) => {
+    const request = enabled(root);
+    request.dependencies = widest(length);
+    const open = vi.spyOn(fs, 'open');
+    try {
+      expect(await collectSourceContext(request), String(length)).toMatchObject({
+        ok: false,
+        error: { category: 'budget' },
+      });
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  };
+  await refused(count + 1);
+  await refused(limit('context.maxDependencies'));
+  let dependencies = widest(count);
   const line = (i: number, pad: number) =>
     `import "${dependencies[i].name}"; //${pad > 0 ? ' ' : ''}${'x'.repeat(Math.max(pad - 1, 0))}`;
   const maxPad = excerptCodeUnits - line(0, 0).length;
@@ -1199,14 +1223,12 @@ test('the serialized context cap admits a context of exactly the cap and drops t
   };
   const empty = await probe([]);
   expect(empty.result).toMatchObject({ ok: true });
-  // The reservation of the widest identities fits, so no input reaches the budget refusal before
-  // reading (src/context.ts:319) at the register values.
-  expect(empty.largest).toBe(103_717);
+  expect(empty.largest).toBe(120_685);
   expect(empty.largest).toBeLessThan(cap);
-  const one = await probe([0]);
-  const fact = one.largest - empty.largest;
-  const files = Math.floor((cap - empty.largest) / fact);
-  expect(files).toBeLessThanOrEqual(count);
+  // That leaves less room than one fact naming a widest dependency, so the dependencies the files
+  // name get short names, and their facts then fill the room to the byte.
+  const files = 4;
+  dependencies = dependencies.map((d, i) => (i < files ? { ...d, name: `p${i}` } : d));
   const short = await probe(Array.from({ length: files }, () => 0));
   let missing = cap - short.largest;
   const pads = Array.from({ length: files }, () => {

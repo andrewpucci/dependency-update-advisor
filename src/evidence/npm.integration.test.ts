@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { limit } from '../limits.js';
 import { createGithubReadSession } from '../github-read.js';
 import { collectNpmInventory } from './npm.js';
 import { proveNpmRelationships, enrichNpmEvidence } from './npm-graph.js';
@@ -12,8 +13,9 @@ async function collect(
   rangeChange = false,
   comparison = 'empty',
   lifecycle: boolean | 'no-scripts' = false,
+  overrides?: object,
 ) {
-  const fixture = npmScenario(additions, rangeChange, comparison, lifecycle);
+  const fixture = npmScenario(additions, rangeChange, comparison, lifecycle, overrides);
   const ready = await createGithubReadSession(
     {
       binding: fixture.binding,
@@ -116,20 +118,21 @@ test('a declaration-only packet has complete inventory without invented research
   expect(coverage.policyProvenance.assessments.units[0].gaps).toEqual([]);
 });
 
+const CHANGE_LIMIT = limit('packet.changes');
 test.each([
-  [126, true],
-  [127, false],
+  [CHANGE_LIMIT - 2, true],
+  [CHANGE_LIMIT - 1, false],
 ] as const)(
-  'accepts a combined 128-record inventory (%s additions, declarations %s)',
+  'accepts an inventory at the change limit (%s additions, declarations %s)',
   async (count, range) => {
     const f = await collect(count, range);
-    expect(f.result.changes).toHaveLength(128);
+    expect(f.result.changes).toHaveLength(CHANGE_LIMIT);
     expect(f.packet.ok, JSON.stringify(f.packet)).toBe(true);
   },
 );
-test('129 records retain the full collector inventory and reject without a usable packet', async () => {
-  const f = await collect(127, true);
-  expect(f.result.changes).toHaveLength(129);
+test('one record past the change limit keeps the full collector inventory and rejects without a usable packet', async () => {
+  const f = await collect(CHANGE_LIMIT - 1, true);
+  expect(f.result.changes).toHaveLength(CHANGE_LIMIT + 1);
   expect(f.packet).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
   expect(f.packet).not.toHaveProperty('packet');
 });
@@ -197,6 +200,30 @@ test('real N1 graph proofs validate through T4 and group exact changed members i
   expect(units.units[0]).toMatchObject({ kind: 'direct_group', memberCount: 3 });
   expect(units.units[0].memberIds.slice().sort()).toEqual(f.result.changes.map((c) => c.id).sort());
   expect(graph.changes.every((c) => c.evidence.installScript.status === 'unavailable')).toBe(true);
+});
+
+test.each([
+  ['an unrelated package', { unrelated: { nested: '1.0.0' } }, 3],
+  ['one of the members', { 'synthetic-child-0': '1.0.0' }, 2],
+])('unchanged overrides of %s still let the other members group', async (_, overrides, grouped) => {
+  const f = await collect(2, false, 'empty', false, overrides);
+  expect(f.result.coverage).toMatchObject({ status: 'complete', reasons: [] });
+  const graph = proveNpmRelationships({
+    inventory: f.result,
+    binding: f.fixture.binding,
+    limits: { maxGraphWork: 100_000, maxRetainedBytes: 2_000_000 },
+  });
+  if (graph.kind !== 'inventory') throw new Error('expected graph');
+  const { relationships, reachability, findings } = graph;
+  const packet = validateReviewPacket(
+    { ...f.candidate, relationships, reachability, findings },
+    f.fixture.expected,
+  );
+  expect(packet.ok, JSON.stringify(packet)).toBe(true);
+  if (!packet.ok) throw new Error('expected packet');
+  const { units } = formDecisionUnits(packet.packet);
+  expect(units.find((u) => u.kind === 'direct_group')?.memberCount).toBe(grouped);
+  expect(units.flatMap((u) => u.memberIds)).toHaveLength(3);
 });
 
 const n2Limits = {

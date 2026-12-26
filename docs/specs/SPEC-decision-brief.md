@@ -157,7 +157,7 @@ is a planning choice.
      A full review over `limit:github.stepSummary.maxBytes` still fails as
      `size`: the digest replaces only the comment, and the step summary has
      no fallback of its own. At the caps the escaped follow-ups alone reach
-     about 1.43 MB, above that limit, so the largest groups still fail
+     about 1.79 MB, above that limit, so the largest groups still fail
      closed.
 
 **Comment Capacity Amendment companion (approved for planning, 2026-11-16):**
@@ -239,11 +239,11 @@ required content fails. Include a plausible wrong implementation check for
 each new behavior check. Use focused assertions rather than snapshots alone.
 
 The [B1 parity scenarios](../../tests/parity/scenarios.md) have no assessed
-grouped fixture: T4 rejects the full #307 inventory, and its variants stop at
-inventory and unit handoff. Planning must create a sanitized, assessed grouped
-fixture within T4's limit from those scenarios and use it as the
-representative grouped comment. Compare its content with the B1 reporting
-baseline and record each intentional difference; the full
+grouped fixture: T4 rejected the full #307 inventory at the change default of
+the time, and its variants stop at inventory and unit handoff. Planning must
+create a sanitized, assessed grouped fixture within T4's limit from those
+scenarios and use it as the representative grouped comment. Compare its content
+with the B1 reporting baseline and record each intentional difference; the full
 [parity matrix](SPEC-parity-cutover.md) remains a parity-cutover gate.
 
 Inspect the representative grouped comment in desktop and narrow GitHub

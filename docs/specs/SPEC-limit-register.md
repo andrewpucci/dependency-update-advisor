@@ -296,7 +296,10 @@ These are never configurable:
   incomplete coverage.
 - A change to a repository default reaches only adopters who left that
   setting unset. An adopter who set a value keeps it across re-pins, even
-  when it equals the old default.
+  when it equals the old default. The one exception
+  ([Change Default Amendment](#change-default-amendment), K4): a default that
+  moves the relaunch heap, as the default of `limit:packet.changes` does,
+  moves `limit:runner.maxEvidenceRetainedBytes` for every adopter.
 - Release notes name every change to a configurable limit's default.
 - The parser rejects a value above the hard maximum, as it rejects any
   invalid config. It never clamps the value.
@@ -575,9 +578,9 @@ is a structural floor, not demand.
   unavailable for every reason. Every id, path, version and identity is at
   `limit:packet.idCodeUnits` or `limit:packet.identityBytes`, and so are the
   binding's strings.
-- The uv shape binds, at about 16.7 MB: its extras and groups each hold
+- The uv shape binds, at about 20.9 MB: its extras and groups each hold
   `limit:packet.listEntries` names. For context, the npm shape is about
-  4.2 MB and the Actions shape about 3.4 MB. The proposal's estimate of 1 to
+  5.3 MB and the Actions shape about 4.2 MB. The proposal's estimate of 1 to
   10 MB was not part of the definition. The test fails if any field of the
   floor packet can grow by one character or entry and still be accepted, so a
   cap that grows without the floor following is caught.
@@ -614,7 +617,10 @@ responses in flight are priced at the parse peak
   (`limit:evidence.allocation.signals.readers.upstream.maxTotalBytes`) have a
   hard minimum of the response cap, so one response at the cap always fits.
   The upstream share is the one exception to "default equals today's value":
-  its default rises to the response cap (L11, Q11(a)).
+  its default rises to the response cap (L11, Q11(a)). That rule applied when
+  a limit became a setting. The default of `limit:packet.changes` rose later,
+  under the release-notes rule above
+  ([Change Default Amendment](#change-default-amendment)).
 - They are held beside `limit:research.maxRetainedBytes` and the trusted
   config for the whole evidence phase. Together these make up
   `limit:runner.evidenceRetainedHeapBytes`.
@@ -784,8 +790,9 @@ per change. `limit:packet.changesMax` is the largest change count at which
 `limit:packet.bytes` stays at or above `limit:packet.floorBytes`, with every
 other setting at its default (the floor rule). It never exceeds
 `limit:runner.unitExpansionMaxChanges`, so the measured bound is never
-extrapolated. The default of `limit:packet.changes` is unchanged. An adopter
-may now raise the change setting up to that maximum.
+extrapolated. The default of `limit:packet.changes` is unchanged (the
+[Change Default Amendment](#change-default-amendment) later raised it). An
+adopter may now raise the change setting up to that maximum.
 
 Amended (L11, D1(b) time maximum; approved by the maintainer on 2026-11-29,
 [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
@@ -3283,11 +3290,16 @@ a review.
 
 ## Change Default Amendment
 
-**Status: approved for planning, 2026-12-25.** Drafted 2026-12-20. The
-maintainer approved the 160 default, with the costs in K4, in review of
+**Status: implemented, except criterion 7's run and criterion 8's release
+notes, which come with the R1 re-pin.** Drafted 2026-12-20. The maintainer
+approved the 160 default, with the costs in K4, on 2026-12-25 in review of
 [#584](https://github.com/andrewpucci/dependency-update-advisor/pull/584). A
-higher default (K5) isn't approved. The plan needs its own approval, and
-nothing here is implemented yet. Tracked in
+higher default (K5) isn't approved. "Today" and "current" below mean before
+the change. Built as
+[#602](https://github.com/andrewpucci/dependency-update-advisor/issues/602),
+[#603](https://github.com/andrewpucci/dependency-update-advisor/issues/603) and
+[#604](https://github.com/andrewpucci/dependency-update-advisor/issues/604).
+Tracked in
 [#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583),
 under the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
@@ -3715,8 +3727,9 @@ Verification on the implementation revision: `npm test -- --run`,
      [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
      covers it.
 
-   Both are approved for planning and not implemented. Until they are, a PR like
-   #579 still fails closed at any change default. How requests are shared in
+   The first is implemented. The second is approved for planning and not
+   implemented, so until it is, a PR like #579 still fails closed at any change
+   default. How requests are shared in
    large groups is tracked in
    [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
 

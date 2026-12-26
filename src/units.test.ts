@@ -1038,7 +1038,8 @@ test('assessed required gaps remain explicit even with relaxed advice; optional 
 test('keeps the entire accepted inventory at the change setting; T4 overflow has no usable packet', () => {
   // The setting's default; its hard maximum is limit:packet.changesMax (L11 exit D1(b)).
   const changes = packetLimits().changes;
-  expect(changes).toBe(128);
+  // 128 until the Change Default Amendment (#583).
+  expect(changes).toBe(160);
   const f = fixture(Array.from({ length: changes }, (_, i) => npm(`package-${i}`)));
   const inventory = formDecisionUnits(accepted(f));
   expect(inventory.units).toHaveLength(changes);
@@ -1056,19 +1057,21 @@ test('keeps the entire accepted inventory at the change setting; T4 overflow has
 });
 
 // Test 1 (SPEC-limit-register Verification, Amended L12): T4 refuses the change past the setting.
-test('limits.coverage.packetChanges below its default: T4 rejects the change past the setting with budget', () => {
-  const setting = 64;
-  expect(setting).toBeLessThan(limit('packet.changes'));
-  atSettings({ 'limits.coverage.packetChanges': setting }, () => {
-    expect(packetLimits().changes).toBe(setting);
-    const f = fixture(Array.from({ length: setting }, (_, i) => npm(`package-${i}`)));
-    expect(formDecisionUnits(accepted(f)).units).toHaveLength(setting);
-    const overflow = fixture([...f.packet.changes, npm('overflow')]);
-    const rejected = validateReviewPacket(overflow.packet, overflow.expected);
-    expect(rejected).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
-    expect(rejected).not.toHaveProperty('packet');
-  });
-});
+test.each([64, 128])(
+  'limits.coverage.packetChanges below its default: T4 rejects the change past the setting with budget (%s)',
+  (setting) => {
+    expect(setting).toBeLessThan(limit('packet.changes'));
+    atSettings({ 'limits.coverage.packetChanges': setting }, () => {
+      expect(packetLimits().changes).toBe(setting);
+      const f = fixture(Array.from({ length: setting }, (_, i) => npm(`package-${i}`)));
+      expect(formDecisionUnits(accepted(f)).units).toHaveLength(setting);
+      const overflow = fixture([...f.packet.changes, npm('overflow')]);
+      const rejected = validateReviewPacket(overflow.packet, overflow.expected);
+      expect(rejected).toEqual({ ok: false, error: { category: 'budget', field: 'changes' } });
+      expect(rejected).not.toHaveProperty('packet');
+    });
+  },
+);
 
 test.each(['proof_count', 'path_length'])(
   'retains maximum accepted %s without graph expansion',
@@ -1095,7 +1098,9 @@ test.each(['proof_count', 'path_length'])(
     const inventory = formDecisionUnits(accepted(f));
     expect(inventory.units).toHaveLength(1);
     expect(inventory.units[0].memberCount).toBe(2);
-    expect(inventory.units[0].proofKeys).toHaveLength(limit === 'proof_count' ? 256 : 1);
+    expect(inventory.units[0].proofKeys).toHaveLength(
+      limit === 'proof_count' ? packetLimits().relationships : 1,
+    );
     const states = {
       [inventory.units[0].id]: { state: 'assessed' as const, verdict: 'merge' as const },
     };
