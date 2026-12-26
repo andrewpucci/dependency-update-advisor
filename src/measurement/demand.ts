@@ -154,6 +154,11 @@ export type CategoryCoverage = {
   partial: number;
   unavailable: number;
   reasons: Record<string, number>;
+  /**
+   * Upstream only: npm and uv members by disposition, `missing` counting those with none, which a
+   * review treats as `failed`.
+   */
+  dispositions?: Record<string, number>;
 };
 export type DemandCoverage = Record<string, CategoryCoverage>;
 export type DemandReport = {
@@ -453,6 +458,10 @@ export function coverageCounts(changes: readonly DeepReadonly<PacketChange>[]): 
       if (status) row[status] += 1;
       for (const reason of new Set(evidence.reasons))
         row.reasons[reason] = (row.reasons[reason] ?? 0) + 1;
+      if (category !== 'upstream' || change.ecosystem === 'actions') continue;
+      const disposition = evidence.disposition ?? 'missing';
+      row.dispositions ??= {};
+      row.dispositions[disposition] = (row.dispositions[disposition] ?? 0) + 1;
     }
   }
   return coverage;

@@ -828,6 +828,31 @@ test('counts members by evidence status and reason per category, skipping declar
   });
 });
 
+test('counts npm and uv members by upstream disposition, and those with none as missing', () => {
+  const member = (ecosystem: string, disposition?: string) =>
+    ({
+      id: `${ecosystem}:${disposition}`,
+      ecosystem,
+      evidence: {
+        upstream: {
+          status: 'partial',
+          reasons: ['unsupported'],
+          sourceIds: [],
+          ...(disposition ? { disposition } : {}),
+        },
+      },
+    }) as unknown as PacketChange;
+  const { upstream } = coverageCounts([
+    member('npm', 'none'),
+    member('uv', 'none'),
+    member('npm', 'failed'),
+    member('npm'),
+    member('actions'),
+  ]);
+  expect(upstream.dispositions).toEqual({ none: 2, failed: 1, missing: 1 });
+  expect(coverageCounts([member('actions')]).upstream).not.toHaveProperty('dispositions');
+});
+
 test('reports the coverage it is given, and none by default', () => {
   const recorder = createDemandRecorder(() => 0);
   const coverage = {

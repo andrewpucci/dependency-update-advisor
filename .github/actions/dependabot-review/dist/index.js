@@ -24814,6 +24814,32 @@ async function collectActionResearch(change, reader) {
 	};
 }
 
+// src/evidence/upstream-disposition.ts
+/** The release stage also proves the tag; what it says of the notes is not the comparison's. */
+const proof = ({ outcome }) => outcome === "notes" || outcome === "no_notes" ? "proven" : outcome;
+/** Whether the comparison stage read a tag the release stage did and got another answer. */
+function moved(release, comparison) {
+	return comparison.some((later) => {
+		const earlier = release.find((read) => read.tag === later.tag);
+		return !!earlier && (proof(earlier) !== proof(later) || earlier.sha !== later.sha);
+	});
+}
+/**
+* A change's upstream disposition, from the outcome each lookup recorded and never from reason
+* codes (Answered Release Lookup Amendment, rule 3). The first line that applies decides.
+*/
+function upstreamDisposition(lookups) {
+	const { available, metadataRead, release, comparison } = lookups;
+	if (available) return "reviewed";
+	const tags = release?.tags ?? [];
+	const has = (outcome, reads = tags) => reads.some((read) => read.outcome === outcome);
+	if (has("notes") || comparison?.comparison === "complete") return "clipped";
+	const compared = comparison?.tags ?? [];
+	if (!metadataRead || !tags.length || has("failed") || has("failed", compared) || moved(tags, compared) || comparison?.comparison === "failed") return "failed";
+	if (comparison?.comparison === "limited") return "limited";
+	return has("other_package") && !has("no_notes") ? "unlinked" : "none";
+}
+
 // src/evidence/upstream-range.ts
 function empty() {
 	return {
@@ -25391,7 +25417,8 @@ function researchCoverage(change, research, added) {
 	change.evidence.upstream = {
 		status: sourceIds.length ? "partial" : "unavailable",
 		sourceIds,
-		reasons: researchReasons(previous, research, added)
+		reasons: researchReasons(previous, research, added),
+		...previous.disposition ? { disposition: previous.disposition } : {}
 	};
 }
 function researchReasons(previous, research, added) {
@@ -25411,11 +25438,21 @@ function attachUpstreamResearch(input, output, change, research) {
 function upstreamComplete(change) {
 	return change.evidence.upstream.status === "available";
 }
+/** Records on the change what its deciding stages found, once they are done. */
+function decide(change, lookups, stages = {}) {
+	const metadataRead = ["base", "head"].every((side) => !(side === "base" ? change.from : change.to) || !!lookups.get(side)?.data);
+	change.evidence.upstream.disposition = upstreamDisposition({
+		available: upstreamComplete(change),
+		metadataRead,
+		...stages
+	});
+}
 async function packageResearch(input, output, change, lookups, reader) {
 	if (change.ecosystem === "actions" || "basis" in change) return;
 	const instance = change.to ?? change.from, lookup = lookups.get(change.to ? "head" : "base");
 	if (!instance) return;
 	if (!lookup?.data) {
+		decide(change, lookups);
 		skippedStages(output, change, [
 			"release",
 			"compare",
@@ -25424,13 +25461,15 @@ async function packageResearch(input, output, change, lookups, reader) {
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
 		return;
 	}
-	attachUpstreamResearch(input, output, change, await collectTargetRelease({
+	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
 		name: instance.name,
 		version: instance.version,
 		metadata: lookup.data
-	}, reader));
+	}, reader);
+	attachUpstreamResearch(input, output, change, research);
 	if (upstreamComplete(change)) {
+		decide(change, lookups, { release: research });
 		skippedStages(output, change, [
 			"compare",
 			"range",
@@ -25439,17 +25478,25 @@ async function packageResearch(input, output, change, lookups, reader) {
 		return;
 	}
 	const base = lookups.get("base");
-	if (change.from && change.to && base?.data) attachUpstreamResearch(input, output, change, await collectPackageComparison({
-		ecosystem: change.ecosystem,
-		name: change.from.name,
-		version: change.from.version,
-		metadata: base.data
-	}, {
-		ecosystem: change.ecosystem,
-		name: change.to.name,
-		version: change.to.version,
-		metadata: lookup.data
-	}, reader));
+	let compared;
+	if (change.from && change.to && base?.data) {
+		compared = await collectPackageComparison({
+			ecosystem: change.ecosystem,
+			name: change.from.name,
+			version: change.from.version,
+			metadata: base.data
+		}, {
+			ecosystem: change.ecosystem,
+			name: change.to.name,
+			version: change.to.version,
+			metadata: lookup.data
+		}, reader);
+		attachUpstreamResearch(input, output, change, compared);
+	}
+	decide(change, lookups, {
+		release: research,
+		comparison: compared
+	});
 	if (upstreamComplete(change)) {
 		skippedStages(output, change, ["range", "changelog"], [], "Comparison satisfied upstream research");
 		return;

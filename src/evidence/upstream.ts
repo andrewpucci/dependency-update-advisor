@@ -20,6 +20,7 @@ import {
 } from './common.js';
 import { publicRegistry } from './advisory-evidence.js';
 import { collectActionResearch, type ActionMappingDraft } from './upstream-actions.js';
+import { upstreamDisposition, type DecidingLookups } from './upstream-disposition.js';
 import { collectRangeFallback, collectChangelog } from './upstream-range.js';
 import {
   collectTargetRelease,
@@ -610,6 +611,8 @@ function researchCoverage(change: PacketChange, research: UpstreamResearch, adde
     status: sourceIds.length ? 'partial' : 'unavailable',
     sourceIds,
     reasons: researchReasons(previous, research, added),
+    // An optional stage only adds context, so it leaves what the deciding stages found.
+    ...(previous.disposition ? { disposition: previous.disposition } : {}),
   };
 }
 function researchReasons(
@@ -638,6 +641,21 @@ export function attachUpstreamResearch(
 function upstreamComplete(change: PacketChange) {
   return change.evidence.upstream.status === 'available';
 }
+/** Records on the change what its deciding stages found, once they are done. */
+function decide(
+  change: PacketChange,
+  lookups: Map<string, UpstreamLookup>,
+  stages: Pick<DecidingLookups, 'release' | 'comparison'> = {},
+) {
+  const metadataRead = (['base', 'head'] as const).every(
+    (side) => !(side === 'base' ? change.from : change.to) || !!lookups.get(side)?.data,
+  );
+  change.evidence.upstream.disposition = upstreamDisposition({
+    available: upstreamComplete(change),
+    metadataRead,
+    ...stages,
+  });
+}
 async function packageResearch(
   input: UpstreamInput,
   output: UpstreamEnrichment,
@@ -650,6 +668,7 @@ async function packageResearch(
     lookup = lookups.get(change.to ? 'head' : 'base');
   if (!instance) return;
   if (!lookup?.data) {
+    decide(change, lookups);
     skippedStages(
       output,
       change,
@@ -670,6 +689,7 @@ async function packageResearch(
   );
   attachUpstreamResearch(input, output, change, research);
   if (upstreamComplete(change)) {
+    decide(change, lookups, { release: research });
     skippedStages(
       output,
       change,
@@ -680,8 +700,9 @@ async function packageResearch(
     return;
   }
   const base = lookups.get('base');
+  let compared: UpstreamResearch | undefined;
   if (change.from && change.to && base?.data) {
-    const compared = await collectPackageComparison(
+    compared = await collectPackageComparison(
       {
         ecosystem: change.ecosystem,
         name: change.from.name,
@@ -698,6 +719,7 @@ async function packageResearch(
     );
     attachUpstreamResearch(input, output, change, compared);
   }
+  decide(change, lookups, { release: research, comparison: compared });
   if (upstreamComplete(change)) {
     skippedStages(
       output,

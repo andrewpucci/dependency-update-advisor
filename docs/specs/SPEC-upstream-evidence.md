@@ -268,6 +268,13 @@ Such sources cannot establish exact target coverage or a deterministic
 range-dependent finding. Never rewrite an intermediate version to make it
 pass T4. A richer claim requires a separately reviewed schema amendment.
 
+Each researched npm or uv change also records its disposition on the upstream
+entry, worked out by `src/evidence/upstream-disposition.ts` from what each
+lookup recorded, never from reason codes (the
+[Answered Release Lookup Amendment](#answered-release-lookup-amendment), rules
+1 to 4). It is set once the registry metadata, target release, and comparison
+stages are done, and the in-range and changelog stages leave it alone.
+
 For example, a target-only source uses existing T4 fields:
 
 ```ts

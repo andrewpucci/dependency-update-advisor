@@ -689,6 +689,8 @@ test('a share that runs out during GitHub research keeps completed members and t
     status: 'partial',
     sourceIds: unbounded.sourceIds,
     reasons: ['unsupported', 'budget'],
+    // It was researched, and a refused repository read is a failure.
+    disposition: 'failed',
   });
   expect(identities(result, member.id)).toEqual(identities(normal, member.id));
   const later = result.changes.slice(stopAt + 1);
@@ -814,6 +816,284 @@ test('a package member records at most research.maxTagCandidates + 1 + the fixed
     changelog: count('changelog'),
   }).toEqual({ metadata: 3, release: 2, compare: 3, range: candidates + 1, changelog: 3 });
   expect(stages).toHaveLength(candidates + 1 + UPSTREAM_FIXED_ATTEMPTS);
+});
+
+/** A Contents API answer for `value` as a JSON file, or for `value` itself when it is text. */
+function contents(value: unknown) {
+  const bytes = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value));
+  return Response.json({
+    type: 'file',
+    encoding: 'base64',
+    content: bytes.toString('base64'),
+    sha: createHash('sha1')
+      .update('blob ' + bytes.length + '\0')
+      .update(bytes)
+      .digest('hex'),
+  });
+}
+
+/** What one Git tag leads to; `notes` is its release's text. */
+type OrbitTag = 'missing' | 'refused' | 'other' | 'no notes' | { notes: string };
+type Orbit = {
+  /** The proposed version's two tags, `v` form first. */
+  head?: [OrbitTag, OrbitTag];
+  /** The old version's `v` tag; its other tag is always missing. */
+  base?: 'missing' | 'refused' | 'proven';
+  /** Overrides of the comparison page: one commit and one patched file by default. */
+  compared?: object;
+  repository?: { head?: unknown; base?: unknown };
+  /** A side whose registry read is refused. */
+  registryRefuses?: 'head' | 'base';
+  changelog?: string;
+  releases?: () => Response;
+  limits?: Partial<typeof limits>;
+};
+const ORBIT_LIMITS = { maxRequests: 200, maxAttempts: 1000 };
+/**
+ * Enriches the npm fixture with its updated member's package in the public repository
+ * `fixture/orbit`, as `orbit` describes it. No other member names a repository.
+ */
+async function enrichOrbit(orbit: Orbit) {
+  const { head = ['missing', 'missing'], base = 'missing', compared = {} } = orbit;
+  const overrides = { ...ORBIT_LIMITS, ...orbit.limits };
+  const input = await fixture(3, overrides);
+  const index = input.changes.findIndex((c) => c.from && c.to);
+  const { name, version } = input.changes[index].to as Instance;
+  const old = (input.changes[index].from as Instance).version;
+  const commit = { base: 'd'.repeat(40), tags: ['a'.repeat(40), 'b'.repeat(40)] };
+  const tags = ['v' + version, version];
+  const missing = () => Response.json({}, { status: 404 });
+  const refused = () => Response.json({}, { status: 500 });
+  const ref = (tag: string, sha: string) =>
+    Response.json({ ref: 'refs/tags/' + tag, object: { type: 'commit', sha } });
+  const github = (url: URL) => {
+    const path = decodeURIComponent(url.pathname).replace('/repos/fixture/orbit', '');
+    if (!path) return Response.json({ private: false, full_name: 'fixture/orbit' });
+    if (path === '/git/ref/tags/v' + old && base !== 'missing')
+      return base === 'refused' ? refused() : ref('v' + old, commit.base);
+    for (const [i, tag] of tags.entries()) {
+      const kind = head[i];
+      if (path === '/git/ref/tags/' + tag && kind !== 'missing')
+        return kind === 'refused' ? refused() : ref(tag, commit.tags[i]);
+      if (path === '/releases/tags/' + tag && typeof kind === 'object')
+        return Response.json({
+          id: i + 1,
+          tag_name: tag,
+          draft: false,
+          published_at: '2026-10-01T00:00:00Z',
+          name: tag,
+          body: kind.notes,
+          html_url: 'https://github.com/fixture/orbit/releases/tag/' + tag,
+        });
+    }
+    if (path === '/contents/package.json') {
+      const at = url.searchParams.get('ref')!;
+      if (at === commit.base) return contents({ name, version: old });
+      const other = head[commit.tags.indexOf(at)] === 'other';
+      return contents({ name: other ? 'another-package' : name, version });
+    }
+    if (path === '/contents/CHANGELOG.md' && orbit.changelog) return contents(orbit.changelog);
+    if (path === '/releases') return orbit.releases?.() ?? Response.json([]);
+    if (path.startsWith('/compare/' + commit.base)) {
+      const target = path.split('...')[1];
+      return Response.json({
+        base_commit: { sha: commit.base },
+        merge_base_commit: { sha: commit.base },
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        total_commits: 1,
+        commits: [{ sha: target, commit: { message: 'Change' } }],
+        files: [{ filename: 'index.js', patch: '+change' }],
+        ...compared,
+      });
+    }
+    return missing();
+  };
+  const r = registryReader(overrides, (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === 'api.github.com') return github(parsed);
+    const [, readName, readVersion] = parsed.pathname.split('/').map(decodeURIComponent);
+    if (readName !== name) return null;
+    const side = readVersion === version ? 'head' : 'base';
+    if (orbit.registryRefuses === side) return refused();
+    const link = { url: 'https://github.com/fixture/orbit' };
+    return Response.json({
+      _id: name + '@' + readVersion,
+      name,
+      version: readVersion,
+      dist: { integrity },
+      description: 'Exact version description.',
+      repository: orbit.repository && side in orbit.repository ? orbit.repository[side] : link,
+    });
+  });
+  const result = await enrichUpstream(input, { reader: r.reader });
+  r.reader.close();
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  const change = result.changes[index];
+  return {
+    result,
+    calls: r.calls,
+    index,
+    upstream: change.evidence.upstream,
+    attempts: result.attempts.filter((a) => a.memberId === change.id),
+  };
+}
+
+describe('the disposition of an npm or uv change', () => {
+  const notes = { notes: 'Fixed a bug.' };
+  const long = { notes: 'n'.repeat(limit('packet.textBytes') + 1) };
+  const noPatch = { files: [{ filename: 'image.png' }] };
+  const longChange = {
+    files: [{ filename: 'index.js', patch: 'p'.repeat(limit('packet.textBytes') + 1) }],
+  };
+  const empty = {
+    status: 'behind',
+    ahead_by: 0,
+    behind_by: 2,
+    total_commits: 0,
+    commits: [],
+    files: [],
+  };
+  const disposition = async (orbit: Orbit) => (await enrichOrbit(orbit)).upstream.disposition;
+
+  test.each<[string, string, Orbit]>([
+    ['reviewed', 'notes kept whole', { head: [notes, 'missing'] }],
+    [
+      'reviewed',
+      'shortened notes beside a complete comparison',
+      { head: [long, 'missing'], base: 'proven' },
+    ],
+    ['clipped', 'shortened notes without an old tag', { head: [long, 'missing'] }],
+    [
+      'clipped',
+      'shortened notes beside a failed comparison',
+      { head: [long, 'missing'], base: 'refused' },
+    ],
+    [
+      'clipped',
+      'a complete comparison that is too long',
+      { head: ['no notes', 'missing'], base: 'proven', compared: longChange },
+    ],
+    [
+      'limited',
+      'a proven old tag, no release, and a file without a patch',
+      { head: ['no notes', 'missing'], base: 'proven', compared: noPatch },
+    ],
+    ['none', 'no tags', {}],
+    ['none', 'a tag without notes', { head: ['no notes', 'missing'] }],
+    [
+      'none',
+      'a tag without notes and an empty comparison',
+      { head: ['no notes', 'missing'], base: 'proven', compared: empty },
+    ],
+    [
+      'none',
+      'a tag without notes, when the old version names another repository',
+      {
+        head: ['no notes', 'missing'],
+        base: 'refused',
+        repository: { base: { url: 'https://github.com/fixture/elsewhere' } },
+      },
+    ],
+    [
+      'none',
+      'a tag without notes, when the old version names no repository',
+      { head: ['no notes', 'missing'], base: 'refused', repository: { base: undefined } },
+    ],
+    ['failed', 'a refused old tag', { head: ['no notes', 'missing'], base: 'refused' }],
+  ])('%s: %s', async (expected, _, orbit) => {
+    expect(await disposition(orbit)).toBe(expected);
+  });
+
+  test('one failed target tag decides unless the other has notes, in either order', async () => {
+    for (const other of ['missing', 'other', 'no notes'] as const) {
+      expect(await disposition({ head: ['refused', other] }), other).toBe('failed');
+      expect(await disposition({ head: [other, 'refused'] }), other).toBe('failed');
+    }
+    expect(await disposition({ head: ['refused', notes] })).toBe('reviewed');
+    expect(await disposition({ head: [notes, 'refused'] })).toBe('reviewed');
+  });
+
+  test('two answered target tags give the same result in either order', async () => {
+    for (const [pair, expected] of [
+      [['other', 'missing'], 'unlinked'],
+      [['other', 'no notes'], 'none'],
+    ] as const) {
+      const [first, second] = pair;
+      expect(await disposition({ head: [first, second] }), pair.join()).toBe(expected);
+      expect(await disposition({ head: [second, first] }), pair.join()).toBe(expected);
+    }
+  });
+
+  test('metadata refused for the old version alone fails unless the notes were read', async () => {
+    expect(await disposition({ registryRefuses: 'base' })).toBe('failed');
+    expect(await disposition({ registryRefuses: 'base', head: [notes, 'missing'] })).toBe(
+      'reviewed',
+    );
+    expect(await disposition({ registryRefuses: 'base', head: [long, 'missing'] })).toBe('clipped');
+    expect(await disposition({ registryRefuses: 'head', head: [notes, 'missing'] })).toBe('failed');
+  });
+
+  test.each<[string, unknown]>([
+    ['missing', undefined],
+    ['on another host', { url: 'https://gitlab.com/fixture/orbit' }],
+    ['in a form that is not read', { url: 'git+ssh://git@github.com/fixture/orbit.git' }],
+  ])('a repository link that is %s is failed', async (_, link) => {
+    const repository = { head: link, base: link };
+    expect(await disposition({ repository, head: [notes, 'missing'] })).toBe('failed');
+  });
+
+  test('a PyPI link under a label that is not read is failed', async () => {
+    const run = async (label: string) => {
+      const f = await collectAdvisoryUv();
+      const opened = createUpstreamReader(limits, {
+        now: () => 0,
+        fetch: async (url) => {
+          const { hostname, pathname } = new URL(url);
+          const parts = pathname.split('/').map(decodeURIComponent);
+          if (hostname === 'api.github.com')
+            return parts.length === 4
+              ? Response.json({ private: false, full_name: 'fixture/orbit' })
+              : Response.json({}, { status: 404 });
+          const project_urls = { [label]: 'https://github.com/fixture/orbit' };
+          return Response.json({ info: { name: parts[2], version: parts[3], project_urls } });
+        },
+      });
+      if (opened.kind !== 'ready') throw new Error('reader');
+      const sources = f.input.sources.filter((s) => !s.id.startsWith('proof:'));
+      const result = await enrichUpstream({ ...f.input, sources, limits }, opened);
+      opened.reader.close();
+      if (result.kind !== 'enriched') throw new Error('enrichment');
+      return result.changes.map((change) => change.evidence.upstream.disposition);
+    };
+    expect(await run('Code')).toEqual(['failed']);
+    expect(await run('Source')).toEqual(['none']);
+  });
+
+  test('the in-range and changelog stages leave it as it was', async () => {
+    const release = (version: string) => ({
+      id: 9,
+      tag_name: 'v' + version,
+      draft: false,
+      published_at: '2026-10-01T00:00:00Z',
+      name: 'v' + version,
+      body: 'Intermediate notes.',
+      html_url: 'https://github.com/fixture/orbit/releases/tag/v' + version,
+    });
+    const { upstream, attempts } = await enrichOrbit({
+      head: ['no notes', 'missing'],
+      base: 'proven',
+      compared: noPatch,
+      changelog: '# Changes',
+      releases: () => Response.json([release('1.0.5')]),
+    });
+    expect(attempts.filter((a) => a.stage === 'range')).not.toEqual([]);
+    expect(attempts).toContainEqual(
+      expect.objectContaining({ stage: 'changelog', outcome: 'available' }),
+    );
+    expect(upstream).toMatchObject({ status: 'partial', disposition: 'limited' });
+  });
 });
 
 describe('the batched tag existence pre-pass', () => {
