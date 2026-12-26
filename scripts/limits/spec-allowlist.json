@@ -434,7 +434,7 @@
   {
     "file": "docs/specs/SPEC-limit-register.md",
     "line": "3. Raise `limit:research.maxJsonEntries` from 1,000,000 to 1,250,000, so its",
-    "values": [1000000],
+    "values": [1000000, 1250000],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; approved for planning and not implemented, so the register still holds today's values"
   },
   {
@@ -796,5 +796,23 @@
     "line": "- **2026-12-25, approval.** The maintainer approved 160. The approval commit",
     "values": [160],
     "reason": "amendment arithmetic: the Change Default Amendment (#583) states the change default it proposes, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on; approved for planning and not implemented, so the register still holds today's values"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "`limit:research.maxJsonEntries` becomes 1,250,000.",
+    "values": [1250000],
+    "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "- 1,250,000 is still far below where harm begins, which the same reason",
+    "values": [1250000],
+    "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"
+  },
+  {
+    "file": "docs/specs/SPEC-limit-register.md",
+    "line": "4. The npm registry reader counts exactly 1,250,000 entries and refuses one",
+    "values": [1250000],
+    "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"
   }
 ]

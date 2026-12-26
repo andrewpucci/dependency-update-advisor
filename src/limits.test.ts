@@ -2203,3 +2203,11 @@ test("publication's comment collection fits the analysis-phase slack, and the st
   // result).
   expect(collection).toBeLessThan(heap);
 });
+
+test('the upstream JSON entry cap holds the largest legitimate use at the default change limit', () => {
+  // The highest cumulative upstream entries per member measured on the #462 uv PRs.
+  const entriesPerMember = 7777;
+  expect(limit('packet.changes') * entriesPerMember).toBeLessThanOrEqual(
+    limit('research.maxJsonEntries'),
+  );
+});
