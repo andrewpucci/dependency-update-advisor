@@ -330,7 +330,10 @@ notes. An upstream gap that is `failed` or has no disposition uses the table.
   rejected with category `reference`, which needs its own issue.
 - The local R1 record/replay and demand harness used for the measurements
   stays outside the repository; section "Demand corpus and measurement
-  tooling" specifies the committed replacement.
+  tooling" specifies the committed replacement. The
+  [no-write review runner](../../CONTRIBUTING.md#no-write-review) is separate: it
+  is committed, makes a fresh live run, and keeps no raw requests or replies
+  (approved by the user, 2026-12-26).
 
 ## Open questions
 

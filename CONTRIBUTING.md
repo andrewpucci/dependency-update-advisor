@@ -117,8 +117,9 @@ branch before merging.
 Pull-request CI checks the merge commit, so two PRs that pass alone can still
 merge into a drifted `main`. Release or pin only a SHA whose push-to-`main` CI
 run passed. Moving the pin of this repository's own caller to a new revision
-also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate). See
-the [action package spec](docs/specs/SPEC-action-package.md) for the bundle's
+also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate); a
+[no-write review](#no-write-review) is one way to measure it. See the
+[action package spec](docs/specs/SPEC-action-package.md) for the bundle's
 contract.
 
 ### Complexity review
@@ -276,6 +277,66 @@ where the config set one, and a read-budget setting at its value scaled by
 requested settings, or `defaults`, and each PR's effective ones.
 This is for measurement only; a review reads its settings from the config
 file.
+
+### No-write review
+
+This reviews one open Dependabot PR of this repository with the checked-out
+code and the live model, and publishes nothing. It is one way to measure a
+revision for the
+[re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate).
+
+1. Check out the revision to be pinned and run `npm ci`. The run refuses a
+   checkout with uncommitted or untracked files.
+2. Set the credentials without putting them in your shell history. Use a
+   fine-grained GitHub token for this repository with read-only Actions,
+   Contents, and Pull requests access, as the workflow's token has.
+
+   ```sh
+   read -rs GITHUB_TOKEN && export GITHUB_TOKEN
+   read -rs MISTRAL_API_KEY && export MISTRAL_API_KEY
+   ```
+
+3. Run it on a PR that exercises the change. The model calls are paid.
+
+   ```sh
+   npm run review:no-write -- --pr <number>
+   ```
+
+| Exit | Meaning                                                                                                |
+| ---- | ------------------------------------------------------------------------------------------------------ |
+| 0    | Passed: the review ended `complete`, at least one model reply was accepted, and no request was refused |
+| 1    | Did not pass; the outcome and reason are printed                                                       |
+| 2    | Never started; the reason is printed                                                                   |
+
+Every request goes through a guard that allows only GETs and the three read-only
+POSTs the reviewer makes: the model call, the OSV query, and the tag existence
+query.
+
+Each run gets its own directory under `.context/no-write-review/` and never
+overwrites another. `report.json` holds the revision, the outcome, and counts,
+and, once a batch reached the model, the `main` commit and limits the config
+came from. `comment.md` is the comment
+production would post, so it contains accepted model text; `summary.md` appears
+only when the comment had to be shortened. Raw requests and replies are never
+saved. The directory stays out of Git.
+
+Results vary between runs of the same code. Record every run at the revision,
+failures included, and why the PR exercises the change. The maintainer decides
+whether the gate is met.
+
+A pass says nothing about:
+
+- a change the PR does not exercise;
+- publishing, the App token and its permissions, or the workflow files;
+- the shipped bundle, or the relaunch and its heap size;
+- a config change in the re-pin itself, since the config is read from `main` on
+  GitHub;
+- the lower request quota of a workflow token. The run warns when it used more
+  REST requests than such a token may send in an hour.
+
+A closed PR is refused, because GitHub no longer links its CI run to it. When no
+open Dependabot PR exercises the change, the gate needs another measurement or a
+waiver.
 
 ### Batching equivalence probe
 
