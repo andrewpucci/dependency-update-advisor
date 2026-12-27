@@ -39,7 +39,7 @@ test('R1 caller permits only the approved pinned workflow_run shape', () => {
     },
     jobs: {
       review: {
-        uses: 'andrewpucci/dependency-update-advisor/.github/workflows/dependabot-review.yml@ec10232d8a50d1d34bbcc03b1fcae6fa98eec50f',
+        uses: 'andrewpucci/dependency-update-advisor/.github/workflows/dependabot-review.yml@d80c9c05b1fa4a943987fe9d5f8b34770dabc2a0',
         with: { ci_workflow: '.github/workflows/ci.yml' },
         secrets: {
           llm_api_key: '${{ secrets.llm_api_key }}',

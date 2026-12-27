@@ -3291,8 +3291,10 @@ a review.
 
 ## Change Default Amendment
 
-**Status: implemented, except criterion 7's run and criterion 8's release
-notes, which come with the R1 re-pin.** Drafted 2026-12-20. The maintainer
+**Status: implemented.** Criterion 7's run is
+[recorded on #583](https://github.com/andrewpucci/dependency-update-advisor/issues/583#issuecomment-8109134283),
+and criterion 8's release notes are in the description of the PR that re-pins
+R1 to this change. Drafted 2026-12-20. The maintainer
 approved the 160 default, with the costs in K4, on 2026-12-25 in review of
 [#584](https://github.com/andrewpucci/dependency-update-advisor/pull/584). A
 higher default (K5) isn't approved. "Today" and "current" below mean before

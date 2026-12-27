@@ -14,12 +14,11 @@ test('R1 config explicitly selects the approved no-excerpt review settings', () 
   const text = readFileSync(configPath, 'utf8');
   const config: unknown = JSON.parse(text);
 
-  // The change limit is raised so a grouped Dependabot update (#579: 131 changes) is reviewed.
+  // No `limits`: the register's default change limit covers R1's grouped Dependabot updates.
   expect(config).toEqual({
     version: 1,
     analysis: { provider: 'mistral', model: 'mistral-large-latest' },
     context: { sourceRoots: ['src'], sendSourceExcerptsToModel: false },
-    limits: { coverage: { packetChanges: 256 } },
   });
   expect(parseReviewConfig(text).ok).toBe(true);
   expect(validateSchema(config)).toBe(true);
