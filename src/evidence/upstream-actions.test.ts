@@ -1159,7 +1159,37 @@ test("an old ref with more tag objects than are kept for doesn't take the compar
   const { calls, lost } = await reviewed({ ...options, maxRequests });
   expect(calls.at(-1)).toBe(`/git/tags/${inner}`);
   expect(calls).toHaveLength(maxRequests - 1);
-  expect(lost).toEqual([['base', 'unknown']]);
+  expect(lost).toEqual([['base', 'budget']]);
+});
+
+test('an old ref that moves in the optional pass loses the old version, though its tag stands', async () => {
+  const { versions, research } = await reviewed({
+    refs: movingTags,
+    cached: false,
+    maxRequests: 100,
+    answer: movesAfterFirstRead('tags/v1'),
+  });
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+});
+
+test('an old ref that moved during the comparison gives no old version', async () => {
+  let compared = false;
+  const { versions } = await reviewed({
+    refs: movingTags,
+    released: [],
+    cached: false,
+    maxRequests: 100,
+    // The commit it moves to has a version, which isn't the one being replaced.
+    tags: { ...bothTags, 'v9.0.0': other },
+    answer: (path) => {
+      if (path.startsWith('/compare/')) compared = true;
+      return compared && path === '/git/ref/tags/v1'
+        ? Response.json({ ref: 'refs/tags/v1', object: { type: 'commit', sha: other } })
+        : undefined;
+    },
+  });
+  expect(versions).toEqual([['head', '2.0.0']]);
 });
 
 test("an old ref that can't be read is a failed mapping and leaves no comparison", async () => {

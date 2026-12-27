@@ -50,8 +50,8 @@ export async function observeRef(
     return { sha: tag.sha, namespace: 'tags/' + instance.ref };
   if (branch.status === 'available' && tag.status === 'unavailable' && tag.reason === 'missing')
     return { sha: branch.sha, namespace: 'heads/' + instance.ref };
-  // A stop on the branch's read is why the ref is unknown, though the tag was read.
-  if (branch.status === 'unavailable' && branch.reason === reader.stopped?.())
+  // Requests running out on the branch's read is why the ref is unknown, though the tag was read.
+  if (branch.status === 'unavailable' && (branch.held || branch.reason === reader.stopped?.()))
     throw new UpstreamFailure(branch.reason);
   throw new UpstreamFailure(tag.status === 'unavailable' ? tag.reason : 'unknown');
 }

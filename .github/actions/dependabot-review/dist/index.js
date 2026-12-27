@@ -24431,7 +24431,7 @@ async function observeRef(repository, instance, reader) {
 		sha: branch.sha,
 		namespace: "heads/" + instance.ref
 	};
-	if (branch.status === "unavailable" && branch.reason === reader.stopped?.()) throw new UpstreamFailure(branch.reason);
+	if (branch.status === "unavailable" && (branch.held || branch.reason === reader.stopped?.())) throw new UpstreamFailure(branch.reason);
 	throw new UpstreamFailure(tag.status === "unavailable" ? tag.reason : "unknown");
 }
 /**

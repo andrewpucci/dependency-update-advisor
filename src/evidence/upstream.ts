@@ -91,7 +91,7 @@ export type UpstreamEnrichment = {
   attempts: UpstreamAttempt[];
   publicIdentities: PublicPackageIdentity[];
   actionVersions: ActionVersionMapping[];
-  /** Set when the reader stopped early; members after the stop carry this reason. */
+  /** Set when the reader stopped early; a member it left unresearched carries this reason. */
   stopped?: EvidenceReason;
   /** Set with `stopped` when the stop left no change undecided. */
   everyChangeDecided?: true;
