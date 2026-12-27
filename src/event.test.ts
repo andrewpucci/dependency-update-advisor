@@ -345,6 +345,22 @@ test('freshness detects a newer running attempt without a terminal conclusion', 
   });
 });
 
+// GitHub lists a PR's current head in a run's associations, so a rerun for an older commit arrives
+// with the newer one there (R1's live trial, #288).
+test.each([
+  ['the event and the run read', true, true],
+  ['the event only', true, false],
+  ['the run read only', false, true],
+])('skips an older commit when %s list the advanced PR head', async (_name, event, runRead) => {
+  const f = fixture();
+  if (event) f.input.payload.workflow_run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  if (runRead) f.run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  f.pullRequest.head.sha = NEXT_HEAD;
+  expect(await verifyCiEvent(f.input, f.reads)).toEqual({ kind: 'skip', reason: 'obsolete' });
+  expect(f.readReplay).not.toHaveBeenCalled();
+  expect(f.readComparison).not.toHaveBeenCalled();
+});
+
 test('freshness reads the bound PR when closure empties run associations', async () => {
   const f = await boundFixture();
   f.run.pull_requests = [];
@@ -620,7 +636,7 @@ const disagreements: [string, unknown, string][] = [
   ['input.payload.workflow_run.head_repository.id', 102, 'event'],
   ['input.payload.workflow_run.head_repository.full_name', 'example/other', 'event'],
   ['input.payload.workflow_run.head_repository.full_name', 'other/consumer', 'run'],
-  ['input.payload.workflow_run.head_sha', NEXT_HEAD, 'event'],
+  ['input.payload.workflow_run.head_sha', NEXT_HEAD, 'run'],
   ['input.payload.workflow_run.pull_requests.0.number', 43, 'run'],
   ['input.payload.workflow_run.repository.id', 102, 'event'],
   ['input.payload.workflow_run.repository.full_name', 'example/other', 'event'],
@@ -675,7 +691,8 @@ test.each(disagreements)(
       field,
     });
     expect(f.readReplay).not.toHaveBeenCalled();
-    if (field !== 'pullRequest' && path !== 'run.pull_requests.0.head.sha')
+    // Only the PR itself shows whether an association's other head is an advanced PR or a conflict.
+    if (field !== 'pullRequest' && !path.endsWith('.pull_requests.0.head.sha'))
       expect(f.readPullRequest).not.toHaveBeenCalled();
   },
 );

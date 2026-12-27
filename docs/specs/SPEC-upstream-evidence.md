@@ -141,11 +141,16 @@ versions, content types, and consumed fields before retaining a proof.
 
 Repository URLs in exact-version metadata are discovery candidates. Normalize
 only documented GitHub repository URL forms into owner/repository identifiers;
-do not fetch their original URL. Reject userinfo, query/fragment credentials,
-ambiguous source URLs, and conflicting repository claims. Monorepo package
-directories and shared release streams need attributable package-to-release
-correspondence; a repository-wide release is not automatically that package's
-release. A tag candidate or package-looking title alone is insufficient proof.
+do not fetch their original URL. In npm's `repository` field, as a string or as
+its `url`, also accept the short forms `owner/repo` and `github:owner/repo`,
+which npm documents for the string and publishers also put in `url` (`tinybench`
+6.2.6, read 2026-12-26). See [npm's `repository` field][npm-repository]. They go
+through the same checks as a full URL. Reject userinfo, query/fragment
+credentials, ambiguous source URLs, and conflicting repository claims. Monorepo
+package directories and shared release streams need attributable
+package-to-release correspondence; a repository-wide release is not
+automatically that package's release. A tag candidate or package-looking title
+alone is insufficient proof.
 
 For Actions, use the exact X1 owner/repository/subpath or reusable-workflow
 identity. No consumer PR text or comment can authorize a different repository
@@ -1378,7 +1383,9 @@ rather than answered:
 - The new version's metadata names no repository, one that isn't on public
   GitHub, or one that was renamed.
 - The repository link is written in a form the reader doesn't accept, such as
-  `git://` or `git+ssh:`.
+  `git://` or `git+ssh:`. npm's short form `owner/repo` was one of these until
+  2026-12-26, when the live trial met it
+  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
 - A PyPI project labels its GitHub link with something other than `Source`,
   `Source Code`, or `Repository`. This is ordinary: `urllib3` uses `Code` and
   `attrs` uses `GitHub` (read 2026-12-24).
@@ -1781,3 +1788,5 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   change it.
 - Versions for subpath actions, such as `github/codeql-action/init`. They have
   no version today, so they still fail.
+
+[npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository

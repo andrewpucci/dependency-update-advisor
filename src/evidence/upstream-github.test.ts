@@ -1634,6 +1634,77 @@ describe('package tag candidates', () => {
     reader.close();
   });
 
+  // npm documents both short forms, and tinybench 6.2.6 published the first one inside `url`.
+  test.each<[string, unknown]>([
+    ['owner/repo', 'fixture/orbit'],
+    ['owner/repo inside url', { type: 'git', url: 'fixture/orbit' }],
+    ['github:owner/repo', 'github:fixture/orbit'],
+    ['github:owner/repo inside url', { url: 'github:Fixture/Orbit' }],
+  ])('npm short form %s names a GitHub repository', (_name, repository) => {
+    const { reader } = setup();
+    expect(packageTagCandidates({ ...target, metadata: { repository } }, reader)).toEqual([
+      { repository: 'fixture/orbit', tag: 'v2.0.0' },
+      { repository: 'fixture/orbit', tag: '2.0.0' },
+    ]);
+    reader.close();
+  });
+
+  test.each([
+    'gitlab:fixture/orbit',
+    'gist:11081aaa281',
+    'fixture',
+    'fixture/orbit/extra',
+    'fixture/..',
+    '../fixture/orbit',
+    './fixture',
+    'fixture/orbit#main',
+    'fixture/orbit?x=1',
+    'user@fixture/orbit',
+    ' fixture/orbit',
+    'fixture/orbit\n',
+    '//fixture/orbit',
+  ])('%j is not a short form of a GitHub repository', (repository) => {
+    const { reader } = setup();
+    for (const value of [repository, { url: repository }])
+      expect(packageTagCandidates({ ...target, metadata: { repository: value } }, reader)).toEqual(
+        [],
+      );
+    reader.close();
+  });
+
+  test('a short form is read only from the npm repository field', () => {
+    const { reader } = setup();
+    const metadata = { project_urls: { Source: 'fixture/orbit' } };
+    expect(packageTagCandidates({ ...target, metadata }, reader)).toEqual([]);
+    reader.close();
+  });
+
+  test('a short form and a full URL for the same repository do not conflict', () => {
+    const { reader } = setup();
+    const metadata = {
+      repository: 'fixture/orbit',
+      project_urls: { Source: 'https://github.com/fixture/orbit' },
+    };
+    expect(packageTagCandidates({ ...target, metadata }, reader)).toHaveLength(2);
+    reader.close();
+  });
+
+  test('a short form still needs the full release proof', async () => {
+    const short = { ...target, metadata: { repository: { type: 'git', url: 'fixture/orbit' } } };
+    const { reader } = setup();
+    expect(await collectTargetRelease(short, reader)).toMatchObject({
+      status: 'available',
+      repository: { repository: 'fixture/orbit' },
+    });
+    reader.close();
+    const other = setup({ '/contents/package.json': file({ name: 'comet', version: '2.0.0' }) });
+    expect(await collectTargetRelease(short, other.reader)).toMatchObject({
+      status: 'unavailable',
+      tags: [{ outcome: 'other_package' }, {}],
+    });
+    other.reader.close();
+  });
+
   test('an unexpected error while reading the metadata propagates', () => {
     const { reader } = setup();
     const metadata = Object.defineProperty({}, 'repository', {
