@@ -752,18 +752,17 @@ under the work cap.
   work-cap stops: members past the cap, in research priority order, get
   publish-time coverage `unavailable` with reason `budget`.
 
-Amended (#523, publish-time token charge; the
-[Publish-Time Token Charge Amendment](#publish-time-token-charge-amendment),
-merged on 2026-12-12 with its open questions settled by recommendation at the
-maintainer's request,
+Amended (#523, publish-time token charge; the [Publish-Time Token Charge
+Amendment](#publish-time-token-charge-amendment), merged on 2026-12-12 with its
+open questions settled by recommendation at the maintainer's request,
 [#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)):
 the reader charges each chunk's bytes to the work as well as to the share,
 before it parses that chunk's tokens, so the work cap can stop a read on a
 chunk's bytes before any of its tokens. The work cap binds first on any
-packument at or above the lowest probed rate while the read charge covers the
-tokens of bytes not yet parsed; a larger chunk plus parser lag can still trip
-the share first (H10). "To within one network chunk plus parser lag" above
-describes the reader before #523.
+packument whose every prefix is at or above the lowest probed rate, while the
+read charge covers the tokens of bytes not yet parsed; a larger chunk plus
+parser lag can still trip the share first (H10). "To within one network chunk
+plus parser lag" above describes the reader before #523.
 
 Amended (L11, Q27(a) and the exit decisions D1(a) and D2(a); approved by the
 maintainer on 2026-11-28,
@@ -2529,14 +2528,17 @@ eight non-blocking findings. The user chose to fix all of them:
 on 2026-12-12 with its seven open questions unanswered. The maintainer then
 asked that each be settled by its recommendation, the pick that sets the
 project up best for the long term, and that the amendment be implemented; the
-implementation branch records those picks as decisions (see Token charge
-decisions), and the maintainer can reverse any of them in its review.** This
+picks are recorded as decisions (see Token charge decisions). Implemented in
+[PR #535](https://github.com/andrewpucci/dependency-update-advisor/pull/535),
+merged on 2026-12-13, except criterion 13, the R1 re-run. Second revision,
+2026-12-27: fixes the findings of the first fresh-context review (see Token
+charge review record) and adds H13, how the R1 re-run is measured. Approved by
+the maintainer on 2026-12-27, both revisions, H13 included.** This
 is the later revision that P3 of the
 [Publish-Time Token Weight Amendment](#publish-time-token-weight-amendment)
 calls for, tracked in
 [#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523).
-The maintainer asked for this draft on 2026-12-11, for review. No
-fresh-context review has run (see Token charge review record). Effort tier:
+The maintainer asked for this draft on 2026-12-11, for review. Effort tier:
 L. It changes the npm publish-time reader's charge, adds four register
 entries, changes the publish-time byte share's hard maximum and formula,
 amends the #480 notes in section 5, and regenerates `docs/budget-guide.md`.
@@ -2593,6 +2595,17 @@ the arithmetic shown.
   [PR #512](https://github.com/andrewpucci/dependency-update-advisor/pull/512):
   105 npm members, 61 with a publish time, 105 publish-time requests, 21.4 MB
   read, and about 7.8M parser tokens over the 105 packuments.
+- **The R1 follow-up** of 2026-12-01 on
+  [#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350#issuecomment-7298432308):
+  the 105 packuments total about 49.8 MB. After #512 the same 61 members were
+  covered, with 62 requests and 21,072,212 bytes read.
+- **The tables are as of `f93dcae`.** Later register changes (#282, #583)
+  moved the publish-time request share and the longest evidence deadline, and
+  with them the work cap, share and CPU at that deadline. The figures below
+  keep the values they were computed from. `src/limits.test.ts` checks each
+  bound at the current values and states the current figures, and the basis of
+  `limit:signals.publishTimes.maxTotalBytesMax` gives the current shares.
+  Every bound still holds.
 
 | Quantity                                            | Value                                                  | Fixture field                   |
 | --------------------------------------------------- | ------------------------------------------------------ | ------------------------------- |
@@ -2606,7 +2619,8 @@ the arithmetic shown.
 | e, the live envelope                                | 0.001164 ms a token                                    | `results.liveCosts.envelopeMs`  |
 | The live slope                                      | 0.0002048 ms a token                                   | `results.liveCosts.slopeMs`     |
 | A and B over c                                      | 0.3016 and 0.03346                                     | `results.ratios.*.largest`      |
-| The largest size timed                              | 97,241,128 bytes                                       | `header.topBytes`               |
+| The largest target size                             | 97,241,128 bytes                                       | `header.topBytes`               |
+| The largest size every shape was timed at           | 97,240,162 bytes (whitespace)                          | `results.points`                |
 | The 30 live packuments                              | 18,242,475 tokens in 101,999,148 bytes                 | `results.live`                  |
 | Their bytes a token                                 | 4.722 to 7.237; 5.591 pooled                           | `results.live`                  |
 
@@ -2660,9 +2674,10 @@ cap.
 bytes, so a charge with the same two terms bounds any mix of shapes. P3's
 other option charges tokens alone and caps the byte share at the CPU over B.
 That bounds each pure shape, but not a mix. A body of `true` literals up to
-the work cap, followed by surrogate pairs up to that share, could spend the
-cap's CPU twice over, since each term alone may reach it: 2,280.4 ms each,
-4,560.8 ms in all, on the probe's machine (H6).
+the work cap, followed by surrogate pairs up to that share, could pass the
+cap's CPU. The share would be 2,280.4 ms ÷ B = 100.3 MB. The literals take
+2,280.4 ms and 55.7 MB of it, and the 44.7 MB left takes 1,015 ms more:
+3,296 ms in all on the probe's machine, 1.45 times the cap's CPU (H6).
 
 **What the byte term costs.** On the 30 live packuments, c × charge is 1.64
 times their measured time: 6,193.6 ms against 3,782.3 ms over all 30. Most of
@@ -2717,6 +2732,14 @@ is sent, ρ is added, whatever the response.
 
 A sent read can still stop on its first chunk, when that chunk's bytes pass
 what is left. The byte share has the same edge today.
+
+A refused charge is not added, so after a work stop the work left is less than
+the refused charge. For a token that is less than w_t, and for a chunk of n
+bytes less than n × w_b. So after a work stop on a chunk of at most
+⌊L ÷ w_b⌋ = ⌊6,781.33506 ÷ 0.03346⌋ = 202,669 bytes, less than L is left and
+every later live lookup is refused unsent. A larger refused chunk can leave
+enough for a small lookup, which is then sent and may succeed. The chunk sizes
+the registry's responses arrive in are not recorded; H13 records them.
 
 A research-cache hit, which only tests make (production's reader has no
 cache, #480), skips the request charge, as today. Its parse charges ρ, its
@@ -2857,6 +2880,23 @@ and surrogate pairs in small chunks, at the defaults and at
 It also checks, at every recorded read, that the slowest time is at most c ×
 its charge (H1).
 
+**What bounds a mix of reads is H1, not these tables.** Each recorded read
+costs at most c × its charge, and the charge is linear, so any sequence of
+such reads that fits the work cap costs at most the cap × c. "The most reads"
+above is not the costliest sequence: an empty read is charged 4.606 ms at c
+and costs 0.931 ms, so filling the other reads with empty packuments usually
+lowers the CPU. A second limits test fills them with live packument 26, which
+costs all but 0.004% of its charge (6.014 ms), and ends on each shape with
+what is left of the cap and the share. The costliest ends on surrogate pairs
+in small chunks:
+
+| Deadline and request share         | CPU (ms) | Bound (ms) | Of the bound |
+| ---------------------------------- | -------- | ---------- | ------------ |
+| Defaults, at `f93dcae`             | 2,265.4  | 2,280.4    | 99.3%        |
+| Defaults, 2026-12-27               | 2,273.9  | 2,280.4    | 99.7%        |
+| The longest deadline, at `f93dcae` | 4,582.8  | 4,640.6    | 98.8%        |
+| The longest deadline, 2026-12-27   | 4,633.1  | 4,683.5    | 98.9%        |
+
 At the defaults (a byte share of 44,697,205 bytes, H10):
 
 | Shape                         | One read stops on  | CPU (ms) | The most reads stop on | CPU (ms) |
@@ -2913,19 +2953,25 @@ At the longest deadline (a byte share of 90,958,682 bytes, H9):
 | lone surrogates               | share, 90.96 MB    | 2,152.6  | share, 90.96 MB        | 2,390.0  |
 | surrogate pairs, small chunks | share, 90.96 MB    | 3,548.3  | work cap, 87.16 MB     | 3,638.0  |
 
-MB here is 10^6 bytes. Every shape is within the bound. The costliest is
-surrogate pairs in small chunks: 1,748.8 ms on one read at the defaults (77%
+MB here is 10^6 bytes. Every shape is within the bound. The costliest shape
+in these tables, not the costliest sequence of reads, is surrogate pairs in
+small chunks: 1,748.8 ms on one read at the defaults (77%
 of 2,280.4 ms), and 3,638.0 ms on the most reads at the longest deadline (78%
 of 4,640.6 ms).
 
 ### H7. No extrapolation past the probe
 
-- The largest size P1 timed becomes a register entry,
-  `npm.publishTimeProbedBytes` (H12).
+- The largest size P1 timed every shape up to becomes a register entry,
+  `npm.publishTimeProbedBytes` (H12). The probe builds each body from whole
+  repeats up to its target, so most of the largest bodies fall short of the
+  target, `header.topBytes`, by up to 966 bytes. The entry is the least of
+  them, so a share capped there stops inside every shape's timed series. (The
+  first revision recorded the target, at which the CPU test would have failed
+  once the cap bound.)
 - The byte share's hard maximum is never above it (H10).
 - The CPU test fails, rather than extrapolate, when a stop lies past it (H6).
-- At the defaults the share is 46% of it (44,697,205 ÷ 97,241,128 = 0.460),
-  and at the longest deadline 93.5% (90,958,682 ÷ 97,241,128 = 0.935). A
+- At the defaults the share is 46% of it (44,697,205 ÷ 97,240,162 = 0.460),
+  and at the longest deadline 93.5% (90,958,682 ÷ 97,240,162 = 0.935). A
   lower `limit:npm.packumentMinTokensPerByte` after a re-run, or smaller
   weights, could make the cap bind at the longest deadline. Neither needs the
   probe extended first, since the cap keeps the share inside the sizes timed.
@@ -2945,18 +2991,24 @@ quarter of the evidence deadline:
 | The costliest probed shape in H6, × 10                         | 17,488 ms | 36,380 ms        |
 | `limit:runner.parseMsPerResearchWorkUnit` × the work cap, × 10 | 54,488 ms | 110,883 ms       |
 
-All hold. The last row prices the cap at the register's own cost a unit,
-which was timed 2.39 times slower than P1's (H4). The weights are ratios, so
-on that machine the reader at the cap costs at most what the cap's count of
-copied entries costs at the largest count timed. It holds because the work
+All hold. The last row prices the cap at the register's own cost a unit, which
+was timed 2.39 times slower than P1's (H4). It bounds the reader there only if
+the reader slows by the same factor as the work unit, which no run has
+measured: the reader was not timed in the register's `harm` run, and the
+machine and Node version do not cancel out cleanly (Token weight scratch
+measurements). The two recordings of the work unit differ 2.74 times at the
+smallest count and 2.39 times at the largest. If the reader slowed 2.74 times,
+the last row at the defaults would be 62,483 ms, over the quarter. What P3 asks
+for is the second row, P1's own costs times 10, which holds with 2.6 times to
+spare at the defaults. For the last row's own count, it holds because the work
 unit grows faster than linearly, and the harm point puts the cap's own fitted
-CPU at exactly a quarter of the deadline over `HARM_SLOWER_RUNNER`. The
-second and third rows use P1's costs, timed on a machine 2.39 times faster
-than the one `HARM_SLOWER_RUNNER` is relative to, so only the last row has
-the harm rule's margin. A limits test checks the second, third and fourth
-rows at both deadlines. A local wall time can't show this: as the Token
-weight amendment records, R1's whole measured run took 77 s, and its four
-research stages about 38 s.
+CPU at exactly a quarter of the deadline over `HARM_SLOWER_RUNNER`. The second
+and third rows use P1's costs, timed on a machine 2.39 times faster than the
+one `HARM_SLOWER_RUNNER` is relative to, so only the last row has the harm
+rule's full margin, on the condition above. A limits test checks the second,
+third and fourth rows at both deadlines. A local wall time can't show this: as
+the Token weight amendment records, R1's whole measured run took 77 s, and its
+four research stages about 38 s.
 
 ### H9. The share at the longest evidence deadline
 
@@ -2984,17 +3036,20 @@ sub-units over the scale).
   0.07511096 units a byte, and `limit:research.maxWork` ÷ 0.07511096 =
   44,697,205.3, rounded down to 44,697,205 bytes, 1.84 times today's
   maximum.
-- **The work cap still binds first** on any packument at or above the lowest
-  probed rate, since such a packument charges at least 0.07511096 units a
-  byte, plus ρ. ρ is left out of the formula because it only makes the work
-  cap bind sooner. The caveat "to within one network chunk plus parser lag"
-  changes: bytes are now charged to the work and to the share together,
-  before parsing, so the work cap can stop a read on a chunk's bytes before
-  any of its tokens. The tokens of bytes not yet parsed are still uncharged
-  when the share is tested, so the work cap binds first only while ρ covers
-  them: at most ρ ÷ (w_t × `limit:npm.packumentMinTokensPerByte`) =
-  6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults. A larger
-  chunk plus parser lag can still trip the share first.
+- **The work cap still binds first** on any packument whose every prefix is at
+  or above the lowest probed rate, since each prefix then charges at least
+  0.07511096 units a byte, plus ρ. The rate as a whole is not enough: a
+  packument with a sparse start and a dense end, such as a long string before
+  many numbers, can meet it and still reach the share inside the sparse part.
+  The result is `budget` either way. ρ is left out of the formula because it
+  only makes the work cap bind sooner. The caveat "to within one network chunk
+  plus parser lag" changes: bytes are now charged to the work and to the share
+  together, before parsing, so the work cap can stop a read on a chunk's bytes
+  before any of its tokens. The tokens of bytes not yet parsed are still
+  uncharged when the share is tested, so the work cap binds first only while ρ
+  covers them: at most ρ ÷ (w_t × `limit:npm.packumentMinTokensPerByte`) =
+  6,781 ÷ 0.04165096 = 162,805 unparsed bytes at the defaults. A larger chunk
+  plus parser lag can still trip the share first.
 - **Left unset, the share follows the maximum** (`followsMaximum`,
   unchanged), and an explicit setting is kept. So at the defaults the unset
   share rises 1.84 times, and a large npm change can read that many more
@@ -3007,47 +3062,69 @@ sub-units over the scale).
 
 ### H11. The R1 target
 
-What is recorded about R1: 105 reads, 61 members covered, about 7.8M tokens
-over the 105 packuments (#512), and 21.4 MB read in all (#350). R1's
-per-member tokens and bytes, and its total bytes, are not recorded.
+What is recorded about R1 is in Token charge sources: 105 reads, 61 members
+covered, about 7.8M tokens and 49.8 MB over the 105 packuments. R1's
+per-member tokens and bytes are not recorded.
 
-- **Floor: the 61 stay covered.** Today they fit at one unit a token, with no
-  byte-share stop, so the tokens of every read up to the last covered member
-  total at most `limit:research.maxWork`, and their bytes at most today's
-  byte share. Those reads are at most 105, and each is charged ρ whether or
-  not its member is covered. Under H1 their charge is at most
-  105 × 6,781 + 0.3016 × `limit:research.maxWork` + 0.03346 × today's share =
+- **Floor: the 61 stay covered.** Before this revision they fit at one unit a
+  token, with no byte-share stop, so the tokens of every read up to the last
+  covered member total at most `limit:research.maxWork`, and their bytes at
+  most the byte share of the time. Those reads are at most 105, and each is
+  charged ρ whether or not its member is covered. Under H1 their charge is at
+  most 105 × 6,781 + 0.3016 × `limit:research.maxWork` + 0.03346 × that share =
   712,005 + 1,012,546.6 + 813,422.0 = 2,537,973.6 units, within the cap.
+- **What the floor assumes.** It holds for the packuments as they were on
+  2026-11-30. A re-run reads live ones, which grow with every release. With
+  the recorded 61 reads and 21,072,212 bytes, their charge is at most 61 ×
+  6,781 + 1,012,546.6 + 0.03346 × 21,072,212 = 2,131,264 units, so their token
+  and byte charge could grow about 71% before they stop fitting.
 - **Estimate.** With all 105 reads charged, the reader can read
   (`limit:research.maxWork` − 105 × 6,781) ÷ (0.3016 + 0.03346 × bytes a
-  token) tokens. R1's bytes a token are not recorded, so this takes the live
-  packuments' range. The arithmetic uses the unrounded bytes a token from
-  `results.live`; the first column shows them rounded:
+  token) tokens. R1's recorded totals give 49.8 ÷ 7.8 = 6.385 bytes a token.
+  The other rows are the live packuments' range, from the unrounded bytes a
+  token in `results.live`:
 
 | Bytes a token           | Units a token | Tokens readable | Of R1's 7.8M tokens |
 | ----------------------- | ------------- | --------------- | ------------------- |
+| 6.385 (R1)              | 0.5152292     | 5,134,113       | 65.8%               |
 | 4.722 (the least, live) | 0.4595975     | 5,755,569       | 73.8%               |
 | 5.591 (pooled, live)    | 0.4886849     | 5,412,987       | 69.4%               |
 | 7.237 (the most, live)  | 0.5437589     | 4,864,739       | 62.4%               |
 
-Today the reader reads `limit:research.maxWork` tokens, 43.0% of R1's. All
-of R1 would need 105 × 6,781 + 0.4886849 × 7.8M = 4,523,747 units at the
-pooled density, 1.35 times the cap. With the H4 and H5 alternatives (the
-cost at the cap and ρ from r), it would read 96.4% at the pooled density.
+Before this revision the reader read `limit:research.maxWork` tokens, 43.0% of
+R1's. All of R1 would need 105 × 6,781 + 0.5152292 × 7.8M = 4,730,793 units,
+1.41 times the cap. With the H4 and H5 alternatives (the cost at the cap and ρ
+from r), it would read 96.4% at the pooled live density.
 
-- **Target** (decision 4). The R1 re-run records each member's packument bytes
-  and tokens by research-order position, as aggregates the way the probe
-  prints them. It meets the target when:
-  1. every member before the first whose cumulative charge, ρ + w_t ×
-     tokens + w_b × bytes summed in research order, would pass the cap has a
-     publish time, and every member from it on is `unavailable` with
-     `budget`;
-  2. no publish-time read stops on the byte share or the evidence deadline;
-  3. at least the 61 members covered today are covered.
+- **Target** (decision 4). It is stated over **lookups**: the reader's
+  distinct reads, in the order the signals stage makes them. The reader
+  answers a repeated lookup from its own results and charges nothing, so a
+  repeat is not counted. A member with no lookup target makes no lookup and
+  keeps its own reason. H13 gives each lookup's bytes and tokens. The re-run
+  meets the target when:
+  1. **The work cap stops the reader where the charge says.** The running
+     total adds ρ + w_t × tokens + w_b × bytes for each sent lookup. The stop
+     is the first lookup where either less than L (H3) is left before it,
+     which is refused unsent, or its own charge brings the total past the cap,
+     which is sent. The stop and every later lookup end in `budget`, and every
+     later one is unsent. Every lookup before the stop is sent and does not
+     end in `budget`; one that fails for another reason, such as a 404 or no
+     matching version, is allowed, and is counted by reason. A lookup the
+     reader ends unsent for a reason other than `budget`, such as an
+     unsupported target, charges nothing and is left out of this rule. If
+     there is no stop, no lookup ends in `budget`.
+  2. **Nothing else stops it.** The bytes delivered over all lookups are at
+     most the byte share, and no lookup ends in `timeout`.
+  3. **The floor.** At least the 61 members covered on 2026-11-30 are
+     covered, as a count, since no member's identity was recorded.
 
-  The expected member count is the one rule 1 gives from the recorded
-  numbers, posted on #523 with the results. A count can't be set now without
-  R1's per-member numbers (decision 4).
+  Two results are neither a pass nor a failure of the charge, and go to the
+  maintainer with the numbers:
+  - A chunk of more than 202,669 bytes arrived and a lookup after the
+    stop was sent (H3).
+  - Rules 1 and 2 hold and fewer than 61 members are covered. The packuments
+    have then grown, or lookups failed for other reasons; the report shows
+    which.
 
 ### H12. Register entries and text
 
@@ -3056,12 +3133,12 @@ command `npm run probe:parse-cost -- publish-times` and the fixture
 `tests/probe-parse-cost/fixtures/publish-times.json`, and names a limits test
 that recomputes it from the fixture.
 
-| Id                           | Unit              | Value                                | Statistic                                         |
-| ---------------------------- | ----------------- | ------------------------------------ | ------------------------------------------------- |
-| `npm.publishTimeReadWork`    | sub-units (count) | 6,781 units, 6,781 million sub-units | ρ: the slowest read's leftover cost over c (H5)   |
-| `npm.publishTimeTokenWork`   | sub-units (count) | 0.3016 units, 301,600 sub-units      | A over c, `results.ratios.tokenCost.largest`      |
-| `npm.publishTimeByteWork`    | sub-units (count) | 0.03346 units, 33,460 sub-units      | B over c, `results.ratios.byteCost.largest`       |
-| `npm.publishTimeProbedBytes` | bytes             | 97,241,128                           | The largest crafted size timed, `header.topBytes` |
+| Id                           | Unit              | Value                                | Statistic                                       |
+| ---------------------------- | ----------------- | ------------------------------------ | ----------------------------------------------- |
+| `npm.publishTimeReadWork`    | sub-units (count) | 6,781 units, 6,781 million sub-units | ρ: the slowest read's leftover cost over c (H5) |
+| `npm.publishTimeTokenWork`   | sub-units (count) | 0.3016 units, 301,600 sub-units      | A over c, `results.ratios.tokenCost.largest`    |
+| `npm.publishTimeByteWork`    | sub-units (count) | 0.03346 units, 33,460 sub-units      | B over c, `results.ratios.byteCost.largest`     |
+| `npm.publishTimeProbedBytes` | bytes             | 97,240,162                           | The largest size every shape was timed at (H7)  |
 
 Changed entries:
 
@@ -3104,6 +3181,72 @@ Text that says one unit a token, at `f93dcae`, for the implementation plan:
 Lines in this section that state a value which becomes a register value, such
 as the share at the defaults, would then fail `npm run check:limits`. The
 implementation allowlists or rewords them.
+
+### H13. Measuring the R1 re-run
+
+Before this revision `npm run measure:demand`
+reported requests and bytes by share and coverage by category. It recorded no
+tokens, nothing by lookup, and not which limit gave a `budget`, so H11's target
+could not be checked from it. It gains a `publishTimes` report:
+
+- **What is recorded.** For each lookup, in order: whether it was sent, its
+  outcome (`times` or its reason), the bytes delivered to the reader, the
+  number of chunks and the largest one. The chunks delivered are kept in
+  memory, as they arrived, until the run ends.
+- **How it is recorded.** `scripts/measure-demand/run.demand.ts` already
+  replaces `createNpmPublishTimeReader` with one that labels its fetches. That
+  wrapper also records each `read` and passes each response through unchanged.
+  Production code does not change.
+- **Tokens are counted apart from the reader.** After the run, each lookup's
+  kept chunks are parsed again with the reader's parser options and decode
+  slices, and every token is counted. The parser is called without its stream,
+  whose teardown can drop buffered tokens when a body is cut short. The count
+  never reads the reader's own total, which would make the check circular. The
+  same bytes in the same slices give the same tokens, so there is no tolerance.
+- **A stop partway through a lookup.** Only a prefix is delivered. That is
+  enough: the stop was the work cap's only if the prefix's bytes and tokens
+  bring the running total past the cap. A `budget` on a sent lookup whose
+  total does not is another limit's, and rule 1 fails.
+- **Refused lookups are not fetched.** The target needs nothing from them, so
+  the measurement makes no request of its own.
+- **The result.** The report gives the cap, the charge, the byte share and
+  the total delivered, one row a lookup by position, and each of H11's rules
+  as met, not met or, for the two cases H11 names, for the maintainer. It also
+  gives the members covered beside the floor.
+- **Privacy.** Positions and counts only. No name, version, URL or body is
+  printed or written, and the kept chunks are dropped after the count.
+
+Two things it can't settle:
+
+- A sent stop whose delivered prefix passes the cap, but which another limit
+  (JSON depth, entries or retained bytes) stopped first.
+- The exact charge of a lookup that failed partway for another reason, such as
+  malformed JSON. The count includes the tokens of its delivered chunks after
+  the failure, so it is an upper bound. The report marks such a lookup, and if
+  rule 1 fails after one, the maintainer weighs it.
+
+The counting and the rules live in `src/measurement/publish-times.ts`, a pure
+module, tested in `src/measurement/publish-times.test.ts` on hand-computed
+lookups with a charge at a scale of 1 (a read 5, a token 3, a byte 2):
+
+- Lookups of 4 tokens and 7 bytes charge 31 each, and L is 10. With a cap of
+  80 the third is the stop: the running totals are 31, 62 and 93. Sent
+  lookups ending in `times`, `times` and `budget`, then one unsent `budget`,
+  meet rules 1 and 2.
+- With a cap of 71, 9 is left after two lookups, so the third is the stop and
+  must be unsent.
+- Mutations, each failing a test: ρ left out, which totals 26, 52 and then
+  less than 80, so there is no stop; no early refusal in the rule, which
+  expects the third lookup at a cap of 71 to be sent; a repeat counted twice;
+  a `budget` on a sent lookup accepted within the cap; a lookup sent after the
+  stop accepted with chunks under the H3 size; and a 404 before the stop
+  failing rule 1.
+- One test runs the production reader through the wrapper on a stub fetch,
+  with a cap that stops it in the second packument, and meets rules 1 and 2.
+  In a second, the byte share stops it first: the delivered bytes pass the
+  share and the running total stays within the cap, so neither rule is met.
+- A test checks the report holds no name, version, URL or body text from its
+  input.
 
 ### Token charge success criteria
 
@@ -3148,33 +3291,37 @@ implementation allowlists or rewords them.
    min(⌊2,000 ÷ 0.075⌋, 18,000) = min(26,666, 18,000) = 18,000. Mutations:
    one unit a token (⌊2,000 ÷ 0.15⌋ = 13,333) fails, and so does leaving out
    the largest size timed (26,666).
-9. **The CPU bound,** as H6 describes, at both deadlines. A stub checks the
-   method by hand: a shape timed at (0 bytes, 0 tokens, 1 ms), (270 bytes, 90
-   tokens, 10 ms) and (540 bytes, 180 tokens, 19 ms), a charge at a scale of 1
-   (a read 2, a token 1, a byte 0), a cap of 137 units and a share above 540
-   bytes. One read stops on the work cap at 135 tokens, 405 bytes and 14.5 ms
-   (1 + 135 × 0.1). With 3 reads, two empty ones (0 bytes, 1 ms, charged 2
-   each) leave the third 131 tokens, 393 bytes and 14.1 ms, so 16.1 ms in
-   all. With a cap of 185 units the stop lies past 540 bytes, at 183 tokens,
-   and the test reports it out of range. Mutations: extrapolating past the
-   largest size fails it, and so does leaving out r for the other reads
+9. **The CPU bound,** as H6 describes, at both deadlines, on its tables'
+   sequences and after live packument 26 on every other read, and a share at
+   `npm.publishTimeProbedBytes` stops inside every shape's series (H7). A stub
+   checks the method by hand: a shape timed at (0 bytes, 0 tokens, 1 ms), (270
+   bytes, 90 tokens, 10 ms) and (540 bytes, 180 tokens, 19 ms), a charge at a
+   scale of 1 (a read 2, a token 1, a byte 0), a cap of 137 units and a share
+   above 540 bytes. One read stops on the work cap at 135 tokens, 405 bytes and
+   14.5 ms (1 + 135 × 0.1). With 3 reads, two empty ones (0 bytes, 1 ms,
+   charged 2 each) leave the third 131 tokens, 393 bytes and 14.1 ms, so 16.1
+   ms in all. With a cap of 185 units the stop lies past 540 bytes, at 183
+   tokens, and the test reports it out of range. Mutations: extrapolating past
+   the largest size fails it, and so does leaving out r for the other reads
    (14.1 ms).
 10. **The deadline.** A limits test checks H8's second, third and fourth rows
     at both deadlines, and that the cap in sub-units is a safe integer at
     `limit:job.maxEvidenceDeadlineMs`.
 11. **No text says one unit a token.** Each place H12 lists is updated, and
-    this search finds only the Token weight amendment's history and this
-    section:
+    this search finds only the Token weight amendment's history, this section,
+    and the allowlist line that quotes it:
 
     ```sh
-    rg -n "unit (a|per) (parser )?token|maxWork on every token|every parser token to|work units the publish-time reader spends per"
+    rg -n "unit (a|per) (parser )?token|maxWork on every token|every parser token to|work units the publish-time reader spends per" src scripts tests docs
     ```
 
 12. **The budget guide is regenerated,** and `npm run check:limits` passes.
-13. **The R1 re-run meets H11's target,** with its results on #523.
+13. **The R1 re-run meets H11's target,** measured as H13 describes, with its
+    results on #523.
 14. **Every gate passes:** `npm run check`, `npm test`, `npm run lint`, `npm
     run check:limits`, `npm run build` with the bundle committed, `npm run
     lint:md`, `npm run format:check`, and `git diff --check`.
+15. **The R1 recorder is right, by hand.** H13's tests and mutations pass.
 
 ### Token charge boundaries
 
@@ -3187,7 +3334,8 @@ implementation allowlists or rewords them.
   machine.
 - **Never:** raise `limit:research.maxWork`; keep the charge in floating
   point; extrapolate a cost past the largest size timed; commit a fetched
-  packument or a member's name.
+  packument or a member's name; print or write a member's name, version or
+  URL, or a packument's body, from the R1 re-run (H13).
 
 ### Token charge out of scope
 
@@ -3216,16 +3364,21 @@ reverse any of them.
    Extending the probe with repeated small reads, which could lower ρ, is Ask
    first, so it was not run; it is a follow-up for the maintainer to decide.
 3. **Re-run the whole `harm` probe on one machine? Decided 2026-12-12: no,
-   not now,** as recommended (H4). The ratio from one set of invocations
-   already cancels the machine. A re-run would move `limit:research.maxWork`
+   not now,** as recommended (H4). Each weight is a ratio of two costs from
+   one set of invocations, so no cost from another machine enters it. It does
+   not show how the ratio changes on another machine (H8). A re-run would move `limit:research.maxWork`
    about 2.07 times on this machine, close to the raise decided against.
 4. **R1's per-member numbers. Decided 2026-12-12: the R1 re-run records
    them** (aggregates by research-order position), and the target is H11's
    rule, with today's 61 as the floor, as recommended. No per-member numbers
    are recorded from the 2026-11-30 run, so H11 states no member count; the
-   maintainer's R1 re-run owes them, with the count rule 1 gives.
+   maintainer's R1 re-run owes them, with the count rule 1 gives. The second
+   revision proposes recording them for each lookup sent, not for each member:
+   the target needs nothing from a refused lookup (H13).
 5. **The register entries. Decided 2026-12-12: as H12 names them,** four
    measured entries, three of them weights in whole sub-units, as recommended.
+   On 2026-12-27 the maintainer asked for every review finding to be fixed,
+   which corrected the value of the fourth (H7).
    Integer weights avoid a floating-point product at run time.
 6. **An escape-aware charge. Decided 2026-12-12: a follow-up after this
    revision,** as recommended. Without the escape shapes, B would be 5.76
@@ -3238,10 +3391,9 @@ reverse any of them.
 
 ### Token charge implementation notes
 
-The implementation branch for
-[#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523)
-made these choices where the plan left room. The maintainer reviews them with
-the branch.
+The implementation
+([PR #535](https://github.com/andrewpucci/dependency-update-advisor/pull/535))
+made these choices where the plan left room.
 
 - **Field names.** `PublishTimeLimits` is `BoundedLimits` plus `workScale`,
   `readWork`, `tokenWork` and `byteWork`. The reader's constructor checks each
@@ -3251,12 +3403,13 @@ the branch.
   register's charge, and `src/research.ts` spreads it into the reader's
   limits.
 - **The probe's top size is pinned.** The probe sized its crafted points at
-  four times the share's maximum at the defaults. That maximum is now capped
-  at the largest size timed (H7), so sizing from it would be circular, and
-  the sizes would move with every weight. `TOP_BYTES` in
-  `scripts/probe-parse-cost/publish-times.ts` keeps the size the recorded run
-  timed, equal to `limit:npm.publishTimeProbedBytes`, and its test checks
-  that. `PUBLISH_TIMES_TOP_BYTES` still overrides it for a test run.
+  four times the share's maximum at the defaults. That maximum is now capped at
+  the largest size timed (H7), so sizing from it would be circular, and the
+  sizes would move with every weight. `TOP_BYTES` in
+  `scripts/probe-parse-cost/publish-times.ts` keeps the target size of the
+  recorded run, and its test checks that. `limit:npm.publishTimeProbedBytes` is
+  the largest size every shape reached under it (H7). `PUBLISH_TIMES_TOP_BYTES`
+  still overrides it for a test run.
 - **The probe runs the production charge.** `probeLimits()` passes the
   register's charge, with the work cap lifted as far as the cap in sub-units
   stays a safe integer, so a re-run times the reader as production runs it.
@@ -3273,9 +3426,8 @@ the branch.
 - **The measurement scale.** At `MEASURE_SCALE=10` the unset share's scaled
   maximum is now capped at the largest size timed (H7), so the scale test of
   a share that follows its maximum checks that cap.
-- **Still owed:** criterion 13, the R1 re-run with its per-member numbers
-  (decision 4), which needs the maintainer's token and data; and a
-  fresh-context review.
+- **Still owed:** criterion 13, the R1 re-run, which needs the maintainer's
+  go-ahead and a `GITHUB_TOKEN`.
 
 ### Token charge open questions
 
@@ -3285,11 +3437,34 @@ escape-aware charge (decision 6).
 
 ### Token charge review record
 
-No fresh-context review yet. Like the earlier revisions, this one needs a
-fresh-context review before approval. The maintainer merged the first
-revision on 2026-12-12 (PR #533) and asked that its open questions be settled
-by recommendation (see Token charge decisions); that merge and request are not
-a review.
+**First fresh-context review, 2026-12-27,** of the first revision and its
+implementation, at `8cccc2d5`. Two reviewers who had not seen the drafting
+checked the spec's arithmetic and reasoning, and the code and its tests. The
+author's session then checked their main findings again. Neither reviewer found
+a blocking defect. The weights, ρ, the shares and the tables were recomputed
+from the fixture and match, and every mutation the criteria name that a
+reviewer tried was caught.
+
+The maintainer asked on 2026-12-27 for every finding to be fixed. The second
+revision does so:
+
+- **Spec:** the R1 target's rules, its floor's assumption and its estimate
+  (H11), and how it is measured (H13); the costliest sequence of reads (H6);
+  the slower runner's condition (H8); when the work cap binds first (H10 and
+  the #523 note in section 5); the cost of the rejected option (H1); the date
+  of the tables' values; and the status text.
+- **Register:** `limit:npm.publishTimeProbedBytes` is the largest size every
+  shape was timed at, not the target size (H7), and
+  `limit:npm.packumentMinTokensPerByte` no longer describes the reader before
+  #523.
+- **Tests:** a read charged on a 404, a refused charge not added, a cache
+  hit's charge, a chunk longer than one decode slice, a body cut inside a
+  character, ρ rounded up rather than to nearest, the costliest sequence of
+  reads, and a share at the size probed.
+
+That request was not an approval. The maintainer approved the amendment, both
+revisions and H13 included, later on 2026-12-27. The second revision has had no
+fresh-context review of its own.
 
 ## Change Default Amendment
 

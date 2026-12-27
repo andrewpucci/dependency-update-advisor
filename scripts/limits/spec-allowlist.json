@@ -307,8 +307,8 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "| The largest size timed                              | 97,241,128 bytes                                       | `header.topBytes`               |",
-    "values": [97241128],
+    "line": "| The largest size every shape was timed at           | 97,240,162 bytes (whitespace)                          | `results.points`                |",
+    "values": [97240162],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {
@@ -337,14 +337,14 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "- At the defaults the share is 46% of it (44,697,205 ÷ 97,241,128 = 0.460),",
-    "values": [44697205, 97241128],
+    "line": "- At the defaults the share is 46% of it (44,697,205 ÷ 97,240,162 = 0.460),",
+    "values": [44697205, 97240162],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "and at the longest deadline 93.5% (90,958,682 ÷ 97,241,128 = 0.935). A",
-    "values": [97241128],
+    "line": "and at the longest deadline 93.5% (90,958,682 ÷ 97,240,162 = 0.935). A",
+    "values": [97240162],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {
@@ -355,20 +355,20 @@
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "| `npm.publishTimeTokenWork`   | sub-units (count) | 0.3016 units, 301,600 sub-units      | A over c, `results.ratios.tokenCost.largest`      |",
+    "line": "| `npm.publishTimeTokenWork`   | sub-units (count) | 0.3016 units, 301,600 sub-units      | A over c, `results.ratios.tokenCost.largest`    |",
     "values": [301600],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "| `npm.publishTimeByteWork`    | sub-units (count) | 0.03346 units, 33,460 sub-units      | B over c, `results.ratios.byteCost.largest`       |",
+    "line": "| `npm.publishTimeByteWork`    | sub-units (count) | 0.03346 units, 33,460 sub-units      | B over c, `results.ratios.byteCost.largest`     |",
     "values": [33460],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {
     "file": "docs/specs/SPEC-limit-register.md",
-    "line": "| `npm.publishTimeProbedBytes` | bytes             | 97,241,128                           | The largest crafted size timed, `header.topBytes` |",
-    "values": [97241128],
+    "line": "| `npm.publishTimeProbedBytes` | bytes             | 97,240,162                           | The largest size every shape was timed at (H7)  |",
+    "values": [97240162],
     "reason": "amendment arithmetic: the Publish-Time Token Charge Amendment (#523) records how this register value is computed from its probe fixture; src/limits.test.ts recomputes it, so the spec line cannot drift unseen"
   },
   {

@@ -425,9 +425,13 @@ By convention, specs are value-free: they cite a register entry as
   is merged into `main` in
   [PR #533](https://github.com/andrewpucci/dependency-update-advisor/pull/533),
   2026-12-12, with its seven open questions settled by recommendation at the
-  maintainer's request, and has had no fresh-context review: it charges each
-  publish-time read, parser token and decoded byte at its measured cost, in
-  whole millionths of a work unit, against the same cap.
+  maintainer's request, and implemented in
+  [PR #535](https://github.com/andrewpucci/dependency-update-advisor/pull/535):
+  it charges each publish-time read, parser token and decoded byte at its
+  measured cost, in whole millionths of a work unit, against the same cap. A
+  second revision, 2026-12-27, fixes the first fresh-context review's findings
+  and says how the R1 re-run is measured (H13). Approved by the maintainer,
+  2026-12-27, both revisions; the R1 re-run is still owed.
   A [change default amendment](SPEC-limit-register.md#change-default-amendment)
   ([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583))
   is implemented (#602, #603, #604), with its no-write run recorded on #583

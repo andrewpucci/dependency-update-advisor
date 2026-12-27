@@ -1,0 +1,260 @@
+/**
+ * Whether research.maxWork stopped the npm publish-time reader where its charge says (the
+ * Publish-Time Token Charge Amendment, #523, H11 and H13), from what a demand measurement saw the
+ * reader take. Tokens are counted again from the chunks the reader was given, never from its own
+ * total, which would make the check circular. The report holds positions and counts only.
+ */
+import parser from 'stream-json/parser.js';
+import type {
+  createNpmPublishTimeReader,
+  NpmTimesResult,
+  PublishTimeLimits,
+} from '../evidence/npm-publish-times.js';
+import { packetLimits, type EvidenceReason } from '../schema.js';
+import { observedResponse } from './demand.js';
+
+/** One distinct read the publish-time reader was asked for, in the order it was asked. */
+export type RecordedLookup = Readonly<{
+  sent: boolean;
+  outcome: 'times' | EvidenceReason;
+  /** The body chunks the reader took, as they arrived; a stopped read's hold only a prefix. */
+  chunks: readonly Uint8Array[];
+}>;
+type ChargedLimits = Pick<
+  PublishTimeLimits,
+  'maxWork' | 'maxTotalBytes' | 'workScale' | 'readWork' | 'tokenWork' | 'byteWork'
+>;
+export type PublishTimeRecording = Readonly<{
+  limits: ChargedLimits;
+  /** The run's decode slice, limit:packet.textBytes at its settings, which a string's tokens follow. */
+  slice: number;
+  lookups: readonly RecordedLookup[];
+}>;
+type Factory = typeof createNpmPublishTimeReader;
+
+/** Records the one publish-time reader a run opens; production's results pass through unchanged. */
+export function createPublishTimeRecorder(): {
+  record(factory: Factory): Factory;
+  recording(): PublishTimeRecording | null;
+} {
+  let recording: { limits: ChargedLimits; slice: number; lookups: RecordedLookup[] } | null = null;
+  const record =
+    (factory: Factory): Factory =>
+    (value, dependencies) => {
+      // The reader makes one read at a time, so the current read owns every fetch and chunk.
+      let current = { sent: false, chunks: [] as Uint8Array[] };
+      const opened = factory(value, {
+        ...dependencies,
+        fetch: async (url, init) => {
+          const { chunks } = current;
+          current.sent = true;
+          return observedResponse(await dependencies.fetch(url, init), (chunk) => {
+            chunks.push(chunk);
+          });
+        },
+      });
+      if (opened.kind !== 'ready') return opened;
+      const lookups: RecordedLookup[] = [];
+      // The report is made after the run, where the run's settings no longer apply.
+      recording = { limits: opened.limits, slice: packetLimits().textBytes, lookups };
+      const seen = new Set<string>();
+      const read = async (target: unknown): Promise<NpmTimesResult> => {
+        const lookup = (current = { sent: false, chunks: [] });
+        const result = await opened.read(target);
+        const key = JSON.stringify(target);
+        // The reader answers a repeat from its own results, unsent and uncharged.
+        if (lookup.sent || !seen.has(key))
+          lookups.push({
+            ...lookup,
+            outcome: result.kind === 'times' ? 'times' : result.reason,
+          });
+        seen.add(key);
+        return result;
+      };
+      return Object.freeze({ ...opened, read });
+    };
+  return { record, recording: () => recording };
+}
+
+/**
+ * The parser tokens in `chunks`, decoded in slices of `slice` bytes and parsed as the reader does. The parser is called without
+ * its stream, whose teardown drops buffered tokens, so a body cut short or malformed still counts
+ * every token before that point.
+ */
+export async function countTokens(chunks: readonly Uint8Array[], slice: number): Promise<number> {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  // Called directly, the parser gives an async generator of tokens; its types describe the value a
+  // stream-chain stage passes on instead.
+  const parse = parser({
+    packValues: false,
+    streamValues: true,
+    jsonStreaming: false,
+  }) as unknown as (text: string) => AsyncIterable<unknown>;
+  let tokens = 0;
+  try {
+    for (const chunk of chunks)
+      for (let i = 0; i < chunk.length; i += slice) {
+        const text = decoder.decode(chunk.subarray(i, i + slice), { stream: true });
+        for await (const _token of parse(text)) tokens += 1;
+      }
+  } catch {
+    // Malformed from here on: the reader took no token past this point either.
+  }
+  return tokens;
+}
+
+export type RuleResult = 'met' | 'not met' | 'for the maintainer';
+export type PublishTimeLookupRow = {
+  position: number;
+  sent: boolean;
+  outcome: RecordedLookup['outcome'];
+  bytes: number;
+  tokens: number;
+  chunks: number;
+  largestChunk: number;
+  /** In sub-units, as `total`, the running total after this lookup. */
+  charge: number;
+  total: number;
+  /** The read failed partway for a reason other than budget, so its charge may be overstated. */
+  upperBound: boolean;
+};
+export type PublishTimeReport = {
+  /** The work cap, the charge and the least a read can spend, in sub-units. */
+  cap: number;
+  charge: { scale: number; read: number; token: number; byte: number; least: number };
+  /** The largest refused chunk that always leaves less than the least a read can spend (H3). */
+  largestRefusable: number;
+  share: number;
+  delivered: number;
+  /** The position of the lookup the work cap stopped, or null when none reached it. */
+  stop: number | null;
+  /** Lookups that gave no times, by reason. */
+  reasons: Record<string, number>;
+  covered: number;
+  floor: number | null;
+  rules: { workCap: RuleResult; nothingElse: RuleResult; floor: RuleResult | null };
+  /** Why rule 1 is not met, by position. */
+  problems: string[];
+  lookups: PublishTimeLookupRow[];
+};
+
+async function lookupRows({
+  limits,
+  slice,
+  lookups,
+}: PublishTimeRecording): Promise<PublishTimeLookupRow[]> {
+  let total = 0;
+  const rows: PublishTimeLookupRow[] = [];
+  for (const [index, { sent, outcome, chunks }] of lookups.entries()) {
+    const sizes = chunks.map((chunk) => chunk.byteLength);
+    const bytes = sizes.reduce((sum, size) => sum + size, 0);
+    const tokens = await countTokens(chunks, slice);
+    const charge = sent ? limits.readWork + limits.tokenWork * tokens + limits.byteWork * bytes : 0;
+    total += charge;
+    rows.push({
+      position: index + 1,
+      sent,
+      outcome,
+      bytes,
+      tokens,
+      chunks: chunks.length,
+      largestChunk: Math.max(0, ...sizes),
+      charge,
+      total,
+      upperBound: bytes > 0 && outcome !== 'times' && outcome !== 'budget',
+    });
+  }
+  return rows;
+}
+
+/** Rule 1 before the stop: the problem with a lookup that did not reach the cap, if any. */
+function earlyProblem({ sent, outcome }: PublishTimeLookupRow): string | null {
+  if (outcome !== 'budget') return null;
+  return sent ? 'budget within the work cap' : 'refused unsent with enough work left';
+}
+
+/** Rule 1 at the stop: `least` is false when too little was left to send the lookup at all. */
+function stopProblem({ sent, outcome }: PublishTimeLookupRow, enoughLeft: boolean): string | null {
+  if (sent && !enoughLeft) return 'sent with too little work left';
+  return outcome === 'budget' ? null : `passed the work cap but ended in ${outcome}`;
+}
+
+/** H11, rule 1: the work cap stops the reader where the charge says, and nothing is sent after. */
+function workCapRule(
+  rows: readonly PublishTimeLookupRow[],
+  cap: number,
+  least: number,
+  largestRefusable: number,
+) {
+  const problems: string[] = [];
+  let stop: PublishTimeLookupRow | null = null;
+  let sentAfter = false;
+  const note = (row: PublishTimeLookupRow, problem: string | null) => {
+    if (problem) problems.push(`lookup ${row.position}: ${problem}`);
+  };
+  for (const row of rows) {
+    // The reader rejected the target, or its deadline had passed, before any charge.
+    if (!row.sent && row.outcome !== 'budget') continue;
+    if (stop) {
+      if (!row.sent) continue;
+      sentAfter = true;
+      if (stop.largestChunk <= largestRefusable) note(row, 'sent after the stop');
+      continue;
+    }
+    const enoughLeft = cap - (row.total - row.charge) >= least;
+    if (!enoughLeft || row.total > cap) {
+      stop = row;
+      note(row, stopProblem(row, enoughLeft));
+    } else note(row, earlyProblem(row));
+  }
+  const result: RuleResult = problems.length ? 'not met' : sentAfter ? 'for the maintainer' : 'met';
+  return { result, problems, stop: stop?.position ?? null };
+}
+
+/**
+ * The report on H11's target. `covered` is the members with a publish time, and `floor` the least
+ * that must have one, or null for a PR that has none.
+ */
+export async function publishTimeReport(
+  recording: PublishTimeRecording,
+  covered: number,
+  floor: number | null,
+): Promise<PublishTimeReport> {
+  const { limits } = recording;
+  const cap = limits.maxWork * limits.workScale;
+  const least = limits.readWork + limits.tokenWork + limits.byteWork;
+  const largestRefusable = Math.floor(least / limits.byteWork);
+  const lookups = await lookupRows(recording);
+  const delivered = lookups.reduce((sum, row) => sum + row.bytes, 0);
+  const reasons: Record<string, number> = {};
+  for (const { outcome } of lookups)
+    if (outcome !== 'times') reasons[outcome] = (reasons[outcome] ?? 0) + 1;
+  const workCap = workCapRule(lookups, cap, least, largestRefusable);
+  const nothingElse: RuleResult =
+    delivered <= limits.maxTotalBytes && !reasons.timeout ? 'met' : 'not met';
+  const floorRule = (): RuleResult | null => {
+    if (floor === null) return null;
+    if (covered >= floor) return 'met';
+    return workCap.result === 'met' && nothingElse === 'met' ? 'for the maintainer' : 'not met';
+  };
+  return {
+    cap,
+    charge: {
+      scale: limits.workScale,
+      read: limits.readWork,
+      token: limits.tokenWork,
+      byte: limits.byteWork,
+      least,
+    },
+    largestRefusable,
+    share: limits.maxTotalBytes,
+    delivered,
+    stop: workCap.stop,
+    reasons,
+    covered,
+    floor,
+    rules: { workCap: workCap.result, nothingElse, floor: floorRule() },
+    problems: workCap.problems,
+    lookups,
+  };
+}

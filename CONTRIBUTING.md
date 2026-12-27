@@ -191,6 +191,14 @@ gives research's share (`researchRequests`). `graphqlPoints.known` sums the
 own copy of the body; `graphqlPoints.unknown` counts GraphQL requests whose
 cost was missing or invalid, which are never counted as 0.
 
+The report's `publishTimes` field checks the npm publish-time reader against
+its [charge](docs/specs/SPEC-limit-register.md#publish-time-token-charge-amendment)
+(H11 and H13). It lists each lookup by position only, with the bytes the reader
+took, the parser tokens counted again from them, and the running total. `rules`
+gives each rule as `met`, `not met` or `for the maintainer`, and `problems`
+says why `workCap` is not met. `rules.floor` is null except for R1 (PR 276 in
+this repository), whose recorded coverage it compares with.
+
 #### Corpus run
 
 The C10 corpus run
