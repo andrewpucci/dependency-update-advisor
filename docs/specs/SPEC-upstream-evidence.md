@@ -30,13 +30,15 @@ authorizes S2.1–S2.10 in order, per-task commits, automatic verification
 checkpoints, issue/project updates, and one PR closing #20 and #183–#192 on
 merge. Merge itself, consumer adoption, parity and cutover remain separate.
 
-Implementation handoff: [#183–#192 under #20](https://github.com/andrewpucci/dependency-update-advisor/issues/20)
+Implementation handoff:
+[#183–#192 under #20](https://github.com/andrewpucci/dependency-update-advisor/issues/20)
 cover public metadata proofs, target notes, comparisons, Actions mappings,
-version ordering, range/changelog fallback, bounded outcome preservation,
-mixed integration, and exact-revision verification. The implementation is
-pending review and merge; [verification #192](https://github.com/andrewpucci/dependency-update-advisor/issues/192)
-records revision-specific checks and remaining integration gates. These tasks
-stay open until the single closing PR merges.
+version ordering, range/changelog fallback, bounded outcome preservation, mixed
+integration, and exact-revision verification. The implementation is merged into
+`main` in
+[PR #193](https://github.com/andrewpucci/dependency-update-advisor/pull/193);
+[verification #192](https://github.com/andrewpucci/dependency-update-advisor/issues/192)
+records revision-specific checks and remaining integration gates.
 
 ## Objective and Scope
 
@@ -651,24 +653,25 @@ divides the offset reached, and keeps release sizes fixed after a halving.
 
 ## Compare File-List Overflow Amendment
 
-**Status: approved for implementation, 2026-12-12; implemented on
-`claude/472-compare-overflow-impl`, pending review and merge.** Drafted
-2026-12-11 for
-[#472](https://github.com/andrewpucci/dependency-update-advisor/issues/472),
-a follow-up from
+**Status: approved for implementation, 2026-12-12; implemented and merged into
+`main` in
+[PR #534](https://github.com/andrewpucci/dependency-update-advisor/pull/534).**
+Drafted 2026-12-11 for
+[#472](https://github.com/andrewpucci/dependency-update-advisor/issues/472), a
+follow-up from
 [#471](https://github.com/andrewpucci/dependency-update-advisor/issues/471)
-(refs [#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)).
-On 2026-12-11 the maintainer chose the approach this amendment specifies:
-keep the commit evidence, drop only the file list, and stop the retries that
-cannot help. The maintainer merged the draft in
+(refs
+[#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)). On
+2026-12-11 the maintainer chose the approach this amendment specifies: keep the
+commit evidence, drop only the file list, and stop the retries that cannot help.
+The maintainer merged the draft in
 [PR #532](https://github.com/andrewpucci/dependency-update-advisor/pull/532)
-without answering its open questions, and on 2026-12-12 asked the
-implementing change to settle each with the option that sets the project up
-best for the long term. Those decisions are recorded in
-"File-list overflow: decided questions"; the maintainer can reverse any of
-them in review. Effort tier: L. It amends an approved amendment, changes the
-compare read in `src/evidence/upstream-github.ts`, and adds one fixed GitHub
-read route.
+without answering its open questions, and on 2026-12-12 asked the implementing
+change to settle each with the option that sets the project up best for the long
+term. Those decisions are recorded in "File-list overflow: decided questions";
+the maintainer can reverse any of them in review. Effort tier: L. It amends an
+approved amendment, changes the compare read in
+`src/evidence/upstream-github.ts`, and adds one fixed GitHub read route.
 
 ### File-list overflow: why
 

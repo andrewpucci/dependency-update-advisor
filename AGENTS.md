@@ -22,8 +22,10 @@ commands in draft specs as executable until the corresponding tooling exists.
   new specs in the map and record explicit approval in the file before planning
   or implementing that scope.
 - `CONTEXT.md` is a one-screen orientation index (aim for 40 lines or fewer).
-  Replace stale status when a phase changes. Link to specs, ADRs, and issues
-  instead of copying decisions or appending session logs.
+  It holds only the current checkpoint and links. Replace stale status when a
+  phase changes, and don't append session logs. Put a rule in this file,
+  `CONTRIBUTING.md`, or the spec that owns it, and a module's status in the
+  capability map.
 - Approved architectural decisions belong in `docs/adr/` when they need a
   durable explanation of why. Follow the [ADR guide](docs/adr/README.md):
   create a record when a specific decision is ready, not as a placeholder.
@@ -34,8 +36,11 @@ commands in draft specs as executable until the corresponding tooling exists.
   merge and how to rate non-blocking effort; apply it when reviewing changes or
   fixing review findings.
 - Use GitHub Issues for individual implementation tasks. If an approved plan
-  needs an ordered working handoff, use `tasks/plan.md` on the working branch
-  and link its issues. The plan need not remain after the work is complete.
+  needs an ordered working handoff, use `tasks/plan.md` in your checkout and
+  link its issues. Git ignores that file, so keep anything lasting in the issues.
+- Unless the user names a task, take the next unblocked issue in the
+  [implementation project](https://github.com/users/andrewpucci/projects/2)'s
+  Work order.
 - When creating a task issue, link it as a sub-issue of its parent in plan
   order and add it to the
   [implementation project](https://github.com/users/andrewpucci/projects/2)

@@ -1,9 +1,9 @@
 # Spec: S1 Applicable Vulnerability Advisories
 
-Status: implemented; [#19](https://github.com/andrewpucci/dependency-update-advisor/issues/19)
-tracks review and merge, 2026-11-06.
-Supporting contract for `shared-review`
-in [the capability map](README.md), scoped to
+Status: implemented 2026-11-06 and merged into `main` in
+[PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).
+Supporting contract for `shared-review` in [the capability map](README.md),
+scoped to
 [issue #19: S1](https://github.com/andrewpucci/dependency-update-advisor/issues/19).
 This supplies shared research to the approved npm, Actions, and uv evidence
 modules without adding a capability-map module or changing dependency direction.
@@ -456,16 +456,15 @@ approved scope.
 
 ## Package Name Form Amendment
 
-**Status: approved for planning, 2026-11-20; implemented on branch
-`claude/funny-hermann-5d3a1c` for #399–#406, pending review and merge.** The
-user explicitly approved
-the reviewed draft after approving each design decision below. Plan and
-execution approval remain separate gates. Tracked in
+**Status: approved for planning, 2026-11-20; implemented for #399–#406 and
+merged into `main` in
+[PR #407](https://github.com/andrewpucci/dependency-update-advisor/pull/407).**
+The user explicitly approved the reviewed draft after approving each design
+decision below. Plan and execution approval remain separate gates. Tracked in
 [#398](https://github.com/andrewpucci/dependency-update-advisor/issues/398),
-with tasks #399–#406.
-Effort tier: L. It amends "Exact GitHub advisory queries" and the reader
-behind it, and adds [OSV](https://google.github.io/osv.dev/api/) as the
-provider for PyPI reviewed-vulnerability lookups. The
+with tasks #399–#406. Effort tier: L. It amends "Exact GitHub advisory queries"
+and the reader behind it, and adds [OSV](https://google.github.io/osv.dev/api/)
+as the provider for PyPI reviewed-vulnerability lookups. The
 [policy signals spec](SPEC-policy-signals.md#package-name-form-amendment)
 applies the GitHub two-step lookup to malware queries. Eligible identities,
 packet version 1, and the meaning of complete vulnerability coverage are

@@ -10,10 +10,14 @@ the [review-publication spec](SPEC-review-publication.md#amendments)'s
 spec; that text applies where the two differ.
 
 Implementation checkpoint: [T1 event verification](SPEC-event-verification.md)
-and [T2 execution status](SPEC-execution-status.md) are merged into `main`.
-Live publication, managed comments, action packaging, the reusable workflow,
-and end-to-end orchestration remain open. No runnable shared reviewer exists;
-the old reviewer remains active until cutover gates pass.
+and [T2 execution status](SPEC-execution-status.md) are merged into `main`, as
+are [managed comments](SPEC-managed-comments.md),
+[action packaging](SPEC-action-package.md), the
+[reusable workflow](SPEC-reusable-workflow.md),
+[orchestration](SPEC-review-orchestration.md), and
+[live publication](SPEC-review-publication.md). The shared reviewer is live in
+this repository ([R1](SPEC-adoption-self.md)); the old reviewer remains active
+until cutover gates pass.
 
 Amendment: on 2026-10-12 the user approved the clarified status-write failure
 behavior in requirement 7, which resolves its conflict with requiring a

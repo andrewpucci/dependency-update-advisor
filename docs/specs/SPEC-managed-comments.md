@@ -20,9 +20,10 @@ the [review-publication spec](SPEC-review-publication.md#amendments)'s **T3**
 amendment, approved on 2026-12-19, changes this spec; that text applies where the
 two differ.
 
-Implementation: [comment discovery and publication](../../src/comments.ts)
-and [tests](../../src/comments.test.ts) are implemented on
-`ndjamena/as-spec-issue-10`, pending merge. [Verification issue #75](https://github.com/andrewpucci/dependency-update-advisor/issues/75)
+Implementation: [comment discovery and publication](../../src/comments.ts) and
+[tests](../../src/comments.test.ts) are implemented and merged into `main` in
+[PR #76](https://github.com/andrewpucci/dependency-update-advisor/pull/76).
+[Verification issue #75](https://github.com/andrewpucci/dependency-update-advisor/issues/75)
 records exact-revision evidence and the separate W1/W2/O1/adoption gates.
 
 ## Objective and Scope

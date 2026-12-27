@@ -34,8 +34,8 @@ workflow; W2 owns orchestration and the old reviewer stays active.
 1. [T2 #9](https://github.com/andrewpucci/dependency-update-advisor/issues/9),
    [T3 #10](https://github.com/andrewpucci/dependency-update-advisor/issues/10)
    and [O1 #23](https://github.com/andrewpucci/dependency-update-advisor/issues/23)
-   are merged. `CONTEXT.md` records T2 and T3 as merged, and O1 merged at
-   `c13c7fb` (PR #233). Confirm the blocker issues are closed before planning.
+   are merged. The [capability map](README.md) records all three as merged; O1
+   merged at `c13c7fb` (PR #233). Confirm the blocker issues are closed before planning.
 2. `src/index.ts` does not exist. W2's orchestrator does not exist either, so
    A1's entry point is a fail-closed startup stub (see Entry point).
 3. The bundler needs no new dependency: Vite+ 1.4.0 may already provide a

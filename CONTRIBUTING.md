@@ -1,10 +1,10 @@
 # Contributing to Dependency Update Advisor
 
-This public repository contains specifications and local validation tooling,
-but no runnable shared reviewer. Start with [CONTEXT.md](CONTEXT.md), the
-[capability map](docs/specs/README.md), and the spec for
-the area you want to change. Follow [AGENTS.md](AGENTS.md) when using a coding
-agent.
+This public repository contains the shared reviewer, its reusable workflow and
+action, their specifications, and local validation tooling. Start with
+[CONTEXT.md](CONTEXT.md), the [capability map](docs/specs/README.md), and the
+spec for the area you want to change. Follow [AGENTS.md](AGENTS.md) when using a
+coding agent.
 
 ## Design and review
 
@@ -85,7 +85,7 @@ check must pass before merging, and the PR branch must be up to date with
 `main`. The [main ruleset](https://github.com/andrewpucci/dependency-update-advisor/rules)
 also requires pull requests and resolved review threads, blocks force pushes
 and deletion, and has no bypass actors. No approving reviews are required.
-The planned `dependabot-review` status remains advisory.
+The `dependabot-review` status is advisory.
 
 CI logs the actual checkout SHA and Node/npm versions before validation and
 verifies that the checkout matches the event SHA. Pull-request CI keeps the
@@ -116,8 +116,10 @@ branch before merging.
 
 Pull-request CI checks the merge commit, so two PRs that pass alone can still
 merge into a drifted `main`. Release or pin only a SHA whose push-to-`main` CI
-run passed. Until W2 lands, the bundle is a fail-closed stub that runs no
-review; see the [action package spec](docs/specs/SPEC-action-package.md).
+run passed. Moving the pin of this repository's own caller to a new revision
+also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate). See
+the [action package spec](docs/specs/SPEC-action-package.md) for the bundle's
+contract.
 
 ### Complexity review
 

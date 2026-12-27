@@ -1,17 +1,16 @@
 # Spec: Shared PyPI Release Observations
 
-Status: implemented on `issue-209`, pending fresh-context review and merge,
-2026-11-09. Supporting contract for
-`shared-review`, scoped to
+Status: implemented 2026-11-09 and merged into `main` in
+[PR #265](https://github.com/andrewpucci/dependency-update-advisor/pull/265).
+Supporting contract for `shared-review`, scoped to
 [issue #209](https://github.com/andrewpucci/dependency-update-advisor/issues/209).
 It implements the approved `shared-release-observations` row in the
-[W2 map](SPEC-review-orchestration.md#assumptions-and-decisions).
-Specification approval: the user reviewed the saved draft and invoked
-`as-plan` on 2026-11-09. Plan and execution approval: the user approved the
-ordered #260–#264 handoff and invoked `as-build auto` on 2026-11-09. This
-authorizes the tasks in dependency order, their verification checkpoints, and
-one closing PR; merge, publication, adoption, parity, and cutover remain
-separate gates.
+[W2 map](SPEC-review-orchestration.md#assumptions-and-decisions). Specification
+approval: the user reviewed the saved draft and invoked `as-plan` on 2026-11-09.
+Plan and execution approval: the user approved the ordered #260–#264 handoff and
+invoked `as-build auto` on 2026-11-09. This authorizes the tasks in dependency
+order, their verification checkpoints, and one closing PR; merge, publication,
+adoption, parity, and cutover remain separate gates.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):

@@ -1,17 +1,17 @@
 # Spec: Complete npm/uv Reachability Evidence for Multi-Anchor Grouping
 
-Status: implemented on `issue-93` for tasks #266-#274, pending fresh-context review
-and merge. Approved for planning 2026-11-10; the user approved the plan and
-`as-build auto` the same day.
-Supporting contract for `shared-review`, `npm-evidence`, and `uv-evidence` in
-[the capability map](README.md), scoped to
+Status: implemented for tasks #266-#274 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277).
+Approved for planning 2026-11-10; the user approved the plan and `as-build auto`
+the same day. Supporting contract for `shared-review`, `npm-evidence`, and
+`uv-evidence` in [the capability map](README.md), scoped to
 [issue #93](https://github.com/andrewpucci/dependency-update-advisor/issues/93).
 It proposes amendments to the [T4 packet](SPEC-review-packet.md),
 [T5 decision units](SPEC-decision-units.md),
 [npm relationships](SPEC-npm-relationships.md), and
-[uv relationships](SPEC-uv-relationships.md) contracts. Those approved specs stay
-authoritative until the amendments are applied.
-The implemented initial T5 scope does not depend on this draft.
+[uv relationships](SPEC-uv-relationships.md) contracts. Those approved specs
+stay authoritative until the amendments are applied. The implemented initial T5
+scope does not depend on this draft.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
@@ -55,9 +55,8 @@ subsets, provider batching, rendering, and publication.
   Dependabot prose, model output, package names, and versions never create
   verdicts.
 - N2 (`src/evidence/npm-graph.ts`) and U2 (`src/evidence/uv-paths.ts`) are on
-  `main`, as is the packet assembler `assembleReviewPacket` in `src/packet.ts`;
-  the capability map's "pending merge" wording is stale. No consumer has
-  adopted any packet; the old reviewer stays active.
+  `main`, as is the packet assembler `assembleReviewPacket` in `src/packet.ts`.
+  No consumer has adopted any packet; the old reviewer stays active.
 - Candidate set: a changed direct resolved dependency, whether an addition,
   update, or removal, in the member's ecosystem and root. This keeps T5's
   existing counting rule.
@@ -478,8 +477,9 @@ Fresh-context reviews run at the plan's review phase.
 
 ## Implemented Interface and Handoff
 
-Implemented on `issue-93` (commits for #267-#273; this refresh is #274). Names
-and behavior the spec left to planning:
+Implemented for #267-#274 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277).
+Names and behavior the spec left to planning:
 
 - **T4** (`src/schema.ts`): `ReviewPacket.reachability: ReachabilityVerdict[]`,
   `PACKET_LIMITS.reachability` (`limit:packet.reachability`), and the structural

@@ -86,7 +86,8 @@ rejected as `reference` from 32 to 8
 
 ## Implemented Interface and Handoff
 
-M1 is implemented locally, pending review and merge.
+M1 is implemented and merged into `main` in
+[PR #219](https://github.com/andrewpucci/dependency-update-advisor/pull/219).
 [Verification #218](https://github.com/andrewpucci/dependency-update-advisor/issues/218)
 records exact-revision checks, review findings, and retained integration gates.
 The [alias decision](../adr/0005-batch-local-analysis-aliases.md) explains the
@@ -462,14 +463,16 @@ anchor's sources. Unknown or unavailable evidence cannot satisfy these checks.
 
 ## Reasoning-Model Compatibility Amendment
 
-**Status: approved for planning and automatic execution, 2026-11-12;
-implemented for #324-#328 and merged in PR #330; the R1 re-pin and live
-rehearsal (#329) remain.** The user reviewed the open questions
+**Status: approved for planning and automatic execution, 2026-11-12; implemented
+for #324-#328 and merged in PR #330; the R1 caller is re-pinned in
+[PR #335](https://github.com/andrewpucci/dependency-update-advisor/pull/335),
+and its no-write rehearsal, recorded on
+[#309](https://github.com/andrewpucci/dependency-update-advisor/issues/309#issuecomment-6906519401),
+ended `internal-failure at assessment`.** The user reviewed the open questions
 (`limit:analysis.requestTimeoutMs` timeout; no model change) and approved the
-amendment, then invoked `as-plan`.
-Scoped to
-[#309](https://github.com/andrewpucci/dependency-update-advisor/issues/309).
-It changes the approved M1 request, envelope, and budget contract, which is
+amendment, then invoked `as-plan`. Scoped to
+[#309](https://github.com/andrewpucci/dependency-update-advisor/issues/309). It
+changes the approved M1 request, envelope, and budget contract, which is
 Ask-first under this spec's boundaries. It does not authorize live publication
 or a production claim backend. Effort tier: L (changes the M1 contract and its
 limits, and amends approved text).

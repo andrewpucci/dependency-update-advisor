@@ -1,16 +1,18 @@
 # Spec: Reuse Validated PR Freshness Snapshots
 
-Status: implemented on `issue-110`, pending review and merge.
-Approved for execution, 2026-10-24.
-Approval: the user invoked `as-plan` on 2026-10-24 after receiving the draft.
-This approves the specification for planning; plan and execution approval
-remain separate gates. The user approved the three-task plan and invoked
-`as-build auto` on 2026-10-24, authorizing execution in one PR to close #110
-and child issues #111–#113. This includes verification, commits, and the PR;
-it does not authorize merge, publication by the reviewer, adoption, or cutover.
-Supporting contract for `shared-review` in [the capability map](README.md),
-scoped to [issue #110](https://github.com/andrewpucci/dependency-update-advisor/issues/110)
-under [D1 #13](https://github.com/andrewpucci/dependency-update-advisor/issues/13).
+Status: implemented and merged into `main` in
+[PR #114](https://github.com/andrewpucci/dependency-update-advisor/pull/114).
+Approved for execution, 2026-10-24. Approval: the user invoked `as-plan` on
+2026-10-24 after receiving the draft. This approves the specification for
+planning; plan and execution approval remain separate gates. The user approved
+the three-task plan and invoked `as-build auto` on 2026-10-24, authorizing
+execution in one PR to close #110 and child issues #111–#113. This includes
+verification, commits, and the PR; it does not authorize merge, publication by
+the reviewer, adoption, or cutover. Supporting contract for `shared-review` in
+[the capability map](README.md), scoped to
+[issue #110](https://github.com/andrewpucci/dependency-update-advisor/issues/110)
+under
+[D1 #13](https://github.com/andrewpucci/dependency-update-advisor/issues/13).
 This amends the shared classifier interface in [T1](SPEC-event-verification.md)
 and [D1](SPEC-github-read.md); their freshness behavior remains authoritative.
 No new capability or dependency direction is proposed.
@@ -177,11 +179,12 @@ issue #110 or its PR. Documentation checks do not establish implementation verif
 
 ## Implementation Handoff
 
-T1 and D1 implement this contract for #110 and #111–#113 on `issue-110`.
+T1 and D1 implement this contract for #110 and #111–#113, merged into `main` in
+[PR #114](https://github.com/andrewpucci/dependency-update-advisor/pull/114).
 [Verification #113](https://github.com/andrewpucci/dependency-update-advisor/issues/113)
 records revision-specific checks and review evidence. Live transport,
-publication, adoption, and cutover remain separate gates; the old reviewer
-stays active.
+publication, adoption, and cutover remain separate gates; the old reviewer stays
+active.
 
 ## Open Questions
 

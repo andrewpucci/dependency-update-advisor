@@ -377,10 +377,11 @@ const result = {
 Approved for planning 2026-11-10 under
 [#93](https://github.com/andrewpucci/dependency-update-advisor/issues/93); the
 normative contract is the
-[reachability evidence spec](SPEC-reachability-evidence.md). Implemented on
-`issue-93` as #270 and #272, pending review and merge. The "No ... T4/T5
-amendment" line at the top and the "broader reachability" ask-first item
-describe the initial scope. With `reachability` evidence U2:
+[reachability evidence spec](SPEC-reachability-evidence.md). Implemented as #270
+and #272 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277).
+The "No ... T4/T5 amendment" line at the top and the "broader reachability"
+ask-first item describe the initial scope. With `reachability` evidence U2:
 
 - uses its own closure traversal that ignores marker and extras contexts, so a
   package another candidate reaches only on some platform or extra still counts
@@ -485,11 +486,12 @@ remain integration gates. Execution is authorized as recorded above.
 
 The approved nine-task plan is indexed in
 [parent #18](https://github.com/andrewpucci/dependency-update-advisor/issues/18),
-with ordered sub-issues #161–#169 in the implementation project. They remain
-open pending merge; the project records implementation awaiting review.
+with ordered sub-issues #161–#169 in the implementation project. The
+implementation is merged into `main` in
+[PR #170](https://github.com/andrewpucci/dependency-update-advisor/pull/170).
 The gitignored `tasks/plan.md` holds the dependency graph, interface choices,
-checkpoints, and risks. U1 #17 and T5 #12 are satisfied prerequisites;
-#169 is the final U2 verification gate. W2 #26 remains separate.
+checkpoints, and risks. U1 #17 and T5 #12 are satisfied prerequisites; #169 is
+the final U2 verification gate. W2 #26 remains separate.
 
 The user approved the zero-member corroboration clarification recorded above.
 U2.7 and U2.8 verify that mapping through real T4; no packet amendment is needed.

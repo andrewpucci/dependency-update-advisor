@@ -1,15 +1,16 @@
 # Spec: X1 GitHub Actions Reference Inventory
 
-Status: X1 #16 and #142–#149 implemented on `issue-16`, pending merge.
-Approved for execution, 2026-11-01. Supporting contract for
-`actions-evidence` in [the capability map](README.md), scoped to
+Status: X1 #16 and #142–#149 implemented and merged into `main` in
+[PR #150](https://github.com/andrewpucci/dependency-update-advisor/pull/150).
+Approved for execution, 2026-11-01. Supporting contract for `actions-evidence`
+in [the capability map](README.md), scoped to
 [issue #16: X1](https://github.com/andrewpucci/dependency-update-advisor/issues/16).
-Approval: the user invoked `as-plan` on the reviewed, revised specification
-on 2026-11-01, explicitly requesting sub-issues and project mapping. This
-approves the specification for planning; plan and execution approval remain
-separate. This refines the inventory slice of
-[Actions evidence](SPEC-actions-evidence.md); it adds no module,
-dependency direction, or packet-schema amendment.
+Approval: the user invoked `as-plan` on the reviewed, revised specification on
+2026-11-01, explicitly requesting sub-issues and project mapping. This approves
+the specification for planning; plan and execution approval remain separate.
+This refines the inventory slice of
+[Actions evidence](SPEC-actions-evidence.md); it adds no module, dependency
+direction, or packet-schema amendment.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
@@ -450,24 +451,24 @@ cutover remain separate. Keep the old reviewer active.
 
 ## YAML Node Budget Amendment
 
-Status: implemented on `issue-151`, pending review and merge, for
-[#151](https://github.com/andrewpucci/dependency-update-advisor/issues/151);
-approved for planning, 2026-11-11.
-Approval: the user answered `yes` to leaving the numeric limits unchanged and
-invoked `as-plan` on the reviewed draft. This approves the specification for
-planning; plan and execution approval remain separate. Plan approval: the user
-answered `yes` on 2026-11-11 to the three-task plan after fresh-context
-review; tasks are ordered sub-issues
+Status: implemented and merged into `main` in
+[PR #281](https://github.com/andrewpucci/dependency-update-advisor/pull/281),
+for [#151](https://github.com/andrewpucci/dependency-update-advisor/issues/151);
+approved for planning, 2026-11-11. Approval: the user answered `yes` to leaving
+the numeric limits unchanged and invoked `as-plan` on the reviewed draft. This
+approves the specification for planning; plan and execution approval remain
+separate. Plan approval: the user answered `yes` on 2026-11-11 to the three-task
+plan after fresh-context review; tasks are ordered sub-issues
 [#278](https://github.com/andrewpucci/dependency-update-advisor/issues/278),
 [#279](https://github.com/andrewpucci/dependency-update-advisor/issues/279), and
-[#280](https://github.com/andrewpucci/dependency-update-advisor/issues/280)
-of #151 on the implementation project. Execution approval: the user invoked
-`as-build auto` in one PR on 2026-11-11. Review amendment: after the code
-review of [PR #281](https://github.com/andrewpucci/dependency-update-advisor/pull/281),
+[#280](https://github.com/andrewpucci/dependency-update-advisor/issues/280) of
+#151 on the implementation project. Execution approval: the user invoked
+`as-build auto` in one PR on 2026-11-11. Review amendment: after the code review
+of [PR #281](https://github.com/andrewpucci/dependency-update-advisor/pull/281),
 the user answered `yes` on 2026-11-11 to rejecting a second document before
 composition (contract item 2) and to recording the measured composer cost
-(contract item 5). It refines the "parsed nodes/entries" bound above and adds
-no module, dependency direction, or packet-schema amendment.
+(contract item 5). It refines the "parsed nodes/entries" bound above and adds no
+module, dependency direction, or packet-schema amendment.
 
 ### Problem
 

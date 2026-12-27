@@ -1,21 +1,22 @@
 # Spec: D1 Immutable GitHub Evidence Reads
 
-Status: D1 #13 and #101–#107 are implemented and merged into `main`.
-The #110 snapshot amendment is implemented on `issue-110`, pending review
-and merge; its [verification issue](https://github.com/andrewpucci/dependency-update-advisor/issues/113)
-records exact-revision evidence.
-Approved for execution, 2026-10-24. Supporting contract for `shared-review`
-in [the capability map](README.md), scoped to
+Status: D1 #13 and #101–#107 are implemented and merged into `main`. The #110
+snapshot amendment is implemented and merged into `main` in
+[PR #114](https://github.com/andrewpucci/dependency-update-advisor/pull/114);
+its
+[verification issue](https://github.com/andrewpucci/dependency-update-advisor/issues/113)
+records exact-revision evidence. Approved for execution, 2026-10-24. Supporting
+contract for `shared-review` in [the capability map](README.md), scoped to
 [issue #13: D1](https://github.com/andrewpucci/dependency-update-advisor/issues/13).
 Approval: the user invoked `as-plan` on 2026-10-24 after reviewing the draft.
 This approves the D1 contract for planning. The user approved the revised
 seven-task plan on 2026-10-24, with #107 preceding #101–#106. The user
-authorized execution via `as-build auto` on 2026-10-24,
-with every plan step delivered in one PR.
-Revised 2026-10-24 and approved for planning by the user's `as-plan`
-invocation that day: base identity now comes from the
+authorized execution via `as-build auto` on 2026-10-24, with every plan step
+delivered in one PR. Revised 2026-10-24 and approved for planning by the user's
+`as-plan` invocation that day: base identity now comes from the
 [T1 base-identity amendment](SPEC-event-verification.md#base-identity-amendment),
-which D1 depends on. Identity items 1, 2, and 5 and the identity fixtures changed.
+which D1 depends on. Identity items 1, 2, and 5 and the identity fixtures
+changed.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
