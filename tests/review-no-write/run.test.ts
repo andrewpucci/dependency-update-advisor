@@ -271,6 +271,60 @@ test('does not pass an outcome that gives no reason', async () => {
   expect(report()).toMatchObject({ passed: false, outcome: 'invalid-config', reasons: [] });
 });
 
+test.each<[string, Record<string, unknown>, string, string[]]>([
+  [
+    'a freshness failure',
+    {
+      outcome: 'internal-failure',
+      handoff: { stage: 'freshness', gaps: [] },
+      detail: { field: 'run', reason: 'budget' },
+    },
+    'internal-failure (freshness; run budget)',
+    ['freshness', 'run budget'],
+  ],
+  [
+    'an assessment failure',
+    {
+      outcome: 'internal-failure',
+      handoff: { stage: 'assessment', gaps: [] },
+      assessmentFailureReason: 'render-rejected',
+    },
+    'internal-failure (assessment; render-rejected)',
+    ['assessment', 'render-rejected'],
+  ],
+  [
+    'a model failure',
+    {
+      outcome: 'model-unavailable',
+      handoff: { gaps: [] },
+      modelUnavailableReason: 'http-auth',
+    },
+    'model-unavailable (http-auth)',
+    ['http-auth'],
+  ],
+  [
+    'a stale run',
+    { outcome: 'stale', handoff: { gaps: [] }, cause: 'head-moved' },
+    'stale (head-moved)',
+    ['head-moved'],
+  ],
+])('reports the fixed reasons for %s, in order', async (_name, add, printed, reasons) => {
+  const analysisTiming = {
+    callsDispatched: 1,
+    callDurationsMs: [12],
+    callOutcomes: ['reference'],
+    retryCalls: 0,
+    maxSplitDepth: 0,
+  };
+  pipeline.add = { ...add, analysisTiming };
+  const { code, output } = await start();
+  expect(code).toBe(EXIT.notPassed);
+  expect(output).toContain(`NOT PASSED: ${printed}`);
+  expect(report()).toMatchObject({ passed: false, outcome: add.outcome });
+  expect(report().reasons).toEqual(reasons);
+  expect(report().analysis).toEqual(analysisTiming);
+});
+
 test('never prints or saves a credential, reasoning text, or the reply envelope', async () => {
   const { output } = await start();
   const everything = output + Object.values(saved()).join('');
