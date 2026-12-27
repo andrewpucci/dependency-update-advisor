@@ -542,7 +542,7 @@ fixed, because the record then has no category.
 
    ```text
    dependabot-review: published complete; analysis 3 calls (51144, 37441, 42310 ms), max split depth 0, 1 retry, not accepted: reference 1; status success.
-   dependabot-review: published incomplete-evidence; analysis 4 calls (51144, 61234, 42310, 40127 ms), max split depth 0, 1 retry, not accepted: deadline 1, reference 2; status failure.
+   dependabot-review: published incomplete-evidence; analysis 4 calls (51144, 61234, 42310, 40127 ms), max split depth 0, 1 retry, not accepted: http-server 1, reference 2; status failure.
    ```
 
 4. Neither field reaches the comment, the status or `ReviewHandoff`, and
@@ -570,7 +570,8 @@ If approved and implemented, this amendment changes:
   - "Never: retry ordinary failures", which gains this one exception; and
   - item 4 of the timing diagnostics contract, "Both fields are integers only",
     and that amendment's boundary "keep the new fields integer-only ... leave
-    scheduling untouched". Both still describe only its own two fields.
+    scheduling untouched", with its check that "only integers are added". All
+    three still describe only its own two fields.
 - **[M1](SPEC-mistral-transport.md):** the handoff row for output validation,
   which points to this retry. Its Transport item 4, whole-batch rejection and
   validator do not change.
