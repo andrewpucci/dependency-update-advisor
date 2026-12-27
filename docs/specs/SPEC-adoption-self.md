@@ -313,6 +313,6 @@ secret, or trigger change to R1.
   on `main`, then a revert. `main` CI is knowingly red for that window.
 - Resolved 2026-11-11: the caller is
   `.github/workflows/dependabot-review-caller.yml`.
-- The App's installation scope hasn't been read through GitHub's API, which
-  refuses the maintainer's personal token. The maintainer still has to confirm
-  in GitHub's settings that it covers this repository only.
+- Resolved 2026-12-26: the maintainer confirmed in GitHub's settings that the App
+  is installed on this repository only. It has write access to commit statuses,
+  issues, and pull requests, and read access to metadata.
