@@ -1443,9 +1443,12 @@ async function runScript(
     const wave = waiting;
     waiting = [];
     if (wave.length) waves.push(wave.map(({ call }) => call));
-    for (const { release } of order === 'forward' ? wave : wave.reverse()) {
+    const releases = order === 'forward' ? wave : wave.reverse();
+    for (const [index, { release }] of releases.entries()) {
       release();
       await settle();
+      // No call, a retry included, starts while another call of this wave is still in flight.
+      if (index < releases.length - 1) expect(waiting).toEqual([]);
     }
   }
   const result = await running;
