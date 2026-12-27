@@ -105,9 +105,13 @@ GitHub App token.
    no-write runs of #579 on the same code
    ([#583 record](https://github.com/andrewpucci/dependency-update-advisor/issues/583#issuecomment-8109134283)).
    One ended `complete` and the other `incomplete-evidence`, with a batch of
-   updates left unassessed. No re-pin changes the caller's permissions,
-   secrets, or trigger, and only the comment permission re-pin adds to the App
-   token's permissions.
+   updates left unassessed. It was then re-pinned to
+   `f70782beb8cdc4c18f7d43c31d40f5cb8d043fe5`, the passing `main` revision that
+   merges two fixes the live trial showed were needed
+   ([#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618)),
+   after a local no-write run of #579 on that revision ended `complete`. No
+   re-pin changes the caller's permissions, secrets, or trigger, and only the
+   comment permission re-pin adds to the App token's permissions.
 
 ## Commands
 
