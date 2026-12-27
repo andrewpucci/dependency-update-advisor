@@ -81,11 +81,14 @@ their presence does not prove workflow integration or production parity.
    completion order or failure elsewhere.
 5. Only M1's recognized `truncated` completion for a multi-unit batch permits
    splitting into smaller nonempty batches. Recursively split within the same
-   cumulative limits. A truncated single unit is unavailable. No other
+   cumulative limits. A truncated single unit is unavailable. A bound reply
+   that M1 rejected as `json`, `schema`, `reference` or `policy` is retried
+   once, whole and with the same request, after all other work, as the
+   [retry amendment](#rejected-reply-retry-amendment) says. No other
    dispatched failure causes a retry or split. That includes HTTP failures
    such as HTTP 400; envelope failures, including M1's ordinary
-   `model_length` result; malformed replies; validation failures; and
-   timeouts. Preparation failures do not become truncation. No final
+   `model_length` result; and timeouts. Preparation failures do not become
+   truncation. No final
    aggregation model call occurs.
 6. Account for every inventory unit exactly once in stable order: validated
    `assessed`, or an explicit `unavailable`, `rejected`, or `unattempted`
@@ -122,8 +125,9 @@ their presence does not prove workflow integration or production parity.
     fields and fixed categories consistent with M1: provider, selected model,
     reviewed head, unit/member counts, calls dispatched, truncation splits,
     maximum split depth (`maxSplitDepth`), per-call durations
-    (`callDurationsMs`), how each call ended (`callOutcomes`), per-state unit
-    counts, and failure categories. Never
+    (`callDurationsMs`), how each call ended (`callOutcomes`), how many calls
+    were retries (`retryCalls`), per-state unit counts, and failure categories.
+    Never
     expose credentials, source excerpts, raw model responses, arbitrary error
     text, or payloads.
 
@@ -134,17 +138,18 @@ This adopts M1's approved
 and settles the categories it does not name. Each unresolved state carries a
 fixed reason, next action, and coverage limits.
 
-| M1 result or condition                                                                                                                                    | M2 state                           | Attempted   |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------- |
-| `validated`                                                                                                                                               | `assessed` with normalized verdict | yes         |
-| `failed`: `envelope`, `json`, `schema`, `reference`, or `policy`                                                                                          | `rejected`                         | yes         |
-| `failed`: `transport`, `http-auth`, `http-rate-limit`, `http-server`, `http-other`, `media-type`, `response-size`, `encoding`, `deadline`, or `cancelled` | `unavailable`                      | yes         |
-| `truncated` for a multi-unit batch                                                                                                                        | split under item 5                 | yes         |
-| `truncated` for a single unit                                                                                                                             | `unavailable`                      | yes         |
-| `invalid` preparation of a single unit, or pre-call `unavailable` with `configuration`                                                                    | `unavailable`                      | no          |
-| Pre-call `unavailable` with `cancelled` or `deadline`, or not dispatched after request-budget exhaustion                                                  | `unattempted`                      | no          |
-| Result not bound to its prepared batch                                                                                                                    | `rejected` with `reference`        | as reported |
-| Any other category                                                                                                                                        | `unavailable`                      | as reported |
+| M1 result or condition                                                                                                                                    | M2 state                                        | Attempted   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------- |
+| `validated`                                                                                                                                               | `assessed` with normalized verdict              | yes         |
+| `failed`: `envelope`                                                                                                                                      | `rejected`                                      | yes         |
+| `failed`: `json`, `schema`, `reference`, or `policy`                                                                                                      | `rejected`, unless its one retry is `validated` | yes         |
+| `failed`: `transport`, `http-auth`, `http-rate-limit`, `http-server`, `http-other`, `media-type`, `response-size`, `encoding`, `deadline`, or `cancelled` | `unavailable`                                   | yes         |
+| `truncated` for a multi-unit batch                                                                                                                        | split under item 5                              | yes         |
+| `truncated` for a single unit                                                                                                                             | `unavailable`                                   | yes         |
+| `invalid` preparation of a single unit, or pre-call `unavailable` with `configuration`                                                                    | `unavailable`                                   | no          |
+| Pre-call `unavailable` with `cancelled` or `deadline`, or not dispatched after request-budget exhaustion                                                  | `unattempted`                                   | no          |
+| Result not bound to its prepared batch                                                                                                                    | `rejected` with `reference`                     | as reported |
+| Any other category                                                                                                                                        | `unavailable`                                   | as reported |
 
 A `budget` preparation failure for a multi-unit batch is re-packed under
 item 3 and has no final state of its own. A unit not dispatched after
@@ -182,8 +187,8 @@ as well as scheduler isolation. At minimum verify:
 - Exact call and concurrency limits, deadline and cancellation boundaries,
   request-budget exhaustion during recursive splits, and no late-result use.
 - Recursive length splits, single-unit truncation, and unscheduled children;
-  malformed, HTTP, `model_length` envelope, timeout, and schema failures never
-  split or retry.
+  HTTP, `model_length` envelope, and timeout failures never split or retry;
+  malformed and invalid replies never split, and retry once.
 - A multi-unit `budget` preparation failure re-packs into smaller batches
   without a call or request-budget use; a unit that cannot be prepared alone
   is `unavailable` with attempted false; other preparation categories
@@ -260,7 +265,8 @@ action and cannot supply either value.
 
 1. Diagnostics add `callDurationsMs`: one integer per call counted in
    `callsDispatched`, in wave order (the order batches enter a wave, which is
-   queue order and independent of completion order). Its length always equals
+   queue order for the first pass, then inventory order for retries, and
+   independent of completion order). Its length always equals
    `callsDispatched`, so it is bounded by the `limit:analysis.maxCalls` call
    cap.
 2. A duration is measured inside the scheduler's per-call wrapper, from just
@@ -337,7 +343,8 @@ trace as bounded integers.
   retain independent successes and unresolved work; use the existing guard.
 - **Ask first:** change approved contracts, workflow deadlines or model
   budgets; add a provider, dependency, or data category; loosen validation.
-- **Never:** retry ordinary failures, split a decision unit, infer successful
+- **Never:** retry ordinary failures, other than one retry of a batch whose
+  reply was rejected for its content; split a decision unit, infer successful
   review from incomplete analysis, publish raw model data, or retire the old
   reviewer before its separate cutover gates pass.
 
@@ -371,10 +378,12 @@ credential and monotonic deadline. It returns ordered records, T5 coverage,
 a separate analysis-unavailable flag, and bounded diagnostics. Each record
 retains its C3 state and any validated M1 assessment. Work runs in deterministic
 waves; local preparation-budget failures and response-length truncations use
-ordered midpoint subdivision. Cancellation and deadlines preserve accepted
-independent results and leave other work explicit. M1 validates each response;
-T5 and C3 retain the authoritative outcome. The injected adapter is a trusted
-test seam, not an interface for binding arbitrary provider replies.
+ordered midpoint subdivision. When that work is done, each batch whose reply was
+rejected for its content is sent once more, in inventory order. Cancellation and
+deadlines preserve accepted independent results and leave other work explicit.
+M1 validates each response; T5 and C3 retain the authoritative outcome. The
+injected adapter is a trusted test seam, not an interface for binding arbitrary
+provider replies.
 
 M2 does not establish live provider behavior, current-head publication,
 workflow credential wiring, packaging, adoption, parity, or cutover. The old

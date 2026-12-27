@@ -70,12 +70,17 @@ vi.mock('./analysis/batches.js', async (original) => {
 });
 
 const sentinel = 'sentinel-model-key';
-const singleCallTiming = (outcome: CallOutcome = 'validated') => ({
-  callsDispatched: 1,
-  callDurationsMs: [0],
-  callOutcomes: [outcome],
+const timingOf = (...callOutcomes: CallOutcome[]) => ({
+  callsDispatched: callOutcomes.length,
+  callDurationsMs: callOutcomes.map(() => 0),
+  callOutcomes,
   maxSplitDepth: 0,
 });
+/** A single batch's calls when each ends in `category`: a rejected reply is retried once. */
+const failedTiming = (category: CallOutcome) =>
+  ['json', 'schema', 'reference', 'policy'].includes(category)
+    ? timingOf(category, category)
+    : timingOf(category);
 
 async function fixture() {
   const { analysisDocument, analysisScenario } = await import('../tests/parity/analysis.js');
@@ -141,7 +146,7 @@ test('gives no body when the model result is unusable', async () => {
     kind: 'model-unavailable',
     reason: 'json',
     body: null,
-    analysisTiming: singleCallTiming('json'),
+    analysisTiming: failedTiming('json'),
   });
   expect(render).not.toHaveBeenCalled();
   render.mockRestore();
@@ -175,7 +180,7 @@ test('turns a renderer failure into a status-only failure with no body', async (
     kind: 'internal-failure',
     reason: 'render-rejected',
     body: null,
-    analysisTiming: singleCallTiming(),
+    analysisTiming: timingOf('validated'),
   });
   render.mockRestore();
 });
@@ -190,7 +195,7 @@ test('turns a renderer exception into a status-only failure with no body', async
     kind: 'internal-failure',
     reason: 'render-exception',
     body: null,
-    analysisTiming: singleCallTiming(),
+    analysisTiming: timingOf('validated'),
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
   render.mockRestore();
@@ -249,7 +254,7 @@ test('names an oversized brief as a budget gap, and no other renderer failure', 
     reason: 'render-size',
     body: null,
     gaps: [{ source: 'brief', reason: 'budget' }],
-    analysisTiming: singleCallTiming(),
+    analysisTiming: timingOf('validated'),
   });
   for (const category of ['input', 'reference', 'content'] as const) {
     render.mockReturnValueOnce({ ok: false, category });
@@ -257,7 +262,7 @@ test('names an oversized brief as a budget gap, and no other renderer failure', 
       kind: 'internal-failure',
       reason: 'render-rejected',
       body: null,
-      analysisTiming: singleCallTiming(),
+      analysisTiming: timingOf('validated'),
     });
   }
   render.mockRestore();
@@ -373,13 +378,13 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       kind: 'model-unavailable',
       reason: category,
       body: null,
-      analysisTiming: singleCallTiming(category),
+      analysisTiming: failedTiming(category),
     });
     const assessed = await assessReviewPacket({ ...review, model: failingModel(() => category) });
     expect(assessed).toEqual({
       kind: 'model-unavailable',
       reason: category,
-      analysisTiming: singleCallTiming(category),
+      analysisTiming: failedTiming(category),
     });
   },
 );
@@ -392,7 +397,7 @@ test('reports a category outside the closed list as unknown, never as the raw te
     kind: 'model-unavailable',
     reason: 'unknown',
     body: null,
-    analysisTiming: singleCallTiming('unknown'),
+    analysisTiming: failedTiming('unknown'),
   });
   expect(JSON.stringify(result)).not.toContain('RAW_PROVIDER_TEXT');
   expect(JSON.stringify(result)).not.toContain(sentinel);

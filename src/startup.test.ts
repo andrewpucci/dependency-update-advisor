@@ -337,7 +337,7 @@ test.each([
 test.each([...MODEL_FAILURE_CATEGORIES])(
   'prints the %s category as the fixed stderr reason',
   async (category) => {
-    vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce((async (batch: {
+    vi.mocked(mistralModule.analyzeMistralBatch).mockImplementation((async (batch: {
       batchId: string;
       unitIds: readonly string[];
     }) => ({
@@ -348,11 +348,16 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       unitIds: batch.unitIds,
       diagnostics: { provider: 'mistral' },
     })) as never);
+    // Every call ends the same way; only a rejected reply is asked for again.
+    const calls = ['json', 'schema', 'reference', 'policy'].includes(category)
+      ? 'analysis 2 calls (0, 0 ms)'
+      : 'analysis 1 call (0 ms)';
+    const count = calls.includes('2 calls') ? 2 : 1;
     const { stderr, code } = await start(
       liveGithub({ github: { changes: await upstreamScenario() } }),
     );
     expect(stderr).toEqual([
-      `dependabot-review: published model-unavailable (${category}); analysis 1 call (0 ms), max split depth 0, not accepted: ${category} 1; status failure.`,
+      `dependabot-review: published model-unavailable (${category}); ${calls}, max split depth 0, not accepted: ${category} ${count}; status failure.`,
     ]);
     expect(code).toBe(EXIT_CODE.recordedFailure);
   },

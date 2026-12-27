@@ -83,13 +83,14 @@ export async function analyzeDecisionUnits(
   // freshness allowance, less the publication reserve. No cap from its own start shortens it, so
   // time evidence left unspent goes to analysis; limit:analysis.maxAnalysisMs is the least it gets.
   const deadlineMs = selectedOptions.deadlineMs - limit('analysis.publicationReserveMs');
-  const { records, dispatched, splits, maxSplitDepth, durations, outcomes } = await scheduleBatches(
+  const schedule = await scheduleBatches(
     snapshot,
     { ...selectedOptions, deadlineMs },
     analyze,
     now,
     unitIds,
   );
+  const { records } = schedule;
   const order = new Map(unitIds.map((id, index) => [id, index]));
   records.sort((a, b) => order.get(a.unitId)! - order.get(b.unitId)!);
   const stateCounts = { assessed: 0, unavailable: 0, rejected: 0, unattempted: 0 };
@@ -112,11 +113,12 @@ export async function analyzeDecisionUnits(
       headSha: snapshot.inventory.packet.binding.headSha,
       unitCount: unitIds.length,
       memberCount: snapshot.inventory.packet.changes.length,
-      callsDispatched: dispatched,
-      truncationSplits: splits,
-      maxSplitDepth,
-      callDurationsMs: durations,
-      callOutcomes: outcomes,
+      callsDispatched: schedule.dispatched,
+      truncationSplits: schedule.splits,
+      maxSplitDepth: schedule.maxSplitDepth,
+      callDurationsMs: schedule.durations,
+      callOutcomes: schedule.outcomes,
+      retryCalls: schedule.retries,
       stateCounts,
       failureCategories: [
         ...new Set(records.flatMap((record) => (record.category ? [record.category] : []))),
@@ -131,6 +133,8 @@ type TimedOutcome = Readonly<{ outcome: BatchOutcome; durationMs: number }>;
 /** A queued batch and the truncation splits above it; first-level batches are depth 0. */
 type QueueEntry = Readonly<{ ids: string[]; depth: number }>;
 type WaveEntry = QueueEntry & Readonly<{ batchId: string; pending: Promise<TimedOutcome> }>;
+/** The categories of a complete reply with wrong content, the only failures worth asking again. */
+const RETRYABLE: readonly string[] = ['json', 'schema', 'reference', 'policy'];
 type ScheduleState = {
   queue: QueueEntry[];
   records: UnitRecord[];
@@ -140,6 +144,8 @@ type ScheduleState = {
   maxSplitDepth: number;
   durations: number[];
   outcomes: CallOutcome[];
+  rejected: string[][];
+  retries: number;
   run?: ReturnType<typeof prepareAnalysisRun>;
 };
 
@@ -159,6 +165,8 @@ async function scheduleBatches(
     maxSplitDepth: 0,
     durations: [],
     outcomes: [],
+    rejected: [],
+    retries: 0,
   };
   for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits)
     state.queue.push({ ids: unitIds.slice(index, index + analysisLimits().maxUnits), depth: 0 });
@@ -167,10 +175,66 @@ async function scheduleBatches(
     await collectWave(state, wave);
     if (preparationFailure || !wave.length) {
       finishQueue(state, preparationFailure, options, now);
+      if (preparationFailure) return state;
       break;
     }
   }
+  await retryRejected(state, snapshot, options, analyze, now);
   return state;
+}
+
+/** Whether another call may start now, within the concurrency, call, deadline and cancel limits. */
+function mayDispatch(
+  state: ScheduleState,
+  wave: readonly WaveEntry[],
+  options: MistralOptions,
+  now: () => number,
+) {
+  return (
+    wave.length < limit('analysis.maxConcurrentCalls') &&
+    state.calls < limit('analysis.maxCalls') &&
+    now() < options.deadlineMs &&
+    !options.signal?.aborted
+  );
+}
+
+/**
+ * Sends each batch whose reply was rejected once more, after all other work, so a retry never takes
+ * a call or time from a unit that has had none. Only a validated retry replaces a unit's record;
+ * any other ending, or no retry at all, leaves the first rejection.
+ */
+async function retryRejected(
+  state: ScheduleState,
+  snapshot: BatchInput,
+  options: MistralOptions,
+  analyze: typeof analyzeMistralBatch,
+  now: () => number,
+) {
+  const position = new Map(snapshot.inventory.units.map((unit, index) => [unit.id, index]));
+  const waiting = state.rejected.sort((a, b) => position.get(a[0])! - position.get(b[0])!);
+  while (waiting.length) {
+    const wave: WaveEntry[] = [];
+    while (waiting.length && mayDispatch(state, wave, options, now)) {
+      const ids = waiting.shift()!;
+      const prepared = prepareBatch(state, snapshot, ids);
+      // These units were prepared before, so only time spent preparing can stop the call here.
+      if (prepared.kind !== 'prepared' || !mayDispatch(state, wave, options, now)) break;
+      state.calls++;
+      const { batchId } = prepared.batch;
+      const pending = timedCall(prepared.batch, options, analyze, now);
+      wave.push({ ids, depth: 0, batchId, pending });
+    }
+    if (!wave.length) return;
+    const timed = await Promise.all(wave.map((item) => item.pending));
+    wave.forEach(({ ids, batchId }, index) => {
+      const records = settle(ids, batchId, timed[index].outcome);
+      recordCall(state, records[0], timed[index].durationMs);
+      if (records[0].attempted) state.retries++;
+      if (records[0].category !== null) return;
+      const assessed = new Set(ids);
+      state.records = [...state.records.filter(({ unitId }) => !assessed.has(unitId)), ...records];
+    });
+  }
 }
 
 function prepareWave(
@@ -181,13 +245,7 @@ function prepareWave(
   now: () => number,
 ) {
   const wave: WaveEntry[] = [];
-  while (
-    wave.length < limit('analysis.maxConcurrentCalls') &&
-    state.queue.length &&
-    state.calls < limit('analysis.maxCalls') &&
-    now() < options.deadlineMs &&
-    !options.signal?.aborted
-  ) {
+  while (state.queue.length && mayDispatch(state, wave, options, now)) {
     const entry = state.queue.shift()!;
     const { ids, depth } = entry;
     const prepared = prepareBatch(state, snapshot, ids);
@@ -240,7 +298,10 @@ async function collectWave(state: ScheduleState, wave: WaveEntry[]) {
       state.splits++;
       state.maxSplitDepth = Math.max(state.maxSplitDepth, depth + 1);
       children.push(...splitAt(ids, depth + 1));
-    } else state.records.push(...records);
+      continue;
+    }
+    state.records.push(...records);
+    if (isRetryable(result, ids, batchId)) state.rejected.push(ids);
   }
   state.queue.unshift(...children);
 }
@@ -269,6 +330,16 @@ function isBound(result: MistralResult, ids: readonly string[], batchId: string)
     result.batchId === batchId &&
     'unitIds' in result &&
     isDeepStrictEqual(result.unitIds, ids)
+  );
+}
+
+function isRetryable(result: BatchOutcome, ids: string[], batchId: string) {
+  return (
+    typeof result !== 'string' &&
+    result.kind === 'failed' &&
+    result.attempted &&
+    RETRYABLE.includes(result.category) &&
+    isBound(result, ids, batchId)
   );
 }
 

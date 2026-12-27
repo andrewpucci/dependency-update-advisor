@@ -4,6 +4,7 @@ import { analyzeMistralBatch, type MistralResult } from './mistral.js';
 import { analyzeDecisionUnits } from './batches.js';
 import { limit, runLimits, withRunLimits } from '../limits.js';
 import { configRegister, parseReviewConfig, type ReviewConfig } from '../config.js';
+import { MODEL_FAILURE_CATEGORIES } from '../review.js';
 import { atSettings } from '../../tests/support/settings.js';
 
 test('retains assessments from an owned M1 batch in inventory order', async () => {
@@ -1203,6 +1204,7 @@ test('the diagnostics hold only allowlisted fields, and the timing and split-dep
     'maxSplitDepth',
     'callDurationsMs',
     'callOutcomes',
+    'retryCalls',
     'stateCounts',
     'failureCategories',
   ]);
@@ -1382,4 +1384,372 @@ test('limits.analysis.maxConcurrentCalls below its default: no more calls are in
   };
   expect(await flight({})).toBe(limit('analysis.maxConcurrentCalls'));
   expect(await flight({ 'limits.analysis.maxConcurrentCalls': 1 })).toBe(1);
+});
+
+// Rejected-reply retry (#621): a rejected batch is sent once more after all other work.
+type RetryInput = Awaited<ReturnType<typeof inventoryOf>>;
+type Call = { first: number; size: number; attempt: number };
+/** `ok`, `length`, `unbound`, `mismatched`, `unsent`, `throw`, or a category M1 failed with. */
+type Script = (call: Call) => string;
+const REJECTED = ['json', 'schema', 'reference', 'policy'];
+
+async function scriptedReply(step: string, batch: Batch, options: Parameters<Analyze>[1]) {
+  if (step === 'throw') throw new Error('transport');
+  if (step === 'length') return answered(batch, options, truncatedReply());
+  if (step === 'unsent') return analyzeMistralBatch(batch, { deadlineMs: 700_000 });
+  if (!['ok', 'unbound', 'mismatched'].includes(step)) return failed(batch, step);
+  const result = await answered(batch, options);
+  if (result.kind !== 'validated') throw new Error('fixture failed');
+  if (step === 'unbound') return { ...result, batchId: 'other-batch' };
+  if (step === 'mismatched')
+    return { ...result, assessments: [...result.assessments].reverse() } as MistralResult;
+  return result;
+}
+
+/** Runs a script, releasing one wave at a time. A call reads `<first unit index>+<unit count>`. */
+async function runScript(
+  input: RetryInput,
+  script: Script,
+  {
+    order = 'forward',
+    now = () => 0,
+    signal,
+  }: { order?: 'forward' | 'reverse'; now?: () => number; signal?: AbortSignal } = {},
+) {
+  const position = new Map(input.inventory.units.map((unit, index) => [unit.id, index]));
+  const attempts = new Map<string, number>();
+  const waves: string[][] = [];
+  let waiting: Array<{ call: string; release: () => void }> = [];
+  let done = false;
+  const running = analyzeDecisionUnits(
+    input,
+    { apiKey: 'test-key', deadlineMs: 700_000, ...(signal ? { signal } : {}) },
+    {
+      now,
+      analyze: async (batch, options) => {
+        const first = position.get(batch.unitIds[0])!;
+        const size = batch.unitIds.length;
+        const attempt = (attempts.get(batch.batchId) ?? 0) + 1;
+        attempts.set(batch.batchId, attempt);
+        await new Promise<void>((release) => waiting.push({ call: `${first}+${size}`, release }));
+        return scriptedReply(script({ first, size, attempt }), batch, options);
+      },
+    },
+  ).finally(() => {
+    done = true;
+  });
+  while (!done) {
+    await settle();
+    const wave = waiting;
+    waiting = [];
+    if (wave.length) waves.push(wave.map(({ call }) => call));
+    for (const { release } of order === 'forward' ? wave : wave.reverse()) {
+      release();
+      await settle();
+    }
+  }
+  const result = await running;
+  if (!result.ok) throw new Error('fixture failed');
+  const { diagnostics, records } = result;
+  expect(records.map((record) => record.unitId)).toEqual([...position.keys()]);
+  expect(diagnostics.callOutcomes).toHaveLength(diagnostics.callsDispatched);
+  expect(diagnostics.callDurationsMs).toHaveLength(diagnostics.callsDispatched);
+  return { waves, records, diagnostics };
+}
+
+/** Each unit's final category, run-length encoded: `[['schema', 8], [null, 8]]`. */
+function categories(records: ReadonlyArray<{ category: string | null }>) {
+  const runs: Array<[string | null, number]> = [];
+  for (const { category } of records) {
+    const last = runs.at(-1);
+    if (last?.[0] === category) last[1]++;
+    else runs.push([category, 1]);
+  }
+  return runs;
+}
+
+/** The record a first rejection leaves, which only a validated retry may replace. */
+function expectFirstRejection(
+  records: Awaited<ReturnType<typeof runScript>>['records'],
+  category: string,
+) {
+  for (const record of records)
+    expect(record).toMatchObject({
+      state: { state: 'rejected' },
+      attempted: true,
+      category,
+      assessment: null,
+    });
+  expect(new Set(records.map((record) => record.batchId)).size).toBe(1);
+  expect(records[0].batchId).not.toBeNull();
+}
+
+test('sends the identical request again and keeps the rejected reply out of everything', async () => {
+  const input = await inventoryOf(8);
+  const bodies: string[] = [];
+  const result = await analyzeDecisionUnits(
+    input,
+    { apiKey: 'test-key', deadlineMs: 700_000 },
+    {
+      now: () => 0,
+      analyze: (batch, options) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async (_url, init) => {
+            bodies.push(String(init?.body));
+            if (bodies.length > 1) return validatedReply(batch);
+            const document = JSON.stringify(analysisDocument(batch));
+            return Response.json({
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: { role: 'assistant', content: `REJECTED-SENTINEL ${document}` },
+                },
+              ],
+            });
+          },
+        }),
+    },
+  );
+  if (!result.ok) throw new Error('fixture failed');
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toBe(bodies[0]);
+  expect(bodies[0].length).toBeGreaterThan(100);
+  expect(JSON.stringify([bodies, result])).not.toContain('REJECTED-SENTINEL');
+  expect(result.records.every((record) => record.state.state === 'assessed')).toBe(true);
+  expect(result.diagnostics).toMatchObject({
+    callsDispatched: 2,
+    callOutcomes: ['json', 'validated'],
+    retryCalls: 1,
+    failureCategories: [],
+  });
+});
+
+test.each([
+  ...MODEL_FAILURE_CATEGORIES.filter((category) => category !== 'length'),
+  'unlisted',
+  'throw',
+  'unbound',
+  'mismatched',
+  'unsent',
+])('retries a first call that ended as %s only when its content was rejected', async (step) => {
+  const { waves, records, diagnostics } = await runScript(await inventoryOf(8), ({ attempt }) =>
+    attempt === 1 ? step : 'ok',
+  );
+  const retried = REJECTED.includes(step);
+  expect(waves).toEqual(retried ? [['0+8'], ['0+8']] : [['0+8']]);
+  expect(diagnostics.retryCalls).toBe(retried ? 1 : 0);
+  expect(records.every((record) => record.state.state === 'assessed')).toBe(retried);
+});
+
+test('retries a batch once, and keeps its first category when the second differs', async () => {
+  const { waves, records, diagnostics } = await runScript(await inventoryOf(8), ({ attempt }) =>
+    attempt === 1 ? 'schema' : 'policy',
+  );
+  expect(waves).toEqual([['0+8'], ['0+8']]);
+  expectFirstRejection(records, 'schema');
+  expect(diagnostics.callOutcomes).toEqual(['schema', 'policy']);
+  expect(diagnostics.retryCalls).toBe(1);
+});
+
+test('retries a rejected child of a truncation split once, as its own batch', async () => {
+  const { waves, records, diagnostics } = await runScript(
+    await inventoryOf(8),
+    ({ first, size, attempt }) => {
+      if (size === 8) return 'length';
+      return first === 4 && attempt === 1 ? 'reference' : 'ok';
+    },
+  );
+  expect(waves).toEqual([['0+8'], ['0+4', '4+4'], ['4+4']]);
+  expect(categories(records)).toEqual([[null, 8]]);
+  expect(diagnostics).toMatchObject({ truncationSplits: 1, maxSplitDepth: 1, retryCalls: 1 });
+});
+
+test.each([
+  ['a transport failure', 'throw', 'transport'],
+  ['an HTTP failure', 'http-server', 'http-server'],
+  ['an envelope failure', 'envelope', 'envelope'],
+  ['a truncated reply', 'length', 'length'],
+  ['an unbound result', 'unbound', 'reference'],
+  ['mismatched units', 'mismatched', 'reference'],
+  ['a deadline', 'late', 'deadline'],
+  ['a cancellation', 'cancel', 'cancelled'],
+  ['a call that sent no request', 'unsent', null],
+])('leaves the first record when the retry ends in %s', async (_name, step, outcome) => {
+  const controller = new AbortController();
+  let time = 0;
+  const { waves, records, diagnostics } = await runScript(
+    await inventoryOf(8),
+    ({ attempt }) => {
+      if (attempt === 1) return 'schema';
+      if (step === 'late') time = 700_000;
+      if (step === 'cancel') controller.abort();
+      return ['late', 'cancel'].includes(step) ? 'ok' : step;
+    },
+    { now: () => time, signal: controller.signal },
+  );
+  expect(waves).toEqual([['0+8'], ['0+8']]);
+  expectFirstRejection(records, 'schema');
+  expect(diagnostics).toMatchObject({
+    callOutcomes: outcome === null ? ['schema'] : ['schema', outcome],
+    retryCalls: outcome === null ? 0 : 1,
+    truncationSplits: 0,
+    maxSplitDepth: 0,
+    failureCategories: ['schema'],
+  });
+});
+
+test.each(['forward', 'reverse'] as const)(
+  'sends the first pass unchanged, then retries in inventory order, when calls complete in %s order',
+  async (order) => {
+    const input = await inventoryOf(32);
+    // Batch 0 truncates beside batch 8, which is rejected; so are half of batch 0 and batch 16.
+    const script =
+      (rejection: string): Script =>
+      ({ first, size, attempt }) => {
+        if (first === 0 && size === 8) return 'length';
+        return attempt === 1 && [4, 8, 16].includes(first) ? rejection : 'ok';
+      };
+    const plain = await runScript(input, script('envelope'), { order });
+    const retried = await runScript(input, script('schema'), { order });
+    expect(plain.waves).toEqual([
+      ['0+8', '8+8'],
+      ['0+4', '4+4'],
+      ['16+8', '24+8'],
+    ]);
+    expect(retried.waves).toEqual([...plain.waves, ['4+4', '8+8'], ['16+8']]);
+    expect(categories(retried.records)).toEqual([[null, 32]]);
+    expect(retried.diagnostics.retryCalls).toBe(3);
+    // The first pass's six calls, then the three retries.
+    const { callOutcomes } = retried.diagnostics;
+    expect(callOutcomes.slice(0, 6).join(' ')).toBe(
+      'length schema validated schema schema validated',
+    );
+    expect(callOutcomes.slice(6).join(' ')).toBe('validated validated validated');
+  },
+);
+
+const capped = <T>(maxCalls: number, input: RetryInput, run: (input: RetryInput) => Promise<T>) =>
+  atSettings(
+    { 'limits.analysis.maxCalls': maxCalls },
+    (config) => run(withConfig(input, config)),
+    ANALYSIS,
+  );
+
+test('sends no retry when the first pass used every call, and keeps the first category', async () => {
+  const { waves, records, diagnostics } = await capped(2, await inventoryOf(16), (input) =>
+    runScript(input, ({ first }) => (first === 0 ? 'policy' : 'ok')),
+  );
+  expect(waves).toEqual([['0+8', '8+8']]);
+  expect(categories(records)).toEqual([
+    ['policy', 8],
+    [null, 8],
+  ]);
+  expectFirstRejection(records.slice(0, 8), 'policy');
+  expect(diagnostics.retryCalls).toBe(0);
+});
+
+test.each(['forward', 'reverse'] as const)(
+  'gives the one call left to the first rejected batch in inventory order (%s)',
+  async (order) => {
+    const { waves, records } = await capped(3, await inventoryOf(16), (input) =>
+      runScript(input, ({ attempt }) => (attempt === 1 ? 'json' : 'ok'), { order }),
+    );
+    expect(waves).toEqual([['0+8', '8+8'], ['0+8']]);
+    expect(categories(records)).toEqual([
+      [null, 8],
+      ['json', 8],
+    ]);
+  },
+);
+
+test('orders retries by inventory, not by which batch was rejected first', async () => {
+  // Batch 8 is rejected a wave before the first child of batch 0, which comes first in inventory.
+  const { waves, records } = await capped(5, await inventoryOf(16), (input) =>
+    runScript(input, ({ first, size, attempt }) => {
+      if (first === 0 && size === 8) return 'length';
+      return attempt === 1 && [0, 8].includes(first) ? 'reference' : 'ok';
+    }),
+  );
+  expect(waves).toEqual([['0+8', '8+8'], ['0+4', '4+4'], ['0+4']]);
+  expect(categories(records)).toEqual([
+    [null, 8],
+    ['reference', 8],
+  ]);
+});
+
+test.each([
+  ['the deadline passed', 'deadline'],
+  ['the run was cancelled', 'cancelled'],
+])('sends no retry once %s', async (_name, ending) => {
+  const controller = new AbortController();
+  let time = 0;
+  const { waves, records, diagnostics } = await runScript(
+    await inventoryOf(24),
+    ({ first }) => {
+      if (first !== 16) return first === 0 ? 'schema' : 'ok';
+      if (ending === 'deadline') time = 700_000;
+      else controller.abort();
+      return 'ok';
+    },
+    { now: () => time, signal: controller.signal },
+  );
+  expect(waves).toEqual([['0+8', '8+8'], ['16+8']]);
+  expect(categories(records)).toEqual([
+    ['schema', 8],
+    [null, 8],
+    [ending, 8],
+  ]);
+  expectFirstRejection(records.slice(0, 8), 'schema');
+  expect(diagnostics.retryCalls).toBe(0);
+});
+
+async function withUnpreparable<T>(
+  input: RetryInput,
+  from: number,
+  category: string,
+  run: () => T,
+) {
+  const contract = await import('./contract.js');
+  const prepare = contract.prepareRunBatch;
+  const refused = new Set(input.inventory.units.slice(from).map((unit) => unit.id));
+  const spy = vi
+    .spyOn(contract, 'prepareRunBatch')
+    .mockImplementation((analysis, value) =>
+      (value as string[]).some((id) => refused.has(id))
+        ? ({ kind: 'invalid', category, attempted: false } as never)
+        : prepare(analysis, value),
+    );
+  try {
+    return await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+test('sends no retry after a preparation failure that stops the run', async () => {
+  // The first batch is still in flight when the last one cannot be prepared.
+  const input = await inventoryOf(16);
+  const { waves, records } = await withUnpreparable(input, 8, 'projection', () =>
+    runScript(input, () => 'schema'),
+  );
+  expect(waves).toEqual([['0+8']]);
+  expect(categories(records)).toEqual([
+    ['schema', 8],
+    ['projection', 8],
+  ]);
+});
+
+test('still retries when the last queued unit is too large to prepare', async () => {
+  // Two batches fill the first wave, so the oversized unit leaves the last wave empty.
+  const input = await inventoryOf(17);
+  const { waves, records } = await withUnpreparable(input, 16, 'budget', () =>
+    runScript(input, ({ first, attempt }) => (first === 8 && attempt === 1 ? 'schema' : 'ok')),
+  );
+  expect(waves).toEqual([['0+8', '8+8'], ['8+8']]);
+  expect(categories(records)).toEqual([
+    [null, 16],
+    ['budget', 1],
+  ]);
 });
