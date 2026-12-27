@@ -27,6 +27,7 @@ import { createRehearsalSink } from './handoff.js';
 import {
   OWNERSHIP_WATCH_MS,
   runReview,
+  type Outcome,
   type PipelineHandoff,
   type PipelineInput,
 } from './pipeline.js';
@@ -706,9 +707,11 @@ test('an assessment failure that fails the final freshness check carries no asse
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({ evidence: 'changes', runFailsAt: 4 });
   const result = await runReview(input);
@@ -730,9 +733,11 @@ test('drops completed assessment timing when the final freshness check finds a m
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({
     evidence: 'changes',
@@ -753,9 +758,11 @@ test('drops completed assessment timing when snapshot active check loses ownersh
     await new Promise((resolve) => setTimeout(resolve, 10));
     return {
       kind: 'internal-failure',
-      reason: 'render-rejected',
+      diagnostics: {
+        detail: { owner: 'assessment', reason: 'render-rejected' },
+        analysisTiming: timing,
+      },
       body: null,
-      analysisTiming: timing,
     };
   });
   const { input, sink } = await setup({ evidence: 'changes', claims, ownershipWatchMs: 1 });
@@ -770,9 +777,11 @@ test('drops the reason and timing of an assessment that finished after the run w
     caller.abort();
     return {
       kind: 'internal-failure',
-      reason: 'render-rejected',
+      diagnostics: {
+        detail: { owner: 'assessment', reason: 'render-rejected' },
+        analysisTiming: renderFailureTiming,
+      },
       body: null,
-      analysisTiming: renderFailureTiming,
     };
   });
   const { input, sink } = await setup({ evidence: 'changes' });
@@ -795,9 +804,11 @@ test('keeps render-failure timing in the current assessment result and trace', a
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({ evidence: 'changes' });
   const result = await runReview(input);
@@ -1406,7 +1417,7 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
   async (reason) => {
     vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
       kind: 'internal-failure',
-      reason,
+      diagnostics: { detail: { owner: 'assessment', reason } },
       body: null,
     });
     const { input, sink } = await setup({ evidence: 'changes' });
@@ -2029,9 +2040,11 @@ test.each([
   [
     'assessment',
     () =>
-      vi
-        .mocked(assessmentModule.reviewPacket)
-        .mockResolvedValueOnce({ kind: 'internal-failure', reason: 'render-rejected', body: null }),
+      vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
+        kind: 'internal-failure',
+        diagnostics: { detail: { owner: 'assessment', reason: 'render-rejected' } },
+        body: null,
+      }),
     'render-rejected',
   ],
 ] as const)(
@@ -2318,6 +2331,33 @@ test('carries optional-evidence budget drops into the bounded handoff trace', as
     handoff: { droppedOptional: { reachability: 1, proof: 1 } },
   });
   expect(sink.traces()[0].droppedOptional).toEqual({ reachability: 1, proof: 1 });
+});
+
+test('keeps the evidence drops and the gap of a brief too large to render', async () => {
+  const { input, sink } = await setup({ evidence: 'changes' });
+  vi.mocked(optionalEvidence.fitOptionalEvidence).mockReturnValueOnce({
+    dropMore: () => false,
+    current: () => ({
+      reachability: [],
+      relationships: [],
+      dropped: [{ kind: 'proof', ecosystem: 'uv', key: 'two' }],
+    }),
+  } as never);
+  vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'render-size' } },
+    body: null,
+    gaps: [{ source: 'brief', reason: 'budget' }],
+  });
+  const kept = {
+    droppedOptional: { reachability: 0, proof: 1 },
+    gaps: [{ source: 'brief', reason: 'budget' }],
+  };
+  expect(await runReview(input)).toMatchObject({
+    outcome: 'internal-failure',
+    handoff: { stage: 'assessment', ...kept },
+  });
+  expect(sink.traces()[0]).toMatchObject(kept);
 });
 
 test('records a rendered incomplete review as having a body and no source gaps', async () => {
@@ -2912,4 +2952,29 @@ test('ties the detail on a pipeline result to its outcome, at compile time', () 
   typed({ outcome: 'stale', cause: 'head-moved' });
   // @ts-expect-error -- no detail belongs to this outcome
   typed({ outcome: 'stale', cause: 'head-moved', diagnostics: { detail: freshness } });
+});
+
+test('ties the detail on the internal outcome to its end point, at compile time', () => {
+  const typed = (outcome: Outcome) => outcome;
+  const model = { owner: 'model-unavailable', reason: 'json' } as const;
+  const failure = { owner: 'assessment', reason: 'config' } as const;
+  const freshness = { owner: 'freshness', field: 'run', reason: 'budget' } as const;
+  const failed = { kind: 'internal-failure', body: null } as const;
+  typed({ kind: 'model-unavailable', body: null, diagnostics: { detail: model } });
+  // @ts-expect-error -- its reason is required
+  typed({ kind: 'model-unavailable', body: null });
+  typed({ ...failed, stage: 'assessment', diagnostics: { detail: failure } });
+  // @ts-expect-error -- its reason is required
+  typed({ ...failed, stage: 'assessment' });
+  typed({ ...failed, stage: 'freshness', diagnostics: { detail: freshness } });
+  // @ts-expect-error -- its detail is required, unlike on the trace
+  typed({ ...failed, stage: 'freshness' });
+  // @ts-expect-error -- another owner's detail
+  typed({ ...failed, stage: 'freshness', diagnostics: { detail: failure } });
+  typed({ ...failed, stage: 'snapshot' });
+  // @ts-expect-error -- no detail belongs to this stage
+  typed({ ...failed, stage: 'snapshot', diagnostics: { detail: failure } });
+  typed({ kind: 'complete', body: '' });
+  // @ts-expect-error -- no detail belongs to this outcome
+  typed({ kind: 'complete', body: '', diagnostics: { detail: model } });
 });

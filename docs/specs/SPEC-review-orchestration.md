@@ -994,12 +994,12 @@ them.
    when M2 never ran or returned `ok: false`, on `no-key`, and when anything
    threw inside `assessReviewPacket`, even after M2 returned. Nothing is
    computed, rounded, or derived here.
-3. **Fields and plumbing.** The two fields are named `assessmentFailureReason`
-   and `analysisTiming`. `AssessmentResult` and `ReviewResult` carry them, the
-   pipeline's internal outcome carries them, and the pipeline result of a
-   handed-off rehearsal reports them. `RehearsalSink.record` takes both in one
-   diagnostics record ([SPEC-review-diagnostics](SPEC-review-diagnostics.md)):
-   the reason is its detail, under the owner `assessment`, and `analysisTiming`
+3. **Fields and plumbing.** The reason and the timing travel in one diagnostics
+   record ([SPEC-review-diagnostics](SPEC-review-diagnostics.md)), the
+   `diagnostics` field that `AssessmentResult`, `ReviewResult`, the pipeline's
+   internal outcome, and the pipeline result of a handed-off rehearsal carry.
+   `RehearsalSink.record` takes the same record. The reason is its detail,
+   under the owner `assessment`, and `analysisTiming`
    sits beside the detail, so it reaches the trace on every outcome that carries
    it, including `complete`, which has no detail; it is never recorded beside a
    `FreshnessDetail`. The sink narrows the reason to the closed list in item 1,

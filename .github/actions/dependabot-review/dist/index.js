@@ -5154,7 +5154,7 @@ function oldSpaceMiB(memory) {
 * A fixed message naming why the action cannot run with the heap its caps assume. No error text
 * is echoed, as in src/startup.ts.
 */
-const failed$1 = (why) => ({
+const failed$2 = (why) => ({
 	kind: "failed",
 	message: `dependabot-review: ${why}; no review ran.`
 });
@@ -5172,12 +5172,12 @@ async function relaunch(current) {
 	const heapLimit = current.heapLimit ?? (() => getHeapStatistics().heap_size_limit);
 	const verified = () => {
 		const actual = heapLimit();
-		return actual >= required ? { kind: "run" } : failed$1(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`);
+		return actual >= required ? { kind: "run" } : failed$2(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`);
 	};
 	if (current.env["DEPENDENCY_REVIEW_RELAUNCHED"] !== void 0) return verified();
 	if (current.execArgv.some((arg) => OLD_SPACE_FLAG_PATTERN.test(arg))) return verified();
 	const mib = oldSpaceMiB(current.memory);
-	if (mib === null) return failed$1(`the runner's ${current.memory} bytes of memory leave no heap for the review`);
+	if (mib === null) return failed$2(`the runner's ${current.memory} bytes of memory leave no heap for the review`);
 	const spawn$1 = current.spawn ?? spawn;
 	const signals = current.signals ?? process;
 	let child;
@@ -5199,7 +5199,7 @@ async function relaunch(current) {
 			}
 		});
 	} catch {
-		return failed$1("Node could not be relaunched with the runner heap");
+		return failed$2("Node could not be relaunched with the runner heap");
 	}
 	const forward = (signal) => child.kill(signal);
 	for (const signal of FORWARDED_SIGNALS) signals.on(signal, forward);
@@ -5215,7 +5215,7 @@ async function relaunch(current) {
 	try {
 		return await new Promise((resolve) => {
 			child.on("error", () => {
-				if (child.pid === void 0) resolve(failed$1("Node could not be relaunched with the runner heap"));
+				if (child.pid === void 0) resolve(failed$2("Node could not be relaunched with the runner heap"));
 			});
 			child.once("exit", (code, signal) => resolve({
 				kind: "exited",
@@ -24876,7 +24876,7 @@ function empty() {
 		reasons: ["unsupported"]
 	};
 }
-function failed(result, stage, target, error, url = null) {
+function failed$1(result, stage, target, error, url = null) {
 	const reason = upstreamFailureReason(error);
 	result.reasons = [.../* @__PURE__ */ new Set([...result.reasons, reason])];
 	result.attempts.push({
@@ -24928,7 +24928,7 @@ async function intermediate(item, before, after, repo, reader, result) {
 		});
 		result.status = "partial";
 	} catch (error) {
-		failed(result, "range", tag, error, url);
+		failed$1(result, "range", tag, error, url);
 	}
 }
 async function collectRangeFallback(before, after, reader) {
@@ -24962,7 +24962,7 @@ async function collectRangeFallback(before, after, reader) {
 		});
 		return result;
 	} catch (error) {
-		failed(result, "range", before.version + "..." + after.version, error);
+		failed$1(result, "range", before.version + "..." + after.version, error);
 	}
 	return result;
 }
@@ -25006,11 +25006,11 @@ async function collectChangelog(target, reader) {
 				result.status = "partial";
 				return result;
 			} catch (error) {
-				failed(result, "changelog", path, error, url);
+				failed$1(result, "changelog", path, error, url);
 			}
 		}
 	} catch (error) {
-		failed(result, "changelog", target.version, error);
+		failed$1(result, "changelog", target.version, error);
 	}
 	return result;
 }
@@ -32139,15 +32139,26 @@ function renderDecisionBrief(input) {
 }
 
 // src/assessment.ts
+/** An assessment that failed for `reason`, with M2's timing when M2 had returned an `ok` result. */
+const failed = (reason, analysisTiming) => ({
+	kind: "internal-failure",
+	diagnostics: {
+		detail: {
+			owner: "assessment",
+			reason
+		},
+		...analysisTiming ? { analysisTiming } : {}
+	}
+});
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 async function assessReviewPacket(input) {
-	if (!input.config.ok) return {
-		kind: "internal-failure",
-		reason: "config"
-	};
+	if (!input.config.ok) return failed("config");
 	if (!input.apiKey) return {
 		kind: "model-unavailable",
-		reason: "no-key"
+		diagnostics: { detail: {
+			owner: "model-unavailable",
+			reason: "no-key"
+		} }
 	};
 	try {
 		const model = input.model;
@@ -32163,10 +32174,7 @@ async function assessReviewPacket(input) {
 			now: model.now,
 			analyze: model.analyze
 		} : {});
-		if (!result.ok) return {
-			kind: "internal-failure",
-			reason: result.category === "input" ? "analysis-input" : "analysis-configuration"
-		};
+		if (!result.ok) return failed(result.category === "input" ? "analysis-input" : "analysis-configuration");
 		const analysisTiming = {
 			callsDispatched: result.diagnostics.callsDispatched,
 			callDurationsMs: result.diagnostics.callDurationsMs,
@@ -32176,21 +32184,23 @@ async function assessReviewPacket(input) {
 		};
 		if (result.analysisUnavailable) return {
 			kind: "model-unavailable",
-			reason: modelUnavailableReason(result.records[0]?.category),
-			analysisTiming
+			diagnostics: {
+				detail: {
+					owner: "model-unavailable",
+					reason: modelUnavailableReason(result.records[0]?.category)
+				},
+				analysisTiming
+			}
 		};
 		const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
 		return {
 			kind: complete ? "complete" : "incomplete-evidence",
 			records: result.records,
 			coverage: result.coverage,
-			analysisTiming
+			diagnostics: { analysisTiming }
 		};
 	} catch {
-		return {
-			kind: "internal-failure",
-			reason: "analysis-exception"
-		};
+		return failed("analysis-exception");
 	}
 }
 /**
@@ -32199,17 +32209,11 @@ async function assessReviewPacket(input) {
 */
 async function reviewPacket(input) {
 	const assessed = await assessReviewPacket(input);
-	if (assessed.kind === "model-unavailable") return {
-		kind: "model-unavailable",
-		reason: assessed.reason,
-		body: null,
-		...assessed.analysisTiming ? { analysisTiming: assessed.analysisTiming } : {}
-	};
 	if (!("coverage" in assessed)) return {
-		kind: "internal-failure",
-		reason: assessed.reason,
+		...assessed,
 		body: null
 	};
+	const { diagnostics } = assessed;
 	try {
 		const rendered = renderDecisionBrief({
 			binding: input.packet.binding,
@@ -32223,32 +32227,26 @@ async function reviewPacket(input) {
 			retryAfter: input.packet.retryAfter
 		});
 		if (!rendered.ok) return rendered.category === "size" ? {
-			kind: "internal-failure",
-			reason: "render-size",
+			...failed("render-size", diagnostics.analysisTiming),
 			body: null,
 			gaps: [{
 				source: "brief",
 				reason: "budget"
-			}],
-			analysisTiming: assessed.analysisTiming
+			}]
 		} : {
-			kind: "internal-failure",
-			reason: "render-rejected",
-			body: null,
-			analysisTiming: assessed.analysisTiming
+			...failed("render-rejected", diagnostics.analysisTiming),
+			body: null
 		};
 		return {
 			kind: assessed.kind,
 			body: rendered.body,
 			...rendered.summary === void 0 ? {} : { summary: rendered.summary },
-			analysisTiming: assessed.analysisTiming
+			diagnostics
 		};
 	} catch {
 		return {
-			kind: "internal-failure",
-			reason: "render-exception",
-			body: null,
-			analysisTiming: assessed.analysisTiming
+			...failed("render-exception", diagnostics.analysisTiming),
+			body: null
 		};
 	}
 }
@@ -41050,6 +41048,16 @@ async function withTrustedSnapshot(request, use) {
 * claim store has a backend.
 */
 const OWNERSHIP_WATCH_MS = 2e3;
+/** A failure to verify freshness, naming which check failed and why. */
+const freshnessFailure = (detail) => ({
+	kind: "internal-failure",
+	stage: "freshness",
+	diagnostics: { detail: {
+		owner: "freshness",
+		...detail
+	} },
+	body: null
+});
 /** A boundary failure whose stage is a literal chosen by this module, never derived from the error. */
 var StageFailure = class extends Error {
 	stage;
@@ -41182,19 +41190,17 @@ async function runReview(input) {
 	const halted = (check) => check === "stale" ? {
 		kind: "stale",
 		body: null
-	} : {
-		kind: "internal-failure",
-		stage: "freshness",
-		freshness: check.detail,
-		body: null
-	};
+	} : freshnessFailure(check.detail);
 	const guard = (fetch) => guardedFetch(fetch, attempt, owns);
 	const evaluate = async () => {
 		const entry = await stillCurrent();
 		if (entry !== "current") return halted(entry);
 		if (!input.llmApiKey) return {
 			kind: "model-unavailable",
-			modelUnavailableReason: "no-key",
+			diagnostics: { detail: {
+				owner: "model-unavailable",
+				reason: "no-key"
+			} },
 			body: null
 		};
 		return evaluateEvidence({
@@ -41248,15 +41254,10 @@ async function runReview(input) {
 		if (named?.kind === "obsolete") staleCause = named.cause;
 		else {
 			finalCheckError = true;
-			outcome = {
-				kind: "internal-failure",
-				stage: "freshness",
-				freshness: named?.kind === "error" ? freshnessDetail(named) : {
-					field: "binding",
-					reason: named ? "mismatch" : "unknown"
-				},
-				body: null
-			};
+			outcome = freshnessFailure(named?.kind === "error" ? freshnessDetail(named) : {
+				field: "binding",
+				reason: named ? "mismatch" : "unknown"
+			});
 		}
 	}
 	if (outcome.kind !== "stale") {
@@ -41296,85 +41297,46 @@ async function runReview(input) {
 }
 /** Records the handoff in the no-write sink and reports it, with the outcome's own diagnostics. */
 function handedOff(sink, outcome, handoff, staleCause) {
-	const handed = (diagnostics) => ({
+	const handed = {
 		kind: "handed-off",
 		handoff,
 		body: outcome.body,
 		...outcome.summary === void 0 ? {} : { summary: outcome.summary },
-		recorded: sink.record(handoff, diagnostics),
-		diagnostics
-	});
-	const timing = outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {};
+		recorded: sink.record(handoff, outcome.diagnostics)
+	};
 	if (outcome.kind === "model-unavailable") return {
-		...handed({
-			detail: {
-				owner: "model-unavailable",
-				reason: outcome.modelUnavailableReason
-			},
-			...timing
-		}),
-		outcome: outcome.kind
-	};
-	if (outcome.kind === "internal-failure" && outcome.stage === "assessment") return {
-		...handed({
-			detail: {
-				owner: "assessment",
-				reason: outcome.assessmentFailureReason
-			},
-			...timing
-		}),
-		outcome: outcome.kind
-	};
-	if (outcome.kind === "internal-failure" && outcome.stage === "freshness") return {
-		...handed({
-			detail: {
-				owner: "freshness",
-				...outcome.freshness
-			},
-			...timing
-		}),
-		outcome: outcome.kind
-	};
-	const { diagnostics, ...bare } = handed(timing);
-	const rest = outcome.analysisTiming ? {
-		...bare,
-		diagnostics
-	} : bare;
-	if (outcome.kind === "stale") return {
-		...rest,
+		...handed,
 		outcome: outcome.kind,
-		cause: staleCause ?? "lost"
+		diagnostics: outcome.diagnostics
+	};
+	if (outcome.kind === "internal-failure") return {
+		...handed,
+		outcome: outcome.kind,
+		...carried(outcome.diagnostics)
+	};
+	if (outcome.kind === "stale") return {
+		...handed,
+		outcome: outcome.kind,
+		cause: staleCause ?? "lost",
+		...carried(outcome.diagnostics)
 	};
 	return {
-		...rest,
-		outcome: outcome.kind
+		...handed,
+		outcome: outcome.kind,
+		...carried(outcome.diagnostics)
 	};
 }
+/** A record to spread onto a result, which omits one it does not have. */
+const carried = (diagnostics) => diagnostics ? { diagnostics } : {};
 /** Turns the assessment result into the attempt's outcome, keeping the optional-evidence drops. */
 function assessedOutcome(reviewed, droppedOptional) {
-	if (reviewed.kind === "internal-failure") return {
-		kind: "internal-failure",
+	return reviewed.kind === "internal-failure" ? {
+		...reviewed,
 		stage: "assessment",
-		assessmentFailureReason: reviewed.reason,
-		body: reviewed.body,
-		...reviewed.gaps ? { gaps: reviewed.gaps } : {},
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
-	};
-	if (reviewed.kind === "model-unavailable") return {
-		kind: "model-unavailable",
-		modelUnavailableReason: reviewed.reason,
-		body: null,
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
-	};
-	return {
-		kind: reviewed.kind,
-		body: reviewed.body,
-		...reviewed.summary === void 0 ? {} : { summary: reviewed.summary },
-		...reviewed.gaps ? { gaps: reviewed.gaps } : {},
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
+		droppedOptional
+	} : {
+		...reviewed,
+		droppedOptional
 	};
 }
 async function evaluateEvidence(input, binding, started, signal, state, recheck, halted) {
@@ -41496,7 +41458,10 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 			if (error.stage === "assessment") return {
 				kind: "internal-failure",
 				stage: "assessment",
-				assessmentFailureReason: "assessment-exception",
+				diagnostics: { detail: {
+					owner: "assessment",
+					reason: "assessment-exception"
+				} },
 				body: null
 			};
 			return {

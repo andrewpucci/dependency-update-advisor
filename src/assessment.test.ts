@@ -1,6 +1,11 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { analyzeMistralBatch } from './analysis/mistral.js';
-import { assessReviewPacket, reviewPacket } from './assessment.js';
+import {
+  assessReviewPacket,
+  reviewPacket,
+  type AssessmentResult,
+  type ReviewResult,
+} from './assessment.js';
 import type { MistralCategory } from './analysis/mistral.js';
 import { MODEL_FAILURE_CATEGORIES, modelUnavailableReason, type CallOutcome } from './review.js';
 import * as batchesModule from './analysis/batches.js';
@@ -21,7 +26,10 @@ test('refuses an absent model credential before analysis input is constructed', 
     evaluatedAt: 0,
     deadlineMs: 1,
   });
-  expect(result).toEqual({ kind: 'model-unavailable', reason: 'no-key' });
+  expect(result).toEqual({
+    kind: 'model-unavailable',
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
+  });
 });
 
 test('invalid config stays status-only without invoking model analysis', async () => {
@@ -36,7 +44,10 @@ test('invalid config stays status-only without invoking model analysis', async (
     evaluatedAt: 0,
     deadlineMs: 1,
   });
-  expect(result).toEqual({ kind: 'internal-failure', reason: 'config' });
+  expect(result).toEqual({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'config' } },
+  });
   expect(JSON.stringify(result)).not.toContain('sentinel-model-key');
 });
 
@@ -52,7 +63,7 @@ test.each([
   } as never);
   await expect(assessReviewPacket({ ...review, model: complete })).resolves.toEqual({
     kind: 'internal-failure',
-    reason,
+    diagnostics: { detail: { owner: 'assessment', reason } },
   });
 });
 
@@ -60,7 +71,10 @@ test('names an exception inside assessment without exposing its message', async 
   const { review, complete } = await fixture();
   vi.mocked(batchesModule.analyzeDecisionUnits).mockRejectedValueOnce(new Error(sentinel));
   const result = await assessReviewPacket({ ...review, model: complete });
-  expect(result).toEqual({ kind: 'internal-failure', reason: 'analysis-exception' });
+  expect(result).toEqual({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'analysis-exception' } },
+  });
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
 
@@ -145,9 +159,11 @@ test('gives no body when the model result is unusable', async () => {
   const result = await reviewPacket({ ...review, model: garbage });
   expect(result).toEqual({
     kind: 'model-unavailable',
-    reason: 'json',
+    diagnostics: {
+      detail: { owner: 'model-unavailable', reason: 'json' },
+      analysisTiming: failedTiming('json'),
+    },
     body: null,
-    analysisTiming: failedTiming('json'),
   });
   expect(render).not.toHaveBeenCalled();
   render.mockRestore();
@@ -158,7 +174,7 @@ test('does not invoke the model or renderer without a key or with invalid config
   const render = vi.spyOn(reportingModule, 'renderDecisionBrief');
   await expect(reviewPacket({ ...review, apiKey: null })).resolves.toEqual({
     kind: 'model-unavailable',
-    reason: 'no-key',
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
     body: null,
   });
   await expect(
@@ -166,7 +182,11 @@ test('does not invoke the model or renderer without a key or with invalid config
       ...review,
       config: { ok: false, error: { file: 'x', category: 'json', field: '$' } },
     }),
-  ).resolves.toEqual({ kind: 'internal-failure', reason: 'config', body: null });
+  ).resolves.toEqual({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'config' } },
+    body: null,
+  });
   expect(render).not.toHaveBeenCalled();
   render.mockRestore();
 });
@@ -179,9 +199,11 @@ test('turns a renderer failure into a status-only failure with no body', async (
   const result = await reviewPacket({ ...review, model: complete });
   expect(result).toEqual({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timingOf('validated'),
+    },
     body: null,
-    analysisTiming: timingOf('validated'),
   });
   render.mockRestore();
 });
@@ -194,9 +216,11 @@ test('turns a renderer exception into a status-only failure with no body', async
   const result = await reviewPacket({ ...review, model: complete });
   expect(result).toEqual({
     kind: 'internal-failure',
-    reason: 'render-exception',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-exception' },
+      analysisTiming: timingOf('validated'),
+    },
     body: null,
-    analysisTiming: timingOf('validated'),
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
   render.mockRestore();
@@ -227,7 +251,11 @@ test('invalid config never reaches model analysis', async () => {
       config: { ok: false, error: { file: 'x', category: 'json', field: '$' } },
       model: { now: complete.now, analyze },
     }),
-  ).resolves.toEqual({ kind: 'internal-failure', reason: 'config', body: null });
+  ).resolves.toEqual({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'config' } },
+    body: null,
+  });
   expect(analyze).not.toHaveBeenCalled();
 });
 
@@ -252,18 +280,22 @@ test('names an oversized brief as a budget gap, and no other renderer failure', 
   render.mockReturnValueOnce({ ok: false, category: 'size' });
   await expect(reviewPacket({ ...review, model: complete })).resolves.toEqual({
     kind: 'internal-failure',
-    reason: 'render-size',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-size' },
+      analysisTiming: timingOf('validated'),
+    },
     body: null,
     gaps: [{ source: 'brief', reason: 'budget' }],
-    analysisTiming: timingOf('validated'),
   });
   for (const category of ['input', 'reference', 'content'] as const) {
     render.mockReturnValueOnce({ ok: false, category });
     await expect(reviewPacket({ ...review, model: complete })).resolves.toEqual({
       kind: 'internal-failure',
-      reason: 'render-rejected',
+      diagnostics: {
+        detail: { owner: 'assessment', reason: 'render-rejected' },
+        analysisTiming: timingOf('validated'),
+      },
       body: null,
-      analysisTiming: timingOf('validated'),
     });
   }
   render.mockRestore();
@@ -377,15 +409,19 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
     const result = await reviewPacket({ ...review, model: failingModel(() => category) });
     expect(result).toEqual({
       kind: 'model-unavailable',
-      reason: category,
+      diagnostics: {
+        detail: { owner: 'model-unavailable', reason: category },
+        analysisTiming: failedTiming(category),
+      },
       body: null,
-      analysisTiming: failedTiming(category),
     });
     const assessed = await assessReviewPacket({ ...review, model: failingModel(() => category) });
     expect(assessed).toEqual({
       kind: 'model-unavailable',
-      reason: category,
-      analysisTiming: failedTiming(category),
+      diagnostics: {
+        detail: { owner: 'model-unavailable', reason: category },
+        analysisTiming: failedTiming(category),
+      },
     });
   },
 );
@@ -396,9 +432,11 @@ test('reports a category outside the closed list as unknown, never as the raw te
   const result = await reviewPacket({ ...review, model: failingModel(() => raw) });
   expect(result).toEqual({
     kind: 'model-unavailable',
-    reason: 'unknown',
+    diagnostics: {
+      detail: { owner: 'model-unavailable', reason: 'unknown' },
+      analysisTiming: failedTiming('unknown'),
+    },
     body: null,
-    analysisTiming: failedTiming('unknown'),
   });
   expect(JSON.stringify(result)).not.toContain('RAW_PROVIDER_TEXT');
   expect(JSON.stringify(result)).not.toContain(sentinel);
@@ -427,13 +465,15 @@ test('reports the first unit in inventory order, not the alphabetically first ca
   expect(new Set(calls).size).toBeGreaterThan(1);
   expect(result).toEqual({
     kind: 'model-unavailable',
-    reason: 'transport',
-    analysisTiming: {
-      callsDispatched: 2,
-      callDurationsMs: [0, 0],
-      callOutcomes: ['transport', 'deadline'],
-      retryCalls: 0,
-      maxSplitDepth: 0,
+    diagnostics: {
+      detail: { owner: 'model-unavailable', reason: 'transport' },
+      analysisTiming: {
+        callsDispatched: 2,
+        callDurationsMs: [0, 0],
+        callOutcomes: ['transport', 'deadline'],
+        retryCalls: 0,
+        maxSplitDepth: 0,
+      },
     },
   });
 });
@@ -481,12 +521,14 @@ test('copies unequal M2 durations in wave order after reordered completion', asy
   time = 50;
   gates[0]!();
   await expect(result).resolves.toMatchObject({
-    analysisTiming: {
-      callsDispatched: 2,
-      callDurationsMs: [49, 12],
-      callOutcomes: ['validated', 'validated'],
-      retryCalls: 0,
-      maxSplitDepth: 0,
+    diagnostics: {
+      analysisTiming: {
+        callsDispatched: 2,
+        callDurationsMs: [49, 12],
+        callOutcomes: ['validated', 'validated'],
+        retryCalls: 0,
+        maxSplitDepth: 0,
+      },
     },
   });
 });
@@ -494,12 +536,16 @@ test('copies unequal M2 durations in wave order after reordered completion', asy
 test('carries an assessment reason only on an internal failure', async () => {
   const { review, complete } = await fixture();
   const done = await reviewPacket({ ...review, model: complete });
-  expect(done).not.toHaveProperty('reason');
+  expect(done).toHaveProperty('diagnostics.analysisTiming');
+  expect(done).not.toHaveProperty('diagnostics.detail');
   const invalid = await reviewPacket({
     ...review,
     config: { ok: false, error: { file: 'x', category: 'json', field: '$' } },
   });
-  expect(invalid).toMatchObject({ kind: 'internal-failure', reason: 'config' });
+  expect(invalid).toMatchObject({
+    kind: 'internal-failure',
+    diagnostics: { detail: { owner: 'assessment', reason: 'config' } },
+  });
 });
 
 test('the closed reason list covers every category M1 can report', () => {
@@ -659,7 +705,7 @@ test('a reply rejected for one wrong-side citation recovers, and the review is c
   expect(records.every((record) => record.state.state === 'assessed')).toBe(true);
   expect(result.kind).toBe('complete');
   expect(result.body).toContain('Required evidence: Complete.');
-  expect(result.analysisTiming).toEqual({
+  expect(result.diagnostics?.analysisTiming).toEqual({
     ...timingOf('reference', 'validated', 'validated'),
     retryCalls: 1,
   });
@@ -726,11 +772,54 @@ test('a valid retry that explains one of two holds leaves the other visible', as
     },
   });
   expect(calls).toBe(2);
-  expect(result.analysisTiming?.callOutcomes).toEqual(['json', 'validated']);
+  expect(result.diagnostics?.analysisTiming?.callOutcomes).toEqual(['json', 'validated']);
   // Both holds are listed as reasons not to merge; the model explained only one of them.
   const reasons = result.body!.split('## Reasons not to merge')[1].split('\n## ')[0];
   expect(reasons).toContain('GHSA-mmmm-nnnn-pppp');
   expect(reasons).toContain('GHSA-qqqq-rrrr-vvvv');
   expect(reasons.match(/Impact: this finding requires a hold\./g)).toHaveLength(1);
   expect(reasons.match(/Impact: The proposed change needs remediation\./g)).toHaveLength(1);
+});
+
+test('ties the record on an assessment and review result to its kind, at compile time', () => {
+  type Part<T, All = T> = T extends unknown
+    ? Pick<T & All, keyof All & ('kind' | 'diagnostics')>
+    : never;
+  const assessed = (result: Part<AssessmentResult>) => result;
+  const reviewed = (result: Part<ReviewResult>) => result;
+  const model = { owner: 'model-unavailable', reason: 'json' } as const;
+  const failure = { owner: 'assessment', reason: 'config' } as const;
+  const analysisTiming = timingOf('validated');
+  for (const kind of ['complete', 'incomplete-evidence'] as const) {
+    assessed({ kind, diagnostics: { analysisTiming } });
+    // @ts-expect-error -- its timing is required
+    assessed({ kind, diagnostics: {} });
+    // @ts-expect-error -- so is the record that holds it
+    assessed({ kind });
+    // @ts-expect-error -- no detail belongs to this kind
+    assessed({ kind, diagnostics: { analysisTiming, detail: failure } });
+    reviewed({ kind });
+    // @ts-expect-error -- no detail belongs to this kind
+    reviewed({ kind, diagnostics: { detail: failure } });
+  }
+  assessed({ kind: 'model-unavailable', diagnostics: { detail: model } });
+  reviewed({ kind: 'model-unavailable', diagnostics: { detail: model } });
+  // @ts-expect-error -- its reason is required
+  assessed({ kind: 'model-unavailable', diagnostics: {} });
+  // @ts-expect-error -- its reason is required
+  reviewed({ kind: 'model-unavailable', diagnostics: {} });
+  // @ts-expect-error -- another owner's detail
+  assessed({ kind: 'model-unavailable', diagnostics: { detail: failure } });
+  // @ts-expect-error -- another owner's detail
+  reviewed({ kind: 'model-unavailable', diagnostics: { detail: failure } });
+  assessed({ kind: 'internal-failure', diagnostics: { detail: failure } });
+  reviewed({ kind: 'internal-failure', diagnostics: { detail: failure } });
+  // @ts-expect-error -- its reason is required
+  assessed({ kind: 'internal-failure', diagnostics: {} });
+  // @ts-expect-error -- its reason is required
+  reviewed({ kind: 'internal-failure', diagnostics: {} });
+  // @ts-expect-error -- another owner's detail
+  assessed({ kind: 'internal-failure', diagnostics: { detail: model } });
+  // @ts-expect-error -- another owner's detail
+  reviewed({ kind: 'internal-failure', diagnostics: { detail: model } });
 });
