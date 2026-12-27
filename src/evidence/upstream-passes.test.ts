@@ -466,3 +466,121 @@ describe('old Action versions', () => {
     }
   });
 });
+
+test('with enough budget a mixed review keeps the order of every list and its requests', async () => {
+  const members: PassMember[] = [
+    wanting('late', 'npm', { between: 1 }),
+    action('plain', { notes: undefined }),
+    noted('ready', 'uv'),
+    action('noted', { pin: 'tag' }),
+  ];
+  const { result, calls } = await reviewPasses(members, { limits: many });
+  const of = (id: string) => id.split(':')[1];
+  const upstream = result.sources.filter((s) => s.provenance.kind === 'upstream');
+  expect(result.changes.map((c) => of(c.id))).toEqual(['late', 'plain', 'ready', 'noted']);
+  expect(
+    upstream.map((s) => {
+      const subject = s.provenance.kind === 'upstream' && s.provenance.subjects[0];
+      return `${of(s.memberIds[0])} ${s.kind} ${subject ? subject.side : ''}`;
+    }),
+  ).toEqual([
+    'late metadata base',
+    'late metadata head',
+    'late compare base',
+    'late release head',
+    'late metadata head',
+    'plain metadata head',
+    'plain metadata base',
+    'plain compare base',
+    'ready metadata base',
+    'ready metadata head',
+    'ready release head',
+    'noted metadata head',
+    'noted metadata base',
+    'noted release head',
+  ]);
+  expect(result.attempts.map((a) => `${of(a.memberId)} ${a.side} ${a.stage} ${a.outcome}`)).toEqual(
+    [
+      'late base metadata available',
+      'late head metadata available',
+      'late head release unavailable',
+      'late head release unavailable',
+      'late head compare available',
+      'late head range available',
+      'late head range available',
+      'late head changelog available',
+      'late head metadata available',
+      'plain head mapping available',
+      'plain head release unavailable',
+      'plain base mapping available',
+      'plain head compare available',
+      'ready base metadata available',
+      'ready head metadata available',
+      'ready head release available',
+      'ready head compare skipped',
+      'ready head range skipped',
+      'ready head changelog skipped',
+      'noted head mapping available',
+      'noted base mapping available',
+    ],
+  );
+  expect(result.publicIdentities.map((p) => `${of(p.memberId)} ${p.side}`)).toEqual([
+    'late base',
+    'late head',
+    'ready base',
+    'ready head',
+  ]);
+  expect(result.actionVersions.map((v) => `${of(v.memberId)} ${v.side}`)).toEqual([
+    'plain head',
+    'plain base',
+    'noted head',
+    'noted base',
+  ]);
+  const versions = ['1.0.0', '1.1.0', '2.0.0'];
+  const short = (url: string) => {
+    let path = decodeURIComponent(url.replace(/^https:\/\/[^/]+\/(?:repos\/fixture\/)?/u, ''));
+    for (const { name } of members)
+      for (const v of versions) path = path.replaceAll(passSha(name, v), `<${v}>`);
+    return path;
+  };
+  expect(calls.map(short).toSorted()).toEqual([
+    'late',
+    'late/1.0.0',
+    'late/2.0.0',
+    'late/compare/<1.0.0>...<2.0.0>?per_page=100&page=1',
+    'late/contents/CHANGELOG.md?ref=<2.0.0>',
+    'late/contents/package.json?ref=<1.0.0>',
+    'late/contents/package.json?ref=<1.1.0>',
+    'late/contents/package.json?ref=<2.0.0>',
+    'late/git/ref/tags/2.0.0',
+    'late/git/ref/tags/v1.0.0',
+    'late/git/ref/tags/v1.0.0',
+    'late/git/ref/tags/v1.1.0',
+    'late/git/ref/tags/v2.0.0',
+    'late/git/ref/tags/v2.0.0',
+    'late/git/ref/tags/v2.0.0',
+    'late/releases/tags/v2.0.0',
+    'late/releases?per_page=100&page=1',
+    'noted',
+    'noted/git/ref/heads/v1.0.0',
+    'noted/git/ref/heads/v2.0.0',
+    'noted/git/ref/tags/v1.0.0',
+    'noted/git/ref/tags/v2.0.0',
+    'noted/releases/tags/v2.0.0',
+    'noted/tags?per_page=100&page=1',
+    'plain',
+    'plain/commits/<1.0.0>',
+    'plain/commits/<2.0.0>',
+    'plain/compare/<1.0.0>...<2.0.0>?per_page=100&page=1',
+    'plain/git/ref/tags/v1.0.0',
+    'plain/git/ref/tags/v2.0.0',
+    'plain/releases/tags/v2.0.0',
+    'plain/tags?per_page=100&page=1',
+    'pypi/ready/1.0.0/json',
+    'pypi/ready/2.0.0/json',
+    'ready',
+    'ready/contents/pyproject.toml?ref=<2.0.0>',
+    'ready/git/ref/tags/v2.0.0',
+    'ready/releases/tags/v2.0.0',
+  ]);
+});

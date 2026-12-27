@@ -64,6 +64,21 @@ test.each([
     expect(r.policy.units.flatMap((u) => u.releaseExemptions).length).toBeGreaterThan(0);
 });
 
+test('a fresh Action release that fixes an advisory on the old version keeps its exemption', async () => {
+  const r = await policySignalScenario({ mode: 'action-security-fix' });
+  if (!r.policy.ok) throw new Error('policy handoff');
+  const action = r.result.changes.find((c) => c.ecosystem === 'actions')!;
+  // Only the old version, found in the upstream stage's optional pass, shows what the update fixes.
+  expect(r.upstream.actionVersions.map((v) => [v.side, v.version])).toEqual([
+    ['head', '2.0.0'],
+    ['base', '1.0.0'],
+  ]);
+  expect(r.policy.units.flatMap((u) => u.releaseExemptions).map((x) => x.memberId)).toEqual([
+    action.id,
+  ]);
+  expect(r.policy.units.flatMap((u) => u.rules).map((x) => x.rule)).not.toContain('recentRelease');
+});
+
 test.each([
   'pypi-provenance',
   'trust-downgrade',

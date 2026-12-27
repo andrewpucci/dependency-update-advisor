@@ -1796,10 +1796,8 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   less than that per update, so a group of about six or more can still run
   short. Updates then lose their old version before any loses its proposed one,
   since the [Required Lookups First Amendment](#required-lookups-first-amendment).
-  [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
-  tracks how the share is divided. Its rate is an approved value that comes
-  from a measurement over many pull requests, so this amendment doesn't
-  change it.
+  The share's rate is an approved value that comes from a measurement over many
+  pull requests, so this amendment doesn't change it.
 - Versions for subpath actions, such as `github/codeql-action/init`. They have
   no version today, so they still fail.
 
@@ -1813,7 +1811,10 @@ fresh-context review whose findings are applied here, and approved the
 implementation plan the same day. A second fresh-context review, of the revised
 text, then led to changes in rules 1, 3, 5, 6, 8, and 9 and in the success
 criteria, which the maintainer approved before any code. The maintainer then
-approved execution the same day.
+approved execution the same day. It is implemented by
+[#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
+through
+[#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655).
 
 It changes the order of the upstream stage's lookups. It adds no limit,
 endpoint, or packet field, and changes no limit value.

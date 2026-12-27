@@ -30,6 +30,8 @@ export type SignalScenarioOptions = {
     | 'recent'
     | 'boundary'
     | 'security-fix'
+    /** A fresh Action release that fixes an advisory on the version it replaces. */
+    | 'action-security-fix'
     | 'supply'
     | 'license'
     | 'deprecated'
@@ -107,7 +109,12 @@ export async function policySignalScenario(options: SignalScenarioOptions = {}) 
               name === 'orbit' &&
               version === '1.0.0'
             ? [advisory(ecosystem, name, false)]
-            : [],
+            : !malware &&
+                mode === 'action-security-fix' &&
+                name === 'fixture/action' &&
+                version === '1.0.0'
+              ? [advisory(ecosystem, name, false)]
+              : [],
       );
     }
     if (phase === 'signals' && mode === 'optional-failed')
@@ -223,6 +230,11 @@ export async function policySignalScenario(options: SignalScenarioOptions = {}) 
         ],
       });
     }
+    if (mode === 'action-security-fix' && u.pathname.startsWith('/repos/fixture/action/releases/'))
+      return Response.json({
+        ...(await (await fixture.fetch(url, init)).json()),
+        published_at: '2026-11-06T12:00:00Z',
+      });
     return fixture.fetch(url, init);
   });
   const open = createUpstreamReader(upstreamTestLimits, { now: () => 0, fetch });
