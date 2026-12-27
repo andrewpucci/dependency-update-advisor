@@ -30,7 +30,7 @@ export type ActionMappingDraft = Readonly<{
   version: string;
   document: UpstreamDocument;
 }>;
-type ActionsChange = Extract<PacketChange, { ecosystem: 'actions' }>;
+export type ActionsChange = Extract<PacketChange, { ecosystem: 'actions' }>;
 type ObservedRef = { sha: string; namespace: string | null };
 export async function observeRef(
   repository: string,
@@ -50,6 +50,9 @@ export async function observeRef(
     return { sha: tag.sha, namespace: 'tags/' + instance.ref };
   if (branch.status === 'available' && tag.status === 'unavailable' && tag.reason === 'missing')
     return { sha: branch.sha, namespace: 'heads/' + instance.ref };
+  // A stop on the branch's read is why the ref is unknown, though the tag was read.
+  if (branch.status === 'unavailable' && branch.reason === reader.stopped?.())
+    throw new UpstreamFailure(branch.reason);
   throw new UpstreamFailure(tag.status === 'unavailable' ? tag.reason : 'unknown');
 }
 /**
@@ -499,35 +502,68 @@ function oldVersionDue({ change, unobserved, attempts }: ActionState) {
   const moved = attempts.recompared.some((a) => a.side === 'base');
   return !!change.from && !!change.to && !unobserved.has('base') && !moved;
 }
-export async function collectActionResearch(
-  change: PacketChange,
-  reader: UpstreamReader,
-): Promise<{
+export type ActionResearch = Readonly<{
   research: UpstreamResearch;
-  mappings: ActionMappingDraft[];
-}> {
-  const research: UpstreamResearch = {
-    status: 'unavailable',
-    sources: [],
-    attempts: [],
-    reasons: ['unsupported'],
+  mappings: readonly ActionMappingDraft[];
+}>;
+/** The lookup of an update's old version. Each result holds everything found for the Action. */
+export type OldVersionLookup = Readonly<{
+  run: () => Promise<ActionResearch>;
+  /** What was found before it, with one record of why there is no old version. */
+  without: (outcome: 'skipped' | 'unavailable', reason: EvidenceReason) => ActionResearch;
+}>;
+function found({ research, sideErrors, attempts, mappings }: ActionState): ActionResearch {
+  const reasons =
+    research.status === 'unavailable'
+      ? [...new Set([...research.reasons, ...sideErrors])]
+      : research.reasons;
+  return {
+    research: { ...research, reasons, attempts: Object.values(attempts).flat() },
+    mappings: [...mappings],
   };
-  if (change.ecosystem !== 'actions') return { research, mappings: [] };
-  const attempts = { head: [], base: [], rechecked: [], compared: [], recompared: [] };
+}
+function oldVersion(state: ActionState, old: ActionsSide): OldVersionLookup {
+  const before = structuredClone(found(state));
+  const at = state.attempts.head.length;
+  return {
+    run: async () => {
+      await oldVersionLookup(state);
+      return found(state);
+    },
+    without: (outcome, reason) => {
+      const attempts = [...before.research.attempts];
+      attempts.splice(at, 0, {
+        side: 'base',
+        stage: 'mapping',
+        target: old.action + '@' + old.ref,
+        url: null,
+        outcome,
+        reasons: [reason],
+        range: null,
+      });
+      return { ...before, research: { ...before.research, attempts } };
+    },
+  };
+}
+/**
+ * Runs an Action's required lookups. `old` looks up its old version, or is null when there is none
+ * to find.
+ */
+export async function collectActionResearch(
+  change: ActionsChange,
+  reader: UpstreamReader,
+): Promise<ActionResearch & { old: OldVersionLookup | null }> {
   const state: ActionState = {
     change,
     reader,
     observed: new Map(),
     unobserved: new Map(),
     mappings: [],
-    research,
+    research: { status: 'unavailable', sources: [], attempts: [], reasons: ['unsupported'] },
     sideErrors: [],
-    attempts,
+    attempts: { head: [], base: [], rechecked: [], compared: [], recompared: [] },
   };
   await requiredLookups(state);
-  if (oldVersionDue(state)) await oldVersionLookup(state);
-  if (research.status === 'unavailable')
-    research.reasons = [...new Set([...research.reasons, ...state.sideErrors])];
-  research.attempts = Object.values(attempts).flat();
-  return { research, mappings: state.mappings };
+  const old = change.from && oldVersionDue(state) ? oldVersion(state, change.from) : null;
+  return { ...found(state), old };
 }

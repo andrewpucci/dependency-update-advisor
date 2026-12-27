@@ -28,6 +28,8 @@ export type PassOptions = {
   packetBytes?: number;
   /** Whether the run's cache answers repeated reads, as in a review; true unless given. */
   cached?: boolean;
+  /** The reader's clock in milliseconds; it stands still unless given. */
+  now?: () => number;
   /** Answers a request in place of the registry or GitHub. */
   answer?: (url: URL) => Response | undefined;
 };
@@ -245,7 +247,7 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
   const calls: string[] = [];
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
   const opened = createUpstreamReader(limits, {
-    now: () => 0,
+    now: options.now ?? (() => 0),
     ...(options.cached === false ? {} : { cache }),
     fetch: async (value) => {
       calls.push(value);

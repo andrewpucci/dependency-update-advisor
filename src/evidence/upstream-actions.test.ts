@@ -1,5 +1,9 @@
 import { expect, test } from 'vite-plus/test';
-import { collectActionResearch } from './upstream-actions.js';
+import {
+  collectActionResearch as requiredResearch,
+  type ActionsChange,
+} from './upstream-actions.js';
+import type { UpstreamReader } from './upstream-read.js';
 import { createUpstreamReader } from './upstream-read.js';
 import { researchShares } from '../budget.js';
 import { limit } from '../limits.js';
@@ -11,6 +15,11 @@ import { enrichUpstream, identityGaps } from './upstream.js';
 import { enrichAdvisories } from './advisories.js';
 import { createAdvisoryReader } from './advisory-read.js';
 
+/** Everything one Action's lookups find, its old version included. */
+async function collectActionResearch(change: PacketChange, reader: UpstreamReader) {
+  const { old, ...required } = await requiredResearch(change as ActionsChange, reader);
+  return old ? old.run() : required;
+}
 const sha = 'a'.repeat(40);
 /** A release as GitHub's API returns it. */
 const releaseBody = (repository: string, tag: string, body = 'Release notes.') => ({

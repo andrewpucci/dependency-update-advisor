@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vite-plus/test';
+import { identityGaps } from './upstream.js';
 import { UPSTREAM_FIXED_ATTEMPTS } from '../limits.js';
 import {
+  passSha,
   reviewPasses,
   type PassMember,
   type PassOptions,
@@ -249,6 +251,218 @@ describe('optional package stages that never ran or did not fit', () => {
       expect(run.result.attempts).toHaveLength(room);
       expect(run.result.sources).toEqual(roomy.result.sources);
       expect(run.result.changes).toEqual(roomy.result.changes);
+    }
+  });
+});
+
+const action = (name: string, more: Partial<PassMember> = {}): PassMember => ({
+  name,
+  ecosystem: 'actions',
+  notes: 'Fixed a bug.',
+  ...more,
+});
+/** The sides a member's version was found for. */
+const sides = (run: Review, name: string) => run.of(name).versions.map((v) => v.side);
+const gaps = (run: Review, name: string) =>
+  identityGaps(run.result)
+    .filter((gap) => gap.memberId === run.of(name).change!.id)
+    .map((gap) => [gap.side, ...gap.reasons]);
+
+describe('old Action versions', () => {
+  test.each(['commit', 'tag', 'annotated'] as const)(
+    "don't cost a later Action its proposed one, for a group pinned by %s (#591)",
+    async (pin) => {
+      const names = Array.from({ length: 20 }, (_, i) => 'action-' + i);
+      const run = await reviewPasses(names.map((name) => action(name, { pin })));
+      expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+      for (const name of names) {
+        expect(sides(run, name)).toContain('head');
+        expect(run.upstream(name)).toMatchObject({ status: 'available', reasons: [] });
+      }
+      const without = names.filter((name) => !sides(run, name).includes('base'));
+      expect(without).not.toEqual([]);
+      for (const name of without) expect(gaps(run, name)).toEqual([['base', expect.any(String)]]);
+      // One can have stopped midway; the last ones never began.
+      expect(gaps(run, names.at(-1)!)).toEqual([['base', 'budget']]);
+    },
+  );
+
+  test('come after every required lookup and before any in-range release', async () => {
+    const members = [
+      wanting('first'),
+      action('one', { pin: 'tag' }),
+      wanting('last', 'uv'),
+      action('two', { notes: undefined }),
+    ];
+    const { calls, asked } = await reviewPasses(members, { limits: many });
+    const old = [asked('one', '/git/ref/tags/v1.0.0'), asked('two', '/git/ref/tags/v1.0.0')];
+    const required = calls.filter((url) => /\/compare\/|\/releases\/tags\//u.test(url));
+    expect(required.length).toBeGreaterThan(4);
+    expect(old[0]).toBeGreaterThan(Math.max(...required.map((url) => calls.indexOf(url))));
+    expect(old[1]).toBeGreaterThan(old[0]);
+    expect(calls.findIndex(isOptional)).toBeGreaterThan(old[1]);
+  });
+
+  test('that do not fit are dropped alone', async () => {
+    for (const notes of ['Fixed a bug.', undefined]) {
+      const members = [action('one', { notes, complete: true })];
+      const normal = await reviewPasses(members, { limits: many });
+      expect(sides(normal, 'one')).toEqual(['head', 'base']);
+      const packetBytes = packetPart(normal) - 1;
+      const run = await reviewPasses(members, { limits: many, packetBytes });
+      expect(run.of('one').change).toEqual(normal.of('one').change);
+      expect(run.upstream('one').status).toBe('available');
+      expect(run.of('one').versions).toEqual(normal.of('one').versions.slice(0, 1));
+      const isOld = (source: { provenance: object }) =>
+        JSON.stringify(source.provenance).includes('"side":"base","value"') &&
+        !JSON.stringify(source.provenance).includes('"side":"head"');
+      expect(run.of('one').sources).toEqual(normal.of('one').sources.filter((s) => !isOld(s)));
+      expect(gaps(run, 'one')).toEqual([['base', 'budget']]);
+      expect(run.attempts('one').filter((a) => a.side === 'base')).toMatchObject([
+        { stage: 'mapping', outcome: 'unavailable', reasons: ['budget'] },
+      ]);
+    }
+  });
+
+  test('leave everything found before them, and in its order, when not even the record fits', async () => {
+    const members = [action('one', { notes: undefined })];
+    const size = (run: Review) => Buffer.byteLength(JSON.stringify(run.result));
+    const limited = (maxRetainedBytes: number) =>
+      reviewPasses(members, { limits: { ...many, maxRetainedBytes } });
+    const stages = (run: Review) => run.attempts('one').map((a) => [a.side, a.stage]);
+    const proposed = [
+      ['head', 'mapping'],
+      ['head', 'release'],
+    ];
+    const normal = await reviewPasses(members, { limits: many });
+    expect(stages(normal)).toEqual([...proposed, ['base', 'mapping'], ['head', 'compare']]);
+    const recorded = await limited(size(normal) - 1);
+    expect(stages(recorded)).toEqual(stages(normal));
+    expect(sides(recorded, 'one')).toEqual(['head']);
+    const bare = await limited(size(recorded) - 1);
+    expect(stages(bare)).toEqual([...proposed, ['head', 'compare']]);
+    expect(bare.result.sources).toEqual(recorded.result.sources);
+    expect(bare.result.changes).toEqual(recorded.result.changes);
+  });
+
+  test('leave every other change as it was when they do not fit', async () => {
+    const members = [action('one'), action('two')];
+    const normal = await reviewPasses(members, { limits: many });
+    const run = await reviewPasses(members, { limits: many, packetBytes: packetPart(normal) - 1 });
+    expect(run.of('one')).toEqual(normal.of('one'));
+    expect(sides(run, 'two')).toEqual(['head']);
+  });
+
+  // The ref's own read comes before the one that proves the version's tag.
+  test.each<[string, PassMember['pin'], number]>([
+    ['ref', 'tag', 2],
+    ["version's tag", 'commit', 1],
+  ])('whose %s moved are lost alone', async (_, pin, before) => {
+    let reads = 0;
+    const run = await reviewPasses([action('one', { pin })], {
+      limits: many,
+      cached: false,
+      answer: (url) =>
+        url.pathname === '/repos/fixture/one/git/ref/tags/v1.0.0' && ++reads > before
+          ? Response.json({
+              ref: 'refs/tags/v1.0.0',
+              object: { type: 'commit', sha: passSha('one', 'moved') },
+            })
+          : undefined,
+    });
+    expect(sides(run, 'one')).toEqual(['head']);
+    expect(run.upstream('one')).toMatchObject({ status: 'available', reasons: [] });
+    const failed = run.attempts('one').filter((a) => a.reasons.length);
+    expect(failed).toMatchObject([
+      { side: 'base', target: expect.stringMatching(/^Final /u), reasons: ['conflict'] },
+    ]);
+  });
+
+  test("aren't a removed Action's version, which is required", async () => {
+    const members = [action('gone', { kind: 'removal' }), noted('last')];
+    const run = await reviewPasses(members, { limits: many });
+    expect(sides(run, 'gone')).toEqual(['base']);
+    expect(run.asked('gone', '/git/ref/tags/v1.0.0')).toBeLessThan(
+      run.asked('last', '/releases/tags/v2.0.0'),
+    );
+  });
+
+  test('that a stop interrupts leave every change decided', async () => {
+    const members = [action('one'), action('two'), wanting('last')];
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.asked('one', '/git/ref/tags/v1.0.0');
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+    for (const name of ['one', 'two']) {
+      expect(run.of(name).change).toEqual(normal.of(name).change);
+      expect(gaps(run, name)).toEqual([['base', 'budget']]);
+    }
+    // The first had begun, so it records its failure; the second never did.
+    const outcomes = (name: string) =>
+      run
+        .attempts(name)
+        .filter((a) => a.side === 'base')
+        .map((a) => [a.stage, a.outcome]);
+    expect(outcomes('one')).toEqual([['mapping', 'unavailable']]);
+    expect(outcomes('two')).toEqual([['mapping', 'skipped']]);
+    expect(run.upstream('last').disposition).toBe('limited');
+  });
+
+  test('are skipped after a stop in the required pass, with the evidence unchanged', async () => {
+    // The deadline passes while the second one's notes are read.
+    let time = 0;
+    const run = await reviewPasses([action('one'), action('two')], {
+      limits: { ...many, totalTimeoutMs: 1000 },
+      now: () => time,
+      answer: (url) => {
+        if (url.pathname.endsWith('two/releases/tags/v2.0.0')) time = 2000;
+        return undefined;
+      },
+    });
+    expect(run.result.stopped).toBe('timeout');
+    expect(run.calls.some((url) => url.includes('/v1.0.0'))).toBe(false);
+    // The second one's old ref was due for a comparison, so failing to read it is no skip.
+    for (const [name, outcome] of [
+      ['one', 'skipped'],
+      ['two', 'unavailable'],
+    ])
+      expect(run.attempts(name).filter((a) => a.side === 'base')).toMatchObject([
+        { stage: 'mapping', outcome, reasons: ['timeout'] },
+      ]);
+    expect(run.upstream('one')).toMatchObject({ status: 'available', reasons: [] });
+  });
+
+  test("don't take the rerun advice from an Action whose only reason is a timeout", async () => {
+    const options: PassOptions = {
+      limits: { ...many, requestTimeoutMs: 20 },
+      answer: (url) =>
+        url.pathname.startsWith('/repos/fixture/slow/compare/')
+          ? (new Promise(() => {}) as never)
+          : undefined,
+    };
+    const members = [action('one'), action('slow', { notes: undefined })];
+    const normal = await reviewPasses(members, options);
+    const maxRequests = normal.asked('one', '/git/ref/tags/v1.0.0');
+    const run = await reviewPasses(members, {
+      ...options,
+      limits: { ...options.limits, maxRequests },
+    });
+    expect(run.result.stopped).toBe('budget');
+    expect(gaps(run, 'slow')).toEqual([['base', 'budget']]);
+    expect(run.upstream('slow').reasons).toContain('timeout');
+    expect(run.upstream('slow')).toEqual(normal.upstream('slow'));
+  });
+
+  test('never make an Action record more attempts than it may, wherever a stop falls', async () => {
+    const members = [action('one', { notes: undefined, pin: 'tag' }), action('two')];
+    const normal = await reviewPasses(members, { limits: many });
+    for (let maxRequests = 1; maxRequests <= normal.calls.length; maxRequests++) {
+      const run = await reviewPasses(members, { limits: { maxRequests } });
+      for (const { name } of members) {
+        const old = run.attempts(name).filter((a) => a.side === 'base' && a.stage === 'mapping');
+        expect(old.length, `${maxRequests} requests`).toBeLessThanOrEqual(1);
+        expect(run.attempts(name).length).toBeLessThanOrEqual(UPSTREAM_FIXED_ATTEMPTS);
+      }
     }
   });
 });

@@ -24431,6 +24431,7 @@ async function observeRef(repository, instance, reader) {
 		sha: branch.sha,
 		namespace: "heads/" + instance.ref
 	};
+	if (branch.status === "unavailable" && branch.reason === reader.stopped?.()) throw new UpstreamFailure(branch.reason);
 	throw new UpstreamFailure(tag.status === "unavailable" ? tag.reason : "unknown");
 }
 /**
@@ -24834,41 +24835,77 @@ function oldVersionDue({ change, unobserved, attempts }) {
 	const moved = attempts.recompared.some((a) => a.side === "base");
 	return !!change.from && !!change.to && !unobserved.has("base") && !moved;
 }
+function found({ research, sideErrors, attempts, mappings }) {
+	const reasons = research.status === "unavailable" ? [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])] : research.reasons;
+	return {
+		research: {
+			...research,
+			reasons,
+			attempts: Object.values(attempts).flat()
+		},
+		mappings: [...mappings]
+	};
+}
+function oldVersion(state, old) {
+	const before = structuredClone(found(state));
+	const at = state.attempts.head.length;
+	return {
+		run: async () => {
+			await oldVersionLookup(state);
+			return found(state);
+		},
+		without: (outcome, reason) => {
+			const attempts = [...before.research.attempts];
+			attempts.splice(at, 0, {
+				side: "base",
+				stage: "mapping",
+				target: old.action + "@" + old.ref,
+				url: null,
+				outcome,
+				reasons: [reason],
+				range: null
+			});
+			return {
+				...before,
+				research: {
+					...before.research,
+					attempts
+				}
+			};
+		}
+	};
+}
+/**
+* Runs an Action's required lookups. `old` looks up its old version, or is null when there is none
+* to find.
+*/
 async function collectActionResearch(change, reader) {
-	const research = {
-		status: "unavailable",
-		sources: [],
-		attempts: [],
-		reasons: ["unsupported"]
-	};
-	if (change.ecosystem !== "actions") return {
-		research,
-		mappings: []
-	};
-	const attempts = {
-		head: [],
-		base: [],
-		rechecked: [],
-		compared: [],
-		recompared: []
-	};
 	const state = {
 		change,
 		reader,
 		observed: /* @__PURE__ */ new Map(),
 		unobserved: /* @__PURE__ */ new Map(),
 		mappings: [],
-		research,
+		research: {
+			status: "unavailable",
+			sources: [],
+			attempts: [],
+			reasons: ["unsupported"]
+		},
 		sideErrors: [],
-		attempts
+		attempts: {
+			head: [],
+			base: [],
+			rechecked: [],
+			compared: [],
+			recompared: []
+		}
 	};
 	await requiredLookups(state);
-	if (oldVersionDue(state)) await oldVersionLookup(state);
-	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...state.sideErrors])];
-	research.attempts = Object.values(attempts).flat();
+	const old = change.from && oldVersionDue(state) ? oldVersion(state, change.from) : null;
 	return {
-		research,
-		mappings: state.mappings
+		...found(state),
+		old
 	};
 }
 
@@ -25518,6 +25555,14 @@ function decide(change, lookups, stages = {}) {
 		...stages
 	});
 }
+/** A package's optional stage, which adds partial context. */
+function contextStage(stage, run) {
+	return {
+		run: (part) => run(part, part.changes[0]),
+		skip: (part, reason) => skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage"),
+		drop: rollback
+	};
+}
 /**
 * Runs a package's deciding stages and saves what they found. Returns the optional stages still
 * due, in order, which run once every change's required lookups have ended.
@@ -25585,13 +25630,10 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: instance.version,
 		metadata: lookup.data
 	};
-	const changelog = {
-		stage: "changelog",
-		run: async (current) => {
-			attachUpstreamResearch(input, output, current, await collectChangelog(target, reader));
-			metadataFallback(output, current, lookup.url);
-		}
-	};
+	const changelog = contextStage("changelog", async (part, current) => {
+		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
+		metadataFallback(part, current, lookup.url);
+	});
 	if (!change.from || !change.to || !base?.data) {
 		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
 		return [changelog];
@@ -25602,10 +25644,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: change.from.version,
 		metadata: base.data
 	};
-	return [{
-		stage: "range",
-		run: async (current) => attachUpstreamResearch(input, output, current, await collectRangeFallback(before, target, reader))
-	}, changelog];
+	return [contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader))), changelog];
 }
 /** Records that the metadata read for the change is its last fallback. */
 function metadataFallback(output, change, url) {
@@ -25725,12 +25764,15 @@ function checkpoint(part) {
 	return {
 		part,
 		change: structuredClone(part.changes[0]),
-		lengths: lists(part).map((l) => l.length)
+		entries: lists(part).map((list) => [...list])
 	};
 }
 /** Drops everything the member added after `point`. */
-function restore({ part, change, lengths }) {
-	lists(part).forEach((list, i) => list.length = lengths[i]);
+function restore({ part, change, entries }) {
+	lists(part).forEach((list, i) => {
+		list.length = 0;
+		for (const entry of entries[i]) list.push(entry);
+	});
 	return part.changes[0] = structuredClone(change);
 }
 /** Drops everything the member added after `point`, then records why its research stopped. */
@@ -25881,17 +25923,34 @@ async function tagPrepass(changes, members, reader) {
 		await settleTagExistence(reader, candidates);
 	} catch {}
 }
+/** Records everything found for an Action in place of what its part held since `start`. */
+function attachAction(input, start, result) {
+	const change = restore(start);
+	attachActionMappings(input, start.part, change, result.mappings);
+	attachUpstreamResearch(input, start.part, change, result.research);
+}
+/**
+* The old version's records come between the proposed side's and the comparison's, so the Action's
+* are all written again with it.
+*/
+function oldVersionStage(input, start, old) {
+	return {
+		run: async () => attachAction(input, start, await old.run()),
+		skip: (_, reason) => attachAction(input, start, old.without("skipped", reason)),
+		drop: (_, reason) => attachAction(input, start, old.without("unavailable", reason))
+	};
+}
 /** Runs one change's required lookups, and returns its optional ones that are still due. */
 async function enrichChange(input, research, part, reader, prefetched, mark) {
 	const [change] = part.changes;
 	if ("basis" in change) return [];
-	mark(checkpoint(part));
+	const start = checkpoint(part);
+	mark(start);
 	if (change.ecosystem === "actions") {
-		const result = await collectActionResearch(change, reader);
-		attachActionMappings(input, part, change, result.mappings);
-		attachUpstreamResearch(input, part, change, result.research);
+		const { old, ...result } = await collectActionResearch(change, reader);
+		attachAction(input, start, result);
 		requireFit(input, research, part);
-		return [];
+		return old ? [oldVersionStage(input, start, old)] : [];
 	}
 	const lookups = attachMetadata(input, research, part, prefetched);
 	mark(checkpoint(part));
@@ -25927,29 +25986,42 @@ async function requiredPass(input, research, members, reader) {
 	}
 	return due;
 }
+/** Makes a record about a change, or leaves the change as it was `before` when it doesn't fit. */
+function recordIfFits(input, research, before, record) {
+	try {
+		record();
+		requireFit(input, research, before.part);
+	} catch {
+		restore(before);
+	}
+}
 /**
 * Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
 * that doesn't fit is dropped, and the change's later ones with it.
 */
 async function runOptional(input, research, part, due, reader) {
 	while (due.length && !reader.stopped?.()) {
-		const { run } = due.shift();
-		const point = checkpoint(part);
+		const stage = due.shift();
+		const before = checkpoint(part);
 		try {
-			await run(part.changes[0]);
+			await stage.run(part);
 			requireFit(input, research, part);
 		} catch (error) {
 			due.length = 0;
-			dropToFit(input, research, [point], upstreamFailureReason(error));
+			const reason = upstreamFailureReason(error);
+			recordIfFits(input, research, before, () => stage.drop(before, reason));
 		}
 	}
 }
 /**
 * Runs the optional lookups once every required one has ended, so whatever they use up, a change
-* keeps what decides it. A stop here comes after every change was decided.
+* keeps what decides it. Actions come first: an old version costs few requests and can decide a
+* policy rule. A stop here comes after every change was decided.
 */
 async function optionalPass(input, research, due, reader) {
-	for (const [index, part] of research.parts.entries()) await runOptional(input, research, part, due[index], reader);
+	const parts = [...research.parts.entries()];
+	const isAction = ([, part]) => part.changes[0].ecosystem === "actions";
+	for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))]) await runOptional(input, research, part, due[index], reader);
 	const stopped = reader.stopped?.();
 	if (stopped) Object.assign(research.output, {
 		stopped,
@@ -25961,15 +26033,7 @@ async function optionalPass(input, research, due, reader) {
 * nothing about it. A record that doesn't fit is left out.
 */
 function recordPrevented(input, research, due, reason) {
-	for (const [index, part] of research.parts.entries()) for (const { stage } of due[index]) {
-		const point = checkpoint(part);
-		skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage");
-		try {
-			requireFit(input, research, part);
-		} catch {
-			restore(point);
-		}
-	}
+	for (const [index, part] of research.parts.entries()) for (const stage of due[index]) recordIfFits(input, research, checkpoint(part), () => stage.skip(part, reason));
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 async function enrichUpstream(value, dependencies) {

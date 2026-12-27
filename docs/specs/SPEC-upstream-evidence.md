@@ -288,6 +288,11 @@ stages are done, and the in-range and changelog stages leave it alone. A
 disposition of `clipped`, `limited`, `unlinked`, or `none` isn't complete
 upstream coverage, but it doesn't block a successful review.
 
+An Action's old version is looked up after every change's required lookups. If
+it doesn't fit the packet, only it is dropped: the proposed version, the notes,
+and the comparison stay, and the old side's `mapping` attempt gives `budget`
+([Required Lookups First Amendment](#required-lookups-first-amendment) rule 8).
+
 For example, a target-only source uses existing T4 fields:
 
 ```ts
@@ -1643,7 +1648,8 @@ six Actions tried below, alone and as a group.
 
 7. **Find the proposed version first.** The vulnerability and malware checks
    require it. Its notes come next, then the comparison when there are none. The
-   old side uses the requests that are left.
+   old side uses the requests that are left after the required lookups of every
+   change in the review.
 
 Subpath actions and reusable workflows keep today's rule: the repository's root
 versions don't name them.
@@ -1788,8 +1794,8 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   and would stop working. None was found, but none was searched for.
 - **Large groups.** An update needs 7 to 9 requests, and the share grows by
   less than that per update, so a group of about six or more can still run
-  short. The last updates in the group lose their old version, then their
-  proposed one.
+  short. Updates then lose their old version before any loses its proposed one,
+  since the [Required Lookups First Amendment](#required-lookups-first-amendment).
   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
   tracks how the share is divided. Its rate is an approved value that comes
   from a measurement over many pull requests, so this amendment doesn't
@@ -1961,10 +1967,9 @@ run cache, and no research token. Shares are the ones `researchShares` computes.
   |                                         |          |          | 20    | 127   | 14              | 20                   | 14         | 2               |
   |                                         |          |          | 38    | 234   | 26              | 38                   | 26         | 2               |
 
-  Today's figures ran the current code. The two-pass ones ran today's functions
-  for the proposed side of every update and then for both sides, without rule 3.
-  They are a simulation, not an implementation. Longer tag lists and missing
-  notes cost more.
+  "Today" is `main` before this amendment. The two-pass figures were first
+  simulated, and the implementation, run on the same mocks, gives the same
+  numbers. Longer tag lists and missing notes cost more.
 
 ### Required first: alternatives considered
 
