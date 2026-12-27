@@ -562,7 +562,7 @@ test.each([
     const result = await startLive({ modelReply, github: { changes: await upstreamScenario() } });
     expect(result.stderr).toMatch(
       new RegExp(
-        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis 1 call \\(\\d{1,6} ms\\), max split depth 0; status failure\\.\\n$`,
+        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis 1 call \\(\\d{1,6} ms\\), max split depth 0, not accepted: ${reason} 1; status failure\\.\\n$`,
       ),
     );
     expect(result.modelCalls).toEqual(['POST']);
@@ -590,43 +590,45 @@ test.each([
       finish: 'stop',
     },
     'json',
-    false,
+    2,
   ],
   [
     'a thinking-only reply that stopped',
     { content: [{ type: 'thinking', thinking }], finish: 'stop' },
     'envelope',
-    false,
+    1,
   ],
   [
     'a thinking-only reply cut off for length',
     { content: [{ type: 'thinking', thinking }], finish: 'length' },
     'length',
-    true,
+    'splits',
   ],
   [
     'an unknown chunk type',
     { content: [{ type: 'image_url', url: 'x' }], finish: 'stop' },
     'envelope',
-    false,
+    1,
   ],
 ] as const)(
   'shipped action parses reasoning chunks: %s',
-  async (_name, modelReply, reason, splits) => {
+  async (_name, modelReply, reason, expected) => {
+    const splits = expected === 'splits';
     const result = await startLive({ modelReply, github: { changes: await upstreamScenario() } });
     const calls = result.modelCalls.length;
     const label = calls === 1 ? 'call' : 'calls';
     const durations = `\\d{1,6}(?:, \\d{1,6}){${Math.max(calls - 1, 0)}}`;
     expect(result.stderr).toMatch(
       new RegExp(
-        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis ${calls} ${label} \\(${durations} ms\\), max split depth ${splits ? 2 : 0}; status failure\\.\\n$`,
+        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis ${calls} ${label} \\(${durations} ms\\), max split depth ${splits ? 2 : 0}${expected === 2 ? ', 1 retry' : ''}, not accepted: ${reason} ${calls}; status failure\\.\\n$`,
       ),
     );
     // A truncated multi-unit batch is split and retried by M2, so it makes more than one call.
     if (splits) {
       expect(result.modelCalls.length).toBeGreaterThan(1);
       expect(new Set(result.modelCalls)).toEqual(new Set(['POST']));
-    } else expect(result.modelCalls).toEqual(['POST']);
+      // A complete reply with wrong content is asked for once more; an envelope failure is not.
+    } else expect(result.modelCalls).toEqual(Array.from({ length: expected }, () => 'POST'));
     expect(result.unclassified).toEqual([]);
     expect(result.writes).toEqual(['status pending', 'status failure']);
     expect(result.code).toBe(81);

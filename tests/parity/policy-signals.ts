@@ -21,6 +21,8 @@ export type SignalScenarioOptions = {
   mode?:
     | 'clean'
     | 'malware'
+    /** Two malware advisories for one version, so one unit has two effective holds. */
+    | 'malware-twice'
     | 'malware-failed'
     /** Like malware-failed, and the same lookup also fails for orbit, child-0's group anchor. */
     | 'malware-failed-group'
@@ -41,8 +43,12 @@ export type SignalScenarioOptions = {
   retainedBytes?: number;
 };
 const evaluationTime = Date.parse('2026-11-07T00:00:00Z');
-function advisory(ecosystem: string, name: string, malware: boolean) {
-  const id = malware ? 'GHSA-mmmm-nnnn-pppp' : 'GHSA-aaaa-bbbb-cccc';
+function advisory(
+  ecosystem: string,
+  name: string,
+  malware: boolean,
+  id = malware ? 'GHSA-mmmm-nnnn-pppp' : 'GHSA-aaaa-bbbb-cccc',
+) {
   return {
     ghsa_id: id,
     html_url: 'https://github.com/advisories/' + id,
@@ -88,8 +94,13 @@ export async function policySignalScenario(options: SignalScenarioOptions = {}) 
       )
         return Response.json({}, { status: 503 });
       return Response.json(
-        malware && mode === 'malware' && name === 'child-0' && version === '2.0.0'
-          ? [advisory(ecosystem, name, true)]
+        malware && mode.startsWith('malware') && name === 'child-0' && version === '2.0.0'
+          ? [
+              advisory(ecosystem, name, true),
+              ...(mode === 'malware-twice'
+                ? [advisory(ecosystem, name, true, 'GHSA-qqqq-rrrr-vvvv')]
+                : []),
+            ]
           : !malware &&
               mode === 'security-fix' &&
               ecosystem === 'npm' &&

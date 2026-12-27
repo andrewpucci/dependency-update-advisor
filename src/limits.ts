@@ -6409,7 +6409,7 @@ export const DEFINITIONS = [
       protects:
         'Each analysis call is a paid external request with a cost the spec records, so the number of calls per run is capped.',
       effect:
-        'Once the cap is dispatched no more are sent. The remaining units are recorded unattempted with category call_budget, and earlier assessments are kept.',
+        'Once the cap is dispatched no more are sent. The remaining units are recorded unattempted with category call_budget, and earlier assessments are kept. The cap can also stop the one retry of a rejected reply: those units stay rejected with their first category and do not report call_budget.',
       test: 'src/analysis/batches.test.ts > request cap leaves split children explicit and retains earlier work',
     },
   ),
@@ -6417,13 +6417,13 @@ export const DEFINITIONS = [
     id: 'analysis.maxCallsMax',
     unit: 'count',
     protects:
-      'Keeps an adopter setting of the call cap no larger than the calls a run can use, since Mistral documents no call limit.',
+      "Keeps an adopter setting of the call cap no larger than the calls a run's first pass can need, since Mistral documents no call limit.",
     basis: {
       kind: 'derived',
       inputs: ['packet.changes', 'analysis.maxUnits'],
       formula: (changes, units) => 2 * changes - Math.ceil(changes / units),
       description:
-        'The most calls one run can need: at most limit:packet.changes units (one per change at most), packed into ⌈changes ÷ limit:analysis.maxUnits⌉ batches, each split by truncation down to single units, which makes 2s − 1 calls for a batch of s units (src/analysis/batches.ts). So 2 × changes − ⌈changes ÷ units⌉. Approved by the maintainer on 2026-11-27 (L11, Q17(a), #383).',
+        "The most calls a run's first pass can need, before any retry of a rejected reply: at most limit:packet.changes units (one per change at most), packed into ⌈changes ÷ limit:analysis.maxUnits⌉ batches, each split by truncation down to single units, which makes 2s − 1 calls for a batch of s units (src/analysis/batches.ts). So 2 × changes − ⌈changes ÷ units⌉. A run that uses them all has none left for a retry. Approved by the maintainer on 2026-11-27 (L11, Q17(a), #383); the first-pass wording on 2026-12-26 (#288).",
       structuralTest:
         'src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls',
     },

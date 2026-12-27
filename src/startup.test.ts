@@ -328,7 +328,7 @@ test.each([
     liveGithub({ github: { changes: await upstreamScenario() } }),
   );
   expect(stderr).toEqual([
-    `dependabot-review: published model-unavailable (${reason}); analysis 1 call (0 ms), max split depth 0; status failure.`,
+    `dependabot-review: published model-unavailable (${reason}); analysis 1 call (0 ms), max split depth 0, not accepted: ${reason} 1; status failure.`,
   ]);
   expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain('RAW_PROVIDER_BODY');
@@ -337,7 +337,7 @@ test.each([
 test.each([...MODEL_FAILURE_CATEGORIES])(
   'prints the %s category as the fixed stderr reason',
   async (category) => {
-    vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce((async (batch: {
+    vi.mocked(mistralModule.analyzeMistralBatch).mockImplementation((async (batch: {
       batchId: string;
       unitIds: readonly string[];
     }) => ({
@@ -348,15 +348,53 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       unitIds: batch.unitIds,
       diagnostics: { provider: 'mistral' },
     })) as never);
+    // Every call ends the same way; only a rejected reply is asked for again.
+    const timing = ['json', 'schema', 'reference', 'policy'].includes(category)
+      ? `analysis 2 calls (0, 0 ms), max split depth 0, 1 retry, not accepted: ${category} 2`
+      : `analysis 1 call (0 ms), max split depth 0, not accepted: ${category} 1`;
     const { stderr, code } = await start(
       liveGithub({ github: { changes: await upstreamScenario() } }),
     );
     expect(stderr).toEqual([
-      `dependabot-review: published model-unavailable (${category}); analysis 1 call (0 ms), max split depth 0; status failure.`,
+      `dependabot-review: published model-unavailable (${category}); ${timing}; status failure.`,
     ]);
     expect(code).toBe(EXIT_CODE.recordedFailure);
   },
 );
+
+test('a review that a retry recovers succeeds and names the rejected reply', async () => {
+  modelAnswers(async () =>
+    Response.json({
+      choices: [
+        { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'not json' } },
+      ],
+    }),
+  );
+  const { stderr, code } = await start(
+    liveGithub({ github: { changes: await upstreamScenario() } }),
+  );
+  expect(stderr).toEqual([
+    'dependabot-review: published complete; analysis 2 calls (0, 0 ms), max split depth 0, 1 retry, not accepted: json 1; status success.',
+  ]);
+  expect(code).toBe(0);
+});
+
+test('prints a category outside the closed list as unknown, never as the raw text', async () => {
+  vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce((async (batch: {
+    batchId: string;
+    unitIds: readonly string[];
+  }) => ({
+    kind: 'failed',
+    category: 'RAW_PROVIDER_TEXT',
+    attempted: true,
+    batchId: batch.batchId,
+    unitIds: batch.unitIds,
+  })) as never);
+  const { stderr } = await start(liveGithub({ github: { changes: await upstreamScenario() } }));
+  expect(stderr).toEqual([
+    'dependabot-review: published model-unavailable (unknown); analysis 1 call (0 ms), max split depth 0, not accepted: unknown 1; status failure.',
+  ]);
+});
 
 test('names a throwing model as transport without echoing the exception text', async () => {
   vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce(async () => {
@@ -366,7 +404,7 @@ test('names a throwing model as transport without echoing the exception text', a
     liveGithub({ github: { changes: await upstreamScenario() } }),
   );
   expect(stderr).toEqual([
-    'dependabot-review: published model-unavailable (transport); analysis 1 call (0 ms), max split depth 0; status failure.',
+    'dependabot-review: published model-unavailable (transport); analysis 1 call (0 ms), max split depth 0, not accepted: transport 1; status failure.',
   ]);
   expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain(sentinel);
@@ -774,7 +812,13 @@ const FIXTURE_DURATION_CAP_MS = 10 ** String(FIXTURE_JOB_BUDGET_MS).length - 1;
 test.each([
   [
     'two calls',
-    { callsDispatched: 2, callDurationsMs: [12, 34], maxSplitDepth: 1 },
+    {
+      callsDispatched: 2,
+      callDurationsMs: [12, 34],
+      callOutcomes: ['validated', 'validated'],
+      retryCalls: 0,
+      maxSplitDepth: 1,
+    },
     'analysis 2 calls (12, 34 ms), max split depth 1',
   ],
   [
@@ -786,6 +830,8 @@ test.each([
         FIXTURE_DURATION_CAP_MS + 1,
         ...Array.from({ length: 30 }, () => 7),
       ],
+      callOutcomes: Array.from({ length: 32 }, () => 'validated'),
+      retryCalls: 0,
       maxSplitDepth: 3,
     },
     `analysis 32 calls (${FIXTURE_DURATION_CAP_MS}, ${FIXTURE_DURATION_CAP_MS}${', 7'.repeat(30)} ms), max split depth 3`,

@@ -543,7 +543,9 @@ own rules, under [Workflow input](#workflow-input).
   review; large PRs then leave more units unassessed.
 - What happens when the review reaches it: Once the cap is dispatched no more
   are sent. The remaining units are recorded unattempted with category
-  call_budget, and earlier assessments are kept.
+  call_budget, and earlier assessments are kept. The cap can also stop the one
+  retry of a rejected reply: those units stay rejected with their first category
+  and do not report call_budget.
 
 ### `limits.analysis.maxConcurrentCalls`
 

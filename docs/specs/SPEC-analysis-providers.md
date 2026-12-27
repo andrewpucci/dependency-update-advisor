@@ -100,9 +100,12 @@ validated result, never raw provider text.
    invented findings, and verdicts more permissive than policy allows.
 6. A length-truncated multi-unit response may be retried only by splitting
    that batch into smaller nonempty batches. A truncated single-unit response
-   is unavailable. Malformed JSON, schema violations, transport errors,
-   HTTP failures, and timeouts do not trigger a model retry; preserve valid
-   results from independent batches.
+   is unavailable. A complete reply rejected for its content (malformed JSON,
+   or a schema, reference or policy violation) may be retried once, with the
+   same request
+   ([retry amendment](SPEC-analysis-batches.md#rejected-reply-retry-amendment)).
+   Transport errors, HTTP failures, and timeouts do not trigger a model retry;
+   preserve valid results from independent batches.
 7. Aggregate without a final model call. A verified `do_not_merge` blocker
    remains visible. Otherwise, any unavailable or unattempted decision unit
    yields `decision_incomplete`, with no merge recommendation; only complete
