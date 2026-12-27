@@ -142,7 +142,9 @@ async function review(request: ReviewRequest): Promise<NoWriteReview> {
     if (!response.ok) throw new NotStarted(`a GitHub read failed with HTTP ${response.status}`);
     return response.json();
   };
-  const source = await sourceEvent(request, read);
+  const source = await sourceEvent(request, read).catch((error: unknown) => {
+    throw error instanceof NotStarted ? error : new NotStarted('GitHub could not be read');
+  });
 
   let reviewed: Reviewed | null = null;
   let calls = 0;

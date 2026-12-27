@@ -208,9 +208,11 @@ One way to measure is `npm run review:no-write -- --pr <number>` at the revision
 to be pinned, on an open Dependabot PR that exercises the change. Record every
 run at that revision, and why the PR exercises the change. A `complete` run is
 necessary for this route but not sufficient: the maintainer decides, and anything
-the run does not exercise needs another check or a waiver.
+the run does not exercise needs another check or a waiver. The user approved this
+paragraph on 2026-12-26.
+
 [No-write review](../../CONTRIBUTING.md#no-write-review) explains the command and
-its limits. The user approved this paragraph on 2026-12-26.
+its limits.
 
 ## Rollback
 

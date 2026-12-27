@@ -23,6 +23,22 @@ vi.mock('../../src/analysis/mistral.js', async (original) => {
   };
 });
 
+// The real pipeline runs; a test can read its input or add to its result.
+const pipeline = vi.hoisted(() => ({
+  input: undefined as Record<string, unknown> | undefined,
+  add: {} as Record<string, unknown>,
+}));
+vi.mock('../../src/pipeline.js', async (original) => {
+  const actual = await original<typeof import('../../src/pipeline.js')>();
+  return {
+    ...actual,
+    runReview: async (input: Parameters<typeof actual.runReview>[0]) => {
+      pipeline.input = input;
+      return { ...(await actual.runReview(input)), ...pipeline.add };
+    },
+  };
+});
+
 const API = 'https://api.github.com';
 const REVISION = 'd'.repeat(40);
 const KEY = 'model-key-sentinel';
@@ -35,6 +51,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'review-no-write-'));
   batches.length = 0;
+  pipeline.add = {};
   vi.stubGlobal('fetch', () => {
     throw new Error('a request bypassed the injected fetch');
   });
@@ -73,6 +90,7 @@ type Options = {
   argv?: string[];
   env?: Record<string, string>;
   git?: (...args: string[]) => string;
+  wallNow?: () => number;
 };
 async function start(options: Options = {}) {
   const github = mockGithub({
@@ -87,8 +105,13 @@ async function start(options: Options = {}) {
     if (intercepted) return intercepted;
     if (url === MODEL_URL) return (options.model ?? accepted)(String(init.body));
     const { pathname } = new URL(url);
-    if (pathname === '/repos/example/consumer/actions/workflows/301/runs')
+    if (pathname === '/repos/example/consumer/actions/workflows/301/runs') {
+      // As GitHub does, an unfiltered list puts other runs first.
+      const { searchParams } = new URL(url);
+      if (searchParams.get('head_sha') !== HEAD || searchParams.get('event') !== 'pull_request')
+        return Response.json({ workflow_runs: [{ ...run, id: 999 }, run] });
       return Response.json({ workflow_runs: options.runs ?? [run] });
+    }
     const response = await github.fetch(url, init);
     // The fixture serves only the fields the snapshot reads.
     if (pathname === '/repos/example/consumer')
@@ -105,7 +128,7 @@ async function start(options: Options = {}) {
     repository: { owner: 'example', name: 'consumer' },
     fetch,
     now: () => performance.now(),
-    wallNow: () => Date.parse('2026-12-26T12:00:00Z'),
+    wallNow: options.wallNow ?? (() => Date.parse('2026-12-26T12:00:00Z')),
     git: options.git ?? ((command) => (command === 'rev-parse' ? `${REVISION}\n` : '')),
     root,
     say: (line) => lines.push(line),
@@ -153,6 +176,51 @@ test('passes a complete review with an accepted reply, and saves the comment', a
         ![MODEL_URL, `${API}/graphql`, 'https://api.osv.dev/v1/query'].includes(entry.slice(5)),
     ),
   ).toEqual([]);
+});
+
+test('records where the config came from, and every request', async () => {
+  const configRevision = '7'.repeat(40);
+  const limits = { analysis: { maxCalls: 4 } };
+  const { sent } = await start({
+    config: JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      limits,
+    }),
+    // A default-branch commit apart from the PR head; the fixture's own uses one SHA for both.
+    intercept: (url) =>
+      url.endsWith('/commits/main')
+        ? Response.json({ sha: configRevision, commit: { tree: { sha: '9'.repeat(40) } } })
+        : undefined,
+  });
+  expect(report().reviewed).toMatchObject({ configRevision, configLimits: limits });
+  // Every reader sends through the guard, or its count would fall short.
+  const counted = Object.values(report().requests as Record<string, number>);
+  expect(counted.reduce((sum, count) => sum + count, 0)).toBe(sent.length);
+});
+
+test('reviews the PR it is given', async () => {
+  const { sent } = await start({ argv: ['--pr', '7'] });
+  expect(sent).toContain(`GET ${API}/repos/example/consumer/pulls/7`);
+  expect(report().pullNumber).toBe(7);
+});
+
+test('leaves a record from before the first request, in case the run is interrupted', async () => {
+  const outcomes: string[] = [];
+  await start({
+    intercept: () => {
+      outcomes.push(report().outcome);
+      return undefined;
+    },
+  });
+  expect(outcomes[0]).toBe('unfinished');
+});
+
+test('watches the PR as production does, and saves the step summary when there is one', async () => {
+  pipeline.add = { summary: 'the full review' };
+  await start();
+  expect(pipeline.input?.watchReads).toBeDefined();
+  expect(saved()['summary.md']).toBe('the full review');
 });
 
 test('does not pass a complete review that made no model call', async () => {
@@ -210,9 +278,12 @@ test('never prints or saves a credential, reasoning text, or the reply envelope'
 });
 
 test('an unexpected error is recorded with fixed text only', async () => {
+  let readings = 0;
   const { code, output } = await start({
-    intercept: () => {
-      throw new Error(`failed with ${KEY}`);
+    // The first reading names the run; the second is taken once the review is being set up.
+    wallNow: () => {
+      if (readings++ > 0) throw new Error(`failed with ${KEY}`);
+      return Date.parse('2026-12-26T12:00:00Z');
     },
   });
   expect(code).toBe(EXIT.notPassed);
@@ -225,7 +296,7 @@ test('keeps an earlier run instead of overwriting it', async () => {
   await start();
   const before = saved();
   const second = await start();
-  expect(second.code).toBe(EXIT.notPassed);
+  expect(second.code).toBe(EXIT.notStarted);
   expect(second.sent).toEqual([]);
   expect(readdirSync(runsDirectory())).toHaveLength(1);
   expect(saved()).toEqual(before);
@@ -263,7 +334,14 @@ test.each<[string, Options, string]>([
   ],
   [
     'a changed checkout',
-    { git: (command) => (command === 'rev-parse' ? REVISION : '?? new-file.ts\n') },
+    {
+      git: (...args) =>
+        args[0] === 'rev-parse'
+          ? REVISION
+          : args.includes('--untracked-files=all')
+            ? '?? new-file.ts\n'
+            : '',
+    },
     'the checkout has uncommitted or untracked files',
   ],
   [
@@ -286,6 +364,25 @@ test.each<[string, Options, string]>([
 
 test.each<[string, Options, string]>([
   ['a closed PR', { pull: { state: 'closed' } }, 'the pull request is not open'],
+  [
+    'a network failure',
+    {
+      intercept: () => {
+        throw new Error(`failed with ${KEY}`);
+      },
+    },
+    'GitHub could not be read',
+  ],
+  [
+    'another workflow at that name',
+    {
+      intercept: (url) =>
+        url.endsWith('/workflows/ci.yml')
+          ? Response.json({ id: 301, path: '.github/workflows/other.yml' })
+          : undefined,
+    },
+    'the CI workflow was not found',
+  ],
   ['no CI run', { runs: [] }, 'no completed Dependabot CI run'],
   [
     'only a running CI run',
@@ -308,6 +405,7 @@ test.each<[string, Options, string]>([
   expect(output).toContain(`NOT STARTED: ${message}`);
   expect(modelCalls(sent)).toEqual([]);
   expect(report()).toMatchObject({ passed: false, outcome: 'not-started' });
+  expect(output + Object.values(saved()).join('')).not.toContain(KEY);
 });
 
 test('the npm command starts the runner from source', () => {

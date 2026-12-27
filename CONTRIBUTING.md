@@ -117,8 +117,9 @@ branch before merging.
 Pull-request CI checks the merge commit, so two PRs that pass alone can still
 merge into a drifted `main`. Release or pin only a SHA whose push-to-`main` CI
 run passed. Moving the pin of this repository's own caller to a new revision
-also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate). See
-the [action package spec](docs/specs/SPEC-action-package.md) for the bundle's
+also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate); a
+[no-write review](#no-write-review) is one way to measure it. See the
+[action package spec](docs/specs/SPEC-action-package.md) for the bundle's
 contract.
 
 ### Complexity review
@@ -286,8 +287,9 @@ revision for the
 
 1. Check out the revision to be pinned and run `npm ci`. The run refuses a
    checkout with uncommitted or untracked files.
-2. Set the credentials without putting them in your shell history. Use a GitHub
-   token with read-only access to public repositories.
+2. Set the credentials without putting them in your shell history. Use a
+   fine-grained GitHub token for this repository with read-only Actions,
+   Contents, and Pull requests access, as the workflow's token has.
 
    ```sh
    read -rs GITHUB_TOKEN && export GITHUB_TOKEN
@@ -311,8 +313,9 @@ POSTs the reviewer makes: the model call, the OSV query, and the tag existence
 query.
 
 Each run gets its own directory under `.context/no-write-review/` and never
-overwrites another. `report.json` holds the revision, the outcome, counts, and
-the `main` commit and limits the config came from. `comment.md` is the comment
+overwrites another. `report.json` holds the revision, the outcome, and counts,
+and, once a batch reached the model, the `main` commit and limits the config
+came from. `comment.md` is the comment
 production would post, so it contains accepted model text; `summary.md` appears
 only when the comment had to be shortened. Raw requests and replies are never
 saved. The directory stays out of Git.

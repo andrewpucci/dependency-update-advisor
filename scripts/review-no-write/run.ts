@@ -102,9 +102,13 @@ export async function main(
     run = { revision, pullNumber, startedAt };
     const runs = join(root, '.context/no-write-review');
     const directory = join(runs, `${startedAt.replaceAll(/[:.]/g, '-')}-pr-${pullNumber}`);
-    mkdirSync(runs, { recursive: true });
-    // Not recursive, so it fails rather than reuse an earlier run's directory.
-    mkdirSync(directory);
+    try {
+      mkdirSync(runs, { recursive: true });
+      // Not recursive, so it fails rather than reuse an earlier run's directory.
+      mkdirSync(directory);
+    } catch {
+      throw new NotStarted('a new run directory could not be created');
+    }
     save = (name, text) => writeFileSync(join(directory, name), text);
     // Written first, so a run that is interrupted still leaves its record.
     saveReport({ passed: false, outcome: 'unfinished' });
