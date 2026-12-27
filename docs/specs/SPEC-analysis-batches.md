@@ -684,10 +684,10 @@ the log line.
    unauthorized `do_not_merge` verdicts failing the review, but not all:
    validation stops at the first error, so an earlier `schema` or `reference`
    error hides the disagreement. No recorded rejection was `policy`.
-2. **Cap retries below the call cap?** Best guess: no.
-   `limit:analysis.maxCalls` already bounds the cost, and a new limit needs a
-   register entry and a basis that two runs cannot give. A cap would save money
-   only when many replies are rejected.
+2. **Cap retries below the call cap?** **Resolved 2026-12-26:** the maintainer
+   chose no separate cap. `limit:analysis.maxCalls` already bounds the cost,
+   and a new limit needs a register entry and a basis that two runs cannot
+   give. A cap would save money only when many replies are rejected.
 3. **Name the broken rule as well as the category?** Best guess: not now. A
    fixed literal per validator check, such as `reference-side`, would have
    explained the #413 rejection, but it changes M1's result type and every
