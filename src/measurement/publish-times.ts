@@ -77,9 +77,9 @@ export function createPublishTimeRecorder(): {
 }
 
 /**
- * The parser tokens in `chunks`, decoded in slices of `slice` bytes and parsed as the reader does. The parser is called without
- * its stream, whose teardown drops buffered tokens, so a body cut short or malformed still counts
- * every token before that point.
+ * The parser tokens in `chunks`, decoded in slices of `slice` bytes and parsed as the reader does.
+ * The parser is called without its stream, whose teardown drops buffered tokens, so a body cut short
+ * or malformed still counts every token before that point.
  */
 export async function countTokens(chunks: readonly Uint8Array[], slice: number): Promise<number> {
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -103,7 +103,28 @@ export async function countTokens(chunks: readonly Uint8Array[], slice: number):
   return tokens;
 }
 
-export type RuleResult = 'met' | 'not met' | 'for the maintainer';
+/** R1, whose recorded publish-time coverage is the floor (H11, rule 3). */
+const R1_REPOSITORY = 'andrewpucci/dependency-update-advisor';
+// oxlint-disable-next-line limits/no-literal-limit -- a pull request number, not a limit
+const R1_PULL = 276;
+/** The members that had a publish time in R1's run of 2026-11-30. */
+// oxlint-disable-next-line limits/no-literal-limit -- a recorded result the report compares with, not a limit
+const R1_PUBLISH_TIME_FLOOR = 61;
+
+/** The least members that must have a publish time, or null for a run the floor was not recorded for. */
+export function publishTimeFloor(run: {
+  repository: string;
+  pr: number;
+  scale: number;
+  settings: Readonly<Record<string, number>>;
+}): number | null {
+  const isR1 = run.repository === R1_REPOSITORY && run.pr === R1_PULL;
+  const atRegister = run.scale === 1 && Object.keys(run.settings).length === 0;
+  return isR1 && atRegister ? R1_PUBLISH_TIME_FLOOR : null;
+}
+
+/** `no verdict` is a run that measured nothing: it did not complete, or charged no lookup. */
+export type RuleResult = 'met' | 'not met' | 'for the maintainer' | 'no verdict';
 export type PublishTimeLookupRow = {
   position: number;
   sent: boolean;
@@ -128,6 +149,11 @@ export type PublishTimeReport = {
   delivered: number;
   /** The position of the lookup the work cap stopped, or null when none reached it. */
   stop: number | null;
+  /**
+   * How far past the cap a sent stop's total went, in sub-units. Rule 1 can't see an undercharge
+   * that stays inside the stop, but this shows it: much more than the charge of its last chunks.
+   */
+  pastCap: number | null;
   /** Lookups that gave no times, by reason. */
   reasons: Record<string, number>;
   covered: number;
@@ -193,8 +219,12 @@ function workCapRule(
     if (problem) problems.push(`lookup ${row.position}: ${problem}`);
   };
   for (const row of rows) {
-    // The reader rejected the target, or its deadline had passed, before any charge.
-    if (!row.sent && row.outcome !== 'budget') continue;
+    if (!row.sent && row.outcome !== 'budget') {
+      // The reader rejected the target, or its deadline had passed, before any charge. Only a repeat
+      // gives times unsent, and repeats are not recorded, so any charge for one here went unseen.
+      if (row.outcome === 'times') note(row, 'gave times unsent');
+      continue;
+    }
     if (stop) {
       if (!row.sent) continue;
       sentAfter = true;
@@ -208,17 +238,25 @@ function workCapRule(
     } else note(row, earlyProblem(row));
   }
   const result: RuleResult = problems.length ? 'not met' : sentAfter ? 'for the maintainer' : 'met';
-  return { result, problems, stop: stop?.position ?? null };
+  const pastCap = stop && stop.total > cap ? stop.total - cap : null;
+  return { result, problems, stop: stop?.position ?? null, pastCap };
+}
+
+/** Whether the run gives a verdict: it completed, and some lookup was sent, answered or refused. */
+function measuredAnything(completed: boolean, rows: readonly PublishTimeLookupRow[]): boolean {
+  return (
+    completed &&
+    rows.some(({ sent, outcome }) => sent || outcome === 'budget' || outcome === 'times')
+  );
 }
 
 /**
- * The report on H11's target. `covered` is the members with a publish time, and `floor` the least
- * that must have one, or null for a PR that has none.
+ * The report on H11's target. `completed` is whether research did, `covered` the members with a
+ * publish time, and `floor` the least that must have one, from `publishTimeFloor`.
  */
 export async function publishTimeReport(
   recording: PublishTimeRecording,
-  covered: number,
-  floor: number | null,
+  { completed, covered, floor }: { completed: boolean; covered: number; floor: number | null },
 ): Promise<PublishTimeReport> {
   const { limits } = recording;
   const cap = limits.maxWork * limits.workScale;
@@ -230,6 +268,7 @@ export async function publishTimeReport(
   for (const { outcome } of lookups)
     if (outcome !== 'times') reasons[outcome] = (reasons[outcome] ?? 0) + 1;
   const workCap = workCapRule(lookups, cap, least, largestRefusable);
+  const measured = measuredAnything(completed, lookups);
   const nothingElse: RuleResult =
     delivered <= limits.maxTotalBytes && !reasons.timeout ? 'met' : 'not met';
   const floorRule = (): RuleResult | null => {
@@ -250,10 +289,17 @@ export async function publishTimeReport(
     share: limits.maxTotalBytes,
     delivered,
     stop: workCap.stop,
+    pastCap: workCap.pastCap,
     reasons,
     covered,
     floor,
-    rules: { workCap: workCap.result, nothingElse, floor: floorRule() },
+    rules: measured
+      ? { workCap: workCap.result, nothingElse, floor: floorRule() }
+      : {
+          workCap: 'no verdict',
+          nothingElse: 'no verdict',
+          floor: floor === null ? null : 'no verdict',
+        },
     problems: workCap.problems,
     lookups,
   };

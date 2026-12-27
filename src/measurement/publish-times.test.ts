@@ -9,6 +9,7 @@ import { atSettings } from '../../tests/support/settings.js';
 import {
   countTokens,
   createPublishTimeRecorder,
+  publishTimeFloor,
   publishTimeReport,
   type RecordedLookup,
 } from './publish-times.js';
@@ -29,7 +30,12 @@ const refused: RecordedLookup = { sent: false, outcome: 'budget', chunks: [] };
 const report = (
   lookups: RecordedLookup[],
   maxWork: number,
-  options: { maxTotalBytes?: number; covered?: number; floor?: number | null } = {},
+  options: {
+    maxTotalBytes?: number;
+    covered?: number;
+    floor?: number | null;
+    completed?: boolean;
+  } = {},
 ) =>
   publishTimeReport(
     {
@@ -37,8 +43,11 @@ const report = (
       slice: SLICE,
       lookups,
     },
-    options.covered ?? 0,
-    options.floor ?? null,
+    {
+      completed: options.completed ?? true,
+      covered: options.covered ?? 0,
+      floor: options.floor ?? null,
+    },
   );
 
 test('the third 31-unit lookup passes a cap of 80 and is the stop', async () => {
@@ -62,6 +71,7 @@ test('the third 31-unit lookup passes a cap of 80 and is the stop', async () => 
     share: 1000,
     delivered: 21,
     stop: 3,
+    pastCap: 13,
     rules: { workCap: 'met', nothingElse: 'met', floor: null },
     problems: [],
   });
@@ -84,6 +94,7 @@ test('a lookup with less than the least left before it is the stop, and must be 
   // A cap of 71 leaves 9 after two lookups; a cap of 72 leaves 10, so the third is sent.
   expect(await report([sent('times'), sent('times'), refused, refused], 71)).toMatchObject({
     stop: 3,
+    pastCap: null,
     rules: { workCap: 'met' },
   });
   expect((await report([sent('times'), sent('times'), sent('budget')], 71)).rules.workCap).toBe(
@@ -97,6 +108,7 @@ test('a lookup with less than the least left before it is the stop, and must be 
 test('a lookup that spends exactly the cap is not the stop', async () => {
   expect(await report([sent('times'), sent('times')], 62)).toMatchObject({
     stop: null,
+    pastCap: null,
     rules: { workCap: 'met' },
   });
   expect((await report([sent('times'), sent('budget')], 62)).rules.workCap).toBe('not met');
@@ -136,6 +148,42 @@ test('a lookup the reader rejects before charging is neither sent nor refused by
     stop: 4,
     rules: { workCap: 'met' },
   });
+});
+test('a lookup that gives times unsent, other than a repeat, fails rule 1', async () => {
+  // Such as one answered from a response cache, whose charge the recorder could not see.
+  const result = await report([sent('times'), { sent: false, outcome: 'times', chunks: [] }], 80);
+  expect(result.rules.workCap).toBe('not met');
+  expect(result.problems).toEqual(['lookup 2: gave times unsent']);
+  // Alone, and after the stop, too.
+  const unseen: RecordedLookup = { sent: false, outcome: 'times', chunks: [] };
+  expect((await report([unseen], 80)).rules.workCap).toBe('not met');
+  const stopped = [sent('times'), sent('times'), sent('budget'), unseen];
+  expect((await report(stopped, 80)).rules.workCap).toBe('not met');
+});
+test('a run that measured nothing gives no verdict', async () => {
+  const none = { workCap: 'no verdict', nothingElse: 'no verdict', floor: 'no verdict' };
+  const unsent = (outcome: RecordedLookup['outcome']) => ({ sent: false, outcome, chunks: [] });
+  expect((await report([], 80, { floor: 61 })).rules).toEqual(none);
+  expect((await report([], 80)).rules).toEqual({ ...none, floor: null });
+  const uncharged = [unsent('unsupported'), unsent('unknown')];
+  expect((await report(uncharged, 80, { floor: 61 })).rules).toEqual(none);
+  const stopped = [sent('times'), sent('times'), sent('budget')];
+  expect((await report(stopped, 80, { floor: 61, completed: false })).rules).toEqual(none);
+  // A first lookup refused with the whole cap left is a wrong refusal, not an empty run.
+  expect((await report([refused], 80)).rules.workCap).toBe('not met');
+});
+test("the floor applies to R1 alone, at the register's own values", () => {
+  const r1 = {
+    repository: 'andrewpucci/dependency-update-advisor',
+    pr: 276,
+    scale: 1,
+    settings: {},
+  };
+  expect(publishTimeFloor(r1)).toBe(61);
+  expect(publishTimeFloor({ ...r1, repository: 'andrewpucci/other' })).toBeNull();
+  expect(publishTimeFloor({ ...r1, pr: 277 })).toBeNull();
+  expect(publishTimeFloor({ ...r1, scale: 10 })).toBeNull();
+  expect(publishTimeFloor({ ...r1, settings: { 'limits.a.b': 1 } })).toBeNull();
 });
 test('a lookup sent after the stop fails, unless the refused chunk could leave enough for it', async () => {
   // The least, 10, is what 5 bytes charge: a refused chunk of up to 5 bytes leaves too little.
@@ -178,6 +226,10 @@ test('tokens are counted in every delivered chunk, whole or cut short', async ()
   // Cut inside a character, and malformed after four tokens: what came before still counts.
   expect(await countTokens([bytes(FOUR_TOKENS), Uint8Array.of(0xe2)], SLICE)).toBe(4);
   expect(await countTokens([bytes(FOUR_TOKENS), bytes('garbage')], SLICE)).toBe(4);
+  // An invalid byte inside a string: the object, the key's start and end, the string's start and its
+  // "a" count, and nothing from the invalid byte on. A decoder that replaced it would count on.
+  const invalid = [bytes('{"":"a'), Uint8Array.of(0xff), bytes('b"}')];
+  expect(await countTokens(invalid, SLICE)).toBe(5);
 });
 
 const DAY = '2020-01-01T00:00:00.000Z';
@@ -207,7 +259,9 @@ function recorded(
     {
       now: () => 0,
       fetch: async (url: string) => {
-        const body = bodies[decodeURIComponent(url.split('/').at(-1)!)];
+        const name = decodeURIComponent(url.split('/').at(-1)!);
+        const body = bodies[name];
+        if (name === 'fixture-refused') throw new TypeError('connection refused');
         if (body === undefined) return new Response('{}', { status: 404 });
         const all = bytes(body);
         let at = 0;
@@ -231,7 +285,11 @@ function recorded(
       source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
       evaluationTime: Date.parse('2026-01-01T00:00:00Z'),
     });
-  return { read, result: () => publishTimeReport(recorder.recording()!, 0, null) };
+  return {
+    read,
+    result: () =>
+      publishTimeReport(recorder.recording()!, { completed: true, covered: 0, floor: null }),
+  };
 }
 const BODIES = {
   'fixture-a': packument('fixture-a', 'x'),
@@ -298,6 +356,32 @@ test('a failed response is recorded with its reason, and the report names nothin
   const text = JSON.stringify(result);
   for (const secret of ['fixture', '1.0.0', 'registry', 'http', '2020-01-01'])
     expect(text).not.toContain(secret);
+});
+test('a lookup whose fetch fails is sent, and charged its read alone', async () => {
+  const run = recorded(BODIES, 16, {});
+  await run.read('fixture-refused');
+  expect((await run.result()).lookups).toMatchObject([
+    { sent: true, outcome: 'unknown', bytes: 0, tokens: 0, charge: 5 },
+  ]);
+});
+test('a repeat the reader sends again is recorded again', async () => {
+  // The result fits what the reader may retain, but not with its key, so it is not kept.
+  const kept = JSON.stringify({
+    kind: 'times',
+    url: 'https://registry.npmjs.org/fixture-a',
+    times: { '1.0.0': DAY },
+    reasons: {},
+  }).length;
+  const run = recorded(BODIES, 16, { maxRetainedBytes: kept });
+  await run.read('fixture-a');
+  await run.read('fixture-a');
+  const result = await run.result();
+  expect(result.lookups.map(({ sent: wasSent, outcome }) => [wasSent, outcome])).toEqual([
+    [true, 'budget'],
+    [true, 'budget'],
+  ]);
+  expect(result.lookups[1].charge).toBe(result.lookups[0].charge);
+  expect(result.rules.workCap).toBe('not met');
 });
 test('a run that opened no publish-time reader has no recording', async () => {
   expect(createPublishTimeRecorder().recording()).toBeNull();

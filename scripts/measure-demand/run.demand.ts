@@ -23,8 +23,9 @@
  * own estimate); a run the guard cut short is re-measured after the reset.
  * Its `publishTimes` field says whether the work cap stopped the npm publish-time reader where its
  * charge says (#523, H11 and H13): each lookup by position, with its bytes, tokens counted again
- * from what the reader took, and running total, and each of H11's rules as met, not met or for the
- * maintainer. It is null when research opened no publish-time reader.
+ * from what the reader took, and running total, and each of H11's rules as met, not met, for the
+ * maintainer, or no verdict when the run measured nothing. It is null when research opened no
+ * publish-time reader.
  * Optional: MEASURE_QUOTA_TRACE=1 adds `github.trace`, each GitHub API response's rate-limit
  * header values (resource, limit, remaining, used, reset, each a short lowercase token or digits,
  * else `invalid`) with its start order, phase at start, and status, and no URL.
@@ -92,6 +93,7 @@ import {
 } from '../../src/measurement/demand.js';
 import {
   createPublishTimeRecorder,
+  publishTimeFloor,
   publishTimeReport,
 } from '../../src/measurement/publish-times.js';
 import { reopenPullRequest } from '../../src/measurement/reopen.js';
@@ -299,16 +301,6 @@ const contextDir = fileURLToPath(new URL('../../.context/', import.meta.url));
  */
 // oxlint-disable-next-line limits/no-literal-limit -- a measured baseline the report compares with, not a limit
 const BASELINE_GITHUB_REQUESTS_PER_PR = 556;
-
-/**
- * R1, whose publish-time coverage has a floor (#523, H11): the members that had a publish time in
- * the run of 2026-11-30. No other PR has one.
- */
-const R1_REPOSITORY = 'andrewpucci/dependency-update-advisor';
-// oxlint-disable-next-line limits/no-literal-limit -- a pull request number, not a limit
-const R1_PULL = 276;
-// oxlint-disable-next-line limits/no-literal-limit -- a recorded result the report compares with, not a limit
-const R1_PUBLISH_TIME_FLOOR = 61;
 
 /** The resolved path for `variable`, which must lie under `.context/`. */
 function contextPath(variable: string, value: string): string {
@@ -521,7 +513,6 @@ async function measurePr(
   const clamped = clampsByField([...hooks.measuredClamps, ...hooks.configClamps], REGISTER);
   hooks.publishTimes = null;
   const recording = publishTimes.recording();
-  const isR1 = `${owner}/${name}` === R1_REPOSITORY && pr === R1_PULL;
   const report = {
     ...label,
     measuredAt: new Date().toISOString(),
@@ -547,11 +538,11 @@ async function measurePr(
     // Counted after the run, so the count adds nothing to the measured time.
     publishTimes:
       recording &&
-      (await publishTimeReport(
-        recording,
-        coverage.publishTime?.available ?? 0,
-        isR1 ? R1_PUBLISH_TIME_FLOOR : null,
-      )),
+      (await publishTimeReport(recording, {
+        completed,
+        covered: coverage.publishTime?.available ?? 0,
+        floor: publishTimeFloor({ repository: `${owner}/${name}`, pr, scale, settings }),
+      })),
   };
   return {
     report,

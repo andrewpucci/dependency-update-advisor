@@ -202,9 +202,13 @@ The report's `publishTimes` field checks the npm publish-time reader against
 its [charge](docs/specs/SPEC-limit-register.md#publish-time-token-charge-amendment)
 (H11 and H13). It lists each lookup by position only, with the bytes the reader
 took, the parser tokens counted again from them, and the running total. `rules`
-gives each rule as `met`, `not met` or `for the maintainer`, and `problems`
-says why `workCap` is not met. `rules.floor` is null except for R1 (PR 276 in
-this repository), whose recorded coverage it compares with.
+gives each rule as `met`, `not met`, `for the maintainer` or, when the run did
+not complete or charged no lookup, `no verdict`. `problems` says why `workCap`
+is not met. `pastCap` is how far past the cap the stopping lookup's total went:
+a figure much larger than the charge of its last chunks means the reader charges
+too little, which the rules can't show. `rules.floor` is null except for R1
+(PR 276 in this repository) with neither `MEASURE_SCALE` above 1 nor
+`MEASURE_SETTINGS`, since its recorded coverage was at the default limits.
 
 #### Corpus run
 

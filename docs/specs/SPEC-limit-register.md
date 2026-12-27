@@ -3075,9 +3075,10 @@ per-member tokens and bytes are not recorded.
   712,005 + 1,012,546.6 + 813,422.0 = 2,537,973.6 units, within the cap.
 - **What the floor assumes.** It holds for the packuments as they were on
   2026-11-30. A re-run reads live ones, which grow with every release. With
-  the recorded 61 reads and 21,072,212 bytes, their charge is at most 61 ×
-  6,781 + 1,012,546.6 + 0.03346 × 21,072,212 = 2,131,264 units, so their token
-  and byte charge could grow about 71% before they stop fitting.
+  the 62 requests and 21,072,212 bytes recorded when the 61 were covered,
+  their charge is at most 62 × 6,781 + 1,012,546.6 + 0.03346 × 21,072,212 =
+  2,138,045 units, so their token and byte charge could grow about 71% before
+  they stop fitting.
 - **Estimate.** With all 105 reads charged, the reader can read
   (`limit:research.maxWork` − 105 × 6,781) ÷ (0.3016 + 0.03346 × bytes a
   token) tokens. R1's recorded totals give 49.8 ÷ 7.8 = 6.385 bytes a token.
@@ -3111,12 +3112,18 @@ from r), it would read 96.4% at the pooled live density.
      end in `budget`; one that fails for another reason, such as a 404 or no
      matching version, is allowed, and is counted by reason. A lookup the
      reader ends unsent for a reason other than `budget`, such as an
-     unsupported target, charges nothing and is left out of this rule. If
-     there is no stop, no lookup ends in `budget`.
+     unsupported target, charges nothing and is left out of this rule. One
+     that gives times unsent fails it, since only a repeat can. If there is no
+     stop, no lookup ends in `budget`.
   2. **Nothing else stops it.** The bytes delivered over all lookups are at
      most the byte share, and no lookup ends in `timeout`.
   3. **The floor.** At least the 61 members covered on 2026-11-30 are
-     covered, as a count, since no member's identity was recorded.
+     covered, as a count, since no member's identity was recorded. The floor
+     was recorded at the register's own values, so it applies only to R1 run
+     with no `MEASURE_SCALE` above 1 and no `MEASURE_SETTINGS`.
+
+  A run that measured nothing gives no verdict on any rule: research did not
+  complete, or no lookup was sent, gave times or ended in `budget`.
 
   Two results are neither a pass nor a failure of the charge, and go to the
   maintainer with the numbers:
@@ -3195,11 +3202,15 @@ could not be checked from it. It gains a `publishTimes` report:
   memory, as they arrived, until the run ends.
 - **How it is recorded.** `scripts/measure-demand/run.demand.ts` already
   replaces `createNpmPublishTimeReader` with one that labels its fetches. That
-  wrapper also records each `read` and passes each response through unchanged.
-  Production code does not change.
+  wrapper also records each `read`, and hands the reader a copy of each
+  response with the same chunks, status, headers, `url`, `redirected` and
+  `type`. Production code does not change. The publish-time reader is given no
+  response cache (#480), so every charged lookup is a request the wrapper sees.
 - **Tokens are counted apart from the reader.** After the run, each lookup's
   kept chunks are parsed again with the reader's parser options and decode
-  slices, and every token is counted. The parser is called without its stream,
+  slices, and every token is counted. The slice is the run's own, kept when the
+  reader opens, since it follows a setting that no longer applies after the
+  run. The parser is called without its stream,
   whose teardown can drop buffered tokens when a body is cut short. The count
   never reads the reader's own total, which would make the check circular. The
   same bytes in the same slices give the same tokens, so there is no tolerance.
@@ -3211,12 +3222,13 @@ could not be checked from it. It gains a `publishTimes` report:
   the measurement makes no request of its own.
 - **The result.** The report gives the cap, the charge, the byte share and
   the total delivered, one row a lookup by position, and each of H11's rules
-  as met, not met or, for the two cases H11 names, for the maintainer. It also
-  gives the members covered beside the floor.
+  as met, not met, for the maintainer (the two cases H11 names) or no verdict.
+  It also gives how far past the cap a sent stop's total went, and the members
+  covered beside the floor.
 - **Privacy.** Positions and counts only. No name, version, URL or body is
   printed or written, and the kept chunks are dropped after the count.
 
-Two things it can't settle:
+Three things it can't settle:
 
 - A sent stop whose delivered prefix passes the cap, but which another limit
   (JSON depth, entries or retained bytes) stopped first.
@@ -3224,6 +3236,12 @@ Two things it can't settle:
   malformed JSON. The count includes the tokens of its delivered chunks after
   the failure, so it is an upper bound. The report marks such a lookup, and if
   rule 1 fails after one, the maintainer weighs it.
+- An undercharge that stays inside the stop. Rule 1 checks which lookup the
+  reader stopped in, not where in it, so a reader that charges too little and
+  still stops in that lookup meets the rule. The report's figure past the cap
+  shows it: a right reader passes the cap by about the charge of its last
+  chunks, and the maintainer weighs a larger one. It is not a rule, because the
+  chunks read ahead of the parser have no fixed count.
 
 The counting and the rules live in `src/measurement/publish-times.ts`, a pure
 module, tested in `src/measurement/publish-times.test.ts` on hand-computed
@@ -3245,6 +3263,16 @@ lookups with a charge at a scale of 1 (a read 5, a token 3, a byte 2):
   with a cap that stops it in the second packument, and meets rules 1 and 2.
   In a second, the byte share stops it first: the delivered bytes pass the
   share and the running total stays within the cap, so neither rule is met.
+- The figure past the cap is 13 at a cap of 80, and none at a cap of 71, where
+  the stop is unsent.
+- Tests also check a recount made after a run whose settings change the decode
+  slice; a lookup whose fetch fails, which is charged its read; a repeat the
+  reader sends again, which is recorded again; text that is not UTF-8, whose
+  tokens stop counting there; no verdict for an incomplete run, no lookups, or
+  only uncharged ones; and the floor at R1 alone, at the register's own values.
+  Mutations, each failing a test: the slice read after the run, whole chunks or
+  double slices decoded, a decoder that replaces invalid bytes, a lookup marked
+  sent only once its fetch resolves, and every repeat dropped.
 - A test checks the report holds no name, version, URL or body text from its
   input.
 
@@ -3372,8 +3400,8 @@ reverse any of them.
    them** (aggregates by research-order position), and the target is H11's
    rule, with today's 61 as the floor, as recommended. No per-member numbers
    are recorded from the 2026-11-30 run, so H11 states no member count; the
-   maintainer's R1 re-run owes them, with the count rule 1 gives. The second
-   revision proposes recording them for each lookup sent, not for each member:
+   maintainer's R1 re-run owes them. The second revision records them for each
+   lookup sent, not for each member:
    the target needs nothing from a refused lookup (H13).
 5. **The register entries. Decided 2026-12-12: as H12 names them,** four
    measured entries, three of them weights in whole sub-units, as recommended.
@@ -3463,8 +3491,20 @@ revision does so:
   reads, and a share at the size probed.
 
 That request was not an approval. The maintainer approved the amendment, both
-revisions and H13 included, later on 2026-12-27. The second revision has had no
-fresh-context review of its own.
+revisions and H13 included, later on 2026-12-27.
+
+A second fresh-context review, on 2026-12-27, covered the second revision and
+the R1 recorder. It found one blocking defect: the recount used the decode
+slice in force after the run, not the run's own, which can move a count by one
+token. It raised five other findings. The maintainer asked for all of them to
+be fixed the same day, with H11 and H13 amended where needed:
+
+- **H11:** no verdict for a run that measured nothing, where the floor applies,
+  the 62 requests behind the recorded bytes, and an unsent lookup that gives
+  times.
+- **H13:** the run's own slice, how far past the cap the stop went, the
+  undercharge rule 1 can't see, the copied response, and the added tests.
+- **Decision 4:** it no longer says the re-run owes a count rule 1 gives.
 
 ## Change Default Amendment
 
