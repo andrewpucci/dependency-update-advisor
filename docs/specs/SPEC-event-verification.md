@@ -69,6 +69,10 @@ their write obligations live in the [publication handoff](#publication-handoff).
 - User-approved 2026-10-12: recognize `startup_failure` as a
   completed conclusion and carry it forward like `cancelled`, so a CI run that
   never started is verified rather than reported as malformed input.
+- User-approved 2026-12-26
+  ([#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618)):
+  an advanced PR head makes the event obsolete whatever the associations list,
+  because GitHub lists the PR's current head for an older run too.
 - User-selected on 2026-10-12: a newer CI attempt on the same head may refresh
   the review; repeated delivery of an already claimed attempt must not refresh it.
   The [B1 handoff](../../tests/parity/README.md#source-observation-and-selection)
@@ -165,6 +169,8 @@ then compare against complete run/PR repository objects using ID and
 1. Require exactly one PR association in event and API run data, with the
    same PR number and base/head repository identities. Reject malformed,
    missing, empty, multiple, or conflicting associations before a PR lookup.
+   An association head SHA that differs from the run's waits for that lookup,
+   because GitHub lists the PR's current head there, even for an older run.
 2. Fetch that PR by number in the trusted consumer repository. Require the
    returned number and base repository identity to match, state `open`, and
    no merged result. Do not use the event's PR snapshot as current metadata.
@@ -177,7 +183,9 @@ then compare against complete run/PR repository objects using ID and
    may normalize to lowercase for exact full-value comparison.
 5. Require event `workflow_run.head_sha`, API run `head_sha`, both association
    head SHAs, and the current API PR `head.sha` to match. An advanced PR head
-   makes the event obsolete; do not relabel it with the new head.
+   makes the event obsolete, whatever the associations list; do not relabel it
+   with the new head. When the PR is open and its head still matches the run, an
+   association with another head is a mismatch.
 6. Do not use the privileged review job's `GITHUB_SHA`, a branch name, PR merge
    commit, or CI checkout SHA as a substitute. The reviewer trigger uses the
    default branch; repository CI may test a generated merge commit, as
@@ -433,6 +441,7 @@ must omit a binding and authorize no write.
 | Claimed/completed identity, duplicate delivery, or duplicate reviewer rerun            | `skip: duplicate`.                                                           |
 | Old attempt after a newer attempt starts, even on the same head                        | `skip: obsolete`.                                                            |
 | Advanced PR head, closed PR, or merged PR                                              | `skip: obsolete`; no replacement binding.                                    |
+| Rerun for an older commit, with the advanced PR head in the associations               | `skip: obsolete`; no replacement binding.                                    |
 | Wrong outer event, well-formed non-completion action, or non-PR source event           | `skip: ineligible`.                                                          |
 | Consistent non-Dependabot actor or PR author                                           | `skip: ineligible`.                                                          |
 | Well-formed empty or multiple PR associations                                          | `skip: ineligible`; no guessed PR lookup.                                    |

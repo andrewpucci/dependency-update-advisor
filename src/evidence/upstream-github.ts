@@ -114,13 +114,19 @@ export async function publicRepository(repository: string, reader: UpstreamReade
     'conflict',
   );
 }
+/** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
+function fullRepositoryUrl(value: unknown) {
+  const short = typeof value === 'string' ? SHORT_REPOSITORY.exec(value) : null;
+  return short ? 'https://github.com/' + short[1] : value;
+}
 export function repositoryCandidate(
   metadata: Readonly<Record<string, unknown>>,
 ): UpstreamRepository {
   const repo = metadata.repository;
   const candidates: unknown[] = [];
-  if (typeof repo === 'string') candidates.push(repo);
-  if (isPlainObject(repo)) candidates.push(repo.url);
+  if (typeof repo === 'string') candidates.push(fullRepositoryUrl(repo));
+  if (isPlainObject(repo)) candidates.push(fullRepositoryUrl(repo.url));
   if (isPlainObject(metadata.project_urls))
     for (const [key, value] of Object.entries(metadata.project_urls)) {
       if (['source', 'source code', 'repository'].includes(key.toLowerCase()))
