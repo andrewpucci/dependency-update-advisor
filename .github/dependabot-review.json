@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 1,
   "analysis": {
     "provider": "mistral",
     "model": "mistral-large-latest"
