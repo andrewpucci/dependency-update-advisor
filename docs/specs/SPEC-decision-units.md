@@ -287,7 +287,10 @@ Expose changed-member count, total units, assessed units, unresolved units,
 grouped/standalone counts, per-ecosystem coverage, and required evidence gaps.
 Assessed plus unresolved equals total units. Evidence completeness and decision
 coverage remain separate: an assessed unit can still have required evidence
-gaps, and relaxed policy cannot turn those gaps into execution success.
+gaps, and relaxed policy cannot turn those gaps into execution success. An
+upstream gap whose lookup was answered never blocked it in the first place
+([Answered Release Lookup
+Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
 Optional unchecked signals alone do not fail execution. T2/W2 decide and
 publish execution status; T5 returns facts, not write authority or success.
 
@@ -481,7 +484,7 @@ GitHub/model calls, private consumer records, or invented numeric coverage bars.
 | Complete known units plus partial/unavailable inventory, including zero changes                  | Packet-wide gaps survive and prevent a merge recommendation without a verified hold.                                                                    |
 | Packet-wide gap with C3 `merge`, a model-only `do_not_merge`, or a verified hold                 | Authoritative outcome is `decision_incomplete`, `decision_incomplete`, or `do_not_merge`; C3's summaries stay nested provenance.                        |
 | Complete empty inventory versus unavailable empty inventory                                      | Explicit empty-inventory outcome with no merge verdict versus `decision_incomplete` with the packet-wide gap; neither claims successful model analysis. |
-| Assessed unit with required gap and locally relaxed evidence rule                                | Advice follows C3; evidence gap remains for failed execution handoff.                                                                                   |
+| Assessed unit with required gap and locally relaxed evidence rule                                | Advice follows C3; evidence gap remains, and one from a failed lookup still fails the execution handoff.                                                |
 | T4 maximum packet dimensions                                                                     | No hidden slicing, new lower cap, proof explosion, or lost inventory; grouping work is bounded by accepted input.                                       |
 
 M2 must separately test raw model validation, exact unit accounting, and

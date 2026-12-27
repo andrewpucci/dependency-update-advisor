@@ -268,6 +268,15 @@ Such sources cannot establish exact target coverage or a deterministic
 range-dependent finding. Never rewrite an intermediate version to make it
 pass T4. A richer claim requires a separately reviewed schema amendment.
 
+Each researched npm or uv change also records its disposition on the upstream
+entry, worked out by `src/evidence/upstream-disposition.ts` from what each
+lookup recorded, never from reason codes (the
+[Answered Release Lookup Amendment](#answered-release-lookup-amendment), rules
+1 to 4). It is set once the registry metadata, target release, and comparison
+stages are done, and the in-range and changelog stages leave it alone. A
+disposition of `clipped`, `limited`, `unlinked`, or `none` isn't complete
+upstream coverage, but it doesn't block a successful review.
+
 For example, a target-only source uses existing T4 fields:
 
 ```ts
@@ -1158,11 +1167,16 @@ can reverse any of them in review.
 [#588](https://github.com/andrewpucci/dependency-update-advisor/pull/588),
 with all four [decisions](#decisions-for-approval) as recommended. It changes
 what complete upstream coverage means, which this spec leaves Ask first; the
-approval covers that change. The plan needs its own approval, and nothing here
-is implemented yet. The
-[Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
-was approved separately;
-the R1 live trial
+approval covers that change. It is implemented by
+[#605](https://github.com/andrewpucci/dependency-update-advisor/issues/605)
+through
+[#612](https://github.com/andrewpucci/dependency-update-advisor/issues/612).
+The no-write run of #579 that the last success criterion asks for was done on
+2026-12-26; its result is recorded in
+[#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615). The
+[Unchanged Overrides
+Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment) was approved
+separately; the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
 needs both.
 
@@ -1234,7 +1248,19 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    tag.
 
    "No notes" costs one more request than today, because the tag has to be read
-   again after a missing release.
+   again after a missing release. A comparison costs two more, because both tags
+   are read again at its end. Those reads ask GitHub again.
+
+   **A tag that moves while its notes are being read isn't noticed.** The
+   recheck after "notes" may use the answer this run already has, as today, so
+   the change can still end as `reviewed` or `clipped`. Asking GitHub again
+   would cost one more request for each package with notes, more than the
+   approved request share allows for a large group. When the excerpt is
+   shortened, the read at the end of a comparison can show that the tag moved.
+   The comparison is then `failed`, but the change still ends as `clipped`,
+   because rule 3 looks at the notes first. The maintainer approved this limit on
+   2026-12-25 and the shortened case on 2026-12-26, after the reviews of
+   [#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615).
 
 3. The target is the new version, or the old one for a removal. The first line
    that applies decides the disposition:
@@ -1303,14 +1329,17 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    verdict still limits the recommendation; by default that is
    `merge_with_followups`. No release text is attributed to an `unlinked`
    package.
-7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none`
-   can publish `success`. Its comment must not say plain "Complete": it says
-   the lookups finished, how many packages have no reviewed notes, and how many
-   had notes kept or read only in part (`clipped` and `limited`). Each such
-   package says which case applies, and its next action is to read the
-   project's own notes, not to rerun CI. For `none` it says: "No release with
-   notes under the tag names this review checks, in the repository the package
-   names." It never says the project published no notes.
+7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none` can
+   publish `success`. Its comment must not say plain "Complete": it says the
+   lookups finished, how many packages have no reviewed notes, and how many had
+   notes kept or read only in part (`clipped` and `limited`). A package with
+   versions in both groups counts once, as having no reviewed notes. If another
+   of its versions is `reviewed`, the comment says instead that the package has
+   a version with no reviewed notes. Each such package says which case applies,
+   and its next action is to read the project's own notes, not to rerun CI. For
+   `none` it says: "No release with notes under the tag names this review
+   checks, in the repository the package names." It never says the project
+   published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
@@ -1339,6 +1368,9 @@ answered ones. Approving it approves that reading, and these results of it:
   notes weren't read. Today the status would still fail.
 - **`limited` passes a comparison with parts missing**, including one whose
   file list this review couldn't fit.
+- **Notes can come from a tag that has since moved.** A tag that moves while its
+  notes are being read isn't noticed, or is noticed without failing the change
+  when the excerpt is shortened; see rule 2.
 
 Some packages will still fail on every run, because their lookup is refused
 rather than answered:
@@ -1433,6 +1465,10 @@ rather than answered:
   old version with no usable repository, and an old version without a tag each
   end by the target's own outcome.
 - A comparison with both a `limited` cause and a moved tag is `failed`.
+- When the target has no notes, its tag moving during the run gives `failed`,
+  and so does the old version's tag moving during the comparison. A target tag
+  that moves while its notes are being read doesn't, even when the notes are
+  shortened and the comparison shows the move.
 - A packet overflow in the release or comparison stage, and a revert when the
   packet is checked again, each give `failed`.
 - A target whose repository link is missing, or in a form or under a label the

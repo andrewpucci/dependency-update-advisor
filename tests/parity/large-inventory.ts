@@ -293,6 +293,7 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
       records: analysis.records,
       analysisUnavailable: analysis.analysisUnavailable,
       signalAttempts: scenario.result.attempts,
+      unavailableStages: [],
       signalBinding: scenario.result.binding,
     },
   };

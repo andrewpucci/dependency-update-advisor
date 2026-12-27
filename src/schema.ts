@@ -52,6 +52,19 @@ const REASONS = [
 export const EVIDENCE_REASONS: readonly EvidenceReason[] = REASONS;
 export type Ecosystem = (typeof ECOSYSTEMS)[number];
 export type EvidenceReason = (typeof REASONS)[number];
+/**
+ * What the upstream lookups of a change ended as (SPEC-upstream-evidence, Answered Release Lookup
+ * Amendment, rule 1). Only `failed` blocks a successful review.
+ */
+export const UPSTREAM_DISPOSITIONS = [
+  'reviewed',
+  'clipped',
+  'limited',
+  'unlinked',
+  'none',
+  'failed',
+] as const;
+export type UpstreamDisposition = (typeof UPSTREAM_DISPOSITIONS)[number];
 export type EvidenceStatus = 'available' | 'partial' | 'unavailable';
 export type DeepReadonly<T> = T extends object
   ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
@@ -78,6 +91,8 @@ export type ChangeEvidence = {
   status: EvidenceStatus;
   reasons: EvidenceReason[];
   sourceIds: string[];
+  /** Only on the upstream entry of a resolved npm or uv change; absent means `failed`. */
+  disposition?: UpstreamDisposition;
 };
 export type ActionsSide = {
   workflow: string;
@@ -816,13 +831,21 @@ function evidence(value: unknown, ecosystem: Ecosystem): Record<string, ChangeEv
   const r = object(value, required, OPTIONAL_SIGNALS, 'changes');
   return Object.fromEntries(
     Object.entries(r).map(([key, value]) => {
-      const v = object(value, ['status', 'reasons', 'sourceIds'], [], 'changes');
+      const decided = key === 'upstream' && ecosystem !== 'actions' ? ['disposition'] : [];
+      const v = object(value, ['status', 'reasons', 'sourceIds'], decided, 'changes');
       const status = choice(v.status, ['available', 'partial', 'unavailable'], 'changes');
       const limits = reasons(v.reasons, 'changes'),
         sourceIds = ids(v.sourceIds, 'changes');
       requireValue((status === 'available') === (limits.length === 0), 'changes', 'coverage');
       requireValue(status !== 'available' || sourceIds.length > 0, 'changes', 'coverage');
-      return [key, { status, reasons: limits, sourceIds }];
+      if (!Object.hasOwn(v, 'disposition')) return [key, { status, reasons: limits, sourceIds }];
+      const disposition = choice(v.disposition, UPSTREAM_DISPOSITIONS, 'changes');
+      requireValue(
+        (status === 'available') === (disposition === 'reviewed'),
+        'changes',
+        'coverage',
+      );
+      return [key, { status, reasons: limits, sourceIds, disposition }];
     }),
   );
 }

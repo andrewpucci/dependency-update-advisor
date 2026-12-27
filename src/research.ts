@@ -56,7 +56,19 @@ type UpstreamStageDependencies = StageDependencies & {
   githubToken: boolean;
   existence: TagExistenceMap;
 };
-type Fail = (stage: ResearchStage, reason: EvidenceReason, limit?: string | null) => void;
+type Fail = (
+  stage: ResearchStage,
+  reason: EvidenceReason,
+  limit?: string | null,
+  everyChangeDecided?: true,
+) => void;
+/** A stage whose research could not be established. */
+export type UnavailableStage = Readonly<{
+  stage: ResearchStage;
+  reason: EvidenceReason;
+  /** Only an upstream stop: every change's upstream lookups were already decided. */
+  everyChangeDecided?: true;
+}>;
 export type ResearchStage = 'upstream' | 'advisories' | 'signals' | 'revalidation';
 /** A stage boundary reported to an optional observer; carries no request data. */
 export type ResearchObservation =
@@ -105,7 +117,7 @@ export type ResearchResult =
       kind: 'ready';
       packet: Packet;
       /** Stages whose research could not be established; their evidence stays as collected. */
-      unavailable: readonly Readonly<{ stage: ResearchStage; reason: EvidenceReason }>[];
+      unavailable: readonly UnavailableStage[];
       upstreamAttempts: readonly UpstreamAttempt[];
       signalAttempts: readonly SignalAttempt[];
     }>
@@ -290,7 +302,8 @@ async function enrichUpstreamStage(
   progress.publicIdentities = upstream.publicIdentities;
   progress.actionVersions = upstream.actionVersions;
   progress.upstreamAttempts = upstream.attempts;
-  if (upstream.stopped) fail('upstream', upstream.stopped, opened.reader.stopLimit?.());
+  if (upstream.stopped)
+    fail('upstream', upstream.stopped, opened.reader.stopLimit?.(), upstream.everyChangeDecided);
 }
 
 async function enrichAdvisoryStage(
@@ -426,7 +439,7 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     githubToken: input.githubToken === true,
     existence: new Map() as TagExistenceMap,
   };
-  const unavailable: { stage: ResearchStage; reason: EvidenceReason }[] = [];
+  const unavailable: UnavailableStage[] = [];
   const stopLimits = new Map<ResearchStage, string>();
   const readers: Reader[] = [];
   const observe = (observation: ResearchObservation) => {
@@ -466,8 +479,8 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
       upstreamAttempts: [],
       signalAttempts: [],
     };
-    const fail: Fail = (stage, reason, limit) => {
-      unavailable.push({ stage, reason });
+    const fail: Fail = (stage, reason, limit, everyChangeDecided) => {
+      unavailable.push({ stage, reason, ...(everyChangeDecided ? { everyChangeDecided } : {}) });
       if (limit) stopLimits.set(stage, limit);
       markStage(progress, stage, reason);
     };

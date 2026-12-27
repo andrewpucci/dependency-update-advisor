@@ -30,8 +30,8 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its success case waits on its sub-issues, which build the approved amendments
-marked in the [capability map](docs/specs/README.md).
+R1's caller and config carry every amendment its success case waited on. One
+rejected model reply can still fail a review of a large PR; rerun CI then.
 A local R1 measurement or replay accepts each change before any re-pin (waived
 2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
 Adoption, parity, and cutover remain separate gates.

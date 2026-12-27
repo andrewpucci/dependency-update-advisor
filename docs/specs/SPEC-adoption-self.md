@@ -36,11 +36,12 @@ GitHub App token.
   Ask-first change that reopens that review.
 - No `policy` section: shared default verdict rules apply, recorded as the
   explicit policy choice. `context.sourceRoots` stays `["src"]`.
-- `limits.coverage.packetChanges` is raised above the default of
-  `limit:packet.changes` (user decision 2026-12-21, #288); the value is in
-  `.github/dependabot-review.json`. The default rejected grouped Dependabot PR
-  #579, whose 131 changes a local no-write run reviewed within the default
-  `limit:analysis.maxCalls`. Every other limit stays at its register default.
+- No `limits` section: every limit stays at its register default. The user
+  raised `limits.coverage.packetChanges` on 2026-12-21 (#288), because the
+  default then rejected grouped Dependabot PR #579 and its 131 changes. The
+  [change default amendment](SPEC-limit-register.md#change-default-amendment)
+  raised the default enough for #579, so the user removed the setting on
+  2026-12-26, with the re-pin that brings in that default.
 - The Dependabot schedule and ecosystems already in `.github/dependabot.yml`
   are retained: npm and GitHub Actions, both at `/`, weekly on Tuesday at 09:00
   America/Los_Angeles. R1 reviews and records the rationale and changes no value.
@@ -97,9 +98,16 @@ GitHub App token.
    passing `main` revision that merges the
    [comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment)
    (PR #586), so the App token can comment on a pull request. That re-pin gives
-   the App token `Pull requests: write`, which R1's App accepted first. No
-   re-pin changes the caller's permissions, secrets, or trigger, and no other
-   re-pin adds to the App token's permissions.
+   the App token `Pull requests: write`, which R1's App accepted first. It
+   was then re-pinned to `d80c9c05b1fa4a943987fe9d5f8b34770dabc2a0`, the
+   passing `main` revision that merges the last of the amendments the live
+   trial's success case waited on (PRs #613, #614, and #615), after two local
+   no-write runs of #579 on the same code
+   ([#583 record](https://github.com/andrewpucci/dependency-update-advisor/issues/583#issuecomment-8109134283)).
+   One ended `complete` and the other `incomplete-evidence`, with a batch of
+   updates left unassessed. No re-pin changes the caller's permissions,
+   secrets, or trigger, and only the comment permission re-pin adds to the App
+   token's permissions.
 
 ## Commands
 
@@ -140,7 +148,7 @@ Keep the caller declarative: full-SHA `uses`, explicit minimum `permissions`,
 three mapped secrets, no checkout, artifact, or cache, and no expression in
 `ci_workflow`.
 
-The live config adds the `limits.coverage.packetChanges` decision above.
+The live config is:
 
 ```json
 {

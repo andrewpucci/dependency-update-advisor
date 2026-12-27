@@ -587,11 +587,16 @@ test('a byte share at the joint maximum of the earlier change default fails with
   const fall = 106_486_848 - register.get(joint)!.value;
   expect(fall).toBeGreaterThan(0);
   expect(parseReviewConfig(document({ [changes]: 128, [share]: current })).ok).toBe(true);
-  for (const over of [1, fall]) {
+  // At the old maximum the packet falls below its floor at 128 changes, which is reported first
+  // since the upstream disposition joined the floor (#607).
+  for (const [over, bound] of [
+    [1, joint],
+    [fall, 'packet.changesMax'],
+  ] as const) {
     const failed = parseReviewConfig(document({ [changes]: 128, [share]: current + over }));
     expect(failed, String(over)).toMatchObject({
       ok: false,
-      error: { category: 'limits', bound: joint },
+      error: { category: 'limits', bound },
     });
     expect(JSON.stringify(failed)).toContain(share);
   }

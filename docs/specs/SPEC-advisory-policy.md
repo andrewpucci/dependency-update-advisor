@@ -334,7 +334,11 @@ may be stricter than its ceiling, never more permissive.
    publication failure into success. An assessed evidence gap may have
    locally relaxed advice while still requiring failed execution status
    under the shared-review contract. An unchecked signal alone does not
-   require failed execution status.
+   require failed execution status. Neither does an upstream gap whose lookup
+   was answered ([Answered Release Lookup
+   Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
+   It still triggers `incompleteEvidence`; only a failed lookup is evidence
+   that policy can't turn into success.
 6. Expose policy ceilings, findings, unchecked signals, and unresolved-unit
    information for downstream consumers; do not infer GitHub execution
    success from them. Local contract tests cover this handoff. Provider

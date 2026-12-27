@@ -10,6 +10,7 @@ import {
   type DecisionUnit,
 } from '../units.js';
 import { limit, replyBytesFor } from '../limits.js';
+import type { UpstreamDisposition } from '../schema.js';
 import type { Finding, PolicyEvaluation, RuleTrace } from '../policy.js';
 import type {
   AnalysisLimits,
@@ -300,11 +301,12 @@ const ids = (entries: readonly Alias<unknown>[], values: readonly string[]) =>
 function wireSide<T extends Readonly<{ sourceId: string }>>(side: T | null, maps: Aliases) {
   return side && { ...side, sourceId: aliasFor(maps.sources, side.sourceId) };
 }
-function wireEvidence<T extends Readonly<{ sourceIds: readonly string[] }>>(
-  entry: T,
-  maps: Aliases,
-) {
-  return { ...entry, sourceIds: ids(maps.sources, entry.sourceIds) };
+// The upstream disposition decides the status and the comment, so the model is not shown it.
+function wireEvidence<
+  T extends Readonly<{ sourceIds: readonly string[]; disposition?: UpstreamDisposition }>,
+>(entry: T, maps: Aliases) {
+  const { disposition: _disposition, ...shown } = entry;
+  return { ...shown, sourceIds: ids(maps.sources, entry.sourceIds) };
 }
 function wireChange(change: Packet['changes'][number], alias: string, maps: Aliases) {
   return {

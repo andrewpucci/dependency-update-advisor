@@ -139,7 +139,11 @@ Never load the action from a moving branch or from a PR checkout.
    `pending` while a current-head review is running, `success` only after a
    complete current-head result is recorded, and `failure` when config,
    credentials, model analysis, required evidence, or publication leaves the
-   review unavailable or incomplete. A current but incomplete comment may
+   review unavailable or incomplete. An upstream lookup that was answered but
+   found no usable notes doesn't make required evidence incomplete here; a
+   failed one does ([Answered Release Lookup
+   Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
+   A current but incomplete comment may
    still be published alongside the failed status. The status description
    and target URL point to the run and state, when applicable, that an older
    managed comment is stale. Re-read the PR head immediately

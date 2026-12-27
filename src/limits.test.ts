@@ -1680,7 +1680,7 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
     // 66,951 before the publish-time share left the retained state (#480), and 66,975 before the
     // runtime baseline was re-measured (2026-11-30), and 66,765 before G1 counted the watch response
     // and a comment-list response in the heap (#282), and 66,679 at a change default of 128 (#583).
-    ['analysis.completionTokens', 'analysis.completionTokensMax', 65_238],
+    ['analysis.completionTokens', 'analysis.completionTokensMax', 65_237],
   ];
   for (const [id, maximum, value] of cases) {
     expect(limitEntry(id).configurable, id).toMatchObject({ maximum });
@@ -1723,8 +1723,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // baseline re-measured on 2026-11-30 takes 648,918 (from 107,489,374). The workflow parse peak
   // confirmed by 20 runs on the CI runner (2026-12-13) takes 48,235 (from 106,840,456). G1's
   // supersession watch response and comment-list response (#282) take 305,373 (from 106,792,221).
-  // The change default of 160 (#583) takes 4,549,348 (from 106,486,848).
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(101_937_500);
+  // The change default of 160 (#583) takes 4,549,348 (from 106,486,848). The upstream disposition
+  // in the floor packet (#607) takes 2,140 (from 101,937,500).
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(101_935_360);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);
