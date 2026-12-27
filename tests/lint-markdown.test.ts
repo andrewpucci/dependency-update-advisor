@@ -123,6 +123,23 @@ test(
 );
 
 test(
+  'fails for an unknown rule option',
+  () => {
+    const config = JSON.parse(readFileSync(join(fixture, '.markdownlint.json'), 'utf8'));
+    write({
+      '.markdownlint.json': JSON.stringify({ ...config, MD024: { sibling_only: false } }),
+      'README.md': '# Title\n',
+    });
+
+    const result = lint();
+
+    expect(result.status).toBe(2);
+    expect(result.stdout + result.stderr).toContain('sibling-only');
+  },
+  testTimeout,
+);
+
+test(
   'reports a planted error for every enabled rule',
   () => {
     // Written out, not read from the config: a dropped or misspelled rule is otherwise silent.

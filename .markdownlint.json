@@ -3,16 +3,21 @@
   "MD001": true,
   "MD013": {
     "tables": false,
-    "code_blocks": false
+    "code_blocks": false,
+    "ignore_link_urls": false
   },
-  "MD024": true,
+  "MD024": {
+    "siblings_only": false
+  },
   "MD025": true,
   "MD036": true,
   "MD040": true,
   "MD041": true,
   "MD042": true,
   "MD045": true,
-  "MD051": true,
+  "MD051": {
+    "ignore_case": false
+  },
   "MD052": true,
   "MD056": true,
   "MD059": true
