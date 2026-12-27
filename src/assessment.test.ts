@@ -537,3 +537,194 @@ test('the closed reason list is exactly the vocabulary the spec names', () => {
   expect(modelUnavailableReason('call_budget')).toBe('call_budget');
   expect(modelUnavailableReason('http')).toBe('unknown');
 });
+
+// Rejected-reply retry (#622), end to end through the real M1 validator and T5 coverage.
+type Batch = Parameters<typeof analyzeMistralBatch>[0];
+type Document = ReturnType<typeof import('../tests/parity/analysis.js').analysisDocument>;
+type Analysis = Extract<
+  Awaited<ReturnType<typeof batchesModule.analyzeDecisionUnits>>,
+  { ok: true }
+>;
+type Reply = 'valid' | 'json' | 'schema' | 'reference' | 'policy' | 'envelope' | 'http-server';
+
+/** Cites one upstream source in the first row that has one, on the side it covers or the other. */
+async function citing(batch: Batch, document: Document, wrongSide: boolean) {
+  const { preparedSnapshot } = await import('./analysis/contract.js');
+  const snapshot = preparedSnapshot(batch)!;
+  for (const unit of snapshot.units)
+    for (const member of snapshot.members.filter(({ id }) => unit.value.memberIds.includes(id)))
+      for (const source of snapshot.sources) {
+        const { provenance } = source.value;
+        if (provenance.kind !== 'upstream') continue;
+        if (!member.value.evidence.upstream.sourceIds.includes(source.id)) continue;
+        const sides = provenance.subjects.filter((subject) => subject.memberId === member.id);
+        if (sides.length !== 1) continue;
+        const other = sides[0].side === 'head' ? 'base' : 'head';
+        document.assessments
+          .find((row) => row.unitId === unit.alias)!
+          .reason.references.push({
+            kind: 'source',
+            sourceId: source.alias,
+            memberId: member.alias,
+            side: wrongSide ? other : sides[0].side,
+            category: 'upstream',
+          });
+        return document;
+      }
+  throw new Error('fixture has no one-sided upstream source');
+}
+
+/** Builds the reply M1 settles as `reply`; every one but the HTTP failure is a complete reply. */
+async function replyFor(reply: Reply, batch: Batch): Promise<Response> {
+  const { analysisDocument } = await import('../tests/parity/analysis.js');
+  if (reply === 'http-server') return new Response('{}', { status: 503 });
+  const document = await citing(batch, analysisDocument(batch), reply === 'reference');
+  if (reply === 'schema') delete (document.assessments[0] as { reason?: unknown }).reason;
+  // Follow-ups that do not match the verdict.
+  if (reply === 'policy') {
+    const row = document.assessments[0];
+    row.followups = row.followups.length
+      ? []
+      : [{ description: 'An unexpected follow-up.', blocking: false, references: [] }];
+  }
+  return Response.json({
+    choices: [
+      {
+        index: 0,
+        finish_reason: reply === 'envelope' ? 'model_length' : 'stop',
+        message: {
+          role: 'assistant',
+          content: reply === 'json' ? 'not json' : JSON.stringify(document),
+        },
+      },
+    ],
+  });
+}
+
+/** Two batches of a PR that can be `complete`; the first gets `replies` in turn, the other is valid. */
+async function assessReplies(replies: readonly Reply[], settings?: Record<string, number>) {
+  const { analysisScenario } = await import('../tests/parity/analysis.js');
+  const { atSettings } = await import('../tests/support/settings.js');
+  const { scenario, input } = await analysisScenario({
+    inventory: { children: 12, anchorUnchanged: true },
+    ...(settings ? { settings } : {}),
+  });
+  if (!scenario.packet.ok) throw new Error('fixture packet');
+  const packet = scenario.packet.packet;
+  const calls: number[] = [];
+  const run = () =>
+    reviewPacket({
+      packet,
+      config: input.config,
+      apiKey: sentinel,
+      unavailableStages: [],
+      evaluatedAt: input.evaluatedAt,
+      deadlineMs: 700_000,
+      signalAttempts: scenario.result.attempts,
+      model: {
+        now: () => 0,
+        analyze: ((batch: Batch, options: Parameters<typeof analyzeMistralBatch>[1]) => {
+          const first = input.unitIds.indexOf(batch.unitIds[0]);
+          const attempt = calls.filter((call) => call === first).length;
+          calls.push(first);
+          return analyzeMistralBatch(batch, options, {
+            now: () => 0,
+            fetch: () => replyFor(first === 0 ? (replies[attempt] ?? 'valid') : 'valid', batch),
+          });
+        }) as typeof analyzeMistralBatch,
+      },
+    });
+  vi.mocked(batchesModule.analyzeDecisionUnits).mockClear();
+  const result = await (settings
+    ? atSettings(settings, run, { analysis: { provider: 'mistral', model: 'synthetic-model' } })
+    : run());
+  const analysis = await vi.mocked(batchesModule.analyzeDecisionUnits).mock.results[0].value;
+  if (!analysis.ok) throw new Error('fixture failed');
+  // Batch ids cover the run's settings, so runs at different settings compare without them.
+  const records = (analysis as Analysis).records.map(({ batchId, ...record }) => {
+    expect(batchId).not.toBeNull();
+    return record;
+  });
+  expect(records.map((record) => record.unitId)).toEqual(input.unitIds);
+  return { result, calls, records, unitIds: input.unitIds };
+}
+
+test('a reply rejected for one wrong-side citation recovers, and the review is complete', async () => {
+  const { result, calls, records, unitIds } = await assessReplies(['reference', 'valid']);
+  expect(calls).toEqual([0, 8, 0]);
+  expect(unitIds.length).toBeGreaterThan(8);
+  expect(records.every((record) => record.state.state === 'assessed')).toBe(true);
+  expect(result.kind).toBe('complete');
+  expect(result.body).toContain('Required evidence: Complete.');
+  expect(result.analysisTiming).toEqual(timingOf('reference', 'validated', 'validated'));
+});
+
+const RETRIED = ['json', 'schema', 'reference', 'policy'];
+const REPLIES = [...RETRIED, 'envelope', 'http-server'] as Reply[];
+test.each(REPLIES)(
+  'after a first reply that ended as %s, only a validated second reply assesses its units',
+  async (first) => {
+    // A cap of two calls leaves none for a retry, so these are the records without this feature.
+    const without = await assessReplies([first], { 'limits.analysis.maxCalls': 2 });
+    expect(without.calls).toEqual([0, 8]);
+    for (const second of ['valid', ...REPLIES] as Reply[]) {
+      const { result, calls, records } = await assessReplies([first, second]);
+      const recovered = RETRIED.includes(first) && second === 'valid';
+      expect(calls).toEqual(RETRIED.includes(first) ? [0, 8, 0] : [0, 8]);
+      expect(result.kind).toBe(recovered ? 'complete' : 'incomplete-evidence');
+      expect(records.slice(8)).toEqual(without.records.slice(8));
+      if (recovered)
+        expect(records.every((record) => record.state.state === 'assessed')).toBe(true);
+      else expect(records.slice(0, 8)).toEqual(without.records.slice(0, 8));
+    }
+    expect(without.records.slice(0, 8).every((record) => record.category === first)).toBe(true);
+  },
+);
+
+test('a valid retry that explains one of two holds leaves the other visible', async () => {
+  const { analysisDocument, analysisScenario } = await import('../tests/parity/analysis.js');
+  const { scenario, input } = await analysisScenario({ mode: 'malware-twice' });
+  if (!scenario.packet.ok) throw new Error('fixture packet');
+  let calls = 0;
+  const result = await reviewPacket({
+    packet: scenario.packet.packet,
+    config: input.config,
+    apiKey: sentinel,
+    unavailableStages: [],
+    evaluatedAt: input.evaluatedAt,
+    deadlineMs: 700_000,
+    signalAttempts: scenario.result.attempts,
+    model: {
+      now: () => 0,
+      analyze: ((batch: Batch, options: Parameters<typeof analyzeMistralBatch>[1]) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async () => {
+            const document = analysisDocument(batch);
+            const blockers = document.assessments.flatMap((row) => row.blockers);
+            expect(blockers).toHaveLength(1);
+            return Response.json({
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: {
+                    role: 'assistant',
+                    content: calls++ ? JSON.stringify(document) : 'not json',
+                  },
+                },
+              ],
+            });
+          },
+        })) as typeof analyzeMistralBatch,
+    },
+  });
+  expect(calls).toBe(2);
+  expect(result.analysisTiming?.callOutcomes).toEqual(['json', 'validated']);
+  // Both holds are listed as reasons not to merge; the model explained only one of them.
+  const reasons = result.body!.split('## Reasons not to merge')[1].split('\n## ')[0];
+  expect(reasons).toContain('GHSA-mmmm-nnnn-pppp');
+  expect(reasons).toContain('GHSA-qqqq-rrrr-vvvv');
+  expect(reasons.match(/Impact: this finding requires a hold\./g)).toHaveLength(1);
+  expect(reasons.match(/Impact: The proposed change needs remediation\./g)).toHaveLength(1);
+});
