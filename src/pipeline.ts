@@ -19,7 +19,7 @@ import {
   type RepositoryIdentity,
   type ReviewBinding,
 } from './event.js';
-import type { DiagnosticDetail } from './diagnostics.js';
+import type { Diagnostics, DiagnosticsOf } from './diagnostics.js';
 import { createReviewHandoff, type RehearsalSink, type ReviewHandoff } from './handoff.js';
 import { guardedFetch, withTokenFlag, type TokenFetch } from './adapters.js';
 import { limit } from './limits.js';
@@ -129,30 +129,15 @@ export type PipelineResult =
   /** The no-write sink failed after a valid handoff was built; it is not publishable. */
   | Readonly<{ kind: 'failed'; outcome: 'internal-failure'; stage: 'handoff' }>
   | (HandedOff &
-      Readonly<{
-        outcome: Exclude<ReviewOutcomeKind, 'model-unavailable' | 'internal-failure' | 'stale'>;
-        cause?: never;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
+      {
+        [K in Exclude<ReviewOutcomeKind, 'stale'>]: Readonly<{ outcome: K; cause?: never }> &
+          DiagnosticsOf<K>;
+      }[Exclude<ReviewOutcomeKind, 'stale'>])
   /** Why the run stopped as obsolete (G1 requirement 14 maps it by cause). */
   | (HandedOff &
-      Readonly<{
-        outcome: 'stale';
-        cause: PublicationObsoleteCause;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
-  | (HandedOff &
-      Readonly<{
-        outcome: 'internal-failure';
-        modelUnavailableReason?: never;
-        /** Why the assessment stage failed; present only for that fixed stage. */
-        assessmentFailureReason?: AssessmentFailureReason;
-      }>)
-  /** Why no model verdict exists; every `model-unavailable` hand-off states one. */
-  | (HandedOff &
-      Readonly<{ outcome: 'model-unavailable'; modelUnavailableReason: ModelUnavailableReason }>);
+      Readonly<{ outcome: 'stale'; cause: PublicationObsoleteCause }> &
+      DiagnosticsOf<'stale'>);
+/** Its `diagnostics` say why the review ended as it did and how its model calls went. */
 type HandedOff = Readonly<{
   kind: 'handed-off';
   /** What the pre-config step found, present only when one ran. */
@@ -171,12 +156,6 @@ type HandedOff = Readonly<{
    */
   summary?: string;
   recorded: boolean;
-  /** Which freshness check failed and why; present only for a `freshness` internal failure. */
-  detail?: FreshnessDetail;
-  /** Why the assessment stage failed; present only for that fixed stage. */
-  assessmentFailureReason?: AssessmentFailureReason;
-  /** M2's fixed diagnostics, present only after it returned an `ok` result. */
-  analysisTiming?: AnalysisTiming;
 }>;
 
 type OutcomeDetail = Readonly<{
@@ -499,52 +478,50 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   }
 }
 
-/** Records the handoff in the no-write sink and reports it, with the detail only its kind keeps. */
+/** Records the handoff in the no-write sink and reports it, with the outcome's own diagnostics. */
 function handedOff(
   sink: PipelineInput['sink'],
   outcome: Outcome,
   handoff: ReviewHandoff,
   staleCause: PublicationObsoleteCause | undefined,
 ): PipelineResult {
-  const freshness = outcome.kind === 'internal-failure' ? outcome.freshness : undefined;
-  const recordDetail: DiagnosticDetail | undefined = freshness
-    ? { owner: 'freshness', ...freshness }
-    : outcome.kind === 'internal-failure' && outcome.stage === 'assessment'
-      ? { owner: 'assessment', reason: outcome.assessmentFailureReason }
-      : outcome.kind === 'model-unavailable'
-        ? { owner: 'model-unavailable', reason: outcome.modelUnavailableReason }
-        : undefined;
-  const handed = {
+  const handed = <D extends Diagnostics>(diagnostics: D) => ({
     kind: 'handed-off' as const,
     handoff,
     body: outcome.body,
     ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
-    recorded: sink.record(handoff, {
-      ...(recordDetail ? { detail: recordDetail } : {}),
-      ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
-    }),
-    ...(freshness ? { detail: freshness } : {}),
-    ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
-  };
+    recorded: sink.record(handoff, diagnostics),
+    diagnostics,
+  });
+  const timing = outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {};
   if (outcome.kind === 'model-unavailable')
     return {
-      ...handed,
+      ...handed({
+        detail: { owner: 'model-unavailable', reason: outcome.modelUnavailableReason },
+        ...timing,
+      }),
       outcome: outcome.kind,
-      modelUnavailableReason: outcome.modelUnavailableReason,
     };
-  if (outcome.kind === 'internal-failure')
-    return outcome.stage === 'assessment'
-      ? {
-          ...handed,
-          outcome: outcome.kind,
-          assessmentFailureReason: outcome.assessmentFailureReason,
-        }
-      : { ...handed, outcome: outcome.kind };
+  if (outcome.kind === 'internal-failure' && outcome.stage === 'assessment')
+    return {
+      ...handed({
+        detail: { owner: 'assessment', reason: outcome.assessmentFailureReason },
+        ...timing,
+      }),
+      outcome: outcome.kind,
+    };
+  if (outcome.kind === 'internal-failure' && outcome.stage === 'freshness')
+    return {
+      ...handed({ detail: { owner: 'freshness', ...outcome.freshness }, ...timing }),
+      outcome: outcome.kind,
+    };
+  const { diagnostics, ...bare } = handed(timing);
+  const rest = outcome.analysisTiming ? { ...bare, diagnostics } : bare;
   if (outcome.kind === 'stale')
     // A stale outcome has its cause by now: a check named it, or the final check did. Were it ever
     // missing, `lost` fails the job rather than passing it.
-    return { ...handed, outcome: outcome.kind, cause: staleCause ?? 'lost' };
-  return { ...handed, outcome: outcome.kind };
+    return { ...rest, outcome: outcome.kind, cause: staleCause ?? 'lost' };
+  return { ...rest, outcome: outcome.kind };
 }
 
 /** Turns the assessment result into the attempt's outcome, keeping the optional-evidence drops. */

@@ -1,4 +1,5 @@
 import type { ReplayAnswer } from './claims.js';
+import { detailText } from './diagnostics.js';
 import type { ObsoleteCause } from './event.js';
 import { EXIT_CODE } from './format.js';
 import { limit } from './limits.js';
@@ -108,23 +109,17 @@ function notAccepted(outcomes: AnalysisTiming['callOutcomes']): string {
  * an outcome that has none of its own, as only an internal failure does.
  */
 export function outcomeText(review: PipelineHandoff, failedAt?: 'comment' | 'summary'): string {
-  if (review.handoff.kind !== 'internal-failure') {
-    const reason =
-      review.outcome === 'model-unavailable' ? ` (${review.modelUnavailableReason})` : '';
-    return `${review.outcome}${reason}${failedAt ? ` at ${failedAt}` : ''}`;
-  }
-  const detail =
-    review.handoff.stage === 'assessment' && review.assessmentFailureReason
-      ? ` (${review.assessmentFailureReason})`
-      : review.detail
-        ? ` (${review.detail.field} ${review.detail.reason})`
-        : '';
-  return `internal-failure at ${review.handoff.stage}${detail}`;
+  const detail = review.diagnostics?.detail;
+  const why = detail ? ` (${detailText(detail)})` : '';
+  if (review.handoff.kind === 'internal-failure')
+    return `internal-failure at ${review.handoff.stage}${why}`;
+  return `${review.outcome}${why}${failedAt ? ` at ${failedAt}` : ''}`;
 }
 
 /** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
 export function timingText(review: PipelineHandoff): string {
-  return review.analysisTiming ? `; ${analysisTimingLine(review.analysisTiming)}` : '';
+  const timing = review.diagnostics?.analysisTiming;
+  return timing ? `; ${analysisTimingLine(timing)}` : '';
 }
 
 function recordedLine(recorded: RecordedFacts): string {

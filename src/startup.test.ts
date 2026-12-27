@@ -841,7 +841,7 @@ test.each([
     async (input) =>
       ({
         ...(await realRunReview(input)),
-        analysisTiming,
+        diagnostics: { analysisTiming },
       }) as never,
   );
   const { stderr, code } = await start(liveGithub());

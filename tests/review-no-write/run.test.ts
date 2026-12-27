@@ -277,7 +277,7 @@ test.each<[string, Record<string, unknown>, string, string[]]>([
     {
       outcome: 'internal-failure',
       handoff: { stage: 'freshness', gaps: [] },
-      detail: { field: 'run', reason: 'budget' },
+      diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'budget' } },
     },
     'internal-failure (freshness; run budget)',
     ['freshness', 'run budget'],
@@ -287,7 +287,7 @@ test.each<[string, Record<string, unknown>, string, string[]]>([
     {
       outcome: 'internal-failure',
       handoff: { stage: 'assessment', gaps: [] },
-      assessmentFailureReason: 'render-rejected',
+      diagnostics: { detail: { owner: 'assessment', reason: 'render-rejected' } },
     },
     'internal-failure (assessment; render-rejected)',
     ['assessment', 'render-rejected'],
@@ -297,7 +297,7 @@ test.each<[string, Record<string, unknown>, string, string[]]>([
     {
       outcome: 'model-unavailable',
       handoff: { gaps: [] },
-      modelUnavailableReason: 'http-auth',
+      diagnostics: { detail: { owner: 'model-unavailable', reason: 'http-auth' } },
     },
     'model-unavailable (http-auth)',
     ['http-auth'],
@@ -316,7 +316,7 @@ test.each<[string, Record<string, unknown>, string, string[]]>([
     retryCalls: 0,
     maxSplitDepth: 0,
   };
-  pipeline.add = { ...add, analysisTiming };
+  pipeline.add = { ...add, diagnostics: { ...(add.diagnostics as object), analysisTiming } };
   const { code, output } = await start();
   expect(code).toBe(EXIT.notPassed);
   expect(output).toContain(`NOT PASSED: ${printed}`);
