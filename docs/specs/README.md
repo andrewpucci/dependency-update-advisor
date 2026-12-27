@@ -402,8 +402,8 @@ By convention, specs are value-free: they cite a register entry as
   whole millionths of a work unit, against the same cap.
   A [change default amendment](SPEC-limit-register.md#change-default-amendment)
   ([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583))
-  is implemented (#602, #603, #604), except its live run and release notes,
-  which come with the R1 re-pin: it raises the default of
+  is implemented (#602, #603, #604), with its no-write run recorded on #583
+  and its release notes in the R1 re-pin PR: it raises the default of
   `limits.coverage.packetChanges` to the largest round value the current
   guarantees allow (one opt-in source-context case aside), with the JSON entry
   cap whose reason scales by it, so grouped Dependabot PRs such as PR #579
@@ -483,7 +483,8 @@ By convention, specs are value-free: they cite a register entry as
   caller was re-pinned to the Task 15 merge for the live trial
   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
   which also closes #282, and then to the merge that lets the App token
-  comment on a pull request (#586). Supporting contract
+  comment on a pull request (#586), and then to the merge that completes the
+  amendments the trial's success case waited on (#615). Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the
