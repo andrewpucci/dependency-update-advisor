@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { analysisDocument, analysisScenario } from '../../tests/parity/analysis.js';
-import { analyzeMistralBatch } from './mistral.js';
+import { analyzeMistralBatch, type MistralResult } from './mistral.js';
 import { analyzeDecisionUnits } from './batches.js';
 import { limit, runLimits, withRunLimits } from '../limits.js';
 import { configRegister, parseReviewConfig, type ReviewConfig } from '../config.js';
@@ -810,6 +810,96 @@ test.each([
   },
 );
 
+type Batch = Parameters<typeof analyzeMistralBatch>[0];
+type Analyze = typeof analyzeMistralBatch;
+/** A bound result M1 could return for a dispatched call, with the category the caller picks. */
+const failed = (batch: Batch, category: string) =>
+  ({
+    kind: 'failed',
+    category,
+    attempted: true,
+    batchId: batch.batchId,
+    unitIds: batch.unitIds,
+  }) as unknown as MistralResult;
+/** The real M1 on an injected reply. */
+const answered = (
+  batch: Batch,
+  options: Parameters<Analyze>[1],
+  response = validatedReply(batch),
+) => analyzeMistralBatch(batch, options, { now: () => 0, fetch: async () => response });
+const truncatedReply = () =>
+  Response.json({
+    choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: '{}' } }],
+  });
+
+test.each([['forward'], ['reverse']])(
+  'names how each dispatched call ended, in wave order, when calls complete in %s order',
+  async (order) => {
+    const input = await inventoryOf(56);
+    const first = input.inventory.units.map((unit) => unit.id);
+    // One reply per first-level batch of 8; the first batch is truncated and its halves succeed.
+    const replies: Record<string, Analyze> = {
+      [first[0]]: (batch, options) =>
+        answered(batch, options, batch.unitIds.length === 8 ? truncatedReply() : undefined),
+      [first[8]]: async (batch) => failed(batch, 'http-server'),
+      [first[16]]: async (batch) => failed(batch, 'RAW_PROVIDER_TEXT'),
+      [first[24]]: async (batch, options) => ({
+        ...(await answered(batch, options)),
+        batchId: 'other-batch',
+      }),
+      [first[32]]: async (batch, options) => {
+        const result = await answered(batch, options);
+        if (result.kind !== 'validated') throw new Error('fixture failed');
+        return { ...result, assessments: [...result.assessments].reverse() };
+      },
+      // No key, so M1 sends nothing: the call has no entry in any per-call field.
+      [first[40]]: (batch) => analyzeMistralBatch(batch, { deadlineMs: 700_000 }),
+      [first[48]]: async () => {
+        throw new Error('transport');
+      },
+    };
+    let waiting: Array<() => void> = [];
+    let done = false;
+    const running = analyzeDecisionUnits(
+      input,
+      { apiKey: 'test-key', deadlineMs: 700_000 },
+      {
+        now: () => 0,
+        analyze: async (batch, options) => {
+          await new Promise<void>((resolve) => waiting.push(resolve));
+          return (replies[batch.unitIds[0]] ?? answered)(batch, options);
+        },
+      },
+    ).finally(() => {
+      done = true;
+    });
+    while (!done) {
+      await settle();
+      const wave = waiting;
+      waiting = [];
+      for (const release of order === 'forward' ? wave : wave.reverse()) {
+        release();
+        await settle();
+      }
+    }
+    const result = await running;
+    if (!result.ok) throw new Error('fixture failed');
+    expect(result.diagnostics.callOutcomes).toEqual([
+      'length',
+      'http-server',
+      'validated',
+      'validated',
+      'unknown',
+      'reference',
+      'reference',
+      'transport',
+    ]);
+    expect(result.diagnostics.callDurationsMs).toHaveLength(8);
+    expect(result.diagnostics.callsDispatched).toBe(8);
+    expect(JSON.stringify(result.diagnostics.callOutcomes)).not.toContain('RAW_PROVIDER_TEXT');
+  },
+);
+
 test('has one duration entry per dispatched call, none for a call that sent no request', async () => {
   const input = await twoBatchInventory();
   let time = 0;
@@ -1098,7 +1188,7 @@ test('a preparation-budget re-pack below the first level keeps its parent depth'
   }
 });
 
-test('the timing and split-depth fields add only integers to the diagnostics allowlist', async () => {
+test('the diagnostics hold only allowlisted fields, and the timing and split-depth fields only integers', async () => {
   const result = await runWithTruncation(await inventoryOf(8), (ids) => ids.length === 8);
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error('fixture failed');
@@ -1112,6 +1202,7 @@ test('the timing and split-depth fields add only integers to the diagnostics all
     'truncationSplits',
     'maxSplitDepth',
     'callDurationsMs',
+    'callOutcomes',
     'stateCounts',
     'failureCategories',
   ]);

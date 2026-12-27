@@ -122,7 +122,8 @@ their presence does not prove workflow integration or production parity.
     fields and fixed categories consistent with M1: provider, selected model,
     reviewed head, unit/member counts, calls dispatched, truncation splits,
     maximum split depth (`maxSplitDepth`), per-call durations
-    (`callDurationsMs`), per-state unit counts, and failure categories. Never
+    (`callDurationsMs`), how each call ended (`callOutcomes`), per-state unit
+    counts, and failure categories. Never
     expose credentials, source excerpts, raw model responses, arbitrary error
     text, or payloads.
 
@@ -284,10 +285,10 @@ action and cannot supply either value.
    the base-2 logarithm of that limit, rounded up. A value of 2 or more means
    a half-batch was truncated and split again.
    `truncationSplits` keeps its meaning.
-4. Both fields are integers only: no payloads, reasoning text, provider
-   bodies, or error text. They change no scheduling, retry, split, state
-   mapping, or outcome. Item 11's field list includes both names; existing
-   fields and order are unchanged.
+4. Both of these fields, `callDurationsMs` and `maxSplitDepth`, are integers
+   only: no payloads, reasoning text, provider bodies, or error text. They
+   change no scheduling, retry, split, state mapping, or outcome. Item 11's
+   field list includes both names; existing fields and order are unchanged.
 
 ### Checks
 
@@ -307,15 +308,15 @@ Each is written first and shown failing on the prior code or a named mutation:
   counting total splits instead of depth; counting waves that contained a
   split; incrementing depth on a budget re-pack.
 - Existing record, coverage, and diagnostics assertions pass unchanged, and a
-  sentinel case shows only integers are added.
+  sentinel case shows these two fields hold only integers.
 
 Commands: those in [Testing and acceptance](#testing-and-acceptance) above,
 on the exact implementation revision.
 
 ### Amendment Boundaries
 
-- **Always:** keep the new fields integer-only and derived from the injected
-  clocks and scheduler state; leave scheduling untouched.
+- **Always:** keep this amendment's two fields integer-only and derived from
+  the injected clocks and scheduler state; they leave scheduling untouched.
 - **Ask first:** add any other diagnostic field, include text, or change a
   limit.
 - **Never:** record payload, reasoning, or error text, or let a diagnostic
@@ -381,8 +382,13 @@ reviewer remains active until those separate gates pass.
 
 ## Rejected Reply Retry Amendment
 
-**Status: approved for planning by the maintainer, 2026-12-26. Not
-implemented; the plan and its execution need separate approval.** One
+**Status: approved for planning by the maintainer, 2026-12-26. The maintainer
+approved the plan and its execution the same day. In progress under
+[#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288),
+issues #619 to #625.** The plan approval also covers five passages the list
+under [Retry supersession](#retry-supersession) does not name: the execution
+summary and timing contract item 1 in this spec, the purpose text of
+`limit:analysis.maxCallsMax`, `CONTEXT.md` and the capability map. One
 fresh-context review covered the first draft. Its fixes and the wording of the
 three resolved questions have not been independently reviewed. The approval
 includes the changes to approved text listed under

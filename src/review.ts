@@ -73,17 +73,18 @@ export const MODEL_FAILURE_CATEGORIES = [
   'json',
   'length',
 ] as const satisfies readonly (MistralCategory | 'call_budget')[];
-/** Why a review ended `model-unavailable`: no usable key, one analysis category, or `unknown`. */
-export type ModelUnavailableReason =
-  | 'no-key'
-  | (typeof MODEL_FAILURE_CATEGORIES)[number]
-  | 'unknown';
+type ModelFailure = (typeof MODEL_FAILURE_CATEGORIES)[number] | 'unknown';
 /** Narrows an analysis record's `string` category to the closed list; anything else is `unknown`. */
-export function modelUnavailableReason(category: unknown): ModelUnavailableReason {
+export function modelFailure(category: unknown): ModelFailure {
   return MODEL_FAILURE_CATEGORIES.includes(category as never)
-    ? (category as ModelUnavailableReason)
+    ? (category as ModelFailure)
     : 'unknown';
 }
+/** How one dispatched model call ended: an accepted reply, or the category it failed with. */
+export type CallOutcome = 'validated' | ModelFailure;
+/** Why a review ended `model-unavailable`: no usable key, one analysis category, or `unknown`. */
+export type ModelUnavailableReason = 'no-key' | ModelFailure;
+export const modelUnavailableReason: (category: unknown) => ModelUnavailableReason = modelFailure;
 
 /** Trusted labels for the assessment paths a no-write rehearsal may distinguish. */
 export const ASSESSMENT_FAILURE_REASONS = [

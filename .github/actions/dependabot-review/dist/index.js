@@ -30511,9 +30511,10 @@ const MODEL_FAILURE_CATEGORIES = [
 	"length"
 ];
 /** Narrows an analysis record's `string` category to the closed list; anything else is `unknown`. */
-function modelUnavailableReason(category) {
+function modelFailure(category) {
 	return MODEL_FAILURE_CATEGORIES.includes(category) ? category : "unknown";
 }
+const modelUnavailableReason = modelFailure;
 /** Trusted labels for the assessment paths a no-write rehearsal may distinguish. */
 const ASSESSMENT_FAILURE_REASONS = [
 	"config",
@@ -30717,7 +30718,7 @@ async function analyzeDecisionUnits(input, options, dependencies = {}) {
 	const model = parsedConfig.ok && snapshot.config.ok && isDeepStrictEqual(parsedConfig.config, snapshot.config.config) ? parsedConfig.config.analysis?.model ?? null : null;
 	const unitIds = snapshot.inventory.units.map((unit) => unit.id);
 	const deadlineMs = selectedOptions.deadlineMs - limit("analysis.publicationReserveMs");
-	const { records, dispatched, splits, maxSplitDepth, durations } = await scheduleBatches(snapshot, {
+	const { records, dispatched, splits, maxSplitDepth, durations, outcomes } = await scheduleBatches(snapshot, {
 		...selectedOptions,
 		deadlineMs
 	}, analyze, now, unitIds);
@@ -30750,6 +30751,7 @@ async function analyzeDecisionUnits(input, options, dependencies = {}) {
 			truncationSplits: splits,
 			maxSplitDepth,
 			callDurationsMs: durations,
+			callOutcomes: outcomes,
 			stateCounts,
 			failureCategories: [...new Set(records.flatMap((record) => record.category ? [record.category] : []))].sort()
 		},
@@ -30764,7 +30766,8 @@ async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 		dispatched: 0,
 		splits: 0,
 		maxSplitDepth: 0,
-		durations: []
+		durations: [],
+		outcomes: []
 	};
 	for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits) state.queue.push({
 		ids: unitIds.slice(index, index + analysisLimits().maxUnits),
@@ -30833,24 +30836,35 @@ async function collectWave(state, wave) {
 	for (let index = 0; index < wave.length; index++) {
 		const { ids, depth, batchId } = wave[index];
 		const { outcome: result, durationMs } = timed[index];
-		if (typeof result === "string" || result.kind === "validated" || result.attempted) {
-			state.dispatched++;
-			state.durations.push(durationMs);
-		}
-		if (typeof result === "string") state.records.push(...unresolved(ids, "unavailable", true, result, batchId));
-		else if (isSplittable(result, ids, batchId)) {
+		const records = settle$1(ids, batchId, result);
+		recordCall(state, records[0], durationMs);
+		if (isSplittable(result, ids, batchId)) {
 			state.splits++;
 			state.maxSplitDepth = Math.max(state.maxSplitDepth, depth + 1);
 			children.push(...splitAt(ids, depth + 1));
-		} else state.records.push(...mapResult(ids, batchId, result));
+		} else state.records.push(...records);
 	}
 	state.queue.unshift(...children);
+}
+/** The records a call's result gives its units, which all share one category and attempted flag. */
+function settle$1(ids, batchId, result) {
+	return typeof result === "string" ? unresolved(ids, "unavailable", true, result, batchId) : mapResult(ids, batchId, result);
+}
+/**
+* Counts a dispatched call. Durations and outcomes follow wave order, never completion order, and
+* leave out a call that sent no request.
+*/
+function recordCall(state, { attempted, category }, durationMs) {
+	if (!attempted) return;
+	state.dispatched++;
+	state.durations.push(durationMs);
+	state.outcomes.push(category === null ? "validated" : modelFailure(category));
 }
 function isBound(result, ids, batchId) {
 	return "batchId" in result && result.batchId === batchId && "unitIds" in result && isDeepStrictEqual(result.unitIds, ids);
 }
 function isSplittable(result, ids, batchId) {
-	return result.kind === "truncated" && result.category === "length" && ids.length > 1 && isBound(result, ids, batchId);
+	return typeof result !== "string" && result.kind === "truncated" && result.category === "length" && ids.length > 1 && isBound(result, ids, batchId);
 }
 function splitUnits(ids) {
 	const midpoint = Math.floor(ids.length / 2);

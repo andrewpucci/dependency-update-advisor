@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseReviewConfig, runsWith, type ConfigResult } from '../config.js';
 import { limit } from '../limits.js';
 import type { AssessmentState } from '../policy.js';
+import { modelFailure, type CallOutcome } from '../review.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type UnitInventory } from '../units.js';
 import {
   analysisLimits,
@@ -82,7 +83,7 @@ export async function analyzeDecisionUnits(
   // freshness allowance, less the publication reserve. No cap from its own start shortens it, so
   // time evidence left unspent goes to analysis; limit:analysis.maxAnalysisMs is the least it gets.
   const deadlineMs = selectedOptions.deadlineMs - limit('analysis.publicationReserveMs');
-  const { records, dispatched, splits, maxSplitDepth, durations } = await scheduleBatches(
+  const { records, dispatched, splits, maxSplitDepth, durations, outcomes } = await scheduleBatches(
     snapshot,
     { ...selectedOptions, deadlineMs },
     analyze,
@@ -115,6 +116,7 @@ export async function analyzeDecisionUnits(
       truncationSplits: splits,
       maxSplitDepth,
       callDurationsMs: durations,
+      callOutcomes: outcomes,
       stateCounts,
       failureCategories: [
         ...new Set(records.flatMap((record) => (record.category ? [record.category] : []))),
@@ -137,6 +139,7 @@ type ScheduleState = {
   splits: number;
   maxSplitDepth: number;
   durations: number[];
+  outcomes: CallOutcome[];
   run?: ReturnType<typeof prepareAnalysisRun>;
 };
 
@@ -155,6 +158,7 @@ async function scheduleBatches(
     splits: 0,
     maxSplitDepth: 0,
     durations: [],
+    outcomes: [],
   };
   for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits)
     state.queue.push({ ids: unitIds.slice(index, index + analysisLimits().maxUnits), depth: 0 });
@@ -230,20 +234,33 @@ async function collectWave(state: ScheduleState, wave: WaveEntry[]) {
   for (let index = 0; index < wave.length; index++) {
     const { ids, depth, batchId } = wave[index];
     const { outcome: result, durationMs } = timed[index];
-    // Durations follow wave order, never completion order, and cover exactly the dispatched calls.
-    if (typeof result === 'string' || result.kind === 'validated' || result.attempted) {
-      state.dispatched++;
-      state.durations.push(durationMs);
-    }
-    if (typeof result === 'string') {
-      state.records.push(...unresolved(ids, 'unavailable', true, result, batchId));
-    } else if (isSplittable(result, ids, batchId)) {
+    const records = settle(ids, batchId, result);
+    recordCall(state, records[0], durationMs);
+    if (isSplittable(result, ids, batchId)) {
       state.splits++;
       state.maxSplitDepth = Math.max(state.maxSplitDepth, depth + 1);
       children.push(...splitAt(ids, depth + 1));
-    } else state.records.push(...mapResult(ids, batchId, result));
+    } else state.records.push(...records);
   }
   state.queue.unshift(...children);
+}
+
+/** The records a call's result gives its units, which all share one category and attempted flag. */
+function settle(ids: readonly string[], batchId: string, result: BatchOutcome): UnitRecord[] {
+  return typeof result === 'string'
+    ? unresolved(ids, 'unavailable', true, result, batchId)
+    : mapResult(ids, batchId, result);
+}
+
+/**
+ * Counts a dispatched call. Durations and outcomes follow wave order, never completion order, and
+ * leave out a call that sent no request.
+ */
+function recordCall(state: ScheduleState, { attempted, category }: UnitRecord, durationMs: number) {
+  if (!attempted) return;
+  state.dispatched++;
+  state.durations.push(durationMs);
+  state.outcomes.push(category === null ? 'validated' : modelFailure(category));
 }
 
 function isBound(result: MistralResult, ids: readonly string[], batchId: string) {
@@ -255,8 +272,9 @@ function isBound(result: MistralResult, ids: readonly string[], batchId: string)
   );
 }
 
-function isSplittable(result: MistralResult, ids: string[], batchId: string) {
+function isSplittable(result: BatchOutcome, ids: string[], batchId: string) {
   return (
+    typeof result !== 'string' &&
     result.kind === 'truncated' &&
     result.category === 'length' &&
     ids.length > 1 &&
