@@ -688,9 +688,10 @@ the log line.
    chose no separate cap. `limit:analysis.maxCalls` already bounds the cost,
    and a new limit needs a register entry and a basis that two runs cannot
    give. A cap would save money only when many replies are rejected.
-3. **Name the broken rule as well as the category?** Best guess: not now. A
-   fixed literal per validator check, such as `reference-side`, would have
-   explained the #413 rejection, but it changes M1's result type and every
-   check. Add it if `reference` rejections continue.
+3. **Name the broken rule as well as the category?** **Resolved 2026-12-26:**
+   the maintainer chose the category only. A fixed literal per validator
+   check, such as `reference-side`, would have explained the #413 rejection,
+   but it changes M1's result type and every check. Add it if `reference`
+   rejections continue.
 
 [a4-309]: SPEC-review-orchestration.md#diagnostic-amendment-4-fixed-model-unavailable-reason
