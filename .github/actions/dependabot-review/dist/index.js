@@ -30587,7 +30587,52 @@ function reviewOutcome(kind) {
 	return outcomeEligibility[kind];
 }
 
-// src/handoff.ts
+// src/diagnostics.ts
+/**
+* A review's diagnostics: the fixed reason it ended as it did, and how its model calls went. One
+* record carries both from assessment to the printed line and the rehearsal trace, beside the
+* handoff and never on it (docs/specs/SPEC-review-diagnostics.md).
+*
+* To add a kind of reason, put its closed list in src/review.ts, then add its owner to
+* `DiagnosticDetails`. The type checker names the rest: its sink rule, its copy, and its text.
+*/
+/** What the rehearsal sink does with each owner's detail; the owners differ on purpose. */
+const SINK_RULES = {
+	"model-unavailable": {
+		required: true,
+		refusedElsewhere: false
+	},
+	assessment: {
+		required: true,
+		refusedElsewhere: true
+	},
+	freshness: {
+		required: false,
+		refusedElsewhere: false
+	}
+};
+/** Copies only a detail's known fields, or gives null for one the sink must not record. */
+function copyDetail(detail) {
+	const { owner } = detail;
+	switch (owner) {
+		case "model-unavailable": return Object.freeze({
+			owner,
+			reason: modelUnavailableReason(detail.reason)
+		});
+		case "assessment": {
+			const reason = assessmentFailureReason(detail.reason);
+			return reason ? Object.freeze({
+				owner,
+				reason
+			}) : null;
+		}
+		case "freshness": return Object.freeze({
+			owner,
+			field: detail.field,
+			reason: detail.reason
+		});
+	}
+}
 function copyAnalysisTiming(value) {
 	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) || value.callOutcomes.length !== value.callsDispatched || !Number.isSafeInteger(value.retryCalls) || value.retryCalls < 0 || value.retryCalls > value.callsDispatched) return void 0;
 	return Object.freeze({
@@ -30598,6 +30643,26 @@ function copyAnalysisTiming(value) {
 		maxSplitDepth: value.maxSplitDepth
 	});
 }
+/**
+* The record a sink may keep for a handoff that ended at `end`, as a frozen copy of its known
+* fields that is empty when nothing is kept. Null means the sink must refuse the handoff.
+*/
+function sinkDiagnostics(end, given) {
+	const detail = given?.detail;
+	const belongs = detail?.owner === end;
+	const rules = SINK_RULES;
+	if (detail && !belongs && rules[detail.owner]?.refusedElsewhere) return null;
+	const kept = detail && belongs ? copyDetail(detail) : null;
+	if (!kept && rules[end]?.required) return null;
+	const analysisTiming = copyAnalysisTiming(given?.analysisTiming);
+	if (!kept && !analysisTiming) return {};
+	return { diagnostics: Object.freeze({
+		...kept ? { detail: kept } : {},
+		...analysisTiming ? { analysisTiming } : {}
+	}) };
+}
+
+// src/handoff.ts
 /** Every gap is kept: a handoff that hid one would report evidence as more complete than it is. */
 function copyGaps(gaps) {
 	return Object.freeze(gaps.map(({ source, reason }) => Object.freeze({
@@ -30648,30 +30713,15 @@ async function createReviewHandoff(claims, claim, kind, detail = {
 		})
 	};
 }
-function traceDetail(handoff, detail) {
-	const modelReason = handoff.kind === "model-unavailable" && detail && "modelUnavailableReason" in detail ? modelUnavailableReason(detail.modelUnavailableReason) : void 0;
-	if (handoff.kind === "model-unavailable" && !modelReason) return null;
-	const assessmentReason = handoff.kind === "internal-failure" && handoff.stage === "assessment" && detail && "assessmentFailureReason" in detail ? assessmentFailureReason(detail.assessmentFailureReason) : void 0;
-	if (detail && "assessmentFailureReason" in detail && !(handoff.kind === "internal-failure" && handoff.stage === "assessment") || handoff.kind === "internal-failure" && handoff.stage === "assessment" && !assessmentReason) return null;
-	return {
-		modelUnavailableReason: modelReason,
-		assessmentFailureReason: assessmentReason,
-		freshness: handoff.kind === "internal-failure" && handoff.stage === "freshness" && detail && "field" in detail ? Object.freeze({
-			field: detail.field,
-			reason: detail.reason
-		}) : void 0
-	};
-}
 /** A bounded local sink deliberately rejects every usable App token and has no client fallback. */
 function createRehearsalSink(appToken) {
 	if (appToken) return null;
 	const traces = [];
 	return Object.freeze({
-		record: (handoff, detail, analysisTiming) => {
+		record: (handoff, given) => {
 			if (traces.length >= limit("handoff.maxTraces")) return false;
-			const keptDetail = traceDetail(handoff, detail);
-			if (!keptDetail) return false;
-			const timing = copyAnalysisTiming(analysisTiming);
+			const kept = sinkDiagnostics(handoff.kind === "internal-failure" ? handoff.stage : handoff.kind, given);
+			if (!kept) return false;
 			const traceBase = {
 				identity: Object.freeze([...handoff.identity]),
 				generation: handoff.generation,
@@ -30688,10 +30738,7 @@ function createRehearsalSink(appToken) {
 			traces.push(Object.freeze({
 				kind: handoff.kind,
 				...handoff.kind === "internal-failure" ? { stage: handoff.stage } : {},
-				...keptDetail.freshness ? { detail: keptDetail.freshness } : {},
-				...keptDetail.modelUnavailableReason ? { modelUnavailableReason: keptDetail.modelUnavailableReason } : {},
-				...keptDetail.assessmentFailureReason ? { assessmentFailureReason: keptDetail.assessmentFailureReason } : {},
-				...timing ? { analysisTiming: timing } : {},
+				...kept,
 				...traceBase
 			}));
 			return true;
@@ -41243,13 +41290,25 @@ async function runReview(input) {
 /** Records the handoff in the no-write sink and reports it, with the detail only its kind keeps. */
 function handedOff(sink, outcome, handoff, staleCause) {
 	const freshness = outcome.kind === "internal-failure" ? outcome.freshness : void 0;
-	const recordDetail = freshness ?? (outcome.kind === "internal-failure" && outcome.stage === "assessment" ? { assessmentFailureReason: outcome.assessmentFailureReason } : outcome.kind === "model-unavailable" ? { modelUnavailableReason: outcome.modelUnavailableReason } : void 0);
+	const recordDetail = freshness ? {
+		owner: "freshness",
+		...freshness
+	} : outcome.kind === "internal-failure" && outcome.stage === "assessment" ? {
+		owner: "assessment",
+		reason: outcome.assessmentFailureReason
+	} : outcome.kind === "model-unavailable" ? {
+		owner: "model-unavailable",
+		reason: outcome.modelUnavailableReason
+	} : void 0;
 	const handed = {
 		kind: "handed-off",
 		handoff,
 		body: outcome.body,
 		...outcome.summary === void 0 ? {} : { summary: outcome.summary },
-		recorded: sink.record(handoff, recordDetail, outcome.analysisTiming),
+		recorded: sink.record(handoff, {
+			...recordDetail ? { detail: recordDetail } : {},
+			...outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}
+		}),
 		...freshness ? { detail: freshness } : {},
 		...outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}
 	};

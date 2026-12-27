@@ -19,6 +19,7 @@ import {
   type RepositoryIdentity,
   type ReviewBinding,
 } from './event.js';
+import type { DiagnosticDetail } from './diagnostics.js';
 import { createReviewHandoff, type RehearsalSink, type ReviewHandoff } from './handoff.js';
 import { guardedFetch, withTokenFlag, type TokenFetch } from './adapters.js';
 import { limit } from './limits.js';
@@ -506,19 +507,22 @@ function handedOff(
   staleCause: PublicationObsoleteCause | undefined,
 ): PipelineResult {
   const freshness = outcome.kind === 'internal-failure' ? outcome.freshness : undefined;
-  const recordDetail =
-    freshness ??
-    (outcome.kind === 'internal-failure' && outcome.stage === 'assessment'
-      ? { assessmentFailureReason: outcome.assessmentFailureReason }
+  const recordDetail: DiagnosticDetail | undefined = freshness
+    ? { owner: 'freshness', ...freshness }
+    : outcome.kind === 'internal-failure' && outcome.stage === 'assessment'
+      ? { owner: 'assessment', reason: outcome.assessmentFailureReason }
       : outcome.kind === 'model-unavailable'
-        ? { modelUnavailableReason: outcome.modelUnavailableReason }
-        : undefined);
+        ? { owner: 'model-unavailable', reason: outcome.modelUnavailableReason }
+        : undefined;
   const handed = {
     kind: 'handed-off' as const,
     handoff,
     body: outcome.body,
     ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
-    recorded: sink.record(handoff, recordDetail, outcome.analysisTiming),
+    recorded: sink.record(handoff, {
+      ...(recordDetail ? { detail: recordDetail } : {}),
+      ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
+    }),
     ...(freshness ? { detail: freshness } : {}),
     ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
   };

@@ -3,17 +3,17 @@ import { limit } from './limits.js';
 import type { PacketGap } from './packet.js';
 import type { DroppedOptional } from './optional-evidence.js';
 import {
-  assessmentFailureReason,
+  sinkDiagnostics,
+  type Diagnostics,
+  type EndedAt,
+  type EndPoint,
+  type TraceDiagnosticsAt,
+} from './diagnostics.js';
+import {
   internalFailureStage,
-  modelUnavailableReason,
   reviewOutcome,
-  type AssessmentFailureReason,
-  modelFailure,
-  type AnalysisTiming,
   type ClaimStore,
-  type FreshnessDetail,
   type InternalFailureStage,
-  type ModelUnavailableReason,
   type OwnedClaim,
   type ReviewOutcomeKind,
 } from './review.js';
@@ -52,34 +52,6 @@ export type HandoffDetail = Readonly<{
   /** Required for internal failures; defaults to the safe catch-all for direct callers. */
   stage?: InternalFailureStage;
 }>;
-
-function copyAnalysisTiming(value: AnalysisTiming | undefined): AnalysisTiming | undefined {
-  if (
-    !value ||
-    !Number.isSafeInteger(value.callsDispatched) ||
-    value.callsDispatched < 0 ||
-    !Number.isSafeInteger(value.maxSplitDepth) ||
-    value.maxSplitDepth < 0 ||
-    value.callDurationsMs.length !== value.callsDispatched ||
-    value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) ||
-    value.callOutcomes.length !== value.callsDispatched ||
-    !Number.isSafeInteger(value.retryCalls) ||
-    value.retryCalls < 0 ||
-    value.retryCalls > value.callsDispatched
-  )
-    return undefined;
-  return Object.freeze({
-    callsDispatched: value.callsDispatched,
-    callDurationsMs: Object.freeze([...value.callDurationsMs]),
-    callOutcomes: Object.freeze(
-      value.callOutcomes.map((outcome) =>
-        outcome === 'validated' ? outcome : modelFailure(outcome),
-      ),
-    ),
-    retryCalls: value.retryCalls,
-    maxSplitDepth: value.maxSplitDepth,
-  });
-}
 
 /** Every gap is kept: a handoff that hid one would report evidence as more complete than it is. */
 function copyGaps(gaps: readonly PacketGap[]): readonly PacketGap[] {
@@ -147,112 +119,31 @@ type RehearsalTraceBase = Readonly<{
   gaps: ReviewHandoff['gaps'];
   droppedOptional: ReviewHandoff['droppedOptional'];
   stepSummary?: StepSummaryRecord;
-  analysisTiming?: AnalysisTiming;
 }>;
-export type RehearsalTrace =
-  | (RehearsalTraceBase &
-      Readonly<{
-        kind: 'internal-failure';
-        stage: 'assessment';
-        /** Fixed, trusted label for the assessment-stage failure only. */
-        assessmentFailureReason: AssessmentFailureReason;
-        detail?: never;
-      }>)
-  | (RehearsalTraceBase &
-      Readonly<{
-        kind: 'internal-failure';
-        stage: Exclude<InternalFailureStage, 'assessment'>;
-        assessmentFailureReason?: never;
-        /** Only with the `freshness` stage: which check failed and why. */
-        detail?: FreshnessDetail;
-      }>)
-  | (RehearsalTraceBase &
-      Readonly<{
-        kind: 'model-unavailable';
-        stage?: never;
-        detail?: never;
-        assessmentFailureReason?: never;
-        /** Why no model verdict exists; a fixed literal, never provider output. */
-        modelUnavailableReason: ModelUnavailableReason;
-      }>)
-  | (RehearsalTraceBase &
-      Readonly<{
-        kind: Exclude<ReviewOutcomeKind, 'internal-failure' | 'model-unavailable'>;
-        stage?: never;
-        detail?: never;
-        assessmentFailureReason?: never;
-        modelUnavailableReason?: never;
-      }>);
-/** The only extra a rehearsal may keep beside a handoff; each kind keeps only its own. */
-export type RehearsalDetail =
-  | FreshnessDetail
-  | Readonly<{ modelUnavailableReason: ModelUnavailableReason }>
-  | Readonly<{ assessmentFailureReason: AssessmentFailureReason }>;
+/** Its `diagnostics` say why the review ended as it did and how its model calls went. */
+export type RehearsalTrace = RehearsalTraceBase &
+  { [P in EndPoint]: EndedAt<P> & TraceDiagnosticsAt<P> }[EndPoint];
 export type RehearsalSink = Readonly<{
   /**
-   * `detail` is kept only for the outcome it describes; it never enters the handoff.
+   * Keeps `diagnostics` beside the handoff in the trace, by the rules in src/diagnostics.ts, which
+   * can also refuse the record; it never enters the handoff.
    */
-  record: (
-    handoff: ReviewHandoff,
-    detail?: RehearsalDetail,
-    analysisTiming?: AnalysisTiming,
-  ) => boolean;
+  record: (handoff: ReviewHandoff, diagnostics?: Diagnostics) => boolean;
   traces: () => readonly RehearsalTrace[];
 }>;
-
-type TraceDetail = Readonly<{
-  freshness?: FreshnessDetail;
-  modelUnavailableReason?: ModelUnavailableReason;
-  assessmentFailureReason?: AssessmentFailureReason;
-}>;
-
-function traceDetail(
-  handoff: ReviewHandoff,
-  detail: RehearsalDetail | undefined,
-): TraceDetail | null {
-  const modelReason =
-    handoff.kind === 'model-unavailable' && detail && 'modelUnavailableReason' in detail
-      ? modelUnavailableReason(detail.modelUnavailableReason)
-      : undefined;
-  if (handoff.kind === 'model-unavailable' && !modelReason) return null;
-  const assessmentReason =
-    handoff.kind === 'internal-failure' &&
-    handoff.stage === 'assessment' &&
-    detail &&
-    'assessmentFailureReason' in detail
-      ? assessmentFailureReason(detail.assessmentFailureReason)
-      : undefined;
-  if (
-    (detail &&
-      'assessmentFailureReason' in detail &&
-      !(handoff.kind === 'internal-failure' && handoff.stage === 'assessment')) ||
-    (handoff.kind === 'internal-failure' && handoff.stage === 'assessment' && !assessmentReason)
-  )
-    return null;
-  const freshness =
-    handoff.kind === 'internal-failure' &&
-    handoff.stage === 'freshness' &&
-    detail &&
-    'field' in detail
-      ? Object.freeze({ field: detail.field, reason: detail.reason })
-      : undefined;
-  return {
-    modelUnavailableReason: modelReason,
-    assessmentFailureReason: assessmentReason,
-    freshness,
-  };
-}
 
 /** A bounded local sink deliberately rejects every usable App token and has no client fallback. */
 export function createRehearsalSink(appToken: string | null): RehearsalSink | null {
   if (appToken) return null;
   const traces: RehearsalTrace[] = [];
   return Object.freeze({
-    record: (handoff, detail, analysisTiming) => {
+    record: (handoff, given) => {
       if (traces.length >= limit('handoff.maxTraces')) return false;
-      const keptDetail = traceDetail(handoff, detail);
-      if (!keptDetail) return false;
-      const timing = copyAnalysisTiming(analysisTiming);
+      const kept = sinkDiagnostics(
+        handoff.kind === 'internal-failure' ? handoff.stage : handoff.kind,
+        given,
+      );
+      if (!kept) return false;
       const traceBase = {
         identity: Object.freeze([...handoff.identity]) as OwnedClaim['identity'],
         generation: handoff.generation,
@@ -274,14 +165,7 @@ export function createRehearsalSink(appToken: string | null): RehearsalSink | nu
         Object.freeze({
           kind: handoff.kind,
           ...(handoff.kind === 'internal-failure' ? { stage: handoff.stage } : {}),
-          ...(keptDetail.freshness ? { detail: keptDetail.freshness } : {}),
-          ...(keptDetail.modelUnavailableReason
-            ? { modelUnavailableReason: keptDetail.modelUnavailableReason }
-            : {}),
-          ...(keptDetail.assessmentFailureReason
-            ? { assessmentFailureReason: keptDetail.assessmentFailureReason }
-            : {}),
-          ...(timing ? { analysisTiming: timing } : {}),
+          ...kept,
           ...traceBase,
         }) as RehearsalTrace,
       );

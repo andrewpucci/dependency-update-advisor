@@ -459,9 +459,10 @@ does not do that.
    and every other stage keeps the exact first-amendment form. The trace
    retains the same literals. The fields appear on the trace and
    stderr only, not on the exported `ReviewHandoff` (which gains only the
-   `freshness` stage literal). The detail reaches the trace through an optional
-   second argument to `RehearsalSink.record` and reaches stderr on the
-   `handed-off` pipeline result. The `failed` result (handoff recording) is
+   `freshness` stage literal). The detail reaches the trace in the diagnostics
+   record passed to `RehearsalSink.record`
+   ([SPEC-review-diagnostics](SPEC-review-diagnostics.md)) and reaches stderr on
+   the `handed-off` pipeline result. The `failed` result (handoff recording) is
    always stage `handoff` and carries only its stage, never `field` or
    `reason`. Startup self-check diagnostics are unchanged.
 6. **Supersedes when implemented.** The first amendment's "six literal
@@ -777,14 +778,14 @@ discards it.
 
    Apart from Diagnostic Amendment 5's assessment reason and analysis-timing
    suffix, every other outcome keeps its exact form. The trace retains the same
-   literal on a `modelUnavailableReason` field, present only for
-   `model-unavailable`.
-   `RehearsalSink.record` keeps its optional second argument, which becomes a
-   union of Amendment 2's `FreshnessDetail` and the reason; each is stored only
-   for its own kind. The reason is not added to `ReviewHandoff`, status text,
-   comment text, or any future publisher input, and Amendment 2's `field` and
-   `reason` stay `freshness`-only. A `model-unavailable` result without a reason
-   does not type-check; it is not defaulted at the reporting site.
+   literal in its diagnostics record, under the owner `model-unavailable`,
+   present only for that outcome. `RehearsalSink.record` takes that record
+   ([SPEC-review-diagnostics](SPEC-review-diagnostics.md)), and each owner's
+   detail is stored only for its own kind. The reason is not added to
+   `ReviewHandoff`, status text, comment text, or any future publisher input,
+   and Amendment 2's `field` and `reason` stay `freshness`-only. A
+   `model-unavailable` result without a reason does not type-check; it is not
+   defaulted at the reporting site.
 
 4. **HTTP split (approved 2026-11-11).** Mistral's `http` category, which
    covers any non-200 or redirected response, is replaced in the M1 category
@@ -996,19 +997,19 @@ them.
 3. **Fields and plumbing.** The two fields are named `assessmentFailureReason`
    and `analysisTiming`. `AssessmentResult` and `ReviewResult` carry them, the
    pipeline's internal outcome carries them, and the pipeline result of a
-   handed-off rehearsal reports them. `RehearsalSink.record`'s
-   optional detail gains `assessmentFailureReason` as a third alternative beside
-   the freshness detail and the model-unavailable reason. `analysisTiming` is a
-   separate, optional argument of `record`, so it reaches the trace on every
-   outcome that carries it, including `complete`, whose detail is `undefined`
-   today; it is never recorded beside a `FreshnessDetail`. The sink narrows
-   the reason to the closed list in item 1, as it does the model-unavailable
-   reason, and refuses a record with an unlisted reason; it copies only the
-   integer fields and the closed `callOutcomes` literals of `analysisTiming`, an
-   unlisted outcome becomes `unknown`, and it omits a timing whose lengths
-   differ or whose `retryCalls` is not an integer from 0 to `callsDispatched`.
-   The trace retains both. **Neither is on
-   the exported `ReviewHandoff`, the status, or the comment body.**
+   handed-off rehearsal reports them. `RehearsalSink.record` takes both in one
+   diagnostics record ([SPEC-review-diagnostics](SPEC-review-diagnostics.md)):
+   the reason is its detail, under the owner `assessment`, and `analysisTiming`
+   sits beside the detail, so it reaches the trace on every outcome that carries
+   it, including `complete`, which has no detail; it is never recorded beside a
+   `FreshnessDetail`. The sink narrows the reason to the closed list in item 1,
+   as it does the model-unavailable reason, and refuses a record with an
+   unlisted reason; it copies only the integer fields and the closed
+   `callOutcomes` literals of `analysisTiming`, an unlisted outcome becomes
+   `unknown`, and it omits a timing whose lengths differ or whose `retryCalls`
+   is not an integer from 0 to `callsDispatched`. The trace retains both.
+   **Neither is on the exported `ReviewHandoff`, the status, or the comment
+   body.**
 4. **Reporting.** The values reach the rehearsal's stderr line and the trace
    only. The reason, when present, follows the stage; the timing segment, when
    present, follows the outcome and reason; `; nothing was published.` comes
@@ -1110,7 +1111,7 @@ Each is written first and shown failing on the prior code or a named mutation:
 - A reason or timing is dropped when the final freshness check turns the outcome
   into `stale` or `internal-failure at freshness`, and when the snapshot's
   post-callback `active()` re-check discards a finished assessment.
-- The sink refuses a record whose `assessmentFailureReason` is not in the closed
+- The sink refuses a record whose assessment detail's reason is not in the closed
   list, copies only the integer fields and closed literals of `analysisTiming`,
   and records timing on `complete` as well as on the other outcomes.
 - The shipped bundle prints the new line. Its durations come from the real
