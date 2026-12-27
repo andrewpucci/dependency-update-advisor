@@ -1135,13 +1135,13 @@ const longNotes = respond(200, {
   body: 'Changed. '.repeat(5_000),
 });
 
-/** A tag that leads to `from` when first asked for and to another commit after that. */
-function movingTag(version: string, from: string): Answer {
+/** A tag that leads to `from` the first `reads` times it is asked for, then to another commit. */
+function movingTag(version: string, from: string, reads = 1): Answer {
   let asked = 0;
   return () =>
     Response.json({
       ref: `refs/tags/v${version}`,
-      object: { type: 'commit', sha: asked++ === 0 ? from : '7'.repeat(40) },
+      object: { type: 'commit', sha: asked++ < reads ? from : '7'.repeat(40) },
     });
 }
 const OLD_TAG = 'git/ref/tags/v1.0.0';
@@ -1224,6 +1224,15 @@ test.each<[string, Record<string, Answer>]>([
     'an old tag that moved during the comparison',
     {
       [OLD_TAG]: movingTag('1.0.0', '1'.repeat(40)),
+      [RELEASE]: respond(404),
+      [COMPARE]: comparison([{ filename: 'image.png' }]),
+    },
+  ],
+  [
+    // It still holds when it is asked for again after the missing release.
+    'a new tag that moved during the comparison',
+    {
+      [TAG]: movingTag('2.0.0', '2'.repeat(40), 2),
       [RELEASE]: respond(404),
       [COMPARE]: comparison([{ filename: 'image.png' }]),
     },
