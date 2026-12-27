@@ -189,7 +189,7 @@ const researched = await stage('revalidate', () => reconcile(validated, expected
 // PHASE=evidence stops where analysis would start: the evidence phase ends with revalidation.
 const reviewed =
   process.env.PHASE === 'evidence'
-    ? { kind: researched.packet === null ? 'none' : 'revalidated', analysisTiming: null }
+    ? { kind: researched.packet === null ? 'none' : 'revalidated', diagnostics: undefined }
     : await stage('assessAndRender', () =>
         assess(
           researched.packet,
@@ -205,10 +205,10 @@ console.log(
     node: process.version,
     packetBytes,
     kind: reviewed.kind,
-    reason: 'reason' in reviewed ? (reviewed.reason ?? null) : null,
+    reason: reviewed.diagnostics?.detail?.reason ?? null,
     resp: process.env.RESP ?? null,
     respBytes: body?.byteLength ?? null,
-    calls: reviewed.analysisTiming?.callsDispatched ?? null,
+    calls: reviewed.diagnostics?.analysisTiming?.callsDispatched ?? null,
     baseHeap: base,
     peakHeapUsed: peak,
     peakDelta,

@@ -12,6 +12,7 @@ import {
 import { preparedSnapshot } from '../../src/analysis/contract.js';
 import { analyzeMistralBatch } from '../../src/analysis/mistral.js';
 import { JOB_TIMEOUT_ID, runAtJobTimeout } from '../../src/budget.js';
+import { detailText } from '../../src/diagnostics.js';
 import { GITHUB_API_ORIGIN } from '../../src/evidence/github-quota.js';
 import { DURATION_MS } from '../../src/format.js';
 import { createRehearsalSink } from '../../src/handoff.js';
@@ -75,11 +76,10 @@ export type NoWriteReview = Readonly<{
 function outcomeOf(result: PipelineResult): { outcome: string; reasons: string[] } {
   switch (result.kind) {
     case 'handed-off': {
+      const detail = result.diagnostics?.detail;
       const labels = [
         result.handoff.stage,
-        result.detail && `${result.detail.field} ${result.detail.reason}`,
-        result.modelUnavailableReason,
-        result.assessmentFailureReason,
+        detail && detailText(detail),
         result.outcome === 'stale' ? result.cause : undefined,
       ];
       return {
@@ -197,7 +197,10 @@ async function review(request: ReviewRequest): Promise<NoWriteReview> {
   const refusals = guard.refusals();
   // `complete` alone is not enough: a PR with nothing to assess completes with no model call, and
   // research absorbs a refused request.
-  if (outcome === 'complete' && !handed?.analysisTiming?.callOutcomes.includes('validated'))
+  if (
+    outcome === 'complete' &&
+    !handed?.diagnostics?.analysisTiming?.callOutcomes.includes('validated')
+  )
     reasons.push('no model reply was accepted');
   if (refusals.length > 0) reasons.push('the no-write guard refused a request');
   const rest = guard.githubRestRequests();
@@ -209,7 +212,7 @@ async function review(request: ReviewRequest): Promise<NoWriteReview> {
       headSha: source.headSha,
       seconds: Math.round((now() - jobStartedAt) / DURATION_MS.second),
       reviewed,
-      analysis: handed?.analysisTiming ?? null,
+      analysis: handed?.diagnostics?.analysisTiming ?? null,
       gaps: handed?.handoff.gaps ?? [],
       requests: guard.requests(),
       githubRestRequests: rest,

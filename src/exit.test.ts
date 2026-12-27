@@ -277,7 +277,10 @@ test.each<[string, RecordedFacts, string]>([
     'a model-unavailable reason',
     {
       state: 'failure',
-      review: review({ outcome: 'model-unavailable', modelUnavailableReason: 'no-key' }),
+      review: review({
+        outcome: 'model-unavailable',
+        diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
+      }),
     },
     'dependabot-review: published model-unavailable (no-key); status failure.',
   ],
@@ -286,7 +289,10 @@ test.each<[string, RecordedFacts, string]>([
     {
       state: 'failure',
       review: review(
-        { outcome: 'internal-failure', detail: { field: 'pullRequest', reason: 'timeout' } },
+        {
+          outcome: 'internal-failure',
+          diagnostics: { detail: { owner: 'freshness', field: 'pullRequest', reason: 'timeout' } },
+        },
         { stage: 'freshness' },
       ),
     },
@@ -297,7 +303,10 @@ test.each<[string, RecordedFacts, string]>([
     {
       state: 'failure',
       review: review(
-        { outcome: 'internal-failure', assessmentFailureReason: 'render-size' },
+        {
+          outcome: 'internal-failure',
+          diagnostics: { detail: { owner: 'assessment', reason: 'render-size' } },
+        },
         { stage: 'assessment' },
       ),
     },
@@ -319,10 +328,12 @@ test.each<[string, RecordedFacts, string]>([
       state: 'success',
       review: review({
         outcome: 'complete',
-        analysisTiming: timing(['validated', 'validated'], {
-          callDurationsMs: [1200, 340],
-          maxSplitDepth: 1,
-        }),
+        diagnostics: {
+          analysisTiming: timing(['validated', 'validated'], {
+            callDurationsMs: [1200, 340],
+            maxSplitDepth: 1,
+          }),
+        },
       }),
     },
     'dependabot-review: published complete; analysis 2 calls (1200, 340 ms), max split depth 1; status success.',
@@ -381,7 +392,7 @@ test('caps a reported analysis duration as the rehearsal does', () => {
   const facts = recorded('success', {
     review: review({
       outcome: 'complete',
-      analysisTiming: timing(['validated'], { callDurationsMs: [cap + 1] }),
+      diagnostics: { analysisTiming: timing(['validated'], { callDurationsMs: [cap + 1] }) },
     }),
   });
   expect(exitFor({ recorded: facts, end: AFTER_PENDING }).line).toBe(

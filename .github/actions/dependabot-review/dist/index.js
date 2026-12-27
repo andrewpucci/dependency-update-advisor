@@ -5154,7 +5154,7 @@ function oldSpaceMiB(memory) {
 * A fixed message naming why the action cannot run with the heap its caps assume. No error text
 * is echoed, as in src/startup.ts.
 */
-const failed$1 = (why) => ({
+const failed$2 = (why) => ({
 	kind: "failed",
 	message: `dependabot-review: ${why}; no review ran.`
 });
@@ -5172,12 +5172,12 @@ async function relaunch(current) {
 	const heapLimit = current.heapLimit ?? (() => getHeapStatistics().heap_size_limit);
 	const verified = () => {
 		const actual = heapLimit();
-		return actual >= required ? { kind: "run" } : failed$1(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`);
+		return actual >= required ? { kind: "run" } : failed$2(`the Node heap limit is ${actual} bytes, below the ${required} bytes the review's limits assume (limit:runner.relaunchHeapBytes plus limit:runner.youngGenerationBytes)`);
 	};
 	if (current.env["DEPENDENCY_REVIEW_RELAUNCHED"] !== void 0) return verified();
 	if (current.execArgv.some((arg) => OLD_SPACE_FLAG_PATTERN.test(arg))) return verified();
 	const mib = oldSpaceMiB(current.memory);
-	if (mib === null) return failed$1(`the runner's ${current.memory} bytes of memory leave no heap for the review`);
+	if (mib === null) return failed$2(`the runner's ${current.memory} bytes of memory leave no heap for the review`);
 	const spawn$1 = current.spawn ?? spawn;
 	const signals = current.signals ?? process;
 	let child;
@@ -5199,7 +5199,7 @@ async function relaunch(current) {
 			}
 		});
 	} catch {
-		return failed$1("Node could not be relaunched with the runner heap");
+		return failed$2("Node could not be relaunched with the runner heap");
 	}
 	const forward = (signal) => child.kill(signal);
 	for (const signal of FORWARDED_SIGNALS) signals.on(signal, forward);
@@ -5215,7 +5215,7 @@ async function relaunch(current) {
 	try {
 		return await new Promise((resolve) => {
 			child.on("error", () => {
-				if (child.pid === void 0) resolve(failed$1("Node could not be relaunched with the runner heap"));
+				if (child.pid === void 0) resolve(failed$2("Node could not be relaunched with the runner heap"));
 			});
 			child.once("exit", (code, signal) => resolve({
 				kind: "exited",
@@ -24876,7 +24876,7 @@ function empty() {
 		reasons: ["unsupported"]
 	};
 }
-function failed(result, stage, target, error, url = null) {
+function failed$1(result, stage, target, error, url = null) {
 	const reason = upstreamFailureReason(error);
 	result.reasons = [.../* @__PURE__ */ new Set([...result.reasons, reason])];
 	result.attempts.push({
@@ -24928,7 +24928,7 @@ async function intermediate(item, before, after, repo, reader, result) {
 		});
 		result.status = "partial";
 	} catch (error) {
-		failed(result, "range", tag, error, url);
+		failed$1(result, "range", tag, error, url);
 	}
 }
 async function collectRangeFallback(before, after, reader) {
@@ -24962,7 +24962,7 @@ async function collectRangeFallback(before, after, reader) {
 		});
 		return result;
 	} catch (error) {
-		failed(result, "range", before.version + "..." + after.version, error);
+		failed$1(result, "range", before.version + "..." + after.version, error);
 	}
 	return result;
 }
@@ -25006,11 +25006,11 @@ async function collectChangelog(target, reader) {
 				result.status = "partial";
 				return result;
 			} catch (error) {
-				failed(result, "changelog", path, error, url);
+				failed$1(result, "changelog", path, error, url);
 			}
 		}
 	} catch (error) {
-		failed(result, "changelog", target.version, error);
+		failed$1(result, "changelog", target.version, error);
 	}
 	return result;
 }
@@ -30335,139 +30335,6 @@ async function publishManagedComment(value, deps) {
 	};
 }
 
-// src/exit.ts
-const PREFIX = "dependabot-review:";
-const SUCCEEDED$1 = 0;
-/** T1 causes that leave the job green when the run turns obsolete after its pending write (choice 9). */
-const PASSING_CAUSES = [
-	"closed",
-	"head-moved",
-	"newer-attempt"
-];
-/** R1's analysis timing, as W2's rehearsal lines print it. */
-function analysisTimingLine(timing) {
-	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
-	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
-	const label = timing.callsDispatched === 1 ? "call" : "calls";
-	const { retryCalls } = timing;
-	const retries = retryCalls ? `, ${retryCalls} ${retryCalls === 1 ? "retry" : "retries"}` : "";
-	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}${retries}${notAccepted(timing.callOutcomes)}`;
-}
-/** Names each category that kept a reply from being accepted, or nothing when all were. */
-function notAccepted(outcomes) {
-	const counts = /* @__PURE__ */ new Map();
-	for (const outcome of outcomes) if (outcome !== "validated") counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
-	if (!counts.size) return "";
-	return `, not accepted: ${[...counts.keys()].sort().map((category) => `${category} ${counts.get(category)}`).join(", ")}`;
-}
-/**
-* `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
-* it. Only fixed literals chosen in trusted code reach it. `failedAt` names a publication stage for
-* an outcome that has none of its own, as only an internal failure does.
-*/
-function outcomeText(review, failedAt) {
-	if (review.handoff.kind !== "internal-failure") {
-		const reason = review.outcome === "model-unavailable" ? ` (${review.modelUnavailableReason})` : "";
-		return `${review.outcome}${reason}${failedAt ? ` at ${failedAt}` : ""}`;
-	}
-	const detail = review.handoff.stage === "assessment" && review.assessmentFailureReason ? ` (${review.assessmentFailureReason})` : review.detail ? ` (${review.detail.field} ${review.detail.reason})` : "";
-	return `internal-failure at ${review.handoff.stage}${detail}`;
-}
-/** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
-function timingText(review) {
-	return review.analysisTiming ? `; ${analysisTimingLine(review.analysisTiming)}` : "";
-}
-function recordedLine(recorded) {
-	return `${PREFIX} published ${outcomeText(recorded.review, recorded.failedAt)}${timingText(recorded.review)}; status ${recorded.state}`;
-}
-/** The one extra line T3 requires: the numeric IDs of duplicate managed comments, nothing else. */
-function duplicateCommentsLine(ids) {
-	return `${PREFIX} duplicate managed comments ${ids.join(", ")}.`;
-}
-const lostExit = () => ({
-	code: EXIT_CODE.lost,
-	line: `${PREFIX} another writer changed this review's status; nothing more was published.`
-});
-const isLost = (facts) => facts.lost === true || facts.recorded?.after?.kind === "obsolete" && facts.recorded.after.cause === "lost" || facts.end.kind === "obsolete" && facts.end.cause === "lost";
-/** The status a cancelled job reports: what the main path or the always-run attempt recorded. */
-function cancelledStatus(facts) {
-	if (facts.recorded) return facts.recorded.state;
-	return facts.attemptRecorded ? "failure" : "not recorded";
-}
-function endExit(end) {
-	switch (end.kind) {
-		case "skipped": return {
-			code: SUCCEEDED$1,
-			line: `${PREFIX} event skipped (${end.reason}); nothing was published.`
-		};
-		case "duplicate":
-			if (end.replay === "success") return {
-				code: SUCCEEDED$1,
-				line: `${PREFIX} event skipped (duplicate); nothing was published.`
-			};
-			return end.replay === "claimed" ? {
-				code: EXIT_CODE.duplicateClaimed,
-				line: `${PREFIX} review claimed by an earlier attempt; start a new CI attempt.`
-			} : {
-				code: EXIT_CODE.duplicateFailure,
-				line: `${PREFIX} review already recorded failure; start a new CI attempt.`
-			};
-		case "obsolete": {
-			const cause = end.cause;
-			if (!end.afterPending || PASSING_CAUSES.includes(cause)) return {
-				code: SUCCEEDED$1,
-				line: `${PREFIX} run obsolete (${cause}); nothing more was published.`
-			};
-			return {
-				code: EXIT_CODE.obsoleteNeedsAttempt,
-				line: `${PREFIX} run obsolete (${cause}); start a new CI attempt.`
-			};
-		}
-		case "error-before-pending": return {
-			code: EXIT_CODE.errorBeforePending,
-			line: `${PREFIX} no publishable handoff (${end.reason}); nothing was published.`
-		};
-		case "after-pending": return afterPendingError("unclassified", false);
-	}
-}
-function afterPendingError(stage, failureRecorded) {
-	return {
-		code: EXIT_CODE.errorAfterPending,
-		line: `${PREFIX} publication failed at ${stage}; failure status ${failureRecorded ? "recorded" : "not recorded"}.`
-	};
-}
-/**
-* G1 requirement 14: the job's exit code and its one live stderr line. Rows are matched in the
-* requirement's order: `lost` always wins, so a breach never hides behind a recorded `success`; then
-* a cancellation; then a status the main path recorded; then an error after the pending write, which
-* a later passing obsolete cause cannot clear; then how the run ended.
-*/
-function exitFor(facts) {
-	if (isLost(facts)) return lostExit();
-	if (facts.signal) return {
-		code: EXIT_CODE.cancelled,
-		line: `${PREFIX} job cancelled at ${facts.signal}; status ${cancelledStatus(facts)}.`
-	};
-	const recorded = facts.recorded;
-	if (recorded) {
-		const statusCode = recorded.state === "success" ? SUCCEEDED$1 : EXIT_CODE.recordedFailure;
-		if (recorded.after?.kind === "error") return {
-			code: EXIT_CODE.recheckFailed,
-			line: `${recordedLine(recorded)}; recheck failed at terminal.`
-		};
-		if (recorded.after?.kind === "obsolete") return {
-			code: statusCode,
-			line: `${recordedLine(recorded)}; run obsolete (${recorded.after.cause}) afterward.`
-		};
-		return {
-			code: statusCode,
-			line: `${recordedLine(recorded)}.`
-		};
-	}
-	if (facts.errorAfterPending) return afterPendingError(facts.errorAfterPending, facts.attemptRecorded === true);
-	return endExit(facts.end);
-}
-
 // src/review.ts
 /** Trusted internal labels for the only redacted diagnostic detail a rehearsal may expose. */
 const INTERNAL_FAILURE_STAGES = [
@@ -30587,7 +30454,60 @@ function reviewOutcome(kind) {
 	return outcomeEligibility[kind];
 }
 
-// src/handoff.ts
+// src/diagnostics.ts
+/**
+* A review's diagnostics: the fixed reason it ended as it did, and how its model calls went. One
+* record carries both from assessment to the printed line and the rehearsal trace, beside the
+* handoff and never on it (docs/specs/SPEC-review-diagnostics.md).
+*
+* To add a kind of reason, put its closed list in src/review.ts, then add its owner to
+* `DiagnosticDetails`. The type checker names the rest: its sink rule, its copy, and its text.
+*/
+/** What the rehearsal sink does with each owner's detail; the owners differ on purpose. */
+const SINK_RULES = {
+	"model-unavailable": {
+		required: true,
+		refusedElsewhere: false
+	},
+	assessment: {
+		required: true,
+		refusedElsewhere: true
+	},
+	freshness: {
+		required: false,
+		refusedElsewhere: false
+	}
+};
+/** A detail as printed after an outcome or stage. Every part is a fixed literal. */
+function detailText(detail) {
+	switch (detail.owner) {
+		case "model-unavailable":
+		case "assessment": return detail.reason;
+		case "freshness": return `${detail.field} ${detail.reason}`;
+	}
+}
+/** Copies only a detail's known fields, or gives null for one the sink must not record. */
+function copyDetail(detail) {
+	const { owner } = detail;
+	switch (owner) {
+		case "model-unavailable": return Object.freeze({
+			owner,
+			reason: modelUnavailableReason(detail.reason)
+		});
+		case "assessment": {
+			const reason = assessmentFailureReason(detail.reason);
+			return reason ? Object.freeze({
+				owner,
+				reason
+			}) : null;
+		}
+		case "freshness": return Object.freeze({
+			owner,
+			field: detail.field,
+			reason: detail.reason
+		});
+	}
+}
 function copyAnalysisTiming(value) {
 	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) || value.callOutcomes.length !== value.callsDispatched || !Number.isSafeInteger(value.retryCalls) || value.retryCalls < 0 || value.retryCalls > value.callsDispatched) return void 0;
 	return Object.freeze({
@@ -30598,6 +30518,158 @@ function copyAnalysisTiming(value) {
 		maxSplitDepth: value.maxSplitDepth
 	});
 }
+/**
+* The record a sink may keep for a handoff that ended at `end`, as a frozen copy of its known
+* fields that is empty when nothing is kept. Null means the sink must refuse the handoff.
+*/
+function sinkDiagnostics(end, given) {
+	const detail = given?.detail;
+	const belongs = detail?.owner === end;
+	const rules = SINK_RULES;
+	if (detail && !belongs && rules[detail.owner]?.refusedElsewhere) return null;
+	const kept = detail && belongs ? copyDetail(detail) : null;
+	if (!kept && rules[end]?.required) return null;
+	const analysisTiming = copyAnalysisTiming(given?.analysisTiming);
+	if (!kept && !analysisTiming) return {};
+	return { diagnostics: Object.freeze({
+		...kept ? { detail: kept } : {},
+		...analysisTiming ? { analysisTiming } : {}
+	}) };
+}
+
+// src/exit.ts
+const PREFIX = "dependabot-review:";
+const SUCCEEDED$1 = 0;
+/** T1 causes that leave the job green when the run turns obsolete after its pending write (choice 9). */
+const PASSING_CAUSES = [
+	"closed",
+	"head-moved",
+	"newer-attempt"
+];
+/** R1's analysis timing, as W2's rehearsal lines print it. */
+function analysisTimingLine(timing) {
+	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
+	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
+	const label = timing.callsDispatched === 1 ? "call" : "calls";
+	const { retryCalls } = timing;
+	const retries = retryCalls ? `, ${retryCalls} ${retryCalls === 1 ? "retry" : "retries"}` : "";
+	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}${retries}${notAccepted(timing.callOutcomes)}`;
+}
+/** Names each category that kept a reply from being accepted, or nothing when all were. */
+function notAccepted(outcomes) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const outcome of outcomes) if (outcome !== "validated") counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+	if (!counts.size) return "";
+	return `, not accepted: ${[...counts.keys()].sort().map((category) => `${category} ${counts.get(category)}`).join(", ")}`;
+}
+/**
+* `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
+* it. Only fixed literals chosen in trusted code reach it. `failedAt` names a publication stage for
+* an outcome that has none of its own, as only an internal failure does.
+*/
+function outcomeText(review, failedAt) {
+	const detail = review.diagnostics?.detail;
+	const why = detail ? ` (${detailText(detail)})` : "";
+	if (review.handoff.kind === "internal-failure") return `internal-failure at ${review.handoff.stage}${why}`;
+	return `${review.outcome}${why}${failedAt ? ` at ${failedAt}` : ""}`;
+}
+/** The `; <analysis timing>` part of a line, or nothing when the hand-off carries no timing. */
+function timingText(review) {
+	const timing = review.diagnostics?.analysisTiming;
+	return timing ? `; ${analysisTimingLine(timing)}` : "";
+}
+function recordedLine(recorded) {
+	return `${PREFIX} published ${outcomeText(recorded.review, recorded.failedAt)}${timingText(recorded.review)}; status ${recorded.state}`;
+}
+/** The one extra line T3 requires: the numeric IDs of duplicate managed comments, nothing else. */
+function duplicateCommentsLine(ids) {
+	return `${PREFIX} duplicate managed comments ${ids.join(", ")}.`;
+}
+const lostExit = () => ({
+	code: EXIT_CODE.lost,
+	line: `${PREFIX} another writer changed this review's status; nothing more was published.`
+});
+const isLost = (facts) => facts.lost === true || facts.recorded?.after?.kind === "obsolete" && facts.recorded.after.cause === "lost" || facts.end.kind === "obsolete" && facts.end.cause === "lost";
+/** The status a cancelled job reports: what the main path or the always-run attempt recorded. */
+function cancelledStatus(facts) {
+	if (facts.recorded) return facts.recorded.state;
+	return facts.attemptRecorded ? "failure" : "not recorded";
+}
+function endExit(end) {
+	switch (end.kind) {
+		case "skipped": return {
+			code: SUCCEEDED$1,
+			line: `${PREFIX} event skipped (${end.reason}); nothing was published.`
+		};
+		case "duplicate":
+			if (end.replay === "success") return {
+				code: SUCCEEDED$1,
+				line: `${PREFIX} event skipped (duplicate); nothing was published.`
+			};
+			return end.replay === "claimed" ? {
+				code: EXIT_CODE.duplicateClaimed,
+				line: `${PREFIX} review claimed by an earlier attempt; start a new CI attempt.`
+			} : {
+				code: EXIT_CODE.duplicateFailure,
+				line: `${PREFIX} review already recorded failure; start a new CI attempt.`
+			};
+		case "obsolete": {
+			const cause = end.cause;
+			if (!end.afterPending || PASSING_CAUSES.includes(cause)) return {
+				code: SUCCEEDED$1,
+				line: `${PREFIX} run obsolete (${cause}); nothing more was published.`
+			};
+			return {
+				code: EXIT_CODE.obsoleteNeedsAttempt,
+				line: `${PREFIX} run obsolete (${cause}); start a new CI attempt.`
+			};
+		}
+		case "error-before-pending": return {
+			code: EXIT_CODE.errorBeforePending,
+			line: `${PREFIX} no publishable handoff (${end.reason}); nothing was published.`
+		};
+		case "after-pending": return afterPendingError("unclassified", false);
+	}
+}
+function afterPendingError(stage, failureRecorded) {
+	return {
+		code: EXIT_CODE.errorAfterPending,
+		line: `${PREFIX} publication failed at ${stage}; failure status ${failureRecorded ? "recorded" : "not recorded"}.`
+	};
+}
+/**
+* G1 requirement 14: the job's exit code and its one live stderr line. Rows are matched in the
+* requirement's order: `lost` always wins, so a breach never hides behind a recorded `success`; then
+* a cancellation; then a status the main path recorded; then an error after the pending write, which
+* a later passing obsolete cause cannot clear; then how the run ended.
+*/
+function exitFor(facts) {
+	if (isLost(facts)) return lostExit();
+	if (facts.signal) return {
+		code: EXIT_CODE.cancelled,
+		line: `${PREFIX} job cancelled at ${facts.signal}; status ${cancelledStatus(facts)}.`
+	};
+	const recorded = facts.recorded;
+	if (recorded) {
+		const statusCode = recorded.state === "success" ? SUCCEEDED$1 : EXIT_CODE.recordedFailure;
+		if (recorded.after?.kind === "error") return {
+			code: EXIT_CODE.recheckFailed,
+			line: `${recordedLine(recorded)}; recheck failed at terminal.`
+		};
+		if (recorded.after?.kind === "obsolete") return {
+			code: statusCode,
+			line: `${recordedLine(recorded)}; run obsolete (${recorded.after.cause}) afterward.`
+		};
+		return {
+			code: statusCode,
+			line: `${recordedLine(recorded)}.`
+		};
+	}
+	if (facts.errorAfterPending) return afterPendingError(facts.errorAfterPending, facts.attemptRecorded === true);
+	return endExit(facts.end);
+}
+
+// src/handoff.ts
 /** Every gap is kept: a handoff that hid one would report evidence as more complete than it is. */
 function copyGaps(gaps) {
 	return Object.freeze(gaps.map(({ source, reason }) => Object.freeze({
@@ -30648,30 +30720,15 @@ async function createReviewHandoff(claims, claim, kind, detail = {
 		})
 	};
 }
-function traceDetail(handoff, detail) {
-	const modelReason = handoff.kind === "model-unavailable" && detail && "modelUnavailableReason" in detail ? modelUnavailableReason(detail.modelUnavailableReason) : void 0;
-	if (handoff.kind === "model-unavailable" && !modelReason) return null;
-	const assessmentReason = handoff.kind === "internal-failure" && handoff.stage === "assessment" && detail && "assessmentFailureReason" in detail ? assessmentFailureReason(detail.assessmentFailureReason) : void 0;
-	if (detail && "assessmentFailureReason" in detail && !(handoff.kind === "internal-failure" && handoff.stage === "assessment") || handoff.kind === "internal-failure" && handoff.stage === "assessment" && !assessmentReason) return null;
-	return {
-		modelUnavailableReason: modelReason,
-		assessmentFailureReason: assessmentReason,
-		freshness: handoff.kind === "internal-failure" && handoff.stage === "freshness" && detail && "field" in detail ? Object.freeze({
-			field: detail.field,
-			reason: detail.reason
-		}) : void 0
-	};
-}
 /** A bounded local sink deliberately rejects every usable App token and has no client fallback. */
 function createRehearsalSink(appToken) {
 	if (appToken) return null;
 	const traces = [];
 	return Object.freeze({
-		record: (handoff, detail, analysisTiming) => {
+		record: (handoff, given) => {
 			if (traces.length >= limit("handoff.maxTraces")) return false;
-			const keptDetail = traceDetail(handoff, detail);
-			if (!keptDetail) return false;
-			const timing = copyAnalysisTiming(analysisTiming);
+			const kept = sinkDiagnostics(handoff.kind === "internal-failure" ? handoff.stage : handoff.kind, given);
+			if (!kept) return false;
 			const traceBase = {
 				identity: Object.freeze([...handoff.identity]),
 				generation: handoff.generation,
@@ -30688,10 +30745,7 @@ function createRehearsalSink(appToken) {
 			traces.push(Object.freeze({
 				kind: handoff.kind,
 				...handoff.kind === "internal-failure" ? { stage: handoff.stage } : {},
-				...keptDetail.freshness ? { detail: keptDetail.freshness } : {},
-				...keptDetail.modelUnavailableReason ? { modelUnavailableReason: keptDetail.modelUnavailableReason } : {},
-				...keptDetail.assessmentFailureReason ? { assessmentFailureReason: keptDetail.assessmentFailureReason } : {},
-				...timing ? { analysisTiming: timing } : {},
+				...kept,
 				...traceBase
 			}));
 			return true;
@@ -32085,15 +32139,26 @@ function renderDecisionBrief(input) {
 }
 
 // src/assessment.ts
+/** An assessment that failed for `reason`. Only a render failure has M2's timing to pass on. */
+const failed = (reason, analysisTiming) => ({
+	kind: "internal-failure",
+	diagnostics: {
+		detail: {
+			owner: "assessment",
+			reason
+		},
+		...analysisTiming ? { analysisTiming } : {}
+	}
+});
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 async function assessReviewPacket(input) {
-	if (!input.config.ok) return {
-		kind: "internal-failure",
-		reason: "config"
-	};
+	if (!input.config.ok) return failed("config");
 	if (!input.apiKey) return {
 		kind: "model-unavailable",
-		reason: "no-key"
+		diagnostics: { detail: {
+			owner: "model-unavailable",
+			reason: "no-key"
+		} }
 	};
 	try {
 		const model = input.model;
@@ -32109,10 +32174,7 @@ async function assessReviewPacket(input) {
 			now: model.now,
 			analyze: model.analyze
 		} : {});
-		if (!result.ok) return {
-			kind: "internal-failure",
-			reason: result.category === "input" ? "analysis-input" : "analysis-configuration"
-		};
+		if (!result.ok) return failed(result.category === "input" ? "analysis-input" : "analysis-configuration");
 		const analysisTiming = {
 			callsDispatched: result.diagnostics.callsDispatched,
 			callDurationsMs: result.diagnostics.callDurationsMs,
@@ -32122,21 +32184,23 @@ async function assessReviewPacket(input) {
 		};
 		if (result.analysisUnavailable) return {
 			kind: "model-unavailable",
-			reason: modelUnavailableReason(result.records[0]?.category),
-			analysisTiming
+			diagnostics: {
+				detail: {
+					owner: "model-unavailable",
+					reason: modelUnavailableReason(result.records[0]?.category)
+				},
+				analysisTiming
+			}
 		};
 		const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
 		return {
 			kind: complete ? "complete" : "incomplete-evidence",
 			records: result.records,
 			coverage: result.coverage,
-			analysisTiming
+			diagnostics: { analysisTiming }
 		};
 	} catch {
-		return {
-			kind: "internal-failure",
-			reason: "analysis-exception"
-		};
+		return failed("analysis-exception");
 	}
 }
 /**
@@ -32145,17 +32209,11 @@ async function assessReviewPacket(input) {
 */
 async function reviewPacket(input) {
 	const assessed = await assessReviewPacket(input);
-	if (assessed.kind === "model-unavailable") return {
-		kind: "model-unavailable",
-		reason: assessed.reason,
-		body: null,
-		...assessed.analysisTiming ? { analysisTiming: assessed.analysisTiming } : {}
-	};
 	if (!("coverage" in assessed)) return {
-		kind: "internal-failure",
-		reason: assessed.reason,
+		...assessed,
 		body: null
 	};
+	const { diagnostics } = assessed;
 	try {
 		const rendered = renderDecisionBrief({
 			binding: input.packet.binding,
@@ -32169,32 +32227,26 @@ async function reviewPacket(input) {
 			retryAfter: input.packet.retryAfter
 		});
 		if (!rendered.ok) return rendered.category === "size" ? {
-			kind: "internal-failure",
-			reason: "render-size",
+			...failed("render-size", diagnostics.analysisTiming),
 			body: null,
 			gaps: [{
 				source: "brief",
 				reason: "budget"
-			}],
-			analysisTiming: assessed.analysisTiming
+			}]
 		} : {
-			kind: "internal-failure",
-			reason: "render-rejected",
-			body: null,
-			analysisTiming: assessed.analysisTiming
+			...failed("render-rejected", diagnostics.analysisTiming),
+			body: null
 		};
 		return {
 			kind: assessed.kind,
 			body: rendered.body,
 			...rendered.summary === void 0 ? {} : { summary: rendered.summary },
-			analysisTiming: assessed.analysisTiming
+			diagnostics
 		};
 	} catch {
 		return {
-			kind: "internal-failure",
-			reason: "render-exception",
-			body: null,
-			analysisTiming: assessed.analysisTiming
+			...failed("render-exception", diagnostics.analysisTiming),
+			body: null
 		};
 	}
 }
@@ -40996,6 +41048,16 @@ async function withTrustedSnapshot(request, use) {
 * claim store has a backend.
 */
 const OWNERSHIP_WATCH_MS = 2e3;
+/** A failure to verify freshness, naming which check failed and why. */
+const freshnessFailure = (detail) => ({
+	kind: "internal-failure",
+	stage: "freshness",
+	diagnostics: { detail: {
+		owner: "freshness",
+		...detail
+	} },
+	body: null
+});
 /** A boundary failure whose stage is a literal chosen by this module, never derived from the error. */
 var StageFailure = class extends Error {
 	stage;
@@ -41128,19 +41190,17 @@ async function runReview(input) {
 	const halted = (check) => check === "stale" ? {
 		kind: "stale",
 		body: null
-	} : {
-		kind: "internal-failure",
-		stage: "freshness",
-		freshness: check.detail,
-		body: null
-	};
+	} : freshnessFailure(check.detail);
 	const guard = (fetch) => guardedFetch(fetch, attempt, owns);
 	const evaluate = async () => {
 		const entry = await stillCurrent();
 		if (entry !== "current") return halted(entry);
 		if (!input.llmApiKey) return {
 			kind: "model-unavailable",
-			modelUnavailableReason: "no-key",
+			diagnostics: { detail: {
+				owner: "model-unavailable",
+				reason: "no-key"
+			} },
 			body: null
 		};
 		return evaluateEvidence({
@@ -41194,15 +41254,10 @@ async function runReview(input) {
 		if (named?.kind === "obsolete") staleCause = named.cause;
 		else {
 			finalCheckError = true;
-			outcome = {
-				kind: "internal-failure",
-				stage: "freshness",
-				freshness: named?.kind === "error" ? freshnessDetail(named) : {
-					field: "binding",
-					reason: named ? "mismatch" : "unknown"
-				},
-				body: null
-			};
+			outcome = freshnessFailure(named?.kind === "error" ? freshnessDetail(named) : {
+				field: "binding",
+				reason: named ? "mismatch" : "unknown"
+			});
 		}
 	}
 	if (outcome.kind !== "stale") {
@@ -41240,67 +41295,48 @@ async function runReview(input) {
 		};
 	}
 }
-/** Records the handoff in the no-write sink and reports it, with the detail only its kind keeps. */
+/** Records the handoff in the no-write sink and reports it, with the outcome's own diagnostics. */
 function handedOff(sink, outcome, handoff, staleCause) {
-	const freshness = outcome.kind === "internal-failure" ? outcome.freshness : void 0;
-	const recordDetail = freshness ?? (outcome.kind === "internal-failure" && outcome.stage === "assessment" ? { assessmentFailureReason: outcome.assessmentFailureReason } : outcome.kind === "model-unavailable" ? { modelUnavailableReason: outcome.modelUnavailableReason } : void 0);
 	const handed = {
 		kind: "handed-off",
 		handoff,
 		body: outcome.body,
 		...outcome.summary === void 0 ? {} : { summary: outcome.summary },
-		recorded: sink.record(handoff, recordDetail, outcome.analysisTiming),
-		...freshness ? { detail: freshness } : {},
-		...outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}
+		recorded: sink.record(handoff, outcome.diagnostics)
 	};
 	if (outcome.kind === "model-unavailable") return {
 		...handed,
 		outcome: outcome.kind,
-		modelUnavailableReason: outcome.modelUnavailableReason
+		diagnostics: outcome.diagnostics
 	};
-	if (outcome.kind === "internal-failure") return outcome.stage === "assessment" ? {
+	if (outcome.kind === "internal-failure") return {
 		...handed,
 		outcome: outcome.kind,
-		assessmentFailureReason: outcome.assessmentFailureReason
-	} : {
-		...handed,
-		outcome: outcome.kind
+		...carried(outcome.diagnostics)
 	};
 	if (outcome.kind === "stale") return {
 		...handed,
 		outcome: outcome.kind,
-		cause: staleCause ?? "lost"
+		cause: staleCause ?? "lost",
+		...carried(outcome.diagnostics)
 	};
 	return {
 		...handed,
-		outcome: outcome.kind
+		outcome: outcome.kind,
+		...carried(outcome.diagnostics)
 	};
 }
+/** A record to spread onto a result, which omits one it does not have. */
+const carried = (diagnostics) => diagnostics ? { diagnostics } : {};
 /** Turns the assessment result into the attempt's outcome, keeping the optional-evidence drops. */
 function assessedOutcome(reviewed, droppedOptional) {
-	if (reviewed.kind === "internal-failure") return {
-		kind: "internal-failure",
+	return reviewed.kind === "internal-failure" ? {
+		...reviewed,
 		stage: "assessment",
-		assessmentFailureReason: reviewed.reason,
-		body: reviewed.body,
-		...reviewed.gaps ? { gaps: reviewed.gaps } : {},
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
-	};
-	if (reviewed.kind === "model-unavailable") return {
-		kind: "model-unavailable",
-		modelUnavailableReason: reviewed.reason,
-		body: null,
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
-	};
-	return {
-		kind: reviewed.kind,
-		body: reviewed.body,
-		...reviewed.summary === void 0 ? {} : { summary: reviewed.summary },
-		...reviewed.gaps ? { gaps: reviewed.gaps } : {},
-		droppedOptional,
-		...reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}
+		droppedOptional
+	} : {
+		...reviewed,
+		droppedOptional
 	};
 }
 async function evaluateEvidence(input, binding, started, signal, state, recheck, halted) {
@@ -41422,7 +41458,10 @@ async function evaluateEvidence(input, binding, started, signal, state, recheck,
 			if (error.stage === "assessment") return {
 				kind: "internal-failure",
 				stage: "assessment",
-				assessmentFailureReason: "assessment-exception",
+				diagnostics: { detail: {
+					owner: "assessment",
+					reason: "assessment-exception"
+				} },
 				body: null
 			};
 			return {
