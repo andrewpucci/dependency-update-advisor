@@ -204,6 +204,14 @@ are in the
 item 7. The user approved moving this rule here from `CONTEXT.md`, the waiver
 terms, and the rollback exemption on 2026-12-26.
 
+One way to measure is `npm run review:no-write -- --pr <number>` at the revision
+to be pinned, on an open Dependabot PR that exercises the change. Record every
+run at that revision, and why the PR exercises the change. A `complete` run is
+necessary for this route but not sufficient: the maintainer decides, and anything
+the run does not exercise needs another check or a waiver.
+[No-write review](../../CONTRIBUTING.md#no-write-review) explains the command and
+its limits. The user approved this paragraph on 2026-12-26.
+
 ## Rollback
 
 The user approved these steps on 2026-12-26. They replace the earlier rollback,

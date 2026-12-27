@@ -20,6 +20,7 @@
     "probe:runner-memory": "node scripts/probe-runner-memory/run.ts",
     "probe:runtime-baseline": "node scripts/probe-runtime-baseline/run.ts",
     "probe:token-length": "node scripts/probe-token-length/run.ts",
+    "review:no-write": "node --experimental-transform-types --no-warnings --import ./scripts/review-no-write/register.mjs scripts/review-no-write/run.ts",
     "test:complexity": "node --test scripts/complexity/report.test.mjs",
     "check": "tsc --project tsconfig.json --noEmit",
     "check:limits": "node scripts/limits/check.ts",
