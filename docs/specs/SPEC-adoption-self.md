@@ -180,8 +180,8 @@ The live config is:
 - Verify reusable-workflow and bundled-action resolution at the pinned SHA.
 - No-write rehearsal on a representative current-head Dependabot PR, then a
   controlled PR trial covering the three live cases below. The live trial
-  depends on live publication and a production claim backend; W2 #26 merged
-  only the no-write rehearsal, so those remain separate gates.
+  depended on live publication and a production claim backend, which G1 merged
+  after W2 #26's no-write rehearsal.
 
 ## Boundaries
 
@@ -194,6 +194,9 @@ The live config is:
   code with credentials, or claim a live result that did not run.
 
 ## Rollback
+
+The user approved these steps on 2026-12-26. They replace the earlier rollback,
+which was to revert the caller and config commits.
 
 To stop using the reviewer, merge one PR that deletes these files:
 
@@ -217,8 +220,12 @@ the reviewer back on needs them again.
 
 Two smaller steps are available first:
 
-- **Stop reviews at once:** the maintainer runs
-  `gh workflow disable dependabot-review-caller.yml`, which needs no PR.
+- **Stop new reviews without a PR:** the maintainer runs
+  `gh workflow disable dependabot-review-caller.yml`. That doesn't stop a review
+  that is already running or queued, which can still post. List those with
+  `gh run list --all --workflow dependabot-review-caller.yml`, and stop each with
+  `gh run cancel <run-id>`. A review cancelled after it starts tries to leave a
+  `failure` status.
 - **Go back to an earlier reviewer:** re-pin the caller, its test and
   Assumption 4 to an earlier revision listed there. The last one that writes
   nothing to a PR is `a258af8deb6d8cb6495f4d9023e3510d5aef98f8`; its job always
@@ -235,7 +242,7 @@ Two smaller steps are available first:
    preserved; a stale run is rejected without writing.
 4. The R1 issue records shared and consumer revisions, exact commands, observed
    head and status, the no-excerpt choice, the no-write findings, and a
-   revert-based rollback. `dependabot-review` stays advisory.
+   rollback that needs no history rewrite. `dependabot-review` stays advisory.
 5. Reusable-workflow and bundled-action resolution, App permissions, and a
    controlled current-head trial pass before the next adopter starts.
 

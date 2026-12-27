@@ -28,11 +28,12 @@ status and remaining integration gates.
 
 ## Next action
 
-Adopt the second consumer, R2
+Follow the [working order](https://github.com/users/andrewpucci/projects/2). The
+next adoption is R2
 ([#316](https://github.com/andrewpucci/andrewpucci.com/issues/316)). A model
 reply rejected twice still fails a review; rerun CI then.
 A local R1 measurement or replay accepts each change before any re-pin (waived
-2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
+2026-12-20 and 2026-12-21).
 Adoption, parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
