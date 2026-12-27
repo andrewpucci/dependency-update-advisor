@@ -202,44 +202,45 @@ function earlyProblem({ sent, outcome }: PublishTimeLookupRow): string | null {
   return sent ? 'budget within the work cap' : 'refused unsent with enough work left';
 }
 
-/** Rule 1 at the stop: `least` is false when too little was left to send the lookup at all. */
+/** Rule 1 at the stop: `enoughLeft` is false when too little was left to send the lookup at all. */
 function stopProblem({ sent, outcome }: PublishTimeLookupRow, enoughLeft: boolean): string | null {
   if (sent && !enoughLeft) return 'sent with too little work left';
   return outcome === 'budget' ? null : `passed the work cap but ended in ${outcome}`;
 }
 
+type WorkLimits = { cap: number; least: number; largestRefusable: number };
+
+/** Whether too little was left before the lookup to send it. */
+const tooLittleLeft = ({ total, charge }: PublishTimeLookupRow, { cap, least }: WorkLimits) =>
+  cap - (total - charge) < least;
+
+/** Rule 1's problem with one lookup, given the one the work cap stopped, if any. */
+function lookupProblem(
+  row: PublishTimeLookupRow,
+  stop: PublishTimeLookupRow | undefined,
+  limits: WorkLimits,
+): string | null {
+  // The reader rejected the target, or its deadline had passed, before any charge. Only a repeat
+  // gives times unsent, and repeats are not recorded, so any charge for one here went unseen.
+  if (!row.sent && row.outcome !== 'budget')
+    return row.outcome === 'times' ? 'gave times unsent' : null;
+  if (!stop || row.position < stop.position) return earlyProblem(row);
+  if (row === stop) return stopProblem(row, !tooLittleLeft(row, limits));
+  return row.sent && stop.largestChunk <= limits.largestRefusable ? 'sent after the stop' : null;
+}
+
 /** H11, rule 1: the work cap stops the reader where the charge says, and nothing is sent after. */
-function workCapRule(
-  rows: readonly PublishTimeLookupRow[],
-  cap: number,
-  least: number,
-  largestRefusable: number,
-) {
-  const problems: string[] = [];
-  let stop: PublishTimeLookupRow | null = null;
-  let sentAfter = false;
-  const note = (row: PublishTimeLookupRow, problem: string | null) => {
-    if (problem) problems.push(`lookup ${row.position}: ${problem}`);
-  };
-  for (const row of rows) {
-    if (!row.sent && row.outcome !== 'budget') {
-      // The reader rejected the target, or its deadline had passed, before any charge. Only a repeat
-      // gives times unsent, and repeats are not recorded, so any charge for one here went unseen.
-      if (row.outcome === 'times') note(row, 'gave times unsent');
-      continue;
-    }
-    if (stop) {
-      if (!row.sent) continue;
-      sentAfter = true;
-      if (stop.largestChunk <= largestRefusable) note(row, 'sent after the stop');
-      continue;
-    }
-    const enoughLeft = cap - (row.total - row.charge) >= least;
-    if (!enoughLeft || row.total > cap) {
-      stop = row;
-      note(row, stopProblem(row, enoughLeft));
-    } else note(row, earlyProblem(row));
-  }
+function workCapRule(rows: readonly PublishTimeLookupRow[], limits: WorkLimits) {
+  const { cap } = limits;
+  const stop = rows.find(
+    (row) =>
+      (row.sent || row.outcome === 'budget') && (tooLittleLeft(row, limits) || row.total > cap),
+  );
+  const problems = rows.flatMap((row) => {
+    const problem = lookupProblem(row, stop, limits);
+    return problem ? [`lookup ${row.position}: ${problem}`] : [];
+  });
+  const sentAfter = stop && rows.some((row) => row.sent && row.position > stop.position);
   const result: RuleResult = problems.length ? 'not met' : sentAfter ? 'for the maintainer' : 'met';
   const pastCap = stop && stop.total > cap ? stop.total - cap : null;
   return { result, problems, stop: stop?.position ?? null, pastCap };
@@ -269,7 +270,7 @@ export async function publishTimeReport(
   const reasons: Record<string, number> = {};
   for (const { outcome } of lookups)
     if (outcome !== 'times') reasons[outcome] = (reasons[outcome] ?? 0) + 1;
-  const workCap = workCapRule(lookups, cap, least, largestRefusable);
+  const workCap = workCapRule(lookups, { cap, least, largestRefusable });
   const measured = measuredAnything(completed, lookups);
   const nothingElse: RuleResult =
     delivered <= limits.maxTotalBytes && !reasons.timeout ? 'met' : 'not met';
