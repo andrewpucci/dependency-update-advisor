@@ -359,6 +359,7 @@ test('runs a current review to a complete, exact-bound handoff recorded without 
         callsDispatched: 0,
         callDurationsMs: [],
         callOutcomes: [],
+        retryCalls: 0,
         maxSplitDepth: 0,
       },
     },
@@ -685,6 +686,7 @@ const renderFailureTiming: AnalysisTiming = {
   callsDispatched: 2,
   callDurationsMs: [49, 12],
   callOutcomes: ['validated', 'reference'],
+  retryCalls: 1,
   maxSplitDepth: 0,
 };
 
@@ -765,7 +767,9 @@ test('keeps render-failure timing in the current assessment result and trace', a
   });
   if (result.kind !== 'handed-off') throw new Error('expected handoff');
   // The handoff goes to publication; the timing and its categories stay beside it.
-  expect(JSON.stringify(result.handoff)).not.toMatch(/analysisTiming|callOutcomes|"reference"/);
+  expect(JSON.stringify(result.handoff)).not.toMatch(
+    /analysisTiming|callOutcomes|retryCalls|"reference"/,
+  );
   expect(sink.traces()[0]).toMatchObject({
     kind: 'internal-failure',
     stage: 'assessment',

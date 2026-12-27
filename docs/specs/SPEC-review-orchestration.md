@@ -981,7 +981,8 @@ them.
    result it returns after M2 returned `ok: true`: `callsDispatched`,
    `callDurationsMs` (one integer per dispatched call, in M2's wave order),
    `callOutcomes` (one closed literal per dispatched call, in the same order),
-   and `maxSplitDepth`, copied unchanged from M2's diagnostics. It is therefore
+   `retryCalls` (how many of those calls were retries) and `maxSplitDepth`,
+   copied unchanged from M2's diagnostics. It is therefore
    present on `complete`, `incomplete-evidence`, an analysis `model-unavailable`,
    and a render-failure `internal-failure` (the `render-*` reasons), and absent
    when M2 never ran or returned `ok: false`, on `no-key`, and when anything
@@ -1000,7 +1001,8 @@ them.
    reason, and refuses a record with an unlisted reason; it copies only the
    integer fields and the closed `callOutcomes` literals of `analysisTiming`, an
    unlisted outcome becomes `unknown`, and it omits a timing whose lengths
-   differ. The trace retains both. **Neither is on
+   differ or whose `retryCalls` is not an integer from 0 to `callsDispatched`.
+   The trace retains both. **Neither is on
    the exported `ReviewHandoff`, the status, or the comment body.**
 4. **Reporting.** The values reach the rehearsal's stderr line and the trace
    only. The reason, when present, follows the stage; the timing segment, when
@@ -1018,7 +1020,8 @@ them.
    timing segment is `; analysis <n> calls (<ms>, <ms> ms), max split depth
    <d>`, with `1 call (<ms> ms)` for one call and `analysis 0 calls, max split
    depth 0` for none; the words `call` and `calls` are literal, not `call(s)`.
-   When any call was not `validated`, the segment ends with
+   When any call was a retry, `, 1 retry` or `, <n> retries` follows the split
+   depth. When any call was not `validated`, the segment ends with
    `, not accepted: <category> <count>`, categories in alphabetical order and
    separated by commas, such as `, not accepted: http-server 1, reference 2`
    ([retry amendment](SPEC-analysis-batches.md#rejection-diagnostics)).

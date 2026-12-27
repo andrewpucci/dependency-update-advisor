@@ -33,6 +33,7 @@ const timing = (
   callsDispatched: callOutcomes.length,
   callDurationsMs: callOutcomes.map(() => 7),
   callOutcomes,
+  retryCalls: 0,
   maxSplitDepth: 0,
   ...over,
 });
@@ -349,6 +350,30 @@ test.each<[string, CallOutcome[], string]>([
   ],
 ])('names the calls that were not accepted, for %s', (_name, outcomes, line) => {
   expect(analysisTimingLine(timing(outcomes))).toBe(line);
+});
+
+test.each<[string, Partial<AnalysisTiming>, CallOutcome[], string]>([
+  // The amendment's two examples, then more than one retry with everything else accepted.
+  [
+    'one retry that recovered',
+    { callDurationsMs: [51144, 37441, 42310], retryCalls: 1 },
+    ['validated', 'reference', 'validated'],
+    'analysis 3 calls (51144, 37441, 42310 ms), max split depth 0, 1 retry, not accepted: reference 1',
+  ],
+  [
+    'one retry that did not',
+    { callDurationsMs: [51144, 61234, 42310, 40127], retryCalls: 1 },
+    ['reference', 'http-server', 'validated', 'reference'],
+    'analysis 4 calls (51144, 61234, 42310, 40127 ms), max split depth 0, 1 retry, not accepted: http-server 1, reference 2',
+  ],
+  [
+    'two retries',
+    { retryCalls: 2 },
+    ['json', 'policy', 'validated', 'validated'],
+    'analysis 4 calls (7, 7, 7, 7 ms), max split depth 0, 2 retries, not accepted: json 1, policy 1',
+  ],
+])('prints the number of retries for %s', (_name, over, outcomes, line) => {
+  expect(analysisTimingLine(timing(outcomes, over))).toBe(line);
 });
 
 test('caps a reported analysis duration as the rehearsal does', () => {

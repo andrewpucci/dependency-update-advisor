@@ -74,12 +74,13 @@ const timingOf = (...callOutcomes: CallOutcome[]) => ({
   callsDispatched: callOutcomes.length,
   callDurationsMs: callOutcomes.map(() => 0),
   callOutcomes,
+  retryCalls: 0,
   maxSplitDepth: 0,
 });
 /** A single batch's calls when each ends in `category`: a rejected reply is retried once. */
 const failedTiming = (category: CallOutcome) =>
   ['json', 'schema', 'reference', 'policy'].includes(category)
-    ? timingOf(category, category)
+    ? { ...timingOf(category, category), retryCalls: 1 }
     : timingOf(category);
 
 async function fixture() {
@@ -431,6 +432,7 @@ test('reports the first unit in inventory order, not the alphabetically first ca
       callsDispatched: 2,
       callDurationsMs: [0, 0],
       callOutcomes: ['transport', 'deadline'],
+      retryCalls: 0,
       maxSplitDepth: 0,
     },
   });
@@ -483,6 +485,7 @@ test('copies unequal M2 durations in wave order after reordered completion', asy
       callsDispatched: 2,
       callDurationsMs: [49, 12],
       callOutcomes: ['validated', 'validated'],
+      retryCalls: 0,
       maxSplitDepth: 0,
     },
   });
@@ -656,7 +659,10 @@ test('a reply rejected for one wrong-side citation recovers, and the review is c
   expect(records.every((record) => record.state.state === 'assessed')).toBe(true);
   expect(result.kind).toBe('complete');
   expect(result.body).toContain('Required evidence: Complete.');
-  expect(result.analysisTiming).toEqual(timingOf('reference', 'validated', 'validated'));
+  expect(result.analysisTiming).toEqual({
+    ...timingOf('reference', 'validated', 'validated'),
+    retryCalls: 1,
+  });
 });
 
 const RETRIED = ['json', 'schema', 'reference', 'policy'];

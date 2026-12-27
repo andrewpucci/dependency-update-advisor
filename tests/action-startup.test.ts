@@ -620,7 +620,7 @@ test.each([
     const durations = `\\d{1,6}(?:, \\d{1,6}){${Math.max(calls - 1, 0)}}`;
     expect(result.stderr).toMatch(
       new RegExp(
-        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis ${calls} ${label} \\(${durations} ms\\), max split depth ${splits ? 2 : 0}, not accepted: ${reason} ${calls}; status failure\\.\\n$`,
+        `^dependabot-review: published model-unavailable \\(${reason}\\); analysis ${calls} ${label} \\(${durations} ms\\), max split depth ${splits ? 2 : 0}${expected === 2 ? ', 1 retry' : ''}, not accepted: ${reason} ${calls}; status failure\\.\\n$`,
       ),
     );
     // A truncated multi-unit batch is split and retried by M2, so it makes more than one call.

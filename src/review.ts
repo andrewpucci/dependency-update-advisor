@@ -105,11 +105,13 @@ export function assessmentFailureReason(value: unknown): AssessmentFailureReason
     : undefined;
 }
 
-/** The bounded integer diagnostics M2 returns after it completes its scheduling work. */
+/** The integers and closed literals M2 returns after it completes its scheduling work. */
 export type AnalysisTiming = Readonly<{
   callsDispatched: number;
   callDurationsMs: readonly number[];
   callOutcomes: readonly CallOutcome[];
+  /** How many of the calls were retries of a rejected reply; they are always the last ones. */
+  retryCalls: number;
   maxSplitDepth: number;
 }>;
 export type ReviewOutcomeKind =

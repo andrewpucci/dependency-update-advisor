@@ -66,6 +66,7 @@ export async function assessReviewPacket(input: AssessmentInput): Promise<Assess
       callsDispatched: result.diagnostics.callsDispatched,
       callDurationsMs: result.diagnostics.callDurationsMs,
       callOutcomes: result.diagnostics.callOutcomes,
+      retryCalls: result.diagnostics.retryCalls,
       maxSplitDepth: result.diagnostics.maxSplitDepth,
     };
     if (result.analysisUnavailable) {
@@ -95,7 +96,7 @@ export type ReviewResult = Readonly<{
   summary?: string;
   /** Set when the brief was too large to render, which is a limit, not a defect. */
   gaps?: readonly PacketGap[];
-  /** M2's fixed integer diagnostics, present only after M2 returned an `ok` result. */
+  /** M2's call diagnostics, integers and closed literals only, present only after M2 returned an `ok` result. */
   analysisTiming?: AnalysisTiming;
 }> &
   (

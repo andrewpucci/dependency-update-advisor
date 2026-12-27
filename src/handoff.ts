@@ -62,7 +62,10 @@ function copyAnalysisTiming(value: AnalysisTiming | undefined): AnalysisTiming |
     value.maxSplitDepth < 0 ||
     value.callDurationsMs.length !== value.callsDispatched ||
     value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) ||
-    value.callOutcomes.length !== value.callsDispatched
+    value.callOutcomes.length !== value.callsDispatched ||
+    !Number.isSafeInteger(value.retryCalls) ||
+    value.retryCalls < 0 ||
+    value.retryCalls > value.callsDispatched
   )
     return undefined;
   return Object.freeze({
@@ -73,6 +76,7 @@ function copyAnalysisTiming(value: AnalysisTiming | undefined): AnalysisTiming |
         outcome === 'validated' ? outcome : modelFailure(outcome),
       ),
     ),
+    retryCalls: value.retryCalls,
     maxSplitDepth: value.maxSplitDepth,
   });
 }

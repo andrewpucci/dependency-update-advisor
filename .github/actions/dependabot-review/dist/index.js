@@ -30349,7 +30349,9 @@ function analysisTimingLine(timing) {
 	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
 	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
 	const label = timing.callsDispatched === 1 ? "call" : "calls";
-	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}${notAccepted(timing.callOutcomes)}`;
+	const { retryCalls } = timing;
+	const retries = retryCalls ? `, ${retryCalls} ${retryCalls === 1 ? "retry" : "retries"}` : "";
+	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}${retries}${notAccepted(timing.callOutcomes)}`;
 }
 /** Names each category that kept a reply from being accepted, or nothing when all were. */
 function notAccepted(outcomes) {
@@ -30587,11 +30589,12 @@ function reviewOutcome(kind) {
 
 // src/handoff.ts
 function copyAnalysisTiming(value) {
-	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) || value.callOutcomes.length !== value.callsDispatched) return void 0;
+	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) || value.callOutcomes.length !== value.callsDispatched || !Number.isSafeInteger(value.retryCalls) || value.retryCalls < 0 || value.retryCalls > value.callsDispatched) return void 0;
 	return Object.freeze({
 		callsDispatched: value.callsDispatched,
 		callDurationsMs: Object.freeze([...value.callDurationsMs]),
 		callOutcomes: Object.freeze(value.callOutcomes.map((outcome) => outcome === "validated" ? outcome : modelFailure(outcome))),
+		retryCalls: value.retryCalls,
 		maxSplitDepth: value.maxSplitDepth
 	});
 }
@@ -32114,6 +32117,7 @@ async function assessReviewPacket(input) {
 			callsDispatched: result.diagnostics.callsDispatched,
 			callDurationsMs: result.diagnostics.callDurationsMs,
 			callOutcomes: result.diagnostics.callOutcomes,
+			retryCalls: result.diagnostics.retryCalls,
 			maxSplitDepth: result.diagnostics.maxSplitDepth
 		};
 		if (result.analysisUnavailable) return {

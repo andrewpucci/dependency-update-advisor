@@ -375,6 +375,7 @@ test('copies valid analysis timing into the rehearsal trace but never the handof
     callsDispatched: 2,
     callDurationsMs: [12, 34],
     callOutcomes: ['reference', 'RAW_PROVIDER_TEXT'] as CallOutcome[],
+    retryCalls: 1,
     maxSplitDepth: 1,
   };
   expect(sink.record(handoff, undefined, timing)).toBe(true);
@@ -385,6 +386,7 @@ test('copies valid analysis timing into the rehearsal trace but never the handof
       callsDispatched: 2,
       callDurationsMs: [12, 34],
       callOutcomes: ['reference', 'unknown'],
+      retryCalls: 1,
       maxSplitDepth: 1,
     },
   });
@@ -396,6 +398,10 @@ test('copies valid analysis timing into the rehearsal trace but never the handof
 
 test.each([
   ['a negative duration', { callDurationsMs: [-1] }],
+  ['more retries than calls', { retryCalls: 2 }],
+  ['a negative retry count', { retryCalls: -1 }],
+  ['a fractional retry count', { retryCalls: 0.5 }],
+  ['a retry count that is not a number', { retryCalls: 'RAW_PROVIDER_TEXT' }],
   ['fewer outcomes than calls', { callOutcomes: [] }],
   ['more outcomes than calls', { callOutcomes: ['validated', 'validated'] }],
 ])('omits malformed analysis timing from the rehearsal trace: %s', async (_name, malformed) => {
@@ -406,6 +412,7 @@ test.each([
       callsDispatched: 1,
       callDurationsMs: [1],
       callOutcomes: ['validated'],
+      retryCalls: 0,
       maxSplitDepth: 0,
       ...malformed,
     } as never),

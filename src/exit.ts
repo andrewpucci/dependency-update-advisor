@@ -87,7 +87,9 @@ export function analysisTimingLine(timing: AnalysisTiming): string {
   if (timing.callsDispatched === 0)
     return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
   const label = timing.callsDispatched === 1 ? 'call' : 'calls';
-  return `analysis ${timing.callsDispatched} ${label} (${durations.join(', ')} ms), max split depth ${timing.maxSplitDepth}${notAccepted(timing.callOutcomes)}`;
+  const { retryCalls } = timing;
+  const retries = retryCalls ? `, ${retryCalls} ${retryCalls === 1 ? 'retry' : 'retries'}` : '';
+  return `analysis ${timing.callsDispatched} ${label} (${durations.join(', ')} ms), max split depth ${timing.maxSplitDepth}${retries}${notAccepted(timing.callOutcomes)}`;
 }
 
 /** Names each category that kept a reply from being accepted, or nothing when all were. */

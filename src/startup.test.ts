@@ -349,19 +349,35 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       diagnostics: { provider: 'mistral' },
     })) as never);
     // Every call ends the same way; only a rejected reply is asked for again.
-    const calls = ['json', 'schema', 'reference', 'policy'].includes(category)
-      ? 'analysis 2 calls (0, 0 ms)'
-      : 'analysis 1 call (0 ms)';
-    const count = calls.includes('2 calls') ? 2 : 1;
+    const timing = ['json', 'schema', 'reference', 'policy'].includes(category)
+      ? `analysis 2 calls (0, 0 ms), max split depth 0, 1 retry, not accepted: ${category} 2`
+      : `analysis 1 call (0 ms), max split depth 0, not accepted: ${category} 1`;
     const { stderr, code } = await start(
       liveGithub({ github: { changes: await upstreamScenario() } }),
     );
     expect(stderr).toEqual([
-      `dependabot-review: published model-unavailable (${category}); ${calls}, max split depth 0, not accepted: ${category} ${count}; status failure.`,
+      `dependabot-review: published model-unavailable (${category}); ${timing}; status failure.`,
     ]);
     expect(code).toBe(EXIT_CODE.recordedFailure);
   },
 );
+
+test('a review that a retry recovers succeeds and names the rejected reply', async () => {
+  modelAnswers(async () =>
+    Response.json({
+      choices: [
+        { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'not json' } },
+      ],
+    }),
+  );
+  const { stderr, code } = await start(
+    liveGithub({ github: { changes: await upstreamScenario() } }),
+  );
+  expect(stderr).toEqual([
+    'dependabot-review: published complete; analysis 2 calls (0, 0 ms), max split depth 0, 1 retry, not accepted: json 1; status success.',
+  ]);
+  expect(code).toBe(0);
+});
 
 test('prints a category outside the closed list as unknown, never as the raw text', async () => {
   vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce((async (batch: {
@@ -800,6 +816,7 @@ test.each([
       callsDispatched: 2,
       callDurationsMs: [12, 34],
       callOutcomes: ['validated', 'validated'],
+      retryCalls: 0,
       maxSplitDepth: 1,
     },
     'analysis 2 calls (12, 34 ms), max split depth 1',
@@ -814,6 +831,7 @@ test.each([
         ...Array.from({ length: 30 }, () => 7),
       ],
       callOutcomes: Array.from({ length: 32 }, () => 'validated'),
+      retryCalls: 0,
       maxSplitDepth: 3,
     },
     `analysis 32 calls (${FIXTURE_DURATION_CAP_MS}, ${FIXTURE_DURATION_CAP_MS}${', 7'.repeat(30)} ms), max split depth 3`,
