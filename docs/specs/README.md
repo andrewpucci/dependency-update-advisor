@@ -206,7 +206,8 @@ By convention, specs are value-free: they cite a register entry as
   (#334, #337) is implemented and merged in PR #345, which prints the values
   on the no-write rehearsal line and trace.
   A [rejected reply retry amendment](SPEC-analysis-batches.md#rejected-reply-retry-amendment)
-  is approved for planning, 2026-12-26, and not implemented.
+  (approved 2026-12-26) is implemented under #619 to #625. The R1 live trial
+  uses it only after its caller is re-pinned.
 - [Mistral transport and single-batch validation](SPEC-mistral-transport.md) —
   approved for execution for M1 #21 in `analysis-providers`, 2026-11-07,
   after the user's edits, plan review, and `as-build auto`.

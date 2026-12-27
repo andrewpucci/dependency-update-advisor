@@ -392,26 +392,27 @@ reviewer remains active until those separate gates pass.
 ## Rejected Reply Retry Amendment
 
 **Status: approved for planning by the maintainer, 2026-12-26. The maintainer
-approved the plan and its execution the same day. In progress under
+approved the plan and its execution the same day. Implemented under
 [#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288),
-issues #619 to #625.** The plan approval also covers five passages the list
-under [Retry supersession](#retry-supersession) does not name: the execution
-summary and timing contract item 1 in this spec, the purpose text of
-`limit:analysis.maxCallsMax`, `CONTEXT.md` and the capability map. One
-fresh-context review covered the first draft. Its fixes and the wording of the
-three resolved questions have not been independently reviewed. The approval
-includes the changes to approved text listed under
-[Retry supersession](#retry-supersession): in this spec, the parent
-[provider contract](SPEC-analysis-providers.md), M1, W2, G1 and the limit
-register. That text stays in force until the implementation changes it. Effort
-tier: L. It supports the success case of
-[#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288).
+issues #619 to #625. The R1 live trial uses it only after its caller is
+re-pinned. No live run has exercised a retry yet.** The plan approval also
+covers five passages the list under [Retry supersession](#retry-supersession)
+does not name: the execution summary and timing contract item 1 in this spec,
+the purpose text of `limit:analysis.maxCallsMax`, `CONTEXT.md` and the
+capability map. One fresh-context review covered the first draft. Its fixes and
+the wording of the three resolved questions have not been independently
+reviewed. The approval includes the changes to approved text listed under
+[Retry supersession](#retry-supersession): in this spec, the parent [provider
+contract](SPEC-analysis-providers.md), M1, W2, G1 and the limit register. The
+implementation changed that text. Effort tier: L. It supports the success case
+of [#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288).
 
 ### Retry problem and evidence
 
 A review succeeds only when every unit is assessed. A reply that breaks one
-validation rule in one row loses its whole batch, and a rejected batch is
-final. So one bad row fails the review, however many other replies were valid.
+validation rule in one row loses its whole batch, and before this amendment a
+rejected batch was final. So one bad row failed the review, however many other
+replies were valid.
 
 Observed:
 
@@ -540,10 +541,10 @@ These estimates use the default `limit:analysis.maxConcurrentCalls`.
 
 ### Rejection diagnostics
 
-Today neither the log nor the comment names the category of a rejected batch
-when other batches succeed. M2 returns `failureCategories`, but
-`src/assessment.ts` drops it. It would also miss a rejection that a retry
-fixed, because the record then has no category.
+Before this amendment, neither the log nor the comment named the category of a
+rejected batch when other batches succeeded. M2 returns `failureCategories`, but
+`src/assessment.ts` drops it. It also misses a rejection that a retry fixed,
+because the record then has no category.
 
 1. M2's diagnostics add `callOutcomes`: one literal per entry of
    `callDurationsMs`, in the same order. It is `validated`, or the category M2
@@ -573,7 +574,7 @@ field paths to find its cause.
 
 ### Retry supersession
 
-When implemented, this amendment changes:
+This amendment changes:
 
 - **[Provider contract](SPEC-analysis-providers.md) requirement 6:** "Malformed
   JSON, schema violations, ... do not trigger a model retry" keeps transport,
