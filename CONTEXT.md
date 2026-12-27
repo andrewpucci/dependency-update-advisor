@@ -30,8 +30,8 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its caller carries every amendment its success case waited on, but not yet the
-retry. Until a re-pin, one rejected reply fails a review; rerun CI then.
+its caller carries every amendment its success case waited on, and one retry of
+a rejected reply. A reply rejected twice still fails a review; rerun CI then.
 A local R1 measurement or replay accepts each change before any re-pin (waived
 2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
 Adoption, parity, and cutover remain separate gates.
