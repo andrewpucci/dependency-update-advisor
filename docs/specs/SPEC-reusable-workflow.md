@@ -597,14 +597,15 @@ reads fit their bounds, are
    needs adding to that test. W2's separation is by not passing the value,
    not by isolation: the token stays in the reviewer's environment for the
    whole process, as it does today.
-7. **Re-pin gate.** [CONTEXT](../../CONTEXT.md) requires a local R1 measurement
-   or replay before any re-pin. The maintainer waived it for the live re-pin on
-   2026-12-20, because the trial's success case checks a real comment on that
-   revision. Neither check can observe an App permission, so the maintainer
-   also waived it on 2026-12-21 for the re-pin that ships this amendment
+7. **Re-pin gate.** R1's [re-pin gate](SPEC-adoption-self.md#re-pin-gate)
+   requires a local R1 measurement or replay before any re-pin. The maintainer
+   waived it for the live re-pin on 2026-12-20, because the trial's success case
+   checks a real comment on that revision. Neither check can observe an App
+   permission, so the maintainer also waived it on 2026-12-21 for the re-pin
+   that ships this amendment
    ([#585](https://github.com/andrewpucci/dependency-update-advisor/issues/585)).
-   That re-pin targets this amendment's own merge, so the waiver covers no
-   later change.
+   That re-pin targets this amendment's own merge, so the waiver covers no later
+   change.
 
 **Text this amends,** each of which applies this amendment where they
 differ:

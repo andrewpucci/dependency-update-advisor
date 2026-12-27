@@ -84,7 +84,8 @@ By convention, specs are value-free: they cite a register entry as
   [verification evidence](https://github.com/andrewpucci/dependency-update-advisor/issues/47).
 - [Trusted Dependabot roots](SPEC-dependabot-roots.md) — C4 in
   `review-config`, approved for planning 2026-11-08; supplies W2's trusted npm
-  and uv roots.
+  and uv roots. Implemented and merged into `main` in
+  [PR #257](https://github.com/andrewpucci/dependency-update-advisor/pull/257).
 - [Advisory policy rules and overrides](SPEC-advisory-policy.md) — implemented
   on `main` in `review-config` for C3 #7; [verification and integration limits](https://github.com/andrewpucci/dependency-update-advisor/issues/52)
   remain separate from downstream collector, provider, renderer, and workflow gates.
@@ -180,7 +181,8 @@ By convention, specs are value-free: they cite a register entry as
   remains separate from W1/W2 transport, durable ownership, comment ordering,
   recovery, and consumer adoption.
 - [App-owned managed comments](SPEC-managed-comments.md) — implemented for
-  T3 #10 in `shared-review` on `ndjamena/as-spec-issue-10`, pending merge.
+  T3 #10 in `shared-review`; merged into `main` in
+  [PR #76](https://github.com/andrewpucci/dependency-update-advisor/pull/76).
   [Verification evidence](https://github.com/andrewpucci/dependency-update-advisor/issues/75)
   retains separate W1/W2 transport, ownership, ordering/recovery, O1 rendering,
   exact-body round-trip, and adoption gates.
@@ -217,7 +219,8 @@ By convention, specs are value-free: they cite a register entry as
   resource/interface choices; #210–#218 are ordered sub-issues of #21 on the
   implementation project. After the inconclusive spike, the user approved
   ordinary-failure handling for `model_length` and continued execution.
-  #210–#218 are implemented locally, pending review and merge.
+  #210–#218 are implemented and merged into `main` in
+  [PR #219](https://github.com/andrewpucci/dependency-update-advisor/pull/219).
   [Verification #218](https://github.com/andrewpucci/dependency-update-advisor/issues/218)
   records exact-revision results and review disposition. The
   [implemented handoff](SPEC-mistral-transport.md#implemented-interface-and-handoff)
@@ -440,8 +443,10 @@ By convention, specs are value-free: they cite a register entry as
 - [Review orchestration](SPEC-review-orchestration.md) — approved for planning
   supporting contract for W2 #26 in `shared-review`, after the user approved
   its capability map and specification on 2026-11-08. It scopes the no-write,
-  injected-claim-store coordinator; publication remains separate. Its
-  2026-11-11 fixed-stage diagnostic amendment is approved for planning and
+  injected-claim-store coordinator; publication remains separate. It is
+  implemented and merged into `main` in
+  [PR #257](https://github.com/andrewpucci/dependency-update-advisor/pull/257).
+  Its 2026-11-11 fixed-stage diagnostic amendment is approved for planning and
   execution and is merged. A second amendment (a freshness time allowance and a
   `freshness` stage, [#297](https://github.com/andrewpucci/dependency-update-advisor/issues/297))
   is approved for planning and execution; its code (#299-#303) is merged and

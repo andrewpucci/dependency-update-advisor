@@ -193,6 +193,15 @@ The live config is:
 - **Never:** commit secrets or raw model payloads, inherit secrets, execute PR
   code with credentials, or claim a live result that did not run.
 
+## Re-pin Gate
+
+A local R1 measurement or replay must accept each change before a re-pin brings
+it into the caller. Only the maintainer can waive this, for one re-pin at a
+time, and the waiver is recorded with its date and reason. The earlier
+waivers are in the
+[comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment),
+item 7. The user approved moving this rule here from `CONTEXT.md` on 2026-12-26.
+
 ## Rollback
 
 The user approved these steps on 2026-12-26. They replace the earlier rollback,

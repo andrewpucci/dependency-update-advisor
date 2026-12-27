@@ -1,40 +1,17 @@
 # Dependency Update Advisor context
 
+This page says where the project stands and where to look next. Rules live in
+[AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and the specs.
+
 ## Current checkpoint
 
-[C1 config](docs/specs/SPEC-config-parser.md), [C2 context](docs/specs/SPEC-source-context.md),
-[C3 policy](docs/specs/SPEC-advisory-policy.md), [T1 verification](docs/specs/SPEC-event-verification.md),
-[T2 status](docs/specs/SPEC-execution-status.md), [T3 comments](docs/specs/SPEC-managed-comments.md),
-[T4 packet validation](docs/specs/SPEC-review-packet.md), [T5 decision units](docs/specs/SPEC-decision-units.md),
-and [D1 reads](docs/specs/SPEC-github-read.md) are merged into `main`.
-The shared workflow remains fail closed and the old reviewer stays active.
-[W2 orchestration](docs/specs/SPEC-review-orchestration.md) is merged;
-[C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md) supplies its
-collectors' trusted roots.
-[G1 publication](docs/specs/SPEC-review-publication.md) (#576) makes the
-action write statuses and comments. [R1](docs/specs/SPEC-adoption-self.md), this
-repository's own caller, is live, and its trial passed.
+The shared reviewer is live in this repository, its first adopter
+([R1](docs/specs/SPEC-adoption-self.md)). The next adoption is R2
+([#316](https://github.com/andrewpucci/andrewpucci.com/issues/316)).
 
-[M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
-category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
-including M2 diagnostics and the rejected reply retry, are merged. The R1
-`render-size` outcome is decided and its comment capacity amendment is merged
-([#348](https://github.com/andrewpucci/dependency-update-advisor/issues/348)).
-[Evidence coverage](docs/specs/SPEC-evidence-coverage.md) ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
-is merged with its fitted share values applied; still open is its token charge
-follow-up [#523](https://github.com/andrewpucci/dependency-update-advisor/issues/523).
-The [capability map](docs/specs/README.md) is authoritative for all contract
-status and remaining integration gates.
+## Where to look
 
-## Next action
-
-Follow the [working order](https://github.com/users/andrewpucci/projects/2). The
-next adoption is R2
-([#316](https://github.com/andrewpucci/andrewpucci.com/issues/316)). A model
-reply rejected twice still fails a review; rerun CI then.
-A local R1 measurement or replay accepts each change before any re-pin (waived
-2026-12-20 and 2026-12-21).
-Adoption, parity, and cutover remain separate gates.
-
-- The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.
-- Issues/PRs hold task results; `tasks/plan.md` is gitignored.
+- **Module and gate status:** the [capability map](docs/specs/README.md).
+- **Next work:** the project's
+  [open queue](https://github.com/users/andrewpucci/projects/2/views/2).
+- **Decisions and their reasons:** the [ADR guide](docs/adr/README.md).
