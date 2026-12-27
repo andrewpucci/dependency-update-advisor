@@ -17,7 +17,7 @@ trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/28
 
 [M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
 category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
-including M2 timing and split-depth diagnostics, are merged. The R1
+including M2 diagnostics and the rejected reply retry, are merged. The R1
 `render-size` outcome is decided and its comment capacity amendment is merged
 ([#348](https://github.com/andrewpucci/dependency-update-advisor/issues/348)).
 [Evidence coverage](docs/specs/SPEC-evidence-coverage.md) ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
@@ -30,8 +30,8 @@ status and remaining integration gates.
 
 Run the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-R1's caller and config carry every amendment its success case waited on. One
-rejected model reply can still fail a review of a large PR; rerun CI then.
+its caller carries every amendment its success case waited on, but not yet the
+retry. Until a re-pin, one rejected reply fails a review; rerun CI then.
 A local R1 measurement or replay accepts each change before any re-pin (waived
 2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
 Adoption, parity, and cutover remain separate gates.

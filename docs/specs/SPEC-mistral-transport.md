@@ -141,13 +141,13 @@ No failure has assessments, raw provider text, exception details, or headers.
 M2 must check the expected local binding before converting results to the
 existing C3 `AssessmentState` contract:
 
-| M1 result                               | M2 handoff                                                                                                                       |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `validated`                             | Map each original `unitId` to `{ state: 'assessed', verdict }` using the normalized assessment.                                  |
-| `failed`, output validation             | Map every affected unit to `rejected`, with fixed reason/next-action text and explicit coverage limits.                          |
-| `failed`, transport/HTTP class/deadline | Map every affected unit to `unavailable`; preserve independent successful batches.                                               |
-| `truncated`, category `length`          | No usable assessment. M2 may split a multi-unit batch within its own budget; a single-unit truncation remains unavailable.       |
-| `invalid` or pre-call `unavailable`     | No HTTP attempt. Preserve each affected unit as unresolved, including `unattempted` for exhausted or cancelled pre-request work. |
+| M1 result                               | M2 handoff                                                                                                                                                                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validated`                             | Map each original `unitId` to `{ state: 'assessed', verdict }` using the normalized assessment.                                                                                                                                                             |
+| `failed`, output validation             | Map every affected unit to `rejected`, with fixed reason/next-action text and explicit coverage limits. M2 may first retry the batch once if the reply's content was rejected ([retry amendment](SPEC-analysis-batches.md#rejected-reply-retry-amendment)). |
+| `failed`, transport/HTTP class/deadline | Map every affected unit to `unavailable`; preserve independent successful batches.                                                                                                                                                                          |
+| `truncated`, category `length`          | No usable assessment. M2 may split a multi-unit batch within its own budget; a single-unit truncation remains unavailable.                                                                                                                                  |
+| `invalid` or pre-call `unavailable`     | No HTTP attempt. Preserve each affected unit as unresolved, including `unattempted` for exhausted or cancelled pre-request work.                                                                                                                            |
 
 Call `summarizeDecisionCoverage(inventory, config, evaluatedAt, states)` with
 the same trusted inventory/config/time. An explicit empty states map means

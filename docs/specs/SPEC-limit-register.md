@@ -358,9 +358,11 @@ phase 3:
   - Amended (L11, Q17(a); approved by the maintainer on 2026-11-27,
     [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
     Mistral documents no call limit, so the call cap's hard maximum is
-    structural, `limit:analysis.maxCallsMax`: the calls a run at
-    `limit:packet.changes` units needs when every batch splits down to single
-    units.
+    structural, `limit:analysis.maxCallsMax`: the calls the first pass of a
+    run at `limit:packet.changes` units needs when every batch splits down to
+    single units. Retries of rejected replies come after the first pass and add
+    nothing to it (approved by the maintainer on 2026-12-26,
+    [retry amendment](SPEC-analysis-batches.md#rejected-reply-retry-amendment)).
   - Amended (L11; approved by the maintainer on 2026-11-28,
     [#383](https://github.com/andrewpucci/dependency-update-advisor/issues/383)):
     analysis time is not an adopter setting. Analysis runs to the job time

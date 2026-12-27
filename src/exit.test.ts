@@ -1,8 +1,15 @@
 import { expect, test } from 'vite-plus/test';
-import { exitFor, type CancelStage, type ExitFacts, type RecordedFacts } from './exit.js';
+import {
+  analysisTimingLine,
+  exitFor,
+  type CancelStage,
+  type ExitFacts,
+  type RecordedFacts,
+} from './exit.js';
 import { EXIT_CODE } from './format.js';
 import { limit } from './limits.js';
 import type { PipelineHandoff } from './pipeline.js';
+import type { AnalysisTiming, CallOutcome } from './review.js';
 
 /** A hand-off reduced to the fields a line prints. */
 function review(
@@ -19,6 +26,17 @@ function review(
 }
 
 const COMPLETE = review({ outcome: 'complete' });
+const timing = (
+  callOutcomes: CallOutcome[],
+  over: Partial<AnalysisTiming> = {},
+): AnalysisTiming => ({
+  callsDispatched: callOutcomes.length,
+  callDurationsMs: callOutcomes.map(() => 7),
+  callOutcomes,
+  retryCalls: 0,
+  maxSplitDepth: 0,
+  ...over,
+});
 const recorded = (
   state: 'success' | 'failure',
   extra: Partial<RecordedFacts> = {},
@@ -301,7 +319,10 @@ test.each<[string, RecordedFacts, string]>([
       state: 'success',
       review: review({
         outcome: 'complete',
-        analysisTiming: { callsDispatched: 2, callDurationsMs: [1200, 340], maxSplitDepth: 1 },
+        analysisTiming: timing(['validated', 'validated'], {
+          callDurationsMs: [1200, 340],
+          maxSplitDepth: 1,
+        }),
       }),
     },
     'dependabot-review: published complete; analysis 2 calls (1200, 340 ms), max split depth 1; status success.',
@@ -310,12 +331,57 @@ test.each<[string, RecordedFacts, string]>([
   expect(exitFor({ recorded: facts, end: AFTER_PENDING }).line).toBe(line);
 });
 
+test.each<[string, CallOutcome[], string]>([
+  ['no call', [], 'analysis 0 calls, max split depth 0'],
+  [
+    'only accepted calls',
+    ['validated', 'validated'],
+    'analysis 2 calls (7, 7 ms), max split depth 0',
+  ],
+  [
+    'one category',
+    ['reference', 'validated', 'reference'],
+    'analysis 3 calls (7, 7, 7 ms), max split depth 0, not accepted: reference 2',
+  ],
+  [
+    'several categories in alphabetical order',
+    ['transport', 'validated', 'reference', 'http-server', 'reference', 'unknown'],
+    'analysis 6 calls (7, 7, 7, 7, 7, 7 ms), max split depth 0, not accepted: http-server 1, reference 2, transport 1, unknown 1',
+  ],
+])('names the calls that were not accepted, for %s', (_name, outcomes, line) => {
+  expect(analysisTimingLine(timing(outcomes))).toBe(line);
+});
+
+test.each<[string, Partial<AnalysisTiming>, CallOutcome[], string]>([
+  // The amendment's two examples, then more than one retry with everything else accepted.
+  [
+    'one retry that recovered',
+    { callDurationsMs: [51144, 37441, 42310], retryCalls: 1 },
+    ['validated', 'reference', 'validated'],
+    'analysis 3 calls (51144, 37441, 42310 ms), max split depth 0, 1 retry, not accepted: reference 1',
+  ],
+  [
+    'one retry that did not',
+    { callDurationsMs: [51144, 61234, 42310, 40127], retryCalls: 1 },
+    ['reference', 'http-server', 'validated', 'reference'],
+    'analysis 4 calls (51144, 61234, 42310, 40127 ms), max split depth 0, 1 retry, not accepted: http-server 1, reference 2',
+  ],
+  [
+    'two retries',
+    { retryCalls: 2 },
+    ['json', 'policy', 'validated', 'validated'],
+    'analysis 4 calls (7, 7, 7, 7 ms), max split depth 0, 2 retries, not accepted: json 1, policy 1',
+  ],
+])('prints the number of retries for %s', (_name, over, outcomes, line) => {
+  expect(analysisTimingLine(timing(outcomes, over))).toBe(line);
+});
+
 test('caps a reported analysis duration as the rehearsal does', () => {
   const cap = limit('startup.maxReportedDurationMs');
   const facts = recorded('success', {
     review: review({
       outcome: 'complete',
-      analysisTiming: { callsDispatched: 1, callDurationsMs: [cap + 1], maxSplitDepth: 0 },
+      analysisTiming: timing(['validated'], { callDurationsMs: [cap + 1] }),
     }),
   });
   expect(exitFor({ recorded: facts, end: AFTER_PENDING }).line).toBe(

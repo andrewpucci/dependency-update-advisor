@@ -4210,18 +4210,18 @@ const DEFINITIONS = [
 		maximum: "analysis.maxCallsMax"
 	}, "The adopter: each call is a paid request to their model provider, so the call count is their cost and run time. Section 5 admitted it as configuration on 2026-11-17; its hard maximum is structural, since Mistral documents no call limit (L11, Q17(a), approved 2026-11-27, #383).", {
 		protects: "Each analysis call is a paid external request with a cost the spec records, so the number of calls per run is capped.",
-		effect: "Once the cap is dispatched no more are sent. The remaining units are recorded unattempted with category call_budget, and earlier assessments are kept.",
+		effect: "Once the cap is dispatched no more are sent. The remaining units are recorded unattempted with category call_budget, and earlier assessments are kept. The cap can also stop the one retry of a rejected reply: those units stay rejected with their first category and do not report call_budget.",
 		test: "src/analysis/batches.test.ts > request cap leaves split children explicit and retains earlier work"
 	}),
 	{
 		id: "analysis.maxCallsMax",
 		unit: "count",
-		protects: "Keeps an adopter setting of the call cap no larger than the calls a run can use, since Mistral documents no call limit.",
+		protects: "Keeps an adopter setting of the call cap no larger than the calls a run's first pass can need, since Mistral documents no call limit.",
 		basis: {
 			kind: "derived",
 			inputs: ["packet.changes", "analysis.maxUnits"],
 			formula: (changes, units) => 2 * changes - Math.ceil(changes / units),
-			description: "The most calls one run can need: at most limit:packet.changes units (one per change at most), packed into ⌈changes ÷ limit:analysis.maxUnits⌉ batches, each split by truncation down to single units, which makes 2s − 1 calls for a batch of s units (src/analysis/batches.ts). So 2 × changes − ⌈changes ÷ units⌉. Approved by the maintainer on 2026-11-27 (L11, Q17(a), #383).",
+			description: "The most calls a run's first pass can need, before any retry of a rejected reply: at most limit:packet.changes units (one per change at most), packed into ⌈changes ÷ limit:analysis.maxUnits⌉ batches, each split by truncation down to single units, which makes 2s − 1 calls for a batch of s units (src/analysis/batches.ts). So 2 × changes − ⌈changes ÷ units⌉. A run that uses them all has none left for a retry. Approved by the maintainer on 2026-11-27 (L11, Q17(a), #383); the first-pass wording on 2026-12-26 (#288).",
 			structuralTest: "src/analysis/batches.test.ts > splitting every batch down to single units makes 2 × units − batches calls"
 		},
 		effect: "The config parser rejects a larger call cap with category limits (src/config.ts, L12, #384); check:limits evaluates the register at this value.",
@@ -30349,7 +30349,16 @@ function analysisTimingLine(timing) {
 	const durations = timing.callDurationsMs.map((duration) => Math.min(duration, limit("startup.maxReportedDurationMs")));
 	if (timing.callsDispatched === 0) return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
 	const label = timing.callsDispatched === 1 ? "call" : "calls";
-	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}`;
+	const { retryCalls } = timing;
+	const retries = retryCalls ? `, ${retryCalls} ${retryCalls === 1 ? "retry" : "retries"}` : "";
+	return `analysis ${timing.callsDispatched} ${label} (${durations.join(", ")} ms), max split depth ${timing.maxSplitDepth}${retries}${notAccepted(timing.callOutcomes)}`;
+}
+/** Names each category that kept a reply from being accepted, or nothing when all were. */
+function notAccepted(outcomes) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const outcome of outcomes) if (outcome !== "validated") counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+	if (!counts.size) return "";
+	return `, not accepted: ${[...counts.keys()].sort().map((category) => `${category} ${counts.get(category)}`).join(", ")}`;
 }
 /**
 * `<outcome>[ (<reason>)][ at <stage>[ (<detail>)]]` for a hand-off, as W2's rehearsal lines print
@@ -30518,9 +30527,10 @@ const MODEL_FAILURE_CATEGORIES = [
 	"length"
 ];
 /** Narrows an analysis record's `string` category to the closed list; anything else is `unknown`. */
-function modelUnavailableReason(category) {
+function modelFailure(category) {
 	return MODEL_FAILURE_CATEGORIES.includes(category) ? category : "unknown";
 }
+const modelUnavailableReason = modelFailure;
 /** Trusted labels for the assessment paths a no-write rehearsal may distinguish. */
 const ASSESSMENT_FAILURE_REASONS = [
 	"config",
@@ -30579,10 +30589,12 @@ function reviewOutcome(kind) {
 
 // src/handoff.ts
 function copyAnalysisTiming(value) {
-	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0)) return void 0;
+	if (!value || !Number.isSafeInteger(value.callsDispatched) || value.callsDispatched < 0 || !Number.isSafeInteger(value.maxSplitDepth) || value.maxSplitDepth < 0 || value.callDurationsMs.length !== value.callsDispatched || value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) || value.callOutcomes.length !== value.callsDispatched || !Number.isSafeInteger(value.retryCalls) || value.retryCalls < 0 || value.retryCalls > value.callsDispatched) return void 0;
 	return Object.freeze({
 		callsDispatched: value.callsDispatched,
 		callDurationsMs: Object.freeze([...value.callDurationsMs]),
+		callOutcomes: Object.freeze(value.callOutcomes.map((outcome) => outcome === "validated" ? outcome : modelFailure(outcome))),
+		retryCalls: value.retryCalls,
 		maxSplitDepth: value.maxSplitDepth
 	});
 }
@@ -30724,10 +30736,11 @@ async function analyzeDecisionUnits(input, options, dependencies = {}) {
 	const model = parsedConfig.ok && snapshot.config.ok && isDeepStrictEqual(parsedConfig.config, snapshot.config.config) ? parsedConfig.config.analysis?.model ?? null : null;
 	const unitIds = snapshot.inventory.units.map((unit) => unit.id);
 	const deadlineMs = selectedOptions.deadlineMs - limit("analysis.publicationReserveMs");
-	const { records, dispatched, splits, maxSplitDepth, durations } = await scheduleBatches(snapshot, {
+	const schedule = await scheduleBatches(snapshot, {
 		...selectedOptions,
 		deadlineMs
 	}, analyze, now, unitIds);
+	const { records } = schedule;
 	const order = new Map(unitIds.map((id, index) => [id, index]));
 	records.sort((a, b) => order.get(a.unitId) - order.get(b.unitId));
 	const stateCounts = {
@@ -30753,16 +30766,25 @@ async function analyzeDecisionUnits(input, options, dependencies = {}) {
 			headSha: snapshot.inventory.packet.binding.headSha,
 			unitCount: unitIds.length,
 			memberCount: snapshot.inventory.packet.changes.length,
-			callsDispatched: dispatched,
-			truncationSplits: splits,
-			maxSplitDepth,
-			callDurationsMs: durations,
+			callsDispatched: schedule.dispatched,
+			truncationSplits: schedule.splits,
+			maxSplitDepth: schedule.maxSplitDepth,
+			callDurationsMs: schedule.durations,
+			callOutcomes: schedule.outcomes,
+			retryCalls: schedule.retries,
 			stateCounts,
 			failureCategories: [...new Set(records.flatMap((record) => record.category ? [record.category] : []))].sort()
 		},
 		analysisUnavailable: records.length > 0 && stateCounts.assessed === 0
 	};
 }
+/** The categories of a complete reply with wrong content, the only failures worth asking again. */
+const RETRYABLE = [
+	"json",
+	"schema",
+	"reference",
+	"policy"
+];
 async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 	const state = {
 		queue: [],
@@ -30771,7 +30793,10 @@ async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 		dispatched: 0,
 		splits: 0,
 		maxSplitDepth: 0,
-		durations: []
+		durations: [],
+		outcomes: [],
+		rejected: [],
+		retries: 0
 	};
 	for (let index = 0; index < unitIds.length; index += analysisLimits().maxUnits) state.queue.push({
 		ids: unitIds.slice(index, index + analysisLimits().maxUnits),
@@ -30782,14 +30807,56 @@ async function scheduleBatches(snapshot, options, analyze, now, unitIds) {
 		await collectWave(state, wave);
 		if (preparationFailure || !wave.length) {
 			finishQueue(state, preparationFailure, options, now);
+			if (preparationFailure) return state;
 			break;
 		}
 	}
+	await retryRejected(state, snapshot, options, analyze, now);
 	return state;
+}
+/** Whether another call may start now, within the concurrency, call, deadline and cancel limits. */
+function mayDispatch(state, wave, options, now) {
+	return wave.length < limit("analysis.maxConcurrentCalls") && state.calls < limit("analysis.maxCalls") && now() < options.deadlineMs && !options.signal?.aborted;
+}
+/**
+* Sends each batch whose reply was rejected once more, after all other work, so a retry never takes
+* a call or time from a unit that has had none. Only a validated retry replaces a unit's record;
+* any other ending, or no retry at all, leaves the first rejection.
+*/
+async function retryRejected(state, snapshot, options, analyze, now) {
+	const position = new Map(snapshot.inventory.units.map((unit, index) => [unit.id, index]));
+	const waiting = state.rejected.sort((a, b) => position.get(a[0]) - position.get(b[0]));
+	while (waiting.length) {
+		const wave = [];
+		while (waiting.length && mayDispatch(state, wave, options, now)) {
+			const ids = waiting.shift();
+			const prepared = prepareBatch(state, snapshot, ids);
+			if (prepared.kind !== "prepared" || !mayDispatch(state, wave, options, now)) break;
+			state.calls++;
+			const { batchId } = prepared.batch;
+			const pending = timedCall(prepared.batch, options, analyze, now);
+			wave.push({
+				ids,
+				depth: 0,
+				batchId,
+				pending
+			});
+		}
+		if (!wave.length) return;
+		const timed = await Promise.all(wave.map((item) => item.pending));
+		wave.forEach(({ ids, batchId }, index) => {
+			const records = settle$1(ids, batchId, timed[index].outcome);
+			recordCall(state, records[0], timed[index].durationMs);
+			if (records[0].attempted) state.retries++;
+			if (records[0].category !== null) return;
+			const assessed = new Set(ids);
+			state.records = [...state.records.filter(({ unitId }) => !assessed.has(unitId)), ...records];
+		});
+	}
 }
 function prepareWave(state, snapshot, options, analyze, now) {
 	const wave = [];
-	while (wave.length < limit("analysis.maxConcurrentCalls") && state.queue.length && state.calls < limit("analysis.maxCalls") && now() < options.deadlineMs && !options.signal?.aborted) {
+	while (state.queue.length && mayDispatch(state, wave, options, now)) {
 		const entry = state.queue.shift();
 		const { ids, depth } = entry;
 		const prepared = prepareBatch(state, snapshot, ids);
@@ -30840,24 +30907,41 @@ async function collectWave(state, wave) {
 	for (let index = 0; index < wave.length; index++) {
 		const { ids, depth, batchId } = wave[index];
 		const { outcome: result, durationMs } = timed[index];
-		if (typeof result === "string" || result.kind === "validated" || result.attempted) {
-			state.dispatched++;
-			state.durations.push(durationMs);
-		}
-		if (typeof result === "string") state.records.push(...unresolved(ids, "unavailable", true, result, batchId));
-		else if (isSplittable(result, ids, batchId)) {
+		const records = settle$1(ids, batchId, result);
+		recordCall(state, records[0], durationMs);
+		if (isSplittable(result, ids, batchId)) {
 			state.splits++;
 			state.maxSplitDepth = Math.max(state.maxSplitDepth, depth + 1);
 			children.push(...splitAt(ids, depth + 1));
-		} else state.records.push(...mapResult(ids, batchId, result));
+			continue;
+		}
+		state.records.push(...records);
+		if (isRetryable(result, ids, batchId)) state.rejected.push(ids);
 	}
 	state.queue.unshift(...children);
+}
+/** The records a call's result gives its units, which all share one category and attempted flag. */
+function settle$1(ids, batchId, result) {
+	return typeof result === "string" ? unresolved(ids, "unavailable", true, result, batchId) : mapResult(ids, batchId, result);
+}
+/**
+* Counts a dispatched call. Durations and outcomes follow wave order, never completion order, and
+* leave out a call that sent no request.
+*/
+function recordCall(state, { attempted, category }, durationMs) {
+	if (!attempted) return;
+	state.dispatched++;
+	state.durations.push(durationMs);
+	state.outcomes.push(category === null ? "validated" : modelFailure(category));
 }
 function isBound(result, ids, batchId) {
 	return "batchId" in result && result.batchId === batchId && "unitIds" in result && isDeepStrictEqual(result.unitIds, ids);
 }
+function isRetryable(result, ids, batchId) {
+	return typeof result !== "string" && result.kind === "failed" && result.attempted && RETRYABLE.includes(result.category) && isBound(result, ids, batchId);
+}
 function isSplittable(result, ids, batchId) {
-	return result.kind === "truncated" && result.category === "length" && ids.length > 1 && isBound(result, ids, batchId);
+	return typeof result !== "string" && result.kind === "truncated" && result.category === "length" && ids.length > 1 && isBound(result, ids, batchId);
 }
 function splitUnits(ids) {
 	const midpoint = Math.floor(ids.length / 2);
@@ -32032,6 +32116,8 @@ async function assessReviewPacket(input) {
 		const analysisTiming = {
 			callsDispatched: result.diagnostics.callsDispatched,
 			callDurationsMs: result.diagnostics.callDurationsMs,
+			callOutcomes: result.diagnostics.callOutcomes,
+			retryCalls: result.diagnostics.retryCalls,
 			maxSplitDepth: result.diagnostics.maxSplitDepth
 		};
 		if (result.analysisUnavailable) return {
