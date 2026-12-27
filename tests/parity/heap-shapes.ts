@@ -40,7 +40,7 @@ type Change = {
   kind: string;
   from: Side | null;
   to: Side | null;
-  evidence: Record<string, { status: string; reasons: string[] }>;
+  evidence: Record<string, { status: string; reasons: string[]; disposition?: string }>;
 };
 type Source = {
   id: string;
@@ -153,6 +153,8 @@ export function expansionShape(dump: { packet: unknown }, idCodeUnits: number) {
   for (const change of packet.changes)
     for (const entry of Object.values(change.evidence)) {
       entry.status = 'partial';
+      // Partial evidence cannot be `reviewed`; its notes were read, so they were shortened.
+      if (entry.disposition === 'reviewed') entry.disposition = 'clipped';
       entry.reasons = [...REASONS];
     }
   let text = JSON.stringify(dump);

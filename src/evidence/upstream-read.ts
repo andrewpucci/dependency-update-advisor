@@ -118,7 +118,8 @@ export type TagAnswer = Readonly<{ candidate: TagCandidate; answer: TagExistence
 export type TagExistenceMap = Map<string, TagExistence>;
 export type UpstreamReader = Readonly<{
   limits: UpstreamLimits;
-  read: (target: unknown) => Promise<UpstreamLookup>;
+  /** `fresh` asks the source again instead of the run cache, to see whether an answer changed. */
+  read: (target: unknown, fresh?: boolean) => Promise<UpstreamLookup>;
   /**
    * Asks GitHub's GraphQL API whether each candidate's exact tag exists, in queries of at most the
    * approved size. Each answer names the candidate it answers; their order is not meaningful, and a
@@ -560,6 +561,8 @@ class Reader {
   private readonly npm: ReturnType<typeof createNpmRegistryReader>;
   /** Responses served from the run cache; a hit is a read for attempt outcomes, not a charge. */
   private hits = 0;
+  /** The read in flight must reach its source; `busy` keeps it to that one read. */
+  private fresh = false;
   private readonly deps: UpstreamDependencies;
   constructor(
     readonly limits: UpstreamLimits,
@@ -783,7 +786,7 @@ class Reader {
     this.rateLimited = null;
     this.dispatch(url);
     return await boundedGet(
-      this.deps,
+      this.fresh ? { ...this.deps, cache: undefined } : this.deps,
       {
         url,
         accept: JSON_ACCEPT,
@@ -1037,13 +1040,14 @@ class Reader {
     }
     return answers();
   }
-  async read(value: unknown): Promise<UpstreamLookup> {
+  async read(value: unknown, fresh = false): Promise<UpstreamLookup> {
     const before = this.reads;
     let url: string | null = null;
     let key: string | null = null;
     if (this.busy)
       return { status: 'unavailable', fetched: false, url, data: null, reasons: ['conflict'] };
     this.busy = true;
+    this.fresh = fresh;
     this.networkReason = null;
     try {
       this.remaining();
@@ -1070,6 +1074,7 @@ class Reader {
     } catch (error) {
       return this.failedLookup(error, before, url, key);
     } finally {
+      this.fresh = false;
       this.busy = false;
     }
   }
@@ -1086,7 +1091,7 @@ export function createUpstreamReader(
       kind: 'ready',
       reader: Object.freeze({
         limits,
-        read: (t: unknown) => reader.read(t),
+        read: (t: unknown, fresh?: boolean) => reader.read(t, fresh),
         tagExistence: (candidates: readonly TagCandidate[]) => reader.tagExistence(candidates),
         close: () => reader.close(),
         spend: (amount: number) => reader.spend(amount),

@@ -93,6 +93,11 @@ reviewed head SHA in machine-readable metadata.
    unresolved decision units.
    When evidence is partial but the decision unit is assessed, name the
    affected package and its exact next action in **Non-blocking follow-ups**.
+   Amended ([Answered Release Lookup
+   Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
+   rule 7): an upstream gap that got an answer says which case it is, here and
+   in the decision queue. Packages share a line only when their case is the
+   same too.
 3. Summarize coverage near the top: changed updates, completed decision units,
    and unresolved decision units. Explain when a group was assessed as one unit
    rather than claiming each transitive member was separately researched.
