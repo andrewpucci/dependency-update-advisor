@@ -4482,7 +4482,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["packet.changes", "research.maxTagCandidates"],
 			formula: (changes, candidates) => changes * (candidates + 1 + 11),
-			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
+			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
 			structuralTest: "src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts"
 		},
 		test: "src/evidence/upstream.test.ts > upstream bounds keep exactly research.maxAttempts attempts and refuse one more"
@@ -25861,17 +25861,16 @@ async function enrichChange(input, research, part, reader, prefetched, mark) {
 }
 /**
 * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
-* stops. Returns each member's optional lookups that are still due, or null after a stop.
+* stops. Returns each member's optional stages that are still due; a member not reached has none.
 */
 async function requiredPass(input, research, members, reader) {
 	const { output, parts } = research;
-	const due = [];
+	const due = parts.map(() => []);
 	for (const [index, part] of parts.entries()) {
 		const marks = [];
 		try {
 			due[index] = await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
 		} catch (error) {
-			due[index] = [];
 			dropToFit(input, research, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
@@ -25880,21 +25879,25 @@ async function requiredPass(input, research, members, reader) {
 			markUnresearched(research, index + 1, stopped);
 			const changes = parts.map((p) => p.changes[0]);
 			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
-			return null;
+			break;
 		}
 	}
 	return due;
 }
-/** Runs one change's optional stages; one that doesn't fit is dropped and ends them. */
-async function runOptional(input, research, part, stages, reader) {
-	for (const { run } of stages) {
-		if (reader.stopped?.()) return;
+/**
+* Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
+* that doesn't fit is dropped, and the change's later ones with it.
+*/
+async function runOptional(input, research, part, due, reader) {
+	while (due.length && !reader.stopped?.()) {
+		const { run } = due.shift();
 		const point = checkpoint(part);
 		try {
 			await run(part.changes[0]);
 			requireFit(input, research, part);
 		} catch (error) {
-			return dropToFit(input, research, [point], upstreamFailureReason(error));
+			due.length = 0;
+			dropToFit(input, research, [point], upstreamFailureReason(error));
 		}
 	}
 }
@@ -25909,6 +25912,21 @@ async function optionalPass(input, research, due, reader) {
 		stopped,
 		everyChangeDecided: true
 	});
+}
+/**
+* Records each optional stage a stop prevented. The change's evidence stays as it is: the stop says
+* nothing about it. A record that doesn't fit is left out.
+*/
+function recordPrevented(input, research, due, reason) {
+	for (const [index, part] of research.parts.entries()) for (const { stage } of due[index]) {
+		const point = checkpoint(part);
+		skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage");
+		try {
+			requireFit(input, research, part);
+		} catch {
+			restore(point);
+		}
+	}
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 async function enrichUpstream(value, dependencies) {
@@ -25946,7 +25964,8 @@ async function enrichUpstream(value, dependencies) {
 		else {
 			await tagPrepass(output.changes, members, reader);
 			const due = await requiredPass(input, research, members, reader);
-			if (due) await optionalPass(input, research, due, reader);
+			if (!output.stopped) await optionalPass(input, research, due, reader);
+			if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		}
 		return freeze$3(assemble$2(research));
 	} catch (error) {

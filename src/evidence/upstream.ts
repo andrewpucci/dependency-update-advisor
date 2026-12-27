@@ -1153,16 +1153,16 @@ async function enrichChange(
 }
 /**
  * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
- * stops. Returns each member's optional lookups that are still due, or null after a stop.
+ * stops. Returns each member's optional stages that are still due; a member not reached has none.
  */
 async function requiredPass(
   input: UpstreamInput,
   research: Research,
   members: Map<number, MemberLookups>,
   reader: UpstreamReader,
-): Promise<OptionalStage[][] | null> {
+): Promise<OptionalStage[][]> {
   const { output, parts } = research;
-  const due: OptionalStage[][] = [];
+  const due: OptionalStage[][] = parts.map(() => []);
   for (const [index, part] of parts.entries()) {
     const marks: Checkpoint[] = [];
     try {
@@ -1171,7 +1171,6 @@ async function requiredPass(
         marks.push(p),
       );
     } catch (error) {
-      due[index] = [];
       dropToFit(input, research, marks, upstreamFailureReason(error));
     }
     // A stopped reader refuses every later read, so the rest are unresearched, not failed.
@@ -1181,27 +1180,31 @@ async function requiredPass(
       markUnresearched(research, index + 1, stopped);
       const changes = parts.map((p) => p.changes[0]);
       if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
-      return null;
+      break;
     }
   }
   return due;
 }
-/** Runs one change's optional stages; one that doesn't fit is dropped and ends them. */
+/**
+ * Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
+ * that doesn't fit is dropped, and the change's later ones with it.
+ */
 async function runOptional(
   input: UpstreamInput,
   research: Research,
   part: Part,
-  stages: readonly OptionalStage[],
+  due: OptionalStage[],
   reader: UpstreamReader,
 ) {
-  for (const { run } of stages) {
-    if (reader.stopped?.()) return;
+  while (due.length && !reader.stopped?.()) {
+    const { run } = due.shift()!;
     const point = checkpoint(part);
     try {
       await run(part.changes[0]);
       requireFit(input, research, part);
     } catch (error) {
-      return dropToFit(input, research, [point], upstreamFailureReason(error));
+      due.length = 0;
+      dropToFit(input, research, [point], upstreamFailureReason(error));
     }
   }
 }
@@ -1219,6 +1222,27 @@ async function optionalPass(
     await runOptional(input, research, part, due[index], reader);
   const stopped = reader.stopped?.();
   if (stopped) Object.assign(research.output, { stopped, everyChangeDecided: true });
+}
+/**
+ * Records each optional stage a stop prevented. The change's evidence stays as it is: the stop says
+ * nothing about it. A record that doesn't fit is left out.
+ */
+function recordPrevented(
+  input: UpstreamInput,
+  research: Research,
+  due: readonly OptionalStage[][],
+  reason: EvidenceReason,
+) {
+  for (const [index, part] of research.parts.entries())
+    for (const { stage } of due[index]) {
+      const point = checkpoint(part);
+      skippedStages(part, part.changes[0], [stage], [reason], 'Research stopped before this stage');
+      try {
+        requireFit(input, research, part);
+      } catch {
+        restore(point);
+      }
+    }
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 export async function enrichUpstream(
@@ -1260,7 +1284,8 @@ export async function enrichUpstream(
     else {
       await tagPrepass(output.changes, members, reader);
       const due = await requiredPass(input, research, members, reader);
-      if (due) await optionalPass(input, research, due, reader);
+      if (!output.stopped) await optionalPass(input, research, due, reader);
+      if (output.stopped) recordPrevented(input, research, due, output.stopped);
     }
     return freeze(assemble(research));
   } catch (error) {
