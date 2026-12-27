@@ -381,11 +381,14 @@ reviewer remains active until those separate gates pass.
 
 ## Rejected Reply Retry Amendment
 
-**Status: draft, 2026-12-26. Not approved, and nothing in it is implemented.**
-It changes approved text here, in the parent
-[provider contract](SPEC-analysis-providers.md), in M1, in W2 and in G1, so
-each change listed under
-[Retry supersession](#retry-supersession) needs the maintainer's yes. Effort
+**Status: approved for planning by the maintainer, 2026-12-26. Not
+implemented; the plan and its execution need separate approval.** One
+fresh-context review covered the first draft. Its fixes and the wording of the
+three resolved questions have not been independently reviewed. The approval
+includes the changes to approved text listed under
+[Retry supersession](#retry-supersession): in this spec, the parent
+[provider contract](SPEC-analysis-providers.md), M1, W2, G1 and the limit
+register. That text stays in force until the implementation changes it. Effort
 tier: L. It supports the success case of
 [#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288).
 
@@ -501,7 +504,7 @@ needed.
    that a model cannot create a blocker, so no authorized signal is lost, but
    the disagreement is then visible only in the diagnostics below. The
    maintainer accepted this on 2026-12-26
-   ([question 1](#retry-open-questions)).
+   ([question 1](#retry-resolved-questions)).
 
 ### Retry cost and time
 
@@ -555,7 +558,7 @@ field paths to find its cause.
 
 ### Retry supersession
 
-If approved and implemented, this amendment changes:
+When implemented, this amendment changes:
 
 - **[Provider contract](SPEC-analysis-providers.md) requirement 6:** "Malformed
   JSON, schema violations, ... do not trigger a model retry" keeps transport,
@@ -675,15 +678,15 @@ the log line.
 - The recovery text in the comment for units that stay `rejected`.
 - Retrying transport, rate-limit or server failures.
 
-### Retry open questions
+### Retry resolved questions
 
 1. **Retry `policy` rejections?** **Resolved 2026-12-26:** the maintainer
-   chose yes. This does not approve the rest of the draft. A reply with
-   follow-ups on a `merge` verdict is a formatting slip that a second reply
-   can fix. The alternative excludes the whole category. That would keep some
-   unauthorized `do_not_merge` verdicts failing the review, but not all:
-   validation stops at the first error, so an earlier `schema` or `reference`
-   error hides the disagreement. No recorded rejection was `policy`.
+   chose yes. A reply with follow-ups on a `merge` verdict is a formatting
+   slip that a second reply can fix. The alternative excludes the whole
+   category. That would keep some unauthorized `do_not_merge` verdicts failing
+   the review, but not all: validation stops at the first error, so an earlier
+   `schema` or `reference` error hides the disagreement. No recorded rejection
+   was `policy`.
 2. **Cap retries below the call cap?** **Resolved 2026-12-26:** the maintainer
    chose no separate cap. `limit:analysis.maxCalls` already bounds the cost,
    and a new limit needs a register entry and a basis that two runs cannot
