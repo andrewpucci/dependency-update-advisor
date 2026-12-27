@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vite-plus/test';
-import { createRehearsalSink, createReviewHandoff } from './handoff.js';
+import { createRehearsalSink, createReviewHandoff, type RehearsalDetail } from './handoff.js';
 import { createTestClaimStore, type CallOutcome } from './review.js';
 import { limit } from './limits.js';
 import { bindingOf } from '../tests/support/claims.js';
@@ -448,4 +448,44 @@ test('refuses to record a model-unavailable result that states no reason', async
   if (!sink) throw new Error('expected sink');
   expect(sink.record(await handoffOf('model-unavailable', 'a'))).toBe(false);
   expect(sink.traces()).toEqual([]);
+});
+
+test.each<[string, RehearsalDetail | undefined]>([
+  ['no detail', undefined],
+  ['a model reason', { modelUnavailableReason: 'transport' }],
+  ['a freshness detail', { field: 'run', reason: 'budget' }],
+])('refuses to record an assessment failure given %s', async (_name, detail) => {
+  const sink = createRehearsalSink(null);
+  if (!sink) throw new Error('expected sink');
+  expect(sink.record(await internalFailureHandoff('assessment'), detail)).toBe(false);
+  expect(sink.traces()).toEqual([]);
+});
+
+test.each([
+  ['a model-unavailable result', () => handoffOf('model-unavailable', 'a')],
+  ['a freshness failure', () => internalFailureHandoff('freshness')],
+])('refuses an assessment reason on %s', async (_name, handoff) => {
+  const sink = createRehearsalSink(null);
+  if (!sink) throw new Error('expected sink');
+  expect(sink.record(await handoff(), { assessmentFailureReason: 'config' })).toBe(false);
+  expect(sink.traces()).toEqual([]);
+});
+
+test('records a freshness failure given no detail, without one', async () => {
+  const sink = createRehearsalSink(null);
+  if (!sink) throw new Error('expected sink');
+  expect(sink.record(await internalFailureHandoff('freshness'))).toBe(true);
+  expect(sink.traces()[0]).toMatchObject({ kind: 'internal-failure', stage: 'freshness' });
+  expect(sink.traces()[0]).not.toHaveProperty('detail');
+});
+
+test.each([
+  ['field', { field: 'unlisted-field', reason: 'budget' }],
+  ['reason', { field: 'run', reason: 'unlisted-reason' }],
+])('records a freshness detail with an unlisted %s as given', async (_name, detail) => {
+  // Only the pipeline builds this detail, from closed lists, so the sink does not narrow it.
+  const sink = createRehearsalSink(null);
+  if (!sink) throw new Error('expected sink');
+  expect(sink.record(await internalFailureHandoff('freshness'), detail as never)).toBe(true);
+  expect(sink.traces()[0]?.detail).toEqual(detail);
 });

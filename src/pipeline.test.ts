@@ -749,6 +749,33 @@ test('drops completed assessment timing when snapshot active check loses ownersh
   expect(sink.traces()).toEqual([]);
 });
 
+test('drops the reason and timing of an assessment that finished after the run was aborted', async () => {
+  const caller = new AbortController();
+  vi.mocked(assessmentModule.reviewPacket).mockImplementationOnce(async () => {
+    caller.abort();
+    return {
+      kind: 'internal-failure',
+      reason: 'render-rejected',
+      body: null,
+      analysisTiming: renderFailureTiming,
+    };
+  });
+  const { input, sink } = await setup({ evidence: 'changes' });
+  const result = await runReview({ ...input, abort: caller.signal });
+  // The run still owns its claim, so it hands off the snapshot failure that replaced the assessment.
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'internal-failure',
+    handoff: { stage: 'snapshot' },
+  });
+  expect(sink.traces()).toHaveLength(1);
+  expect(sink.traces()[0]).toMatchObject({ kind: 'internal-failure', stage: 'snapshot' });
+  // Searched as text, so a reason or timing kept under any name fails.
+  expect(JSON.stringify({ result, traces: sink.traces() })).not.toMatch(
+    /render-rejected|callsDispatched|callDurationsMs/,
+  );
+});
+
 test('keeps render-failure timing in the current assessment result and trace', async () => {
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
