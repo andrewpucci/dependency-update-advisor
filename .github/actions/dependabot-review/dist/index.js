@@ -25224,7 +25224,8 @@ function arrayBytes(entries, current) {
 		let size = entry === current ? void 0 : entryBytes.get(entry);
 		if (size === void 0) {
 			size = Buffer.byteLength(JSON.stringify(entry));
-			entryBytes.set(entry, size);
+			if (entry === current) entryBytes.delete(entry);
+			else entryBytes.set(entry, size);
 		}
 		total += size;
 	}
@@ -25620,30 +25621,58 @@ function attachActionMappings(input, output, change, mappings) {
 		};
 	}
 }
-function lists(output) {
+function openResearch(output) {
+	return {
+		output,
+		parts: output.changes.map((change) => ({
+			...output,
+			changes: [change],
+			sources: [...output.sources],
+			attempts: [],
+			publicIdentities: [],
+			actionVersions: []
+		}))
+	};
+}
+/** The whole result, with every list in the order of the changes. */
+function assemble$2({ output, parts }) {
+	const given = output.sources.length;
+	return {
+		...output,
+		changes: parts.map((part) => part.changes[0]),
+		sources: [...output.sources, ...parts.flatMap((part) => part.sources.slice(given))],
+		attempts: parts.flatMap((part) => part.attempts),
+		publicIdentities: parts.flatMap((part) => part.publicIdentities),
+		actionVersions: parts.flatMap((part) => part.actionVersions)
+	};
+}
+/** Whether everything found so far still fits, after `part` was changed. */
+function requireFit(input, research, part) {
+	bounds(assemble$2(research), input, part.changes[0]);
+}
+function lists(part) {
 	return [
-		output.sources,
-		output.findings,
-		output.attempts,
-		output.publicIdentities,
-		output.actionVersions
+		part.sources,
+		part.attempts,
+		part.publicIdentities,
+		part.actionVersions
 	];
 }
-function checkpoint(output, index) {
+function checkpoint(part) {
 	return {
-		index,
-		change: structuredClone(output.changes[index]),
-		lengths: lists(output).map((l) => l.length)
+		part,
+		change: structuredClone(part.changes[0]),
+		lengths: lists(part).map((l) => l.length)
 	};
 }
 /** Drops everything the member added after `point`. */
-function restore(output, point) {
-	lists(output).forEach((list, i) => list.length = point.lengths[i]);
-	return output.changes[point.index] = structuredClone(point.change);
+function restore({ part, change, lengths }) {
+	lists(part).forEach((list, i) => list.length = lengths[i]);
+	return part.changes[0] = structuredClone(change);
 }
 /** Drops everything the member added after `point`, then records why its research stopped. */
-function rollback(output, point, reason) {
-	const change = restore(output, point);
+function rollback(point, reason) {
+	const change = restore(point);
 	const previous = change.evidence.upstream;
 	const { sourceIds, disposition } = previous;
 	if (disposition === "reviewed") return;
@@ -25666,18 +25695,18 @@ function rollback(output, point, reason) {
 * change keeps its evidence without the reason; any other goes back further. Without its deciding
 * stages' evidence a change has no disposition, which counts as `failed`.
 */
-function dropToFit(input, output, marks, reason) {
+function dropToFit(input, research, marks, reason) {
 	for (const point of [...marks].reverse()) {
-		rollback(output, point, reason);
+		rollback(point, reason);
 		try {
-			return bounds(output, input, output.changes[point.index]);
+			return requireFit(input, research, point.part);
 		} catch {
-			if (point.change.evidence.upstream.disposition) return restore(output, point);
+			if (point.change.evidence.upstream.disposition) return restore(point);
 		}
 	}
 }
-function markUnresearched(output, from, reason) {
-	for (let index = from; index < output.changes.length; index++) if (!("basis" in output.changes[index])) rollback(output, checkpoint(output, index), reason);
+function markUnresearched({ parts }, from, reason) {
+	for (const part of parts.slice(from)) if (!("basis" in part.changes[0])) rollback(checkpoint(part), reason);
 }
 /**
 * Reads every package member's metadata before any member's tags are probed, so the pre-pass sees
@@ -25693,21 +25722,22 @@ function markUnresearched(output, from, reason) {
 */
 async function prefetchMetadata(input, output, reader, pypiReader) {
 	const members = /* @__PURE__ */ new Map();
-	const scratch = structuredClone(output);
+	const scratch = openResearch(structuredClone(output));
 	for (const [index, change] of output.changes.entries()) {
 		if ("basis" in change || change.ecosystem === "actions") continue;
 		const sides = /* @__PURE__ */ new Map();
 		members.set(index, sides);
-		const point = checkpoint(scratch, index);
+		const part = scratch.parts[index];
+		const point = checkpoint(part);
 		for (const side of ["base", "head"]) try {
 			const lookup = await metadataLookup(input, change, side, reader, pypiReader);
 			sides.set(side, { lookup });
-			metadata$3(input, scratch, scratch.changes[index], side, lookup);
-			bounds(scratch, input, scratch.changes[index]);
+			metadata$3(input, part, part.changes[0], side, lookup);
+			requireFit(input, scratch, part);
 		} catch (error) {
 			if (!sides.has(side)) sides.set(side, { error });
 			else if (side === "base") sides.set("head", { error });
-			rollback(scratch, point, upstreamFailureReason(error));
+			rollback(point, upstreamFailureReason(error));
 			break;
 		}
 		const reason = reader.stopped?.();
@@ -25725,15 +25755,15 @@ async function prefetchMetadata(input, output, reader, pypiReader) {
 	};
 }
 /** Retains a member's read-ahead metadata as the member loop does; what it throws ends the member. */
-function attachMetadata(input, output, change, prefetched) {
+function attachMetadata(input, research, part, prefetched) {
 	const lookups = /* @__PURE__ */ new Map();
 	for (const side of ["base", "head"]) {
 		const read = prefetched?.get(side);
 		if (read && "error" in read) throw read.error;
 		const lookup = read?.lookup;
-		metadata$3(input, output, change, side, lookup);
+		metadata$3(input, part, part.changes[0], side, lookup);
 		if (lookup) lookups.set(side, lookup);
-		bounds(output, input, change);
+		requireFit(input, research, part);
 	}
 	return lookups;
 }
@@ -25742,20 +25772,20 @@ function attachMetadata(input, output, change, prefetched) {
 * read for it and is then marked stopped exactly as a later member is marked unresearched, with no
 * GitHub stage read. Members after it are unresearched as before.
 */
-function stopAfterPrefetch(input, output, members, stopAt, reason) {
-	for (let index = 0; index <= stopAt; index++) {
-		const change = output.changes[index];
+function stopAfterPrefetch(input, research, members, stopAt, reason) {
+	for (const [index, part] of research.parts.slice(0, stopAt + 1).entries()) {
+		const [change] = part.changes;
 		if ("basis" in change) continue;
-		const point = checkpoint(output, index);
+		const point = checkpoint(part);
 		try {
-			if (change.ecosystem !== "actions") attachMetadata(input, output, change, members.get(index));
+			if (change.ecosystem !== "actions") attachMetadata(input, research, part, members.get(index));
 		} catch (error) {
-			rollback(output, point, upstreamFailureReason(error));
+			rollback(point, upstreamFailureReason(error));
 		}
-		rollback(output, checkpoint(output, index), reason);
+		rollback(checkpoint(part), reason);
 	}
-	output.stopped = reason;
-	markUnresearched(output, stopAt + 1, reason);
+	research.output.stopped = reason;
+	markUnresearched(research, stopAt + 1, reason);
 }
 /** The exact tags the upstream stage may probe for one member: its target and comparison base. */
 function memberTagCandidates(change, sides, reader) {
@@ -25788,39 +25818,41 @@ async function tagPrepass(changes, members, reader) {
 		await settleTagExistence(reader, candidates);
 	} catch {}
 }
-async function enrichChange(input, output, change, reader, prefetched, index, mark) {
+async function enrichChange(input, research, part, reader, prefetched, mark) {
+	const [change] = part.changes;
 	if ("basis" in change) return;
+	mark(checkpoint(part));
 	if (change.ecosystem === "actions") {
-		mark(checkpoint(output, index));
 		const result = await collectActionResearch(change, reader);
-		attachActionMappings(input, output, change, result.mappings);
-		attachUpstreamResearch(input, output, change, result.research);
-		bounds(output, input, change);
+		attachActionMappings(input, part, change, result.mappings);
+		attachUpstreamResearch(input, part, change, result.research);
+		requireFit(input, research, part);
 		return;
 	}
-	mark(checkpoint(output, index));
-	const lookups = attachMetadata(input, output, change, prefetched);
-	mark(checkpoint(output, index));
-	await packageResearch(input, output, change, lookups, reader, () => {
-		bounds(output, input, change);
-		mark(checkpoint(output, index));
+	const lookups = attachMetadata(input, research, part, prefetched);
+	mark(checkpoint(part));
+	await packageResearch(input, part, change, lookups, reader, () => {
+		requireFit(input, research, part);
+		mark(checkpoint(part));
 	});
-	bounds(output, input, change);
+	requireFit(input, research, part);
 }
 /** Researches each member in order, from its read-ahead metadata, until the reader stops. */
-async function researchMembers(input, output, members, reader) {
-	for (let index = 0; index < output.changes.length; index++) {
+async function researchMembers(input, research, members, reader) {
+	const { output, parts } = research;
+	for (const [index, part] of parts.entries()) {
 		const marks = [];
 		try {
-			await enrichChange(input, output, output.changes[index], reader, members.get(index), index, (p) => marks.push(p));
+			await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
 		} catch (error) {
-			dropToFit(input, output, marks, upstreamFailureReason(error));
+			dropToFit(input, research, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
-			markUnresearched(output, index + 1, stopped);
-			if (everyChangeDecided(output.changes, index)) output.everyChangeDecided = true;
+			markUnresearched(research, index + 1, stopped);
+			const changes = parts.map((p) => p.changes[0]);
+			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
 			return;
 		}
 	}
@@ -25856,12 +25888,13 @@ async function enrichUpstream(value, dependencies) {
 		bounds(output, input);
 		const { reader, pypiReader } = dependencies;
 		const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
-		if (stop) stopAfterPrefetch(input, output, members, stop.index, stop.reason);
+		const research = openResearch(output);
+		if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
 		else {
 			await tagPrepass(output.changes, members, reader);
-			await researchMembers(input, output, members, reader);
+			await researchMembers(input, research, members, reader);
 		}
-		return freeze$3(output);
+		return freeze$3(assemble$2(research));
 	} catch (error) {
 		return {
 			kind: "unavailable",
