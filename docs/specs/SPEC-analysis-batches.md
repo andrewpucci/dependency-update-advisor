@@ -494,13 +494,14 @@ needed.
    `merge_with_followups` in the discarded reply may come back as `merge`. A
    rerun of CI has the same effect today.
 
-   One effect needs a decision. A `policy` rejection covers a verdict above
+   One effect was put to the maintainer. A `policy` rejection covers a verdict above
    the ceiling, follow-ups or blockers that don't match the verdict, and a
    `do_not_merge` with no effective hold. In the last case the retry may return
    `merge`, and the review may succeed where it fails today. M1 already says
    that a model cannot create a blocker, so no authorized signal is lost, but
-   the disagreement is then visible only in the diagnostics below. See
-   [Retry open questions](#retry-open-questions).
+   the disagreement is then visible only in the diagnostics below. The
+   maintainer accepted this on 2026-12-26
+   ([question 1](#retry-open-questions)).
 
 ### Retry cost and time
 
@@ -676,12 +677,13 @@ the log line.
 
 ### Retry open questions
 
-1. **Retry `policy` rejections?** Best guess: yes. A reply with follow-ups on a
-   `merge` verdict is a formatting slip that a second reply can fix. The
-   alternative excludes the whole category. That would keep some unauthorized
-   `do_not_merge` verdicts failing the review, but not all: validation stops at
-   the first error, so an earlier `schema` or `reference` error hides the
-   disagreement. No recorded rejection was `policy`.
+1. **Retry `policy` rejections?** **Resolved 2026-12-26:** the maintainer
+   chose yes. This does not approve the rest of the draft. A reply with
+   follow-ups on a `merge` verdict is a formatting slip that a second reply
+   can fix. The alternative excludes the whole category. That would keep some
+   unauthorized `do_not_merge` verdicts failing the review, but not all:
+   validation stops at the first error, so an earlier `schema` or `reference`
+   error hides the disagreement. No recorded rejection was `policy`.
 2. **Cap retries below the call cap?** Best guess: no.
    `limit:analysis.maxCalls` already bounds the cost, and a new limit needs a
    register entry and a basis that two runs cannot give. A cap would save money
