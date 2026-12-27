@@ -35,7 +35,7 @@ const INPUT_FLOOR_ID = 'job.timeoutFloorMinutes';
 export const GUIDE_COMMAND = 'npm run limits:guide';
 
 /* oxlint-disable no-magic-numbers, limits/no-literal-limit -- Markdown layout, not a limit */
-/** markdownlint's MD013 line length, which .markdownlint.json keeps at its default. */
+/** The MD013 line length, which .markdownlint.json keeps at its default. */
 const LINE_WIDTH = 80;
 /* oxlint-enable no-magic-numbers, limits/no-literal-limit */
 
@@ -203,7 +203,7 @@ function amount(value: number, unit: string): string {
 const BLOCK_START = /^(?:\d+[.)]|[-+*>#=]|\|)/;
 
 /**
- * Wraps prose to the markdownlint line length. A word that would open a block (a list marker or
+ * Wraps prose to the MD013 line length. A word that would open a block (a list marker or
  * heading) is never put first on a continuation line, so the formatter leaves the text as it is.
  */
 function wrap(text: string, first = '', rest = first): string[] {

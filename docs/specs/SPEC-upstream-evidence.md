@@ -1793,4 +1793,293 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
 - Versions for subpath actions, such as `github/codeql-action/init`. They have
   no version today, so they still fail.
 
+## Required Lookups First Amendment
+
+**Status: approved for planning, 2026-12-27.** Scoped to
+[#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
+Effort tier: L. The maintainer approved it with all four
+[decisions](#required-first-decisions-for-approval) as recommended, after one
+fresh-context review whose findings are applied here. The text revised after
+that review hasn't had an independent review. Plan and execution approval remain
+separate gates.
+
+It changes the order of the upstream stage's lookups. It adds no limit,
+endpoint, or packet field, and changes no limit value.
+
+### Required first: problem
+
+The upstream stage finishes one change before it starts the next, and all
+changes share one reader with one set of limits. So lookups that can't fail a
+review for one change can use up what a later change needs to pass.
+
+- **npm and uv.** The in-range and changelog stages only add partial context,
+  but they run before the next change's target release and comparison.
+- **Actions.** Only the proposed version is needed for the vulnerability and
+  malware checks. The old ref and the old version are looked up before the next
+  Action's proposed one.
+
+A change starved this way is left without evidence it needs, so the review fails
+although GitHub would have answered. Rerunning doesn't help.
+
+### Required first: contract
+
+1. **Two passes.** The stage first runs the required lookups of every change,
+   then the optional ones. Registry metadata and the [tag existence
+   query](#batched-tag-existence-amendment) still come before both. The required
+   pass takes changes in the existing [research
+   order](SPEC-evidence-coverage.md#3-scaled-budgets). The optional pass takes
+   the Actions first and then the packages, each in that order, because an old
+   version costs few requests and can decide a policy rule.
+
+   | Change              | Required                                                                                                     | Optional                                     |
+   | ------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+   | npm or uv update    | Target release, then the comparison when it is needed                                                        | In-range releases, changelog                 |
+   | npm or uv, one side | Target release                                                                                               | Changelog                                    |
+   | Action update       | The proposed ref, its version, and its notes. Without usable notes, also the old ref and then the comparison | The old ref if not yet read, the old version |
+   | Action, one side    | That side's ref, version, and notes                                                                          | None                                         |
+
+   A removal's one side is the version being removed.
+
+2. **No optional lookup starts until the last required one has ended.** This
+   covers every limit the changes share, not only requests: pages, bytes, JSON
+   entries, work, time, attempts, retained bytes, and room in the packet. It
+   also covers a GitHub rate limit that an optional lookup runs into.
+3. **Requests kept for a comparison.** The proposed side is now read before the
+   old ref, so its tag list could use what the comparison needs. Until the notes
+   are found, the reader keeps one request for the comparison and those for the
+   old ref: one for a commit, or three for a tag or branch (the tag, one
+   annotated tag object, and the branch of the same name). Without a comparison
+   to make, it keeps none.
+4. **A stop in the required pass.** Changes keep the evidence they would keep
+   today, less any optional context. No optional lookup starts for any change.
+   Whether every change was decided is worked out as today. A stop while
+   registry metadata is read ahead is handled as today.
+5. **A stop in the optional pass.** Every change keeps what its required lookups
+   found: evidence, disposition, version, and identity proofs. The stop is
+   reported as one that came after every change was decided, so it doesn't block
+   success by itself.
+6. **Recording optional stages a stop prevented.** This applies to a change
+   whose required lookups had started, for each optional stage that was due and
+   hadn't begun when the reader stopped. It gets one `skipped` attempt with the
+   stop's reason, and the change's evidence reasons don't change. Adding
+   `budget` there would turn "rerun CI later" into "check manually" for a change
+   that failed on a timeout.
+   - A stage that had begun records what it does today. The changelog of a
+     change whose in-range stage stopped hadn't begun.
+   - Changes the required pass never reached have no attempts, as today.
+   - A stage that wasn't needed, or that a one-sided change can't have, keeps
+     today's record, made in the required pass.
+   - A GitHub rate limit or a spent `maxPages` refuses lookups without stopping
+     the reader. Later optional stages then start and record that reason, as
+     today.
+7. **A skipped old version** is recorded on the `mapping` stage of the old side.
+   The old side's vulnerability lookup then gives the stop's reason, such as
+   `budget`, and not `unsupported`. An old ref that couldn't be read, or failed
+   its recheck, isn't a skip: the attempt and the change's reasons are what they
+   are today.
+8. **An optional result that doesn't fit** is dropped alone. It never removes or
+   changes another change's evidence, whichever pass produced it, nor the same
+   change's required evidence. For an Action this is new: today an overflow
+   drops everything found for it. An old version that is dropped leaves a
+   `mapping` attempt with `budget`, for the same reason as rule 7. A skip or
+   `budget` record that doesn't fit either is left out; it never displaces
+   evidence.
+9. **Rechecks for Actions.** The proposed ref and its version's tag are
+   rechecked once that version is looked up. After a comparison, they and the
+   old ref are rechecked. The old ref and the old version's tag are rechecked in
+   the optional pass, before the old version is returned. If either fails there,
+   only the old version is dropped; a comparison rests on its own recheck.
+10. **The result is the same when nothing runs out.** Every list in the stage's
+    result has the same entries in the same order as today, because the order of
+    sources decides how the model sees them. With the run's research cache,
+    which every review has, the same requests are sent in another order.
+
+### Required first: what approving this accepts
+
+- **Less optional context in some reviews.** When requests run short, early
+  changes lose in-range releases and changelogs that they get today, so that
+  later changes keep required evidence.
+- **Fewer old versions in large Actions groups.** Without one, the review can't
+  say whether the update introduces or resolves an advisory. An advisory that
+  affects the proposed version is still reported.
+- **A stricter verdict for some security fixes.** A release younger than the
+  minimum age is exempt from `recentRelease` when it resolves an advisory on the
+  current version ([SPEC-advisory-policy](SPEC-advisory-policy.md)). Without the
+  old version nothing shows that, so the rule applies: `merge_with_followups` by
+  default, or whatever the repository sets, including `do_not_merge`. The review
+  can still succeed. This already happens today when an old version isn't found;
+  it would happen to more updates in a group.
+- **A transitive change's required lookups now come before a direct change's
+  optional ones.** Today's priority puts everything for direct changes first.
+- **Required lookups can still run short.** Order adds no requests. A long
+  comparison, an Action with many tag pages, or many packages without notes can
+  use up the share, and later changes then fail as today.
+
+### Required first: evidence
+
+Measured 2026-12-27 at `8cccc2d5` with throwaway tests on mocked responses, a
+run cache, and no research token. Shares are the ones `researchShares` computes.
+
+- **npm.** An update with no notes, a comparison missing a patch, and no
+  changelog used 11 GitHub requests for required lookups. Its optional ones used
+  4, or 14 with five in-range releases. A review of two direct updates gets 21
+  requests, of which registry metadata takes 4. So the first update alone can
+  use all of them.
+- **Actions.** Every update had release notes and a one-page tag list. "Required"
+  and "optional" are requests for each update. The other columns count updates
+  with their proposed version and notes, or with their old version.
+
+  | Pin                                     | Required | Optional | Group | Share | Proposed, today | Proposed, two passes | Old, today | Old, two passes |
+  | --------------------------------------- | -------- | -------- | ----- | ----- | --------------- | -------------------- | ---------- | --------------- |
+  | A commit or exact tag, lightweight tags | 5        | 2        | 6     | 45    | 6               | 6                    | 6          | 6               |
+  |                                         |          |          | 10    | 68    | 9               | 10                   | 9          | 9               |
+  |                                         |          |          | 20    | 127   | 18              | 20                   | 18         | 13              |
+  |                                         |          |          | 38    | 234   | 33              | 38                   | 33         | 22              |
+  | A commit with annotated tags, or a `v2` | 6        | 3        | 6     | 45    | 5               | 6                    | 5          | 3               |
+  |                                         |          |          | 10    | 68    | 7               | 10                   | 7          | 2               |
+  |                                         |          |          | 20    | 127   | 14              | 20                   | 14         | 2               |
+  |                                         |          |          | 38    | 234   | 26              | 38                   | 26         | 2               |
+
+  Today's figures ran the current code. The two-pass ones ran today's functions
+  for the proposed side of every update and then for both sides, without rule 3.
+  They are a simulation, not an implementation. Longer tag lists and missing
+  notes cost more.
+
+### Required first: alternatives considered
+
+- **Reserve part of the budget for each change not yet read.** It keeps the
+  order, but needs a reservation for every shared limit, each with a size to
+  justify and maintain. A reservation also can't know what a comparison will
+  cost.
+- **Raise the request share.** Its rate is an approved, measured value, and a
+  long release history could still use any amount.
+- **Drop the in-range and changelog stages.** Simplest, but it loses useful
+  context in the small reviews that can afford it.
+- **Read both Action refs in the required pass.** The first draft did. With
+  release notes the old ref decides nothing required, and reading it would leave
+  groups pinned to exact tags no better off than today.
+- **Run the optional pass after the advisory and signal stages.** It would also
+  protect their time and packet room. Those stages build on the upstream result,
+  so this is a larger change. See the deferred list.
+
+### Required first: success criteria
+
+A check that passes on today's per-change loop names the mutation it must fail
+on.
+
+- **The fixture in #591.** Two direct npm updates, five in-range releases on the
+  first, and notes for the second, at the share that `researchShares` gives two
+  direct updates. The second ends as `reviewed`. It fails on `main`. From the
+  counts above, the second has 6 requests left, and its notes need 4 to 6.
+- With enough budget, no optional request is sent before the last required one,
+  for npm, uv, Actions, and a mix. In the mix, old versions come before in-range
+  releases. Running one change's optional stages early fails it.
+- The same protection holds for a limit other than requests: a first change
+  whose release list uses up `maxPages` doesn't cost the second its comparison,
+  and neither does a rate limit on the first change's release list.
+- An optional source on the first change that fills the packet doesn't cost the
+  second its required evidence.
+- A stop in the first change's in-range stage leaves every change decided, and
+  the review can succeed. This replaces a success criterion of the Answered
+  Release Lookup Amendment, and the test that pins it.
+- A stop in the last change's comparison starts no optional lookup.
+- Each case in rule 6 has a fixture. An optional stage that the stop prevented
+  has one `skipped` attempt with the stop's reason, and the change's evidence is
+  the same as before the stop. A change that failed on a timeout keeps the
+  advice to rerun.
+- An optional overflow in one change leaves every other change deep-equal to a
+  run without it, whether that change comes before or after. A rollback to a
+  mark from the required pass fails this.
+- Two changes that each gain an optional source fit a packet limit of exactly
+  their final size, and lose only the last source at one byte less. Reusing a
+  change's size from before its optional pass fails this.
+- An Actions group whose share covers every required lookup but not every old
+  version finds every proposed version, for commit pins and for exact tags. The
+  old sides without one report `budget` on their vulnerability lookup. It fails
+  on `main`, and for exact tags also if the old ref is read in the required pass
+  of an update with notes.
+- An Action without notes, whose proposed side would otherwise use the last
+  requests, still gets its old ref and its comparison, for a commit and for an
+  annotated tag. Keeping one request, as today, fails it.
+- An Action whose old version doesn't fit the packet keeps its proposed version
+  and notes, and the old side reports `budget`. It fails on `main`.
+- An old ref or old tag that leads to another commit in the optional pass loses
+  only the old version. Skipping that recheck fails it, and so does dropping the
+  proposed side.
+- An old ref that can't be read gives the same `mapping` attempt and the same
+  reasons as on `main`. Recording it as a skip fails it.
+- A removed Action's version is found in the required pass. Treating every old
+  side as optional fails it.
+- A fresh release that resolves an advisory on the current version is exempt
+  from `recentRelease` when its old version is found in the optional pass.
+  Leaving that version out of the stage's result fails it.
+- With enough budget, the result is deep-equal to `main`'s for every existing
+  fixture, including the order of every list. The exception is a mock whose
+  answer depends on how often a ref was read. With a run cache, the same
+  requests are sent. Appending the optional pass's sources at the end fails it.
+- No change records more attempts than `limit:research.maxAttempts` allows for.
+  Recording both a skip and today's failure for one stage fails it.
+
+#591 also asks that an Action with a typical number of releases gets its version
+within one review's share. The [Actions Tag List
+Amendment](#actions-tag-list-amendment) already does that; its deferred list
+names the exception, Actions with very long tag lists.
+
+### Required first: text this changes
+
+The approved text below is amended when this is implemented, not before.
+
+- [Answered Release Lookup Amendment](#answered-release-lookup-amendment) rule
+  5: the bullet that says changes not reached by a stop in an optional stage are
+  `failed`, and the paragraph about #591. The success criterion about a stop in
+  the in-range and changelog stages changes the same way.
+- [Actions Tag List Amendment](#actions-tag-list-amendment) rule 2, on the
+  request kept for the comparison; rule 4, on when refs are rechecked; rule 7,
+  where the old side uses the requests left after every change's required
+  lookups; and "Large groups" in its deferred list.
+- [Discovery, Ranges, and Fallbacks](#discovery-ranges-and-fallbacks): the order
+  of stages is per change, across two passes.
+- [Packet Projection and Coverage](#packet-projection-and-coverage): the Actions
+  evidence that survives an optional result that doesn't fit.
+- [SPEC-evidence-coverage](SPEC-evidence-coverage.md) section 1 items 2 and 5:
+  what a stop or an overflow in an optional stage costs. Section 3 item 5: the
+  priority order applies within each pass.
+- The pointer to #591 in [SPEC-limit-register](SPEC-limit-register.md).
+
+### Required first: boundaries
+
+- **Always:** finish every change's required lookups before any optional one,
+  and keep required evidence whatever an optional stage does.
+- **Ask first:** change a request share or its rate, move another lookup between
+  the two passes, or run optional lookups after another research stage.
+- **Never:** let an optional stage change a disposition, or record a lookup that
+  never started as answered or failed.
+
+### Required first: deferred
+
+- **Required lookups that starve each other.** A share for each change, or a cap
+  on tag pages, would need its own amendment.
+- **What the advisory and signal stages share.** They run after the upstream
+  stage and share the research deadline, the packet, and the run's GitHub quota
+  with it, so optional upstream context can still cost them. This is so today.
+- **More old versions in large groups.** That needs a larger request share, whose
+  rate is an approved, measured value.
+
+### Required first: decisions for approval
+
+The maintainer approved all four as recommended on 2026-12-27. The rules above
+already follow them.
+
+1. **Is an Action's old version optional, although losing it can make the verdict
+   stricter?** Recommended: yes. Keeping it required means the last
+   updates in a large group fail instead, and a stricter verdict errs on the
+   safe side.
+2. **Two passes, or a reservation for each change?** Recommended: two passes
+   (rule 1), as #591 suggests.
+3. **Does a stop in the optional pass stop blocking success?** Recommended: yes
+   (rule 5). Every required lookup has ended by then. This changes the approved
+   outcome for changes after the stop, which now have their required evidence.
+4. **Does an optional stage that a stop prevented leave the change's reasons
+   alone?** Recommended: yes (rule 6). The skip is recorded in the attempts.
+
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository

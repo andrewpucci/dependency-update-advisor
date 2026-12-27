@@ -97,8 +97,15 @@ syntax and preserves prose line breaks. Markdown linting checks structure,
 links, and prose length without fixing files; its line-length rule excludes
 tables and code blocks.
 
-Markdown linting includes hidden directories and scans `**/*.md`, excluding
-`.context/**` and `node_modules/**`. Keep these checks non-mutating.
+`rumdl` lints Markdown with the rules in `.markdownlint.json`. It includes
+hidden directories and Git-ignored files, excludes the root `.context/**` and
+`node_modules/**`, and skips symbolic links. Keep these checks non-mutating.
+
+To suppress a rule, name only the rule in the comment, as in
+`<!-- markdownlint-disable MD024 -->`, and give the reason in a comment on the
+line above. `rumdl` reads anything after the rule name as another rule, and the
+check fails. In a table, write a pipe inside a code span as `\|`; GitHub splits
+the cell at an unescaped one, so a test rejects it.
 
 ### Action bundle
 
