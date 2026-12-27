@@ -109,9 +109,14 @@ GitHub App token.
    `f70782beb8cdc4c18f7d43c31d40f5cb8d043fe5`, the passing `main` revision that
    merges two fixes the live trial showed were needed
    ([#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618)),
-   after a local no-write run of #579 on that revision ended `complete`. No
-   re-pin changes the caller's permissions, secrets, or trigger, and only the
-   comment permission re-pin adds to the App token's permissions.
+   after a local no-write run of #579 on that revision ended `complete`. It was
+   then re-pinned to `f4cf911d2884ee3b851afed0ca5e0a3dec6b318d`, the passing
+   `main` revision that adds one retry of a rejected model reply
+   ([#627](https://github.com/andrewpucci/dependency-update-advisor/pull/627)).
+   The live review of #579 on the earlier pin had left one batch unassessed. A
+   local no-write run on the new revision retried one rejected reply and ended
+   `complete`. No re-pin changes the caller's permissions, secrets, or trigger,
+   and only the comment permission re-pin adds to the App token's permissions.
 
 ## Commands
 

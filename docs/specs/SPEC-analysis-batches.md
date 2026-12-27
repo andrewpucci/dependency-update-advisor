@@ -392,8 +392,12 @@ reviewer remains active until those separate gates pass.
 **Status: approved for planning by the maintainer, 2026-12-26. The maintainer
 approved the plan and its execution the same day. Implemented under
 [#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288),
-issues #619 to #625. The R1 live trial uses it only after its caller is
-re-pinned. No live run has exercised a retry yet.** The plan approval also
+issues #619 to #625. R1's caller is pinned to a revision that has it.** On
+2026-12-26 a local no-write run of #579 with real model calls, on `f4cf911d`,
+rejected 1 of 17 first replies as `reference`. The retry was accepted, and the
+run ended as `success` with all 132 updates assessed. One citation had named the
+wrong `side` of an upstream source, as in the #413 remeasure below. The plan
+approval also
 covers five passages the list under [Retry supersession](#retry-supersession)
 does not name: the execution summary and timing contract item 1 in this spec,
 the purpose text of `limit:analysis.maxCallsMax`, `CONTEXT.md` and the
