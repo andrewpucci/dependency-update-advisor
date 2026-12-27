@@ -477,8 +477,9 @@ Fresh-context reviews run at the plan's review phase.
 
 ## Implemented Interface and Handoff
 
-Implemented on `issue-93` (commits for #267-#273; this refresh is #274). Names
-and behavior the spec left to planning:
+Implemented for #267-#274 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277).
+Names and behavior the spec left to planning:
 
 - **T4** (`src/schema.ts`): `ReviewPacket.reachability: ReachabilityVerdict[]`,
   `PACKET_LIMITS.reachability` (`limit:packet.reachability`), and the structural

@@ -197,10 +197,12 @@ The live config is:
 
 A local R1 measurement or replay must accept each change before a re-pin brings
 it into the caller. Only the maintainer can waive this, for one re-pin at a
-time, and the waiver is recorded with its date and reason. The earlier
-waivers are in the
+time, and the waiver is recorded with its date and reason. A rollback to a
+revision the caller has already run doesn't need the gate. The earlier waivers
+are in the
 [comment permission amendment](SPEC-reusable-workflow.md#pull-request-comment-permission-amendment),
-item 7. The user approved moving this rule here from `CONTEXT.md` on 2026-12-26.
+item 7. The user approved moving this rule here from `CONTEXT.md`, the waiver
+terms, and the rollback exemption on 2026-12-26.
 
 ## Rollback
 

@@ -116,9 +116,9 @@ branch before merging.
 
 Pull-request CI checks the merge commit, so two PRs that pass alone can still
 merge into a drifted `main`. Release or pin only a SHA whose push-to-`main` CI
-run passed. Moving the pin of this repository's own caller also needs the
-[re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate). See the
-[action package spec](docs/specs/SPEC-action-package.md) for the bundle's
+run passed. Moving the pin of this repository's own caller to a new revision
+also needs the [re-pin gate](docs/specs/SPEC-adoption-self.md#re-pin-gate). See
+the [action package spec](docs/specs/SPEC-action-package.md) for the bundle's
 contract.
 
 ### Complexity review

@@ -128,19 +128,21 @@ By convention, specs are value-free: they cite a register entry as
   find an Action's version from its repository's tag list instead of reading the
   tag of every release.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
-  #173–#181 implemented; #19 tracks review and merge. Exact public-identity
-  proofs, Actions mappings and separate lookup outcomes preserve T4/T5/C3
-  attribution; [verification #181](https://github.com/andrewpucci/dependency-update-advisor/issues/181)
-  retains live proof acquisition, downstream workflow and cutover gates.
-  A [package name form amendment](SPEC-advisory-lookup.md#package-name-form-amendment),
-  with its [S3 malware counterpart](SPEC-policy-signals.md#package-name-form-amendment),
-  is approved, 2026-11-20, and merged in PR #407: OSV for
-  PyPI reviewed lookups and
-  stored-name discovery for GitHub Actions and malware queries, tracked in
-  [#398](https://github.com/andrewpucci/dependency-update-advisor/issues/398).
-  A [batched lookup amendment](SPEC-advisory-lookup.md#batched-lookup-amendment)
-  is approved for planning (#380, 2026-11-19).
-  A [batching reconciliation amendment](SPEC-advisory-lookup.md#batching-reconciliation-amendment)
+  #173–#181 implemented and merged into `main` in
+  [PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).
+  Exact public-identity proofs, Actions mappings and separate lookup outcomes
+  preserve T4/T5/C3 attribution;
+  [verification #181](https://github.com/andrewpucci/dependency-update-advisor/issues/181)
+  retains live proof acquisition, downstream workflow and cutover gates. A
+  [package name form amendment](SPEC-advisory-lookup.md#package-name-form-amendment),
+  with its
+  [S3 malware counterpart](SPEC-policy-signals.md#package-name-form-amendment),
+  is approved, 2026-11-20, and merged in PR #407: OSV for PyPI reviewed lookups
+  and stored-name discovery for GitHub Actions and malware queries, tracked in
+  [#398](https://github.com/andrewpucci/dependency-update-advisor/issues/398). A
+  [batched lookup amendment](SPEC-advisory-lookup.md#batched-lookup-amendment)
+  is approved for planning (#380, 2026-11-19). A
+  [batching reconciliation amendment](SPEC-advisory-lookup.md#batching-reconciliation-amendment)
   that reconciles the two is approved for planning, 2026-11-20
   ([#408](https://github.com/andrewpucci/dependency-update-advisor/issues/408)).
 - [Advisory policy signals](SPEC-policy-signals.md) — implemented and merged
@@ -179,12 +181,12 @@ By convention, specs are value-free: they cite a register entry as
   approved for planning, 2026-11-10, for
   [#93](https://github.com/andrewpucci/dependency-update-advisor/issues/93).
   Per-pair reachability verdicts, an in-place T4 v1 amendment, and multi-anchor
-  T5 grouping. Implemented on `issue-93` for tasks #266–#274 under #93 and
-  merged into `main` in [PR
-  #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277); it
-  does not block T5, N2, or U2. [ADR
-  0006](../adr/0006-amend-packet-v1-in-place-for-reachability.md) records the
-  versioning decision.
+  T5 grouping. Implemented for tasks #266–#274 under #93 and merged into `main`
+  in
+  [PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277);
+  it does not block T5, N2, or U2.
+  [ADR 0006](../adr/0006-amend-packet-v1-in-place-for-reachability.md) records
+  the versioning decision.
 - [Current-head execution status](SPEC-execution-status.md) — approved
   supporting contract for T2 #9 in `shared-review`; implemented and
   merged into `main`. [Verification evidence](https://github.com/andrewpucci/dependency-update-advisor/issues/69)
@@ -221,11 +223,10 @@ By convention, specs are value-free: they cite a register entry as
   (approved 2026-12-26) is implemented under #619 to #625, and R1's caller is
   pinned to a revision that has it.
 - [Mistral transport and single-batch validation](SPEC-mistral-transport.md) —
-  approved for execution for M1 #21 in `analysis-providers`, 2026-11-07,
-  after the user's edits, plan review, and `as-build auto`.
-  M1 owns projection, common
-  validation, and transport; M2 retains scheduling, splits, and aggregation.
-  The approved plan includes a live `model_length` spike and initial
+  approved for execution for M1 #21 in `analysis-providers`, 2026-11-07, after
+  the user's edits, plan review, and `as-build auto`. M1 owns projection, common
+  validation, and transport; M2 retains scheduling, splits, and aggregation. The
+  approved plan includes a live `model_length` spike and initial
   resource/interface choices; #210–#218 are ordered sub-issues of #21 on the
   implementation project. After the inconclusive spike, the user approved
   ordinary-failure handling for `model_length` and continued execution.
@@ -234,21 +235,22 @@ By convention, specs are value-free: they cite a register entry as
   [Verification #218](https://github.com/andrewpucci/dependency-update-advisor/issues/218)
   records exact-revision results and review disposition. The
   [implemented handoff](SPEC-mistral-transport.md#implemented-interface-and-handoff)
-  preserves separate M2, workflow, packaging, provider/consumer trial,
-  adoption, parity, and cutover gates.
-  A [reasoning-model compatibility amendment](SPEC-mistral-transport.md#reasoning-model-compatibility-amendment)
+  preserves separate M2, workflow, packaging, provider/consumer trial, adoption,
+  parity, and cutover gates. A
+  [reasoning-model compatibility amendment](SPEC-mistral-transport.md#reasoning-model-compatibility-amendment)
   ([#309](https://github.com/andrewpucci/dependency-update-advisor/issues/309))
   is approved for planning and execution, 2026-11-12: `top_p`, content chunks,
   and larger budgets; merged in
   [PR #330](https://github.com/andrewpucci/dependency-update-advisor/pull/330),
   with the R1 caller re-pinned in
   [PR #335](https://github.com/andrewpucci/dependency-update-advisor/pull/335)
-  and the live rehearsal recorded on
-  [#329](https://github.com/andrewpucci/dependency-update-advisor/issues/329).
-  A [reference category revision](SPEC-mistral-transport.md#reference-category-revision-413)
+  and its no-write rehearsal recorded on
+  [#309](https://github.com/andrewpucci/dependency-update-advisor/issues/309#issuecomment-6906519401):
+  it ended `internal-failure at assessment`. A
+  [reference category revision](SPEC-mistral-transport.md#reference-category-revision-413)
   ([#413](https://github.com/andrewpucci/dependency-update-advisor/issues/413))
-  is approved, 2026-12-16: a precise prompt rule for reference categories,
-  with validation unchanged. Implemented in
+  is approved, 2026-12-16: a precise prompt rule for reference categories, with
+  validation unchanged. Implemented in
   [PR #559](https://github.com/andrewpucci/dependency-update-advisor/pull/559);
   its live remeasure passed, with `category` failures from 21 to 0 and units
   rejected as `reference` from 32 to 8

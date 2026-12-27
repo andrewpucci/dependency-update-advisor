@@ -179,11 +179,12 @@ issue #110 or its PR. Documentation checks do not establish implementation verif
 
 ## Implementation Handoff
 
-T1 and D1 implement this contract for #110 and #111–#113 on `issue-110`.
+T1 and D1 implement this contract for #110 and #111–#113, merged into `main` in
+[PR #114](https://github.com/andrewpucci/dependency-update-advisor/pull/114).
 [Verification #113](https://github.com/andrewpucci/dependency-update-advisor/issues/113)
 records revision-specific checks and review evidence. Live transport,
-publication, adoption, and cutover remain separate gates; the old reviewer
-stays active.
+publication, adoption, and cutover remain separate gates; the old reviewer stays
+active.
 
 ## Open Questions
 

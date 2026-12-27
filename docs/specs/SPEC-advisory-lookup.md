@@ -1,9 +1,9 @@
 # Spec: S1 Applicable Vulnerability Advisories
 
-Status: implemented; [#19](https://github.com/andrewpucci/dependency-update-advisor/issues/19)
-tracks review and merge, 2026-11-06.
-Supporting contract for `shared-review`
-in [the capability map](README.md), scoped to
+Status: implemented 2026-11-06 and merged into `main` in
+[PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).
+Supporting contract for `shared-review` in [the capability map](README.md),
+scoped to
 [issue #19: S1](https://github.com/andrewpucci/dependency-update-advisor/issues/19).
 This supplies shared research to the approved npm, Actions, and uv evidence
 modules without adding a capability-map module or changing dependency direction.

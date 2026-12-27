@@ -33,17 +33,21 @@ The user approved the following amendment for planning on 2026-11-11 and
 approved its execution on 2026-11-11; the work is merged. This amendment does
 not authorize live publication or a production claim backend.
 
-**Diagnostic Amendment 2 (freshness time allowance and stage detail),
-approved for planning and execution 2026-11-11:** the first rehearsal that
-reported a stage was `unclassified`;
+**Diagnostic Amendment 2 (freshness time allowance and stage detail), approved
+for planning and execution 2026-11-11:** the first rehearsal that reported a
+stage was `unclassified`;
 [#297](https://github.com/andrewpucci/dependency-update-advisor/issues/297)
 tracked the cause and its ordered tasks (#299-#304). Its code (#299-#303) is
-merged; the R1 re-pin and rehearsal (#304) remain. It does not authorize live
-publication or a production claim backend.
+merged, the R1 caller is re-pinned in
+[PR #308](https://github.com/andrewpucci/dependency-update-advisor/pull/308),
+and its rehearsal is recorded on #304. It does not authorize live publication or
+a production claim backend.
 
 **Diagnostic Amendment 3 (pre-startup allowance), approved for planning and
-execution 2026-11-11, implemented on the #306 branch (#310-#312):** the job clock
-starts inside `runStartup`, after time the runner has already spent
+execution 2026-11-11, implemented (#310-#312) and merged into `main` in
+[PR #313](https://github.com/andrewpucci/dependency-update-advisor/pull/313):**
+the job clock starts inside `runStartup`, after time the runner has already
+spent
 ([#306](https://github.com/andrewpucci/dependency-update-advisor/issues/306)).
 Its `preStartupAllowanceMs` value was chosen by the user on 2026-11-11.
 
@@ -376,15 +380,16 @@ comment, configuration, permission, token, trigger, or network-write change.
 
 ## Diagnostic Amendment 2: Freshness Time Allowance and Stage Detail
 
-**Status: approved for planning and execution 2026-11-11; implemented and
-merged into `main` (#299-#303); the R1 re-pin and rehearsal (#304) remain.**
-The user approved this amendment and its `freshnessAllowanceMs` of
-`limit:job.freshnessAllowance` for planning on 2026-11-11 (it was Ask-first
-under the approved execution envelope and the first amendment's boundaries),
-approved the plan, and approved its execution the same day. The amendment does
-not authorize live publication or a production claim backend. Effort tier: L
-(crosses `startup`, the GitHub transport, `pipeline`, `handoff`, and amends
-approved text). Evidence and the reproduction are in
+**Status: approved for planning and execution 2026-11-11; implemented and merged
+into `main` (#299-#303); the R1 caller is re-pinned in
+[PR #308](https://github.com/andrewpucci/dependency-update-advisor/pull/308),
+and its rehearsal is recorded on #304.** The user approved this amendment and
+its `freshnessAllowanceMs` of `limit:job.freshnessAllowance` for planning on
+2026-11-11 (it was Ask-first under the approved execution envelope and the first
+amendment's boundaries), approved the plan, and approved its execution the same
+day. The amendment does not authorize live publication or a production claim
+backend. Effort tier: L (crosses `startup`, the GitHub transport, `pipeline`,
+`handoff`, and amends approved text). Evidence and the reproduction are in
 [#297](https://github.com/andrewpucci/dependency-update-advisor/issues/297).
 
 A rehearsal whose model step ends after the GitHub transport's

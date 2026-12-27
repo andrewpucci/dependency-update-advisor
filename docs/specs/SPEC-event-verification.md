@@ -52,16 +52,18 @@ their write obligations live in the [publication handoff](#publication-handoff).
 ## Inputs and Decisions
 
 - The [event verifier and freshness operation](../../src/event.ts) are
-  implemented and merged into `main`. T1 #8 and tasks #59–#62 are closed.
-  The [verification issue](https://github.com/andrewpucci/dependency-update-advisor/issues/62)
-  records revision-specific checks; no shared reviewer workflow exists.
+  implemented and merged into `main`. T1 #8 and tasks #59–#62 are closed. The
+  [verification issue](https://github.com/andrewpucci/dependency-update-advisor/issues/62)
+  records revision-specific checks.
 - The existing capability map already places this responsibility in
   `shared-review`; no new module or capability-map approval is needed.
-- Current prerequisites: B1–B3 and C1–C3 are complete and merged into `main`.
-  T1 #8 is complete; its listed B2 dependency is satisfied. T2 #9, T3 #10,
-  action packaging ([A1 #24](https://github.com/andrewpucci/dependency-update-advisor/issues/24)),
-  the reusable workflow ([W1 #25](https://github.com/andrewpucci/dependency-update-advisor/issues/25)),
-  and W2 #26 remain open.
+- Current prerequisites: B1–B3 and C1–C3 are complete and merged into `main`. T1
+  #8 is complete; its listed B2 dependency is satisfied. The work that builds on
+  it is also merged into `main`: T2 #9, T3 #10, action packaging
+  ([A1 #24](https://github.com/andrewpucci/dependency-update-advisor/issues/24)),
+  the reusable workflow
+  ([W1 #25](https://github.com/andrewpucci/dependency-update-advisor/issues/25)),
+  and W2 #26.
 - User-selected on 2026-10-12: accept any recognized completed CI conclusion
   for identity verification, including failure and cancellation. Completion
   is not CI success and does not imply successful reviewer execution. A success-only

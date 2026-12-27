@@ -119,12 +119,13 @@ caller must map each named secret explicitly.
 
 ## If a live review fails on a rejected model reply
 
-The reviewer checks every model reply and retries a rejected one once, if its
-call limit and deadline allow. If the batch is still rejected, the review can't
-finish and `dependabot-review` shows `failure`. In the review job's log, the
-line starting `dependabot-review: published` counts the replies that weren't
-accepted, by category, including any a retry then recovered. Rerun the PR's CI
-to start a new review, which makes new model calls.
+The reviewer checks every model reply. It retries a reply rejected for its
+content (`json`, `schema`, `reference` or `policy`) once, if its call limit and
+deadline allow; it doesn't retry one rejected as `envelope`. If the batch is
+still rejected, the review can't finish and `dependabot-review` shows `failure`.
+In the review job's log, the line starting `dependabot-review: published` counts
+the replies that weren't accepted, by category, including any a retry then
+recovered. Rerun the PR's CI to start a new review, which makes new model calls.
 
 ## Related contracts
 
