@@ -1154,9 +1154,11 @@ implementations before execution.
    ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
    records a successful current-head status and comment, an invalid-config
    failure that keeps the older comment, and stale-run rejection, produced by
-   moving the trial PR's head (for example a Dependabot rebase) while an earlier
-   reviewer run is queued, so that run is rejected without writing, as R1
-   requires. Its evidence lives in the R1 issue and PR.
+   moving the trial PR's head (for example a Dependabot rebase) either while an
+   earlier reviewer run is queued or before the old head's CI run is rerun, so
+   that reviewer run is rejected without writing, as R1 requires. The maintainer
+   chose the second order for the trial on 2026-12-26. Its evidence lives in the
+   R1 issue and PR.
 4. Before that trial, a controlled run shows that two reviewer runs in one group
    never overlap inside the reusable workflow, that a job-level `concurrency`
    key with `queue: max` is accepted inside a called workflow and keeps both,

@@ -496,8 +496,7 @@ function verifyEventInput(input: unknown): EligibleEvent | EventStop {
       eventAssociation.number,
       expectedRepo,
       eventRun.headRepository,
-    ) ||
-    eventAssociation.headSha !== eventRun.headSha
+    )
   )
     return failure('event', 'mismatch');
   return { kind: 'eligible', expectedRepo, expectedWorkflow, eventRun, eventAssociation };
@@ -553,7 +552,10 @@ function verifyEventPullRequest(
     return failure('pullRequest', 'mismatch');
   if (!isDependabot(pr.actor)) return { kind: 'skip', reason: 'ineligible' };
   if (!sameActor(pr.actor, eventRun.actor)) return failure('pullRequest', 'mismatch');
+  // GitHub lists a PR's current head in its runs' associations, so another head there is an advanced
+  // PR when the PR agrees that it moved, and a conflict when it doesn't.
   if (pr.closed || pr.headSha !== eventRun.headSha) return { kind: 'skip', reason: 'obsolete' };
+  if (eventAssociation.headSha !== eventRun.headSha) return failure('event', 'mismatch');
   if (currentAssociation.headSha !== eventRun.headSha) return failure('run', 'mismatch');
   return { kind: 'current', pr };
 }

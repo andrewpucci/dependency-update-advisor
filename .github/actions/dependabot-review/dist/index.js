@@ -14481,7 +14481,7 @@ function verifyEventInput(input) {
 		reason: "ineligible"
 	};
 	const eventAssociation = eventRun.associations[0];
-	if (!associatedWith(eventAssociation, eventAssociation.number, expectedRepo, eventRun.headRepository) || eventAssociation.headSha !== eventRun.headSha) return failure$6("event", "mismatch");
+	if (!associatedWith(eventAssociation, eventAssociation.number, expectedRepo, eventRun.headRepository)) return failure$6("event", "mismatch");
 	return {
 		kind: "eligible",
 		expectedRepo,
@@ -14526,6 +14526,7 @@ function verifyEventPullRequest(value, event, currentAssociation) {
 		kind: "skip",
 		reason: "obsolete"
 	};
+	if (eventAssociation.headSha !== eventRun.headSha) return failure$6("event", "mismatch");
 	if (currentAssociation.headSha !== eventRun.headSha) return failure$6("run", "mismatch");
 	return {
 		kind: "current",
@@ -21716,11 +21717,17 @@ async function publicRepository(repository, reader) {
 	});
 	requireUpstream(data.private === false && typeof data.full_name === "string" && data.full_name.toLowerCase() === repository.toLowerCase(), "conflict");
 }
+/** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
+function fullRepositoryUrl(value) {
+	const short = typeof value === "string" ? SHORT_REPOSITORY.exec(value) : null;
+	return short ? "https://github.com/" + short[1] : value;
+}
 function repositoryCandidate(metadata) {
 	const repo = metadata.repository;
 	const candidates = [];
-	if (typeof repo === "string") candidates.push(repo);
-	if (isPlainObject(repo)) candidates.push(repo.url);
+	if (typeof repo === "string") candidates.push(fullRepositoryUrl(repo));
+	if (isPlainObject(repo)) candidates.push(fullRepositoryUrl(repo.url));
 	if (isPlainObject(metadata.project_urls)) {
 		for (const [key, value] of Object.entries(metadata.project_urls)) if ([
 			"source",
