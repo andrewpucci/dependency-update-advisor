@@ -435,7 +435,7 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
   async (reason) => {
     vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
       kind: 'internal-failure',
-      reason,
+      diagnostics: { detail: { owner: 'assessment', reason } },
       body: null,
     });
     const { stderr, code } = await start(
@@ -841,7 +841,7 @@ test.each([
     async (input) =>
       ({
         ...(await realRunReview(input)),
-        analysisTiming,
+        diagnostics: { analysisTiming },
       }) as never,
   );
   const { stderr, code } = await start(liveGithub());

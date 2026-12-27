@@ -1,13 +1,13 @@
 import { analyzeDecisionUnits, type UnitRecord } from './analysis/batches.js';
 import { analyzeMistralBatch } from './analysis/mistral.js';
 import type { ConfigResult } from './config.js';
+import type { DiagnosticsAt } from './diagnostics.js';
 import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { PacketGap } from './packet.js';
 import {
   modelUnavailableReason,
   type AnalysisTiming,
   type AssessmentFailureReason,
-  type ModelUnavailableReason,
 } from './review.js';
 import { renderDecisionBrief } from './reporting.js';
 import { requiredEvidence } from './required-evidence.js';
@@ -16,19 +16,16 @@ import type { PacketResult } from './schema.js';
 import { formDecisionUnits, type DecisionCoverage } from './units.js';
 
 type Packet = Extract<PacketResult, { ok: true }>['packet'];
+type AssessedKind = 'complete' | 'incomplete-evidence';
 export type AssessmentResult =
-  | Readonly<{
-      kind: 'complete' | 'incomplete-evidence';
+  | (Readonly<{
       records: readonly UnitRecord[];
       coverage: DecisionCoverage;
-      analysisTiming: AnalysisTiming;
-    }>
-  | Readonly<{
-      kind: 'model-unavailable';
-      reason: ModelUnavailableReason;
-      analysisTiming?: AnalysisTiming;
-    }>
-  | Readonly<{ kind: 'internal-failure'; reason: AssessmentFailureReason }>;
+      diagnostics: Readonly<{ analysisTiming: AnalysisTiming }>;
+    }> &
+      { [K in AssessedKind]: Readonly<{ kind: K }> & DiagnosticsAt<K> }[AssessedKind])
+  | (Readonly<{ kind: 'model-unavailable' }> & DiagnosticsAt<'model-unavailable'>)
+  | (Readonly<{ kind: 'internal-failure' }> & DiagnosticsAt<'assessment'>);
 export type AssessmentInput = Readonly<{
   packet: Packet;
   config: ConfigResult;
@@ -42,10 +39,23 @@ export type AssessmentInput = Readonly<{
   model?: Readonly<{ now: () => number; analyze: typeof analyzeMistralBatch }>;
 }>;
 
+/** An assessment that failed for `reason`. Only a render failure has M2's timing to pass on. */
+const failed = (reason: AssessmentFailureReason, analysisTiming?: AnalysisTiming) => ({
+  kind: 'internal-failure' as const,
+  diagnostics: {
+    detail: { owner: 'assessment' as const, reason },
+    ...(analysisTiming ? { analysisTiming } : {}),
+  },
+});
+
 /** Uses the established M2 batching contract; no raw model data crosses this boundary. */
 export async function assessReviewPacket(input: AssessmentInput): Promise<AssessmentResult> {
-  if (!input.config.ok) return { kind: 'internal-failure', reason: 'config' };
-  if (!input.apiKey) return { kind: 'model-unavailable', reason: 'no-key' };
+  if (!input.config.ok) return failed('config');
+  if (!input.apiKey)
+    return {
+      kind: 'model-unavailable',
+      diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
+    };
   try {
     const model = input.model;
     const result = await analyzeDecisionUnits(
@@ -58,10 +68,7 @@ export async function assessReviewPacket(input: AssessmentInput): Promise<Assess
       model ? { now: model.now, analyze: model.analyze } : {},
     );
     if (!result.ok)
-      return {
-        kind: 'internal-failure',
-        reason: result.category === 'input' ? 'analysis-input' : 'analysis-configuration',
-      };
+      return failed(result.category === 'input' ? 'analysis-input' : 'analysis-configuration');
     const analysisTiming: AnalysisTiming = {
       callsDispatched: result.diagnostics.callsDispatched,
       callDurationsMs: result.diagnostics.callDurationsMs,
@@ -74,15 +81,25 @@ export async function assessReviewPacket(input: AssessmentInput): Promise<Assess
       // carries a category. Records are in inventory order; the first unit names the reason.
       return {
         kind: 'model-unavailable',
-        reason: modelUnavailableReason(result.records[0]?.category),
-        analysisTiming,
+        diagnostics: {
+          detail: {
+            owner: 'model-unavailable',
+            reason: modelUnavailableReason(result.records[0]?.category),
+          },
+          analysisTiming,
+        },
       };
     }
     const { complete } = requiredEvidence(result.coverage, input.unavailableStages);
     const kind = complete ? 'complete' : 'incomplete-evidence';
-    return { kind, records: result.records, coverage: result.coverage, analysisTiming };
+    return {
+      kind,
+      records: result.records,
+      coverage: result.coverage,
+      diagnostics: { analysisTiming },
+    };
   } catch {
-    return { kind: 'internal-failure', reason: 'analysis-exception' };
+    return failed('analysis-exception');
   }
 }
 
@@ -96,14 +113,13 @@ export type ReviewResult = Readonly<{
   summary?: string;
   /** Set when the brief was too large to render, which is a limit, not a defect. */
   gaps?: readonly PacketGap[];
-  /** M2's call diagnostics, integers and closed literals only, present only after M2 returned an `ok` result. */
-  analysisTiming?: AnalysisTiming;
 }> &
+  /** `diagnostics` carry M2's timing only after M2 returned an `ok` result. */
   (
-    | Readonly<{ kind: 'complete' | 'incomplete-evidence'; reason?: never }>
-    | Readonly<{ kind: 'internal-failure'; reason: AssessmentFailureReason }>
-    /** Why no model verdict exists; every `model-unavailable` result states one. */
-    | Readonly<{ kind: 'model-unavailable'; reason: ModelUnavailableReason }>
+    | (Readonly<{ kind: 'complete' | 'incomplete-evidence' }> &
+        DiagnosticsAt<'complete' | 'incomplete-evidence'>)
+    | (Readonly<{ kind: 'internal-failure' }> & DiagnosticsAt<'assessment'>)
+    | (Readonly<{ kind: 'model-unavailable' }> & DiagnosticsAt<'model-unavailable'>)
   );
 export type ReviewInput = AssessmentInput &
   Readonly<{
@@ -116,15 +132,8 @@ export type ReviewInput = AssessmentInput &
  */
 export async function reviewPacket(input: ReviewInput): Promise<ReviewResult> {
   const assessed = await assessReviewPacket(input);
-  if (assessed.kind === 'model-unavailable')
-    return {
-      kind: 'model-unavailable',
-      reason: assessed.reason,
-      body: null,
-      ...(assessed.analysisTiming ? { analysisTiming: assessed.analysisTiming } : {}),
-    };
-  if (!('coverage' in assessed))
-    return { kind: 'internal-failure', reason: assessed.reason, body: null };
+  if (!('coverage' in assessed)) return { ...assessed, body: null };
+  const { diagnostics } = assessed;
   try {
     const rendered = renderDecisionBrief({
       binding: input.packet.binding,
@@ -140,30 +149,18 @@ export async function reviewPacket(input: ReviewInput): Promise<ReviewResult> {
     if (!rendered.ok)
       return rendered.category === 'size'
         ? {
-            kind: 'internal-failure',
-            reason: 'render-size',
+            ...failed('render-size', diagnostics.analysisTiming),
             body: null,
             gaps: [{ source: 'brief', reason: 'budget' }],
-            analysisTiming: assessed.analysisTiming,
           }
-        : {
-            kind: 'internal-failure',
-            reason: 'render-rejected',
-            body: null,
-            analysisTiming: assessed.analysisTiming,
-          };
+        : { ...failed('render-rejected', diagnostics.analysisTiming), body: null };
     return {
       kind: assessed.kind,
       body: rendered.body,
       ...(rendered.summary === undefined ? {} : { summary: rendered.summary }),
-      analysisTiming: assessed.analysisTiming,
+      diagnostics,
     };
   } catch {
-    return {
-      kind: 'internal-failure',
-      reason: 'render-exception',
-      body: null,
-      analysisTiming: assessed.analysisTiming,
-    };
+    return { ...failed('render-exception', diagnostics.analysisTiming), body: null };
   }
 }
