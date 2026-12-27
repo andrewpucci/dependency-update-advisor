@@ -640,6 +640,10 @@ function ownRepositoryReader(overrides: Partial<typeof limits>) {
     return Response.json({}, { status: 404 });
   });
 }
+/** Whether an attempt was made in the optional pass. A stage not needed is recorded before it. */
+const isOptional = ({ stage, target }: { stage: string; target: string }) =>
+  target.startsWith('Metadata fallback') ||
+  (['range', 'changelog'].includes(stage) && !/^No | satisfied /u.test(target));
 test('a share that runs out during GitHub research keeps completed members and their identities', async () => {
   // #441: every other stop test runs out while reading metadata ahead. Here every member's
   // metadata is read, and the share runs out on a later member's first GitHub read.
@@ -674,8 +678,9 @@ test('a share that runs out during GitHub research keeps completed members and t
   expect(result.stopped).toBe('budget');
   const identities = (from: typeof normal, id: string) =>
     from.publicIdentities.filter((p) => p.memberId === id);
+  // The stop came before any change's optional lookups, so only the required ones are compared.
   const attempts = (from: typeof normal, id: string) =>
-    from.attempts.filter((a) => a.memberId === id);
+    from.attempts.filter((a) => a.memberId === id && !isOptional(a));
   for (const change of input.changes.slice(0, stopAt)) {
     const index = input.changes.indexOf(change);
     expect(result.changes[index]).toEqual(normal.changes[index]);
@@ -978,10 +983,16 @@ describe('evidence a change keeps when a later stage stops or does not fit', () 
   type Run = Awaited<ReturnType<typeof enrichOrbit>>;
   const stages = (run: Run) => new Set(run.attempts.map((a) => a.stage));
   /** Attempts recorded, over every member, before the updated one's first of `stage`. */
-  const before = (run: Run, stage: string) =>
-    run.result.attempts.findIndex(
-      (a) => a.memberId === run.result.changes[run.index].id && a.stage === stage,
+  const before = (run: Run, stage: string) => {
+    const { attempts, changes } = run.result;
+    const first = attempts.findIndex(
+      (a) => a.memberId === changes[run.index].id && a.stage === stage,
     );
+    const earlier = attempts.slice(0, first);
+    // The other members' optional attempts come after every required one.
+    const required = ['release', 'compare'].includes(stage);
+    return required ? earlier.filter((a) => !isOptional(a)).length : first;
+  };
   const read = (run: Run, path: string) =>
     run.calls.findIndex((url) => new URL(url).pathname === '/repos/fixture/orbit' + path);
 
@@ -1040,7 +1051,11 @@ describe('evidence a change keeps when a later stage stops or does not fit', () 
   test('metadata that fits exactly goes too when the reason does not fit beside it', async () => {
     const normal = await enrichOrbit(full);
     const cut = await enrichOrbit({ ...full, limits: { maxAttempts: before(normal, 'release') } });
-    const packetBytes = packetPart(cut.result) - 1;
+    // The other members as they are then: their optional stages, cut short here, come later.
+    const changes = normal.result.changes.map((c, i) =>
+      i === cut.index ? cut.result.changes[i] : c,
+    );
+    const packetBytes = packetPart({ ...cut.result, changes }) - 1;
     const run = await enrichOrbit({ ...full, packetBytes });
     expect(packetPart(run.result)).toBeLessThanOrEqual(packetBytes);
     expect(run.upstream).toEqual({ status: 'unavailable', reasons: ['budget'], sourceIds: [] });
@@ -1049,26 +1064,19 @@ describe('evidence a change keeps when a later stage stops or does not fit', () 
   test.each([
     ['range', '/releases'],
     ['changelog', '/contents/CHANGELOG.md'],
-  ])('a stop in the %s stage leaves it decided, and later changes undecided', async (_, path) => {
-    const stopped = async (last: boolean) => {
+  ])('a stop in the %s stage leaves every change decided', async (_, path) => {
+    for (const last of [true, false]) {
       const normal = await enrichOrbit({ ...full, last });
       const maxRequests = read(normal, path);
       expect(maxRequests).toBeGreaterThan(0);
       const run = await enrichOrbit({ ...full, last, limits: { maxRequests } });
       expect(run.result.stopped).toBe('budget');
       expect(run.upstream.disposition).toBe('limited');
-      return run.result;
-    };
-    const none = await stopped(true);
-    expect(none.changes.every((c) => c.evidence.upstream.disposition)).toBe(true);
-    expect(none.everyChangeDecided).toBe(true);
-    const later = await stopped(false);
-    expect(later.changes.at(-1)!.evidence.upstream).toEqual({
-      status: 'unavailable',
-      reasons: ['budget'],
-      sourceIds: [],
-    });
-    expect(later).not.toHaveProperty('everyChangeDecided');
+      const dispositions = (from: Run) =>
+        from.result.changes.map((c) => c.evidence.upstream.disposition);
+      expect(dispositions(run)).toEqual(dispositions(normal));
+      expect(run.result.everyChangeDecided).toBe(true);
+    }
   });
 
   test('a stop while metadata is read ahead leaves every change undecided', async () => {

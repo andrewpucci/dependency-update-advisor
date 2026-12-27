@@ -1378,6 +1378,29 @@ test('records that an upstream stop left every change decided, only when the sta
   expect(await stage(() => ({ kind: 'unavailable', reason: 'timeout' }))).toEqual([stopped]);
 });
 
+test('a stop after every change was decided leaves a missing package as the stage returned it', async () => {
+  const { fixture, packet } = await scenario({ missingPyPI: true });
+  const complete = await runResearch(base(fixture, packet));
+  const actual =
+    await vi.importActual<typeof import('./evidence/upstream.js')>('./evidence/upstream.js');
+  vi.mocked(upstreamModule.enrichUpstream).mockImplementationOnce(
+    async (...args) =>
+      ({
+        ...(await actual.enrichUpstream(...args)),
+        stopped: 'timeout',
+        everyChangeDecided: true,
+      }) as never,
+  );
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready' || complete.kind !== 'ready') throw new Error('research');
+  const evidence = evidenceOf(result.packet, 'upstream');
+  expect(evidence).toEqual(evidenceOf(complete.packet, 'upstream'));
+  expect(evidence.map(([, entry]) => entry)).toContainEqual({
+    ...PLACEHOLDER,
+    disposition: 'failed',
+  });
+});
+
 test('runs advisory lookups for members with retained identities after an upstream stop', async () => {
   const { fixture, packet } = await scenario({ vulnerableNpm: true });
   await stopStageOnce('upstream', 'timeout');

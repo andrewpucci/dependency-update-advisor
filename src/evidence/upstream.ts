@@ -664,6 +664,15 @@ function decide(
     ...stages,
   });
 }
+/** A lookup that only adds context, left for the optional pass. */
+type OptionalStage = Readonly<{
+  stage: UpstreamAttempt['stage'];
+  run: (change: PacketChange) => Promise<void>;
+}>;
+/**
+ * Runs a package's deciding stages and saves what they found. Returns the optional stages still
+ * due, in order, which run once every change's required lookups have ended.
+ */
 async function packageResearch(
   input: UpstreamInput,
   output: UpstreamEnrichment,
@@ -671,11 +680,11 @@ async function packageResearch(
   lookups: Map<string, UpstreamLookup>,
   reader: UpstreamReader,
   save: () => void,
-) {
-  if (change.ecosystem === 'actions' || 'basis' in change) return;
+): Promise<OptionalStage[]> {
+  if (change.ecosystem === 'actions' || 'basis' in change) return [];
   const instance = change.to ?? change.from,
     lookup = lookups.get(change.to ? 'head' : 'base');
-  if (!instance) return;
+  if (!instance) return [];
   if (!lookup?.data) {
     decide(change, lookups);
     save();
@@ -686,7 +695,7 @@ async function packageResearch(
       lookup?.reasons ?? ['missing'],
       'No attributable metadata',
     );
-    return;
+    return [];
   }
   const research = await collectTargetRelease(
     {
@@ -708,7 +717,7 @@ async function packageResearch(
       [],
       'Target notes satisfied upstream research',
     );
-    return;
+    return [];
   }
   const base = lookups.get('base');
   let compared: UpstreamResearch | undefined;
@@ -740,7 +749,7 @@ async function packageResearch(
       [],
       'Comparison satisfied upstream research',
     );
-    return;
+    return [];
   }
   const target = {
     ecosystem: change.ecosystem,
@@ -748,19 +757,14 @@ async function packageResearch(
     version: instance.version,
     metadata: lookup.data,
   };
-  if (change.from && change.to && base?.data) {
-    const range = await collectRangeFallback(
-      {
-        ecosystem: change.ecosystem,
-        name: change.from.name,
-        version: change.from.version,
-        metadata: base.data,
-      },
-      target,
-      reader,
-    );
-    attachUpstreamResearch(input, output, change, range);
-  } else
+  const changelog: OptionalStage = {
+    stage: 'changelog',
+    run: async (current) => {
+      attachUpstreamResearch(input, output, current, await collectChangelog(target, reader));
+      metadataFallback(output, current, lookup.url);
+    },
+  };
+  if (!change.from || !change.to || !base?.data) {
     skippedStages(
       output,
       change,
@@ -768,27 +772,47 @@ async function packageResearch(
       base?.reasons ?? ['unsupported'],
       'No proven two-side range',
     );
-  save();
-  attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
+    return [changelog];
+  }
+  const before = {
+    ecosystem: change.ecosystem,
+    name: change.from.name,
+    version: change.from.version,
+    metadata: base.data,
+  };
+  const range: OptionalStage = {
+    stage: 'range',
+    run: async (current) =>
+      attachUpstreamResearch(
+        input,
+        output,
+        current,
+        await collectRangeFallback(before, target, reader),
+      ),
+  };
+  return [range, changelog];
+}
+/** Records that the metadata read for the change is its last fallback. */
+function metadataFallback(output: UpstreamEnrichment, change: PacketChange, url: string | null) {
+  const side = change.to ? 'head' : 'base';
   const sourceIds = output.sources
     .filter(
       (s) =>
         s.kind === 'metadata' &&
         s.provenance.kind === 'upstream' &&
-        s.provenance.url === lookup.url &&
+        s.provenance.url === url &&
         s.provenance.subjects.some(
-          (subject) =>
-            subject.memberId === change.id && subject.side === (change.to ? 'head' : 'base'),
+          (subject) => subject.memberId === change.id && subject.side === side,
         ),
     )
     .map((s) => s.id);
   output.attempts.push({
     memberId: change.id,
-    side: change.to ? 'head' : 'base',
+    side,
     stage: 'metadata',
     target: 'Metadata fallback already fetched for exact identity',
     range: null,
-    url: lookup.url,
+    url,
     outcome: 'available',
     reasons: [],
     sourceIds,
@@ -1098,6 +1122,7 @@ async function tagPrepass(
     // Unanswered candidates are probed over REST as today.
   }
 }
+/** Runs one change's required lookups, and returns its optional ones that are still due. */
 async function enrichChange(
   input: UpstreamInput,
   research: Research,
@@ -1105,39 +1130,48 @@ async function enrichChange(
   reader: UpstreamReader,
   prefetched: MemberLookups | undefined,
   mark: (point: Checkpoint) => unknown,
-) {
+): Promise<OptionalStage[]> {
   const [change] = part.changes;
-  if ('basis' in change) return;
+  if ('basis' in change) return [];
   mark(checkpoint(part));
   if (change.ecosystem === 'actions') {
     const result = await collectActionResearch(change, reader);
     attachActionMappings(input, part, change, result.mappings);
     attachUpstreamResearch(input, part, change, result.research);
     requireFit(input, research, part);
-    return;
+    return [];
   }
   const lookups = attachMetadata(input, research, part, prefetched);
   mark(checkpoint(part));
-  // What is saved stays when a later, optional stage does not fit.
-  await packageResearch(input, part, change, lookups, reader, () => {
+  // What is saved stays when a later record does not fit.
+  const due = await packageResearch(input, part, change, lookups, reader, () => {
     requireFit(input, research, part);
     mark(checkpoint(part));
   });
   requireFit(input, research, part);
+  return due;
 }
-/** Researches each member in order, from its read-ahead metadata, until the reader stops. */
-async function researchMembers(
+/**
+ * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
+ * stops. Returns each member's optional lookups that are still due, or null after a stop.
+ */
+async function requiredPass(
   input: UpstreamInput,
   research: Research,
   members: Map<number, MemberLookups>,
   reader: UpstreamReader,
-) {
+): Promise<OptionalStage[][] | null> {
   const { output, parts } = research;
+  const due: OptionalStage[][] = [];
   for (const [index, part] of parts.entries()) {
     const marks: Checkpoint[] = [];
     try {
-      await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
+      const prefetched = members.get(index);
+      due[index] = await enrichChange(input, research, part, reader, prefetched, (p) =>
+        marks.push(p),
+      );
     } catch (error) {
+      due[index] = [];
       dropToFit(input, research, marks, upstreamFailureReason(error));
     }
     // A stopped reader refuses every later read, so the rest are unresearched, not failed.
@@ -1147,9 +1181,44 @@ async function researchMembers(
       markUnresearched(research, index + 1, stopped);
       const changes = parts.map((p) => p.changes[0]);
       if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
-      return;
+      return null;
     }
   }
+  return due;
+}
+/** Runs one change's optional stages; one that doesn't fit is dropped and ends them. */
+async function runOptional(
+  input: UpstreamInput,
+  research: Research,
+  part: Part,
+  stages: readonly OptionalStage[],
+  reader: UpstreamReader,
+) {
+  for (const { run } of stages) {
+    if (reader.stopped?.()) return;
+    const point = checkpoint(part);
+    try {
+      await run(part.changes[0]);
+      requireFit(input, research, part);
+    } catch (error) {
+      return dropToFit(input, research, [point], upstreamFailureReason(error));
+    }
+  }
+}
+/**
+ * Runs the optional lookups once every required one has ended, so whatever they use up, a change
+ * keeps what decides it. A stop here comes after every change was decided.
+ */
+async function optionalPass(
+  input: UpstreamInput,
+  research: Research,
+  due: readonly OptionalStage[][],
+  reader: UpstreamReader,
+) {
+  for (const [index, part] of research.parts.entries())
+    await runOptional(input, research, part, due[index], reader);
+  const stopped = reader.stopped?.();
+  if (stopped) Object.assign(research.output, { stopped, everyChangeDecided: true });
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 export async function enrichUpstream(
@@ -1190,7 +1259,8 @@ export async function enrichUpstream(
     if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
     else {
       await tagPrepass(output.changes, members, reader);
-      await researchMembers(input, research, members, reader);
+      const due = await requiredPass(input, research, members, reader);
+      if (due) await optionalPass(input, research, due, reader);
     }
     return freeze(assemble(research));
   } catch (error) {

@@ -207,6 +207,10 @@ share(stage) = min(ceiling(stage), base(stage) + Σ rate(stage, unit) × count(u
 5. **Priority when a ceiling binds.** Direct and added members are researched
    first, then members with install scripts, then the remaining members in
    inventory order. Reaching a ceiling never drops a member from accounting.
+   In the upstream stage this order applies within each of its two passes, so a
+   later member's required lookups come before an earlier member's optional ones
+   ([Required Lookups First
+   Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)).
 
 ### 4. Reader-facing evidence states
 

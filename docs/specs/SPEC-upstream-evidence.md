@@ -164,7 +164,10 @@ fetched release or comparison evidence.
 ## Discovery, Ranges, and Fallbacks
 
 Preserve the baseline's ordered strategy: target release, attributable
-comparison, in-range releases, then attributable metadata or changelog.
+comparison, in-range releases, then attributable metadata or changelog. This is
+the order for each change. The first two run for every change before the last two
+run for any ([Required Lookups First
+Amendment](#required-lookups-first-amendment)).
 The [B1 baseline](../../tests/parity/README.md) identifies the source revision;
 its
 [upstream collector](https://github.com/andrewpucci/andrewpucci.com/blob/0f767f27c92f55fc5aecf1cc93cacb3897d6290b/.github/actions-scripts/dependabot-review/inputs.mjs)
@@ -1320,18 +1323,15 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    - Otherwise the member's evidence is saved once its disposition is known. If
      an optional stage then stops, or its result doesn't fit the packet, only
      that stage's evidence is dropped.
-   - If the reader stops in an optional stage, changes it hadn't reached have
-     no disposition, so they are `failed`.
+   - Optional stages run once every change's required lookups have ended, under
+     the [Required Lookups First Amendment](#required-lookups-first-amendment).
+     So a stop in one leaves every change decided.
    - A stop of the upstream reader blocks success through the changes it left
      undecided, not by itself. If it left none, it is reported but doesn't
      block. A stop in any other stage blocks as today, and so does an upstream
      stage that returned nothing.
    - If a change's upstream evidence is later reverted, because the packet is
      too large or fails validation, its disposition becomes `failed`.
-
-   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591)
-   tracks keeping optional stages from using requests a later change needs.
-   This amendment is safe without it: such a change is `failed`, not passed.
 
 6. The change keeps its `partial` or `unavailable` status, reasons, sources,
    and attempts. It is still an evidence gap, so the `incompleteEvidence`
@@ -1485,8 +1485,7 @@ rather than answered:
 - A target whose repository link is missing, or in a form or under a label the
   reader doesn't accept, gives `failed`.
 - A stop and a packet overflow in the in-range and changelog stages each leave
-  the member's disposition as it was. With no later change, the review can
-  succeed; with one, that change is `failed`.
+  the change decided. A stop also leaves every other change decided.
 - The comment and the status agree when a research stage stopped and no unit
   has a gap.
 - For each non-blocking case, the comment names the package and the case, and

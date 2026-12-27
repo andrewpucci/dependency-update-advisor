@@ -25475,10 +25475,14 @@ function decide(change, lookups, stages = {}) {
 		...stages
 	});
 }
+/**
+* Runs a package's deciding stages and saves what they found. Returns the optional stages still
+* due, in order, which run once every change's required lookups have ended.
+*/
 async function packageResearch(input, output, change, lookups, reader, save) {
-	if (change.ecosystem === "actions" || "basis" in change) return;
+	if (change.ecosystem === "actions" || "basis" in change) return [];
 	const instance = change.to ?? change.from, lookup = lookups.get(change.to ? "head" : "base");
-	if (!instance) return;
+	if (!instance) return [];
 	if (!lookup?.data) {
 		decide(change, lookups);
 		save();
@@ -25488,7 +25492,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 			"range",
 			"changelog"
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
-		return;
+		return [];
 	}
 	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
@@ -25505,7 +25509,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 			"range",
 			"changelog"
 		], [], "Target notes satisfied upstream research");
-		return;
+		return [];
 	}
 	const base = lookups.get("base");
 	let compared;
@@ -25530,7 +25534,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 	save();
 	if (upstreamComplete(change)) {
 		skippedStages(output, change, ["range", "changelog"], [], "Comparison satisfied upstream research");
-		return;
+		return [];
 	}
 	const target = {
 		ecosystem: change.ecosystem,
@@ -25538,23 +25542,39 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: instance.version,
 		metadata: lookup.data
 	};
-	if (change.from && change.to && base?.data) attachUpstreamResearch(input, output, change, await collectRangeFallback({
+	const changelog = {
+		stage: "changelog",
+		run: async (current) => {
+			attachUpstreamResearch(input, output, current, await collectChangelog(target, reader));
+			metadataFallback(output, current, lookup.url);
+		}
+	};
+	if (!change.from || !change.to || !base?.data) {
+		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
+		return [changelog];
+	}
+	const before = {
 		ecosystem: change.ecosystem,
 		name: change.from.name,
 		version: change.from.version,
 		metadata: base.data
-	}, target, reader));
-	else skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
-	save();
-	attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
-	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === lookup.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === (change.to ? "head" : "base"))).map((s) => s.id);
+	};
+	return [{
+		stage: "range",
+		run: async (current) => attachUpstreamResearch(input, output, current, await collectRangeFallback(before, target, reader))
+	}, changelog];
+}
+/** Records that the metadata read for the change is its last fallback. */
+function metadataFallback(output, change, url) {
+	const side = change.to ? "head" : "base";
+	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === side)).map((s) => s.id);
 	output.attempts.push({
 		memberId: change.id,
-		side: change.to ? "head" : "base",
+		side,
 		stage: "metadata",
 		target: "Metadata fallback already fetched for exact identity",
 		range: null,
-		url: lookup.url,
+		url,
 		outcome: "available",
 		reasons: [],
 		sourceIds,
@@ -25818,33 +25838,40 @@ async function tagPrepass(changes, members, reader) {
 		await settleTagExistence(reader, candidates);
 	} catch {}
 }
+/** Runs one change's required lookups, and returns its optional ones that are still due. */
 async function enrichChange(input, research, part, reader, prefetched, mark) {
 	const [change] = part.changes;
-	if ("basis" in change) return;
+	if ("basis" in change) return [];
 	mark(checkpoint(part));
 	if (change.ecosystem === "actions") {
 		const result = await collectActionResearch(change, reader);
 		attachActionMappings(input, part, change, result.mappings);
 		attachUpstreamResearch(input, part, change, result.research);
 		requireFit(input, research, part);
-		return;
+		return [];
 	}
 	const lookups = attachMetadata(input, research, part, prefetched);
 	mark(checkpoint(part));
-	await packageResearch(input, part, change, lookups, reader, () => {
+	const due = await packageResearch(input, part, change, lookups, reader, () => {
 		requireFit(input, research, part);
 		mark(checkpoint(part));
 	});
 	requireFit(input, research, part);
+	return due;
 }
-/** Researches each member in order, from its read-ahead metadata, until the reader stops. */
-async function researchMembers(input, research, members, reader) {
+/**
+* Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
+* stops. Returns each member's optional lookups that are still due, or null after a stop.
+*/
+async function requiredPass(input, research, members, reader) {
 	const { output, parts } = research;
+	const due = [];
 	for (const [index, part] of parts.entries()) {
 		const marks = [];
 		try {
-			await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
+			due[index] = await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
 		} catch (error) {
+			due[index] = [];
 			dropToFit(input, research, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
@@ -25853,9 +25880,35 @@ async function researchMembers(input, research, members, reader) {
 			markUnresearched(research, index + 1, stopped);
 			const changes = parts.map((p) => p.changes[0]);
 			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
-			return;
+			return null;
 		}
 	}
+	return due;
+}
+/** Runs one change's optional stages; one that doesn't fit is dropped and ends them. */
+async function runOptional(input, research, part, stages, reader) {
+	for (const { run } of stages) {
+		if (reader.stopped?.()) return;
+		const point = checkpoint(part);
+		try {
+			await run(part.changes[0]);
+			requireFit(input, research, part);
+		} catch (error) {
+			return dropToFit(input, research, [point], upstreamFailureReason(error));
+		}
+	}
+}
+/**
+* Runs the optional lookups once every required one has ended, so whatever they use up, a change
+* keeps what decides it. A stop here comes after every change was decided.
+*/
+async function optionalPass(input, research, due, reader) {
+	for (const [index, part] of research.parts.entries()) await runOptional(input, research, part, due[index], reader);
+	const stopped = reader.stopped?.();
+	if (stopped) Object.assign(research.output, {
+		stopped,
+		everyChangeDecided: true
+	});
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 async function enrichUpstream(value, dependencies) {
@@ -25892,7 +25945,8 @@ async function enrichUpstream(value, dependencies) {
 		if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
 		else {
 			await tagPrepass(output.changes, members, reader);
-			await researchMembers(input, research, members, reader);
+			const due = await requiredPass(input, research, members, reader);
+			if (due) await optionalPass(input, research, due, reader);
 		}
 		return freeze$3(assemble$2(research));
 	} catch (error) {
@@ -39906,7 +39960,7 @@ async function runResearch(input) {
 				...everyChangeDecided ? { everyChangeDecided } : {}
 			});
 			if (limit) stopLimits.set(stage, limit);
-			markStage(progress, stage, reason);
+			if (!everyChangeDecided) markStage(progress, stage, reason);
 		};
 		const shares = researchShares(researchShareUnits(packet.changes), input.shareParameters);
 		const metadata = createPolicySignalReader(limits(shares.signals.readers.metadata, input), dependencies);
