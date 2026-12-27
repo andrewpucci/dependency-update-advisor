@@ -113,6 +113,13 @@ test('a lookup that spends exactly the cap is not the stop', async () => {
   });
   expect((await report([sent('times'), sent('budget')], 62)).rules.workCap).toBe('not met');
 });
+test('an unsent stop with the cap spent exactly has no figure past it', async () => {
+  expect(await report([sent('times'), sent('times'), refused], 62)).toMatchObject({
+    stop: 3,
+    pastCap: null,
+    rules: { workCap: 'met' },
+  });
+});
 test('a budget whose delivered prefix stays within the cap is another limit, and fails rule 1', async () => {
   const result = await report([sent('times'), sent('budget'), refused], 1000);
   expect(result.rules.workCap).toBe('not met');
@@ -169,6 +176,12 @@ test('a run that measured nothing gives no verdict', async () => {
   expect((await report(uncharged, 80, { floor: 61 })).rules).toEqual(none);
   const stopped = [sent('times'), sent('times'), sent('budget')];
   expect((await report(stopped, 80, { floor: 61, completed: false })).rules).toEqual(none);
+  // What was seen is still reported.
+  expect(await report([refused, ...stopped], 80, { completed: false })).toMatchObject({
+    pastCap: 13,
+    problems: ['lookup 1: refused unsent with enough work left'],
+    rules: { workCap: 'no verdict' },
+  });
   // A first lookup refused with the whole cap left is a wrong refusal, not an empty run.
   expect((await report([refused], 80)).rules.workCap).toBe('not met');
 });
@@ -195,7 +208,12 @@ test('a lookup sent after the stop fails, unless the refused chunk could leave e
   const after = (sizes: number[]) =>
     report([sent('times'), sent('times'), stop(sizes), sent('times')], 80);
   expect(await after([5, 2])).toMatchObject({ largestRefusable: 5, rules: { workCap: 'not met' } });
-  expect((await after([6, 1])).rules.workCap).toBe('for the maintainer');
+  // The figure past the cap is the stop's own, not the total after the lookup sent later.
+  expect(await after([6, 1])).toMatchObject({
+    stop: 3,
+    pastCap: 13,
+    rules: { workCap: 'for the maintainer' },
+  });
 });
 test('delivered bytes past the share, or a timeout, fail rule 2', async () => {
   const lookups = [sent('times'), sent('times'), sent('budget'), refused];

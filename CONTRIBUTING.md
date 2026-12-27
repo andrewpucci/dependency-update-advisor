@@ -202,11 +202,14 @@ The report's `publishTimes` field checks the npm publish-time reader against
 its [charge](docs/specs/SPEC-limit-register.md#publish-time-token-charge-amendment)
 (H11 and H13). It lists each lookup by position only, with the bytes the reader
 took, the parser tokens counted again from them, and the running total. `rules`
-gives each rule as `met`, `not met`, `for the maintainer` or, when the run did
-not complete or charged no lookup, `no verdict`. `problems` says why `workCap`
-is not met. `pastCap` is how far past the cap the stopping lookup's total went:
-a figure much larger than the charge of its last chunks means the reader charges
-too little, which the rules can't show. `rules.floor` is null except for R1
+gives each rule as `met`, `not met`, `for the maintainer` or `no verdict`. The
+last is for a run that measured nothing: research did not complete, or no lookup
+was sent, gave times or ended in `budget`. `problems` gives what rule 1
+(`workCap`) found wrong, and is listed even with no verdict. `pastCap` is how far
+past the cap the stopping lookup's total went, in sub-units like every charge in
+the report. Much more than the charge of that lookup's last chunks means the
+reader charges too little, which rule 1 misses when it stays inside that lookup.
+`rules.floor` is null except for R1
 (PR 276 in this repository) with neither `MEASURE_SCALE` above 1 nor
 `MEASURE_SETTINGS`, since its recorded coverage was at the default limits.
 

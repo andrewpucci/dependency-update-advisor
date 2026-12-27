@@ -123,7 +123,10 @@ export function publishTimeFloor(run: {
   return isR1 && atRegister ? R1_PUBLISH_TIME_FLOOR : null;
 }
 
-/** `no verdict` is a run that measured nothing: it did not complete, or charged no lookup. */
+/**
+ * `no verdict` is a run that measured nothing: research did not complete, or no lookup was sent,
+ * gave times or ended in budget.
+ */
 export type RuleResult = 'met' | 'not met' | 'for the maintainer' | 'no verdict';
 export type PublishTimeLookupRow = {
   position: number;
@@ -159,7 +162,7 @@ export type PublishTimeReport = {
   covered: number;
   floor: number | null;
   rules: { workCap: RuleResult; nothingElse: RuleResult; floor: RuleResult | null };
-  /** Why rule 1 is not met, by position. */
+  /** What rule 1 found wrong, by position; kept even when the run gives no verdict. */
   problems: string[];
   lookups: PublishTimeLookupRow[];
 };
