@@ -486,7 +486,8 @@ By convention, specs are value-free: they cite a register entry as
   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
   which also closes #282, and then to the merge that lets the App token
   comment on a pull request (#586), and then to the merge that completes the
-  amendments the trial's success case waited on (#615). Supporting contract
+  amendments the trial's success case waited on (#615), and then to the merge
+  of two fixes the trial showed were needed (#618). Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial. It specifies the
