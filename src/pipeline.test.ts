@@ -1202,6 +1202,18 @@ test('a tag that moves while its notes are being read is not noticed', async () 
   });
 });
 
+// The same limit: the comparison shows the move, but the notes decide first (rule 3).
+test('shortened notes still decide when the comparison shows that their tag moved', async () => {
+  const review = await reviewWith({
+    [TAG]: movingTag('2.0.0', '2'.repeat(40)),
+    [RELEASE]: longNotes,
+    [COMPARE]: comparison([{ filename: 'image.png' }]),
+  });
+  expect(review).toMatchObject({ outcome: 'complete', status: 'success' });
+  expect(review.next).toContain('conflict');
+  expect(review.next).toContain('only a shortened excerpt was kept.');
+});
+
 test.each<[string, Record<string, Answer>]>([
   // The run keeps each answer, so only a recheck that asks GitHub again can see these.
   [

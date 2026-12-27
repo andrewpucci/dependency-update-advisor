@@ -31475,22 +31475,38 @@ function attributionLines(input, binding) {
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
 * success, but they never read as plain "Complete": their packages are counted, once by name. One
-* with versions in both groups counts as having no reviewed notes, the larger gap.
+* with versions in both groups counts as having no reviewed notes, the larger gap. When another of
+* its versions has whole reviewed notes, only the version is said to have none.
 */
-function evidenceState({ evidence, units }) {
+function evidenceState({ evidence, units, input }) {
 	const { complete, answeredGaps } = evidence;
 	if (!complete) return "Incomplete.";
 	if (!answeredGaps.length) return "Complete.";
 	const partly = /* @__PURE__ */ new Set();
 	const without = /* @__PURE__ */ new Set();
+	const nameOf = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
 	for (const { unitIndex, memberId, answered } of answeredGaps) {
 		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
 		if (!member) throw new RenderFailure("reference");
-		(answered === "clipped" || answered === "limited" ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+		(answered === "clipped" || answered === "limited" ? partly : without).add(nameOf(member));
 	}
 	for (const name of without) partly.delete(name);
+	const reviewed = new Set(input.coverage.inventory.packet.changes.flatMap((change) => {
+		if ("basis" in change || change.ecosystem === "actions") return [];
+		const side = change.to ?? change.from;
+		return side && change.evidence.upstream.status === "available" ? [nameOf({
+			ecosystem: change.ecosystem,
+			name: side.name
+		})] : [];
+	}));
+	const someVersion = [...without].filter((name) => reviewed.has(name)).length;
+	const noVersion = without.size - someVersion;
 	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
-	return `Lookups finished, but ${listOf([...without.size ? [`${have(without.size)} no reviewed notes`] : [], ...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []])}.`;
+	return `Lookups finished, but ${listOf([
+		...noVersion ? [`${have(noVersion)} no reviewed notes`] : [],
+		...someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : [],
+		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []
+	])}.`;
 }
 function headerLines(r) {
 	const { input, binding } = r;

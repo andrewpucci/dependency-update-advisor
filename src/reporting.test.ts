@@ -2636,6 +2636,10 @@ test.each([
   ['none', 'clipped', 'no reviewed notes'],
   ['limited', 'unlinked', 'no reviewed notes'],
   ['clipped', 'limited', 'notes kept or read only in part'],
+  // `null` leaves a version as the fixture has it, with whole reviewed notes.
+  ['none', null, 'a version with no reviewed notes'],
+  [null, 'unlinked', 'a version with no reviewed notes'],
+  ['clipped', null, 'notes kept or read only in part'],
 ] as const)('two versions of a package, %s and %s, count once as %s', async (first, second, as) => {
   const { render } = await renderLargeInventory();
   const twins = render.coverage.inventory.packet.changes.filter(
@@ -2647,13 +2651,37 @@ test.each([
     .filter((change) => changeName(change)?.startsWith('child-'))
     .flatMap((change, index) => (changeName(change) === 'child-0' ? [index] : []));
   const { body } = await renderLargeInventory({
-    evidence: (index, category) =>
-      category === 'upstream' && indexes.includes(index)
-        ? upstreamGap(index === indexes[0] ? first : second)
-        : null,
+    evidence: (index, category) => {
+      const answered = index === indexes[0] ? first : second;
+      return category === 'upstream' && indexes.includes(index) && answered
+        ? upstreamGap(answered)
+        : null;
+    },
   });
   expect(headerOf(body, 'Required evidence: ')).toBe(
     `Required evidence: Lookups finished, but 1 package has ${as}.`,
+  );
+});
+
+test('counts a package with a reviewed version apart from one with none', async () => {
+  const { packet } = await renderLargeInventory();
+  const names = packet.changes
+    .map((change) => changeName(change))
+    .filter((name) => name?.startsWith('child-'));
+  const cases = new Map([
+    [names.indexOf('child-0'), 'none'],
+    [names.indexOf('child-1'), 'unlinked'],
+    [names.lastIndexOf('child-1'), 'none'],
+    [names.indexOf('child-2'), 'limited'],
+  ] as const);
+  const { body } = await renderLargeInventory({
+    evidence: (index, category) => {
+      const answered = cases.get(index);
+      return category === 'upstream' && answered ? upstreamGap(answered) : null;
+    },
+  });
+  expect(headerOf(body, 'Required evidence: ')).toBe(
+    'Required evidence: Lookups finished, but 1 package has no reviewed notes, 1 package has a version with no reviewed notes, and 1 package has notes kept or read only in part.',
   );
 });
 
@@ -4759,9 +4787,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
       EVIDENCE_REASONS.join(', ').length +
       Math.max(...answeredTexts),
   ).toBeLessThanOrEqual(nextAction);
-  // No evidence line is longer than one with every change counted on both sides.
+  // No evidence line is longer than one with every change counted in all three groups.
   const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
-  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes and ${changes} packages have notes kept or read only in part.`;
+  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes, ${changes} packages have a version with no reviewed notes, and ${changes} packages have notes kept or read only in part.`;
   expect(evidence.length).toBeGreaterThan(0);
   // The widest line the digest can hold: the last position, the most blockers (every packet
   // finding and every model blocker) and follow-ups (every evidence category of every member, and

@@ -109,9 +109,10 @@ is a planning choice.
      says plain "Complete". It says the lookups finished, how many packages
      have no reviewed notes, and how many have notes kept or read only in
      part. A package counts once, by name: one with versions in both groups
-     counts as having no reviewed notes. A stop of the upstream reader that
-     left every change decided doesn't count either, and Decision coverage
-     reports it.
+     counts as having no reviewed notes. If another of its versions has whole
+     reviewed notes, the line says instead that the package has a version with
+     no reviewed notes. A stop of the upstream reader that left every change
+     decided doesn't count either, and Decision coverage reports it.
 3. Show applicable sections in the approved order: Reasons not to merge,
    Decision queue, Decision coverage, Package assessments, Non-blocking
    follow-ups, New capabilities to adopt now, and lower-priority detail.

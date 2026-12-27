@@ -792,24 +792,39 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
 /**
  * How complete the required evidence is. Answered lookups that found nothing usable do not block
  * success, but they never read as plain "Complete": their packages are counted, once by name. One
- * with versions in both groups counts as having no reviewed notes, the larger gap.
+ * with versions in both groups counts as having no reviewed notes, the larger gap. When another of
+ * its versions has whole reviewed notes, only the version is said to have none.
  */
-function evidenceState({ evidence, units }: Review): string {
+function evidenceState({ evidence, units, input }: Review): string {
   const { complete, answeredGaps } = evidence;
   if (!complete) return 'Incomplete.';
   if (!answeredGaps.length) return 'Complete.';
   const partly = new Set<string>();
   const without = new Set<string>();
+  const nameOf = (entry: { ecosystem: string; name: string }) =>
+    JSON.stringify([entry.ecosystem, entry.name]);
   for (const { unitIndex, memberId, answered } of answeredGaps) {
     const member = units[unitIndex].members.find((entry) => entry.id === memberId);
     if (!member) throw new RenderFailure('reference');
     const kept = answered === 'clipped' || answered === 'limited';
-    (kept ? partly : without).add(JSON.stringify([member.ecosystem, member.name]));
+    (kept ? partly : without).add(nameOf(member));
   }
   for (const name of without) partly.delete(name);
+  const reviewed = new Set(
+    input.coverage.inventory.packet.changes.flatMap((change) => {
+      if ('basis' in change || change.ecosystem === 'actions') return [];
+      const side = change.to ?? change.from;
+      return side && change.evidence.upstream.status === 'available'
+        ? [nameOf({ ecosystem: change.ecosystem, name: side.name })]
+        : [];
+    }),
+  );
+  const someVersion = [...without].filter((name) => reviewed.has(name)).length;
+  const noVersion = without.size - someVersion;
   const have = (count: number) => `${plural(count, 'package')} ${count === 1 ? 'has' : 'have'}`;
   const counts = [
-    ...(without.size ? [`${have(without.size)} no reviewed notes`] : []),
+    ...(noVersion ? [`${have(noVersion)} no reviewed notes`] : []),
+    ...(someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : []),
     ...(partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []),
   ];
   return `Lookups finished, but ${listOf(counts)}.`;

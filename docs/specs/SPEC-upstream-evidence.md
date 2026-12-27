@@ -1246,15 +1246,18 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    tag.
 
    "No notes" costs one more request than today, because the tag has to be read
-   again after a missing release. That read, and the one of both tags at the
-   end of a comparison, asks GitHub again.
+   again after a missing release. A comparison costs two more, because both tags
+   are read again at its end. Those reads ask GitHub again.
 
    **A tag that moves while its notes are being read isn't noticed.** The
    recheck after "notes" may use the answer this run already has, as today, so
    the change can still end as `reviewed` or `clipped`. Asking GitHub again
    would cost one more request for each package with notes, more than the
-   approved request share allows for a large group. The maintainer approved this
-   limit on 2026-12-25, after the review of
+   approved request share allows for a large group. When the excerpt is
+   shortened, the read at the end of a comparison can show that the tag moved.
+   The comparison is then `failed`, but the change still ends as `clipped`,
+   because rule 3 looks at the notes first. The maintainer approved this limit on
+   2026-12-25 and the shortened case on 2026-12-26, after the reviews of
    [#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615).
 
 3. The target is the new version, or the old one for a removal. The first line
@@ -1328,11 +1331,13 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    publish `success`. Its comment must not say plain "Complete": it says the
    lookups finished, how many packages have no reviewed notes, and how many had
    notes kept or read only in part (`clipped` and `limited`). A package with
-   versions in both groups counts once, as having no reviewed notes. Each such
-   package says which case applies, and its next action is to read the project's
-   own notes, not to rerun CI. For `none` it says: "No release with notes under
-   the tag names this review checks, in the repository the package names." It
-   never says the project published no notes.
+   versions in both groups counts once, as having no reviewed notes. If another
+   of its versions is `reviewed`, the comment says instead that the package has
+   a version with no reviewed notes. Each such package says which case applies,
+   and its next action is to read the project's own notes, not to rerun CI. For
+   `none` it says: "No release with notes under the tag names this review
+   checks, in the repository the package names." It never says the project
+   published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
@@ -1362,7 +1367,8 @@ answered ones. Approving it approves that reading, and these results of it:
 - **`limited` passes a comparison with parts missing**, including one whose
   file list this review couldn't fit.
 - **Notes can come from a tag that has since moved.** A tag that moves while its
-  notes are being read isn't noticed; see rule 2.
+  notes are being read isn't noticed, or is noticed without failing the change
+  when the excerpt is shortened; see rule 2.
 
 Some packages will still fail on every run, because their lookup is refused
 rather than answered:
@@ -1459,7 +1465,8 @@ rather than answered:
 - A comparison with both a `limited` cause and a moved tag is `failed`.
 - When the target has no notes, its tag moving during the run gives `failed`,
   and so does the old version's tag moving during the comparison. A target tag
-  that moves while its notes are being read doesn't.
+  that moves while its notes are being read doesn't, even when the notes are
+  shortened and the comparison shows the move.
 - A packet overflow in the release or comparison stage, and a revert when the
   packet is checked again, each give `failed`.
 - A target whose repository link is missing, or in a form or under a label the
