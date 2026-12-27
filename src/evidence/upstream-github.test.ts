@@ -1649,6 +1649,16 @@ describe('package tag candidates', () => {
     reader.close();
   });
 
+  test('a short form keeps the punctuation GitHub allows in names', () => {
+    const { reader } = setup();
+    const metadata = { repository: 'fix-ture/orbit_core.js' };
+    expect(packageTagCandidates({ ...target, metadata }, reader)[0]).toEqual({
+      repository: 'fix-ture/orbit_core.js',
+      tag: 'v2.0.0',
+    });
+    reader.close();
+  });
+
   test.each([
     'gitlab:fixture/orbit',
     'gist:11081aaa281',

@@ -69,6 +69,10 @@ their write obligations live in the [publication handoff](#publication-handoff).
 - User-approved 2026-10-12: recognize `startup_failure` as a
   completed conclusion and carry it forward like `cancelled`, so a CI run that
   never started is verified rather than reported as malformed input.
+- User-approved 2026-12-26
+  ([#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618)):
+  an advanced PR head makes the event obsolete whatever the associations list,
+  because GitHub lists the PR's current head for an older run too.
 - User-selected on 2026-10-12: a newer CI attempt on the same head may refresh
   the review; repeated delivery of an already claimed attempt must not refresh it.
   The [B1 handoff](../../tests/parity/README.md#source-observation-and-selection)
@@ -180,8 +184,8 @@ then compare against complete run/PR repository objects using ID and
 5. Require event `workflow_run.head_sha`, API run `head_sha`, both association
    head SHAs, and the current API PR `head.sha` to match. An advanced PR head
    makes the event obsolete, whatever the associations list; do not relabel it
-   with the new head. When the PR's head still matches the run, an association
-   with another head is a mismatch.
+   with the new head. When the PR is open and its head still matches the run, an
+   association with another head is a mismatch.
 6. Do not use the privileged review job's `GITHUB_SHA`, a branch name, PR merge
    commit, or CI checkout SHA as a substitute. The reviewer trigger uses the
    default branch; repository CI may test a generated merge commit, as

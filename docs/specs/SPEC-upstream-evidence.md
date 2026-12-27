@@ -145,12 +145,13 @@ do not fetch their original URL. In npm's `repository` field, as a string or as
 its `url`, also accept the short forms `owner/repo` and `github:owner/repo`,
 which npm documents for the string and publishers also put in `url` (`tinybench`
 6.2.6, read 2026-12-26). See [npm's `repository` field][npm-repository]. They go
-through the same checks as a full URL. Reject userinfo, query/fragment
-credentials, ambiguous source URLs, and conflicting repository claims. Monorepo
-package directories and shared release streams need attributable
-package-to-release correspondence; a repository-wide release is not
-automatically that package's release. A tag candidate or package-looking title
-alone is insufficient proof.
+through the same checks as a full URL. The user approved this on 2026-12-26, in
+[#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618).
+Reject userinfo, query/fragment credentials, ambiguous source URLs, and
+conflicting repository claims. Monorepo package directories and shared release
+streams need attributable package-to-release correspondence; a repository-wide
+release is not automatically that package's release. A tag candidate or
+package-looking title alone is insufficient proof.
 
 For Actions, use the exact X1 owner/repository/subpath or reusable-workflow
 identity. No consumer PR text or comment can authorize a different repository

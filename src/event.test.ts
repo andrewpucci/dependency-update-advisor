@@ -345,6 +345,24 @@ test('freshness detects a newer running attempt without a terminal conclusion', 
   });
 });
 
+test('skips an older commit when the PR moves again after the event listed its head', async () => {
+  const f = fixture();
+  f.input.payload.workflow_run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  f.run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  f.pullRequest.head.sha = 'e'.repeat(40);
+  expect(await verifyCiEvent(f.input, f.reads)).toEqual({ kind: 'skip', reason: 'obsolete' });
+  expect(f.readReplay).not.toHaveBeenCalled();
+});
+
+test('skips a closed PR even when an association lists another head', async () => {
+  const f = fixture();
+  f.input.payload.workflow_run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  f.run.pull_requests[0]!.head.sha = NEXT_HEAD;
+  f.pullRequest.state = 'closed';
+  expect(await verifyCiEvent(f.input, f.reads)).toEqual({ kind: 'skip', reason: 'obsolete' });
+  expect(f.readReplay).not.toHaveBeenCalled();
+});
+
 // GitHub lists a PR's current head in a run's associations, so a rerun for an older commit arrives
 // with the newer one there (R1's live trial, #288).
 test.each([
