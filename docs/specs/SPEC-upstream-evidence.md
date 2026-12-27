@@ -1171,10 +1171,12 @@ approval covers that change. It is implemented by
 [#605](https://github.com/andrewpucci/dependency-update-advisor/issues/605)
 through
 [#612](https://github.com/andrewpucci/dependency-update-advisor/issues/612).
-The model run that the last success criterion asks for is still open. The
-[Unchanged Overrides Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment)
-was approved separately;
-the R1 live trial
+The no-write run of #579 that the last success criterion asks for was done on
+2026-12-26; its result is recorded in
+[#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615). The
+[Unchanged Overrides
+Amendment](SPEC-npm-inventory.md#unchanged-overrides-amendment) was approved
+separately; the R1 live trial
 ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
 needs both.
 
