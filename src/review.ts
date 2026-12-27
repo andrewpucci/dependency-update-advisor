@@ -109,6 +109,7 @@ export function assessmentFailureReason(value: unknown): AssessmentFailureReason
 export type AnalysisTiming = Readonly<{
   callsDispatched: number;
   callDurationsMs: readonly number[];
+  callOutcomes: readonly CallOutcome[];
   maxSplitDepth: number;
 }>;
 export type ReviewOutcomeKind =

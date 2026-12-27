@@ -579,7 +579,8 @@ older comment, and stale-run rejection.
     the obsolete causes of requirement 14; the publication stages
     `verification`, `pending`, `analysis`, `ownership`, `freshness`,
     `unclassified`, `comment`, `summary`, and `terminal`; and R1's analysis
-    timing. Each exit row has one line:
+    timing, which names the closed category of each call that was not accepted,
+    in the form of W2 Diagnostic Amendment 5 item 4. Each exit row has one line:
 
     | Exit row                                                                                        | Line                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
     | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -792,7 +793,8 @@ requirement 2".
     T2 pending write; every other T2/T3 write is the publisher's.
   - Diagnostic Amendments 1, 2, 4, and 5: their rehearsal stderr lines
     remain the test sink's; a live run prints requirement 14's lines, which
-    carry the same fixed literals, including R1's analysis timing.
+    carry the same fixed literals, including R1's analysis timing and the
+    categories of the calls that were not accepted.
   - `PipelineResult` and the pipeline's stale outcome carry the obsolete cause,
     so the exit mapping can apply requirement 14. A causeless stale outcome,
     such as D1's, no longer skips the final freshness check (requirement 14); D1

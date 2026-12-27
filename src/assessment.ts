@@ -65,6 +65,7 @@ export async function assessReviewPacket(input: AssessmentInput): Promise<Assess
     const analysisTiming: AnalysisTiming = {
       callsDispatched: result.diagnostics.callsDispatched,
       callDurationsMs: result.diagnostics.callDurationsMs,
+      callOutcomes: result.diagnostics.callOutcomes,
       maxSplitDepth: result.diagnostics.maxSplitDepth,
     };
     if (result.analysisUnavailable) {

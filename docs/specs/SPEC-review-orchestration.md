@@ -745,8 +745,10 @@ discards it.
      `http-other` (item 4); and
    - `unknown` — a category outside this list.
 
-   No other outcome carries a reason, except an `internal-failure` at
-   `assessment`, which Diagnostic Amendment 5 specifies. The reason is
+   No other outcome carries a `ModelUnavailableReason`; an `internal-failure`
+   at `assessment` carries the reason Diagnostic Amendment 5 specifies. That
+   amendment's `callOutcomes` uses the same category literals but is not this
+   reason, and appears with any outcome that carries timing. The reason is
    never derived from an exception name or message, response body or header,
    URL, config value, source content, PR input, credential, or provider output.
    The one input beyond the category is the HTTP status of the model response,
@@ -844,8 +846,8 @@ discards it.
      reports `internal-failure at freshness` and carries no reason;
    - a sentinel in an injected exception, response body, URL, or credential
      never appears in stderr or traces; `complete` and `incomplete-evidence`
-     carry no reason; and only the `assessment` stage of an `internal-failure`
-     may carry the reason Diagnostic Amendment 5 specifies.
+     carry no `ModelUnavailableReason`; and only the `assessment` stage of an
+     `internal-failure` may carry the reason Diagnostic Amendment 5 specifies.
 
    Named mutations that must each fail a test: reporting a constant reason;
    selecting from sorted `failureCategories` instead of record order; passing
@@ -977,8 +979,9 @@ them.
 
 2. **Analysis timing.** `assessReviewPacket` attaches `analysisTiming` to every
    result it returns after M2 returned `ok: true`: `callsDispatched`,
-   `callDurationsMs` (at most 32 integers, in M2's wave order), and
-   `maxSplitDepth`, copied unchanged from M2's diagnostics. It is therefore
+   `callDurationsMs` (one integer per dispatched call, in M2's wave order),
+   `callOutcomes` (one closed literal per dispatched call, in the same order),
+   and `maxSplitDepth`, copied unchanged from M2's diagnostics. It is therefore
    present on `complete`, `incomplete-evidence`, an analysis `model-unavailable`,
    and a render-failure `internal-failure` (the `render-*` reasons), and absent
    when M2 never ran or returned `ok: false`, on `no-key`, and when anything
@@ -995,7 +998,9 @@ them.
    today; it is never recorded beside a `FreshnessDetail`. The sink narrows
    the reason to the closed list in item 1, as it does the model-unavailable
    reason, and refuses a record with an unlisted reason; it copies only the
-   integer fields of `analysisTiming`. The trace retains both. **Neither is on
+   integer fields and the closed `callOutcomes` literals of `analysisTiming`, an
+   unlisted outcome becomes `unknown`, and it omits a timing whose lengths
+   differ. The trace retains both. **Neither is on
    the exported `ReviewHandoff`, the status, or the comment body.**
 4. **Reporting.** The values reach the rehearsal's stderr line and the trace
    only. The reason, when present, follows the stage; the timing segment, when
@@ -1013,6 +1018,11 @@ them.
    timing segment is `; analysis <n> calls (<ms>, <ms> ms), max split depth
    <d>`, with `1 call (<ms> ms)` for one call and `analysis 0 calls, max split
    depth 0` for none; the words `call` and `calls` are literal, not `call(s)`.
+   When any call was not `validated`, the segment ends with
+   `, not accepted: <category> <count>`, categories in alphabetical order and
+   separated by commas, such as `, not accepted: http-server 1, reference 2`
+   ([retry amendment](SPEC-analysis-batches.md#rejection-diagnostics)).
+   A truncated call that was split counts as `length`.
    The segment shows that analysis returned a result and what it recorded. Its
    absence does not prove that no call was made: M2 can return `ok: false`
    after calls ran, when its coverage summary fails, and that case carries no
@@ -1022,7 +1032,8 @@ them.
    parsed; every duration listed, no `key=value` or summary-only form).
 
 5. **Bounds.** The line stays one line, and every part is an integer or a
-   literal from item 1 or Amendments 2 and 4. M2 clips each call to the
+   literal from item 1 or Amendments 2 and 4; the categories not accepted come
+   from Amendment 4's closed list, each printed once. M2 clips each call to the
    remaining analysis time, at most `limit:analysis.maxAnalysisMs`, and the
    transport timeout is `limit:analysis.requestTimeoutMs`, so a production
    value is at most the larger of the two, which has six digits at current
@@ -1092,8 +1103,8 @@ Each is written first and shown failing on the prior code or a named mutation:
   into `stale` or `internal-failure at freshness`, and when the snapshot's
   post-callback `active()` re-check discards a finished assessment.
 - The sink refuses a record whose `assessmentFailureReason` is not in the closed
-  list, copies only the integer fields of `analysisTiming`, and records timing
-  on `complete` as well as on the other outcomes.
+  list, copies only the integer fields and closed literals of `analysisTiming`,
+  and records timing on `complete` as well as on the other outcomes.
 - The shipped bundle prints the new line. Its durations come from the real
   clock, so the test matches them with a digit pattern (`\d{1,6}`) and asserts
   the call count and split depth exactly; the model-unavailable case runs
@@ -1118,7 +1129,8 @@ origin/main`, on the exact revision.
 ### Amendment 5 Boundaries
 
 - **Always:** choose reasons in trusted code from the closed list; copy M2's
-  integers unchanged; keep every value on stderr and the trace only.
+  integers and closed `callOutcomes` literals unchanged; keep every value on
+  stderr and the trace only.
 - **Ask first:** add or rename a reason, report another number, surface any
   value in status or comment text, or change a trigger, an App permission, or a
   secret.

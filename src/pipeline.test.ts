@@ -39,6 +39,7 @@ import {
   MODEL_FAILURE_CATEGORIES,
   createTestClaimStore,
   type ClaimStore,
+  type AnalysisTiming,
 } from './review.js';
 import { bindingOf } from '../tests/support/claims.js';
 
@@ -354,7 +355,12 @@ test('runs a current review to a complete, exact-bound handoff recorded without 
       body: 'present',
       gaps: [],
       droppedOptional: { reachability: 0, proof: 0 },
-      analysisTiming: { callsDispatched: 0, callDurationsMs: [], maxSplitDepth: 0 },
+      analysisTiming: {
+        callsDispatched: 0,
+        callDurationsMs: [],
+        callOutcomes: [],
+        maxSplitDepth: 0,
+      },
     },
   ]);
   expect(githubCalls.length).toBeGreaterThan(0);
@@ -675,8 +681,15 @@ test('a model-unavailable result that fails the final freshness check carries no
   expect(sink.traces()[0]).not.toHaveProperty('analysisTiming');
 });
 
+const renderFailureTiming: AnalysisTiming = {
+  callsDispatched: 2,
+  callDurationsMs: [49, 12],
+  callOutcomes: ['validated', 'reference'],
+  maxSplitDepth: 0,
+};
+
 test('an assessment failure that fails the final freshness check carries no assessment reason', async () => {
-  const timing = { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 };
+  const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
     reason: 'render-rejected',
@@ -697,7 +710,7 @@ test('an assessment failure that fails the final freshness check carries no asse
 });
 
 test('drops completed assessment timing when the final freshness check finds a moved head', async () => {
-  const timing = { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 };
+  const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
     reason: 'render-rejected',
@@ -717,7 +730,7 @@ test('drops completed assessment timing when the final freshness check finds a m
 
 test('drops completed assessment timing when snapshot active check loses ownership', async () => {
   const claims = createTestClaimStore();
-  const timing = { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 };
+  const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockImplementationOnce(async () => {
     await claims.claim(bindingOf([101, 301, 402, 1, 42, NEXT]), undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -735,7 +748,7 @@ test('drops completed assessment timing when snapshot active check loses ownersh
 });
 
 test('keeps render-failure timing in the current assessment result and trace', async () => {
-  const timing = { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 };
+  const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
     reason: 'render-rejected',
@@ -750,6 +763,9 @@ test('keeps render-failure timing in the current assessment result and trace', a
     assessmentFailureReason: 'render-rejected',
     analysisTiming: timing,
   });
+  if (result.kind !== 'handed-off') throw new Error('expected handoff');
+  // The handoff goes to publication; the timing and its categories stay beside it.
+  expect(JSON.stringify(result.handoff)).not.toMatch(/analysisTiming|callOutcomes|"reference"/);
   expect(sink.traces()[0]).toMatchObject({
     kind: 'internal-failure',
     stage: 'assessment',

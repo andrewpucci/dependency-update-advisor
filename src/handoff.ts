@@ -8,6 +8,7 @@ import {
   modelUnavailableReason,
   reviewOutcome,
   type AssessmentFailureReason,
+  modelFailure,
   type AnalysisTiming,
   type ClaimStore,
   type FreshnessDetail,
@@ -60,12 +61,18 @@ function copyAnalysisTiming(value: AnalysisTiming | undefined): AnalysisTiming |
     !Number.isSafeInteger(value.maxSplitDepth) ||
     value.maxSplitDepth < 0 ||
     value.callDurationsMs.length !== value.callsDispatched ||
-    value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0)
+    value.callDurationsMs.some((duration) => !Number.isSafeInteger(duration) || duration < 0) ||
+    value.callOutcomes.length !== value.callsDispatched
   )
     return undefined;
   return Object.freeze({
     callsDispatched: value.callsDispatched,
     callDurationsMs: Object.freeze([...value.callDurationsMs]),
+    callOutcomes: Object.freeze(
+      value.callOutcomes.map((outcome) =>
+        outcome === 'validated' ? outcome : modelFailure(outcome),
+      ),
+    ),
     maxSplitDepth: value.maxSplitDepth,
   });
 }

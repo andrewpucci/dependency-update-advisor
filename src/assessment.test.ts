@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vite-plus/test';
 import { analyzeMistralBatch } from './analysis/mistral.js';
 import { assessReviewPacket, reviewPacket } from './assessment.js';
 import type { MistralCategory } from './analysis/mistral.js';
-import { MODEL_FAILURE_CATEGORIES, modelUnavailableReason } from './review.js';
+import { MODEL_FAILURE_CATEGORIES, modelUnavailableReason, type CallOutcome } from './review.js';
 import * as batchesModule from './analysis/batches.js';
 import * as reportingModule from './reporting.js';
 
@@ -70,7 +70,12 @@ vi.mock('./analysis/batches.js', async (original) => {
 });
 
 const sentinel = 'sentinel-model-key';
-const singleCallTiming = { callsDispatched: 1, callDurationsMs: [0], maxSplitDepth: 0 };
+const singleCallTiming = (outcome: CallOutcome = 'validated') => ({
+  callsDispatched: 1,
+  callDurationsMs: [0],
+  callOutcomes: [outcome],
+  maxSplitDepth: 0,
+});
 
 async function fixture() {
   const { analysisDocument, analysisScenario } = await import('../tests/parity/analysis.js');
@@ -136,7 +141,7 @@ test('gives no body when the model result is unusable', async () => {
     kind: 'model-unavailable',
     reason: 'json',
     body: null,
-    analysisTiming: singleCallTiming,
+    analysisTiming: singleCallTiming('json'),
   });
   expect(render).not.toHaveBeenCalled();
   render.mockRestore();
@@ -170,7 +175,7 @@ test('turns a renderer failure into a status-only failure with no body', async (
     kind: 'internal-failure',
     reason: 'render-rejected',
     body: null,
-    analysisTiming: singleCallTiming,
+    analysisTiming: singleCallTiming(),
   });
   render.mockRestore();
 });
@@ -185,7 +190,7 @@ test('turns a renderer exception into a status-only failure with no body', async
     kind: 'internal-failure',
     reason: 'render-exception',
     body: null,
-    analysisTiming: singleCallTiming,
+    analysisTiming: singleCallTiming(),
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
   render.mockRestore();
@@ -244,7 +249,7 @@ test('names an oversized brief as a budget gap, and no other renderer failure', 
     reason: 'render-size',
     body: null,
     gaps: [{ source: 'brief', reason: 'budget' }],
-    analysisTiming: singleCallTiming,
+    analysisTiming: singleCallTiming(),
   });
   for (const category of ['input', 'reference', 'content'] as const) {
     render.mockReturnValueOnce({ ok: false, category });
@@ -252,7 +257,7 @@ test('names an oversized brief as a budget gap, and no other renderer failure', 
       kind: 'internal-failure',
       reason: 'render-rejected',
       body: null,
-      analysisTiming: singleCallTiming,
+      analysisTiming: singleCallTiming(),
     });
   }
   render.mockRestore();
@@ -368,13 +373,13 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       kind: 'model-unavailable',
       reason: category,
       body: null,
-      analysisTiming: singleCallTiming,
+      analysisTiming: singleCallTiming(category),
     });
     const assessed = await assessReviewPacket({ ...review, model: failingModel(() => category) });
     expect(assessed).toEqual({
       kind: 'model-unavailable',
       reason: category,
-      analysisTiming: singleCallTiming,
+      analysisTiming: singleCallTiming(category),
     });
   },
 );
@@ -387,7 +392,7 @@ test('reports a category outside the closed list as unknown, never as the raw te
     kind: 'model-unavailable',
     reason: 'unknown',
     body: null,
-    analysisTiming: singleCallTiming,
+    analysisTiming: singleCallTiming('unknown'),
   });
   expect(JSON.stringify(result)).not.toContain('RAW_PROVIDER_TEXT');
   expect(JSON.stringify(result)).not.toContain(sentinel);
@@ -417,7 +422,12 @@ test('reports the first unit in inventory order, not the alphabetically first ca
   expect(result).toEqual({
     kind: 'model-unavailable',
     reason: 'transport',
-    analysisTiming: { callsDispatched: 2, callDurationsMs: [0, 0], maxSplitDepth: 0 },
+    analysisTiming: {
+      callsDispatched: 2,
+      callDurationsMs: [0, 0],
+      callOutcomes: ['transport', 'deadline'],
+      maxSplitDepth: 0,
+    },
   });
 });
 
@@ -464,7 +474,12 @@ test('copies unequal M2 durations in wave order after reordered completion', asy
   time = 50;
   gates[0]!();
   await expect(result).resolves.toMatchObject({
-    analysisTiming: { callsDispatched: 2, callDurationsMs: [49, 12], maxSplitDepth: 0 },
+    analysisTiming: {
+      callsDispatched: 2,
+      callDurationsMs: [49, 12],
+      callOutcomes: ['validated', 'validated'],
+      maxSplitDepth: 0,
+    },
   });
 });
 

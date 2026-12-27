@@ -328,7 +328,7 @@ test.each([
     liveGithub({ github: { changes: await upstreamScenario() } }),
   );
   expect(stderr).toEqual([
-    `dependabot-review: published model-unavailable (${reason}); analysis 1 call (0 ms), max split depth 0; status failure.`,
+    `dependabot-review: published model-unavailable (${reason}); analysis 1 call (0 ms), max split depth 0, not accepted: ${reason} 1; status failure.`,
   ]);
   expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain('RAW_PROVIDER_BODY');
@@ -352,11 +352,28 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
       liveGithub({ github: { changes: await upstreamScenario() } }),
     );
     expect(stderr).toEqual([
-      `dependabot-review: published model-unavailable (${category}); analysis 1 call (0 ms), max split depth 0; status failure.`,
+      `dependabot-review: published model-unavailable (${category}); analysis 1 call (0 ms), max split depth 0, not accepted: ${category} 1; status failure.`,
     ]);
     expect(code).toBe(EXIT_CODE.recordedFailure);
   },
 );
+
+test('prints a category outside the closed list as unknown, never as the raw text', async () => {
+  vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce((async (batch: {
+    batchId: string;
+    unitIds: readonly string[];
+  }) => ({
+    kind: 'failed',
+    category: 'RAW_PROVIDER_TEXT',
+    attempted: true,
+    batchId: batch.batchId,
+    unitIds: batch.unitIds,
+  })) as never);
+  const { stderr } = await start(liveGithub({ github: { changes: await upstreamScenario() } }));
+  expect(stderr).toEqual([
+    'dependabot-review: published model-unavailable (unknown); analysis 1 call (0 ms), max split depth 0, not accepted: unknown 1; status failure.',
+  ]);
+});
 
 test('names a throwing model as transport without echoing the exception text', async () => {
   vi.mocked(mistralModule.analyzeMistralBatch).mockImplementationOnce(async () => {
@@ -366,7 +383,7 @@ test('names a throwing model as transport without echoing the exception text', a
     liveGithub({ github: { changes: await upstreamScenario() } }),
   );
   expect(stderr).toEqual([
-    'dependabot-review: published model-unavailable (transport); analysis 1 call (0 ms), max split depth 0; status failure.',
+    'dependabot-review: published model-unavailable (transport); analysis 1 call (0 ms), max split depth 0, not accepted: transport 1; status failure.',
   ]);
   expect(code).toBe(EXIT_CODE.recordedFailure);
   expect(stderr.join('')).not.toContain(sentinel);
@@ -774,7 +791,12 @@ const FIXTURE_DURATION_CAP_MS = 10 ** String(FIXTURE_JOB_BUDGET_MS).length - 1;
 test.each([
   [
     'two calls',
-    { callsDispatched: 2, callDurationsMs: [12, 34], maxSplitDepth: 1 },
+    {
+      callsDispatched: 2,
+      callDurationsMs: [12, 34],
+      callOutcomes: ['validated', 'validated'],
+      maxSplitDepth: 1,
+    },
     'analysis 2 calls (12, 34 ms), max split depth 1',
   ],
   [
@@ -786,6 +808,7 @@ test.each([
         FIXTURE_DURATION_CAP_MS + 1,
         ...Array.from({ length: 30 }, () => 7),
       ],
+      callOutcomes: Array.from({ length: 32 }, () => 'validated'),
       maxSplitDepth: 3,
     },
     `analysis 32 calls (${FIXTURE_DURATION_CAP_MS}, ${FIXTURE_DURATION_CAP_MS}${', 7'.repeat(30)} ms), max split depth 3`,

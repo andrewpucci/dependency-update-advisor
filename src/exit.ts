@@ -87,7 +87,17 @@ export function analysisTimingLine(timing: AnalysisTiming): string {
   if (timing.callsDispatched === 0)
     return `analysis 0 calls, max split depth ${timing.maxSplitDepth}`;
   const label = timing.callsDispatched === 1 ? 'call' : 'calls';
-  return `analysis ${timing.callsDispatched} ${label} (${durations.join(', ')} ms), max split depth ${timing.maxSplitDepth}`;
+  return `analysis ${timing.callsDispatched} ${label} (${durations.join(', ')} ms), max split depth ${timing.maxSplitDepth}${notAccepted(timing.callOutcomes)}`;
+}
+
+/** Names each category that kept a reply from being accepted, or nothing when all were. */
+function notAccepted(outcomes: AnalysisTiming['callOutcomes']): string {
+  const counts = new Map<string, number>();
+  for (const outcome of outcomes)
+    if (outcome !== 'validated') counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+  if (!counts.size) return '';
+  const parts = [...counts.keys()].sort().map((category) => `${category} ${counts.get(category)}`);
+  return `, not accepted: ${parts.join(', ')}`;
 }
 
 /**

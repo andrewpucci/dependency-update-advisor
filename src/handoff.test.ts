@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vite-plus/test';
 import { createRehearsalSink, createReviewHandoff } from './handoff.js';
-import { createTestClaimStore } from './review.js';
+import { createTestClaimStore, type CallOutcome } from './review.js';
 import { limit } from './limits.js';
 import { bindingOf } from '../tests/support/claims.js';
 
@@ -374,30 +374,40 @@ test('copies valid analysis timing into the rehearsal trace but never the handof
   const timing = {
     callsDispatched: 2,
     callDurationsMs: [12, 34],
+    callOutcomes: ['reference', 'RAW_PROVIDER_TEXT'] as CallOutcome[],
     maxSplitDepth: 1,
   };
   expect(sink.record(handoff, undefined, timing)).toBe(true);
   timing.callDurationsMs[0] = 99;
+  timing.callOutcomes[0] = 'policy';
   expect(sink.traces()[0]).toMatchObject({
     analysisTiming: {
       callsDispatched: 2,
       callDurationsMs: [12, 34],
+      callOutcomes: ['reference', 'unknown'],
       maxSplitDepth: 1,
     },
   });
   expect(Object.isFrozen(sink.traces()[0]?.analysisTiming)).toBe(true);
   expect(Object.isFrozen(sink.traces()[0]?.analysisTiming?.callDurationsMs)).toBe(true);
+  expect(Object.isFrozen(sink.traces()[0]?.analysisTiming?.callOutcomes)).toBe(true);
   expect(handoff).not.toHaveProperty('analysisTiming');
 });
 
-test('omits malformed analysis timing from the rehearsal trace', async () => {
+test.each([
+  ['a negative duration', { callDurationsMs: [-1] }],
+  ['fewer outcomes than calls', { callOutcomes: [] }],
+  ['more outcomes than calls', { callOutcomes: ['validated', 'validated'] }],
+])('omits malformed analysis timing from the rehearsal trace: %s', async (_name, malformed) => {
   const sink = createRehearsalSink(null);
   if (!sink) throw new Error('expected sink');
   expect(
     sink.record(await handoffOf('complete', 'i'), undefined, {
       callsDispatched: 1,
-      callDurationsMs: [-1],
+      callDurationsMs: [1],
+      callOutcomes: ['validated'],
       maxSplitDepth: 0,
+      ...malformed,
     } as never),
   ).toBe(true);
   expect(sink.traces()[0]).not.toHaveProperty('analysisTiming');
