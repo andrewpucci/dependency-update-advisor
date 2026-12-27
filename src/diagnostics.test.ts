@@ -2,8 +2,8 @@ import { expect, test } from 'vite-plus/test';
 import {
   detailText,
   sinkDiagnostics,
+  type DetailOwner,
   type DiagnosticDetail,
-  type Diagnostics,
   type DiagnosticsAt,
   type DiagnosticsOf,
   type EndedAt,
@@ -150,15 +150,7 @@ test('ties each detail to where the review ended, at compile time', () => {
   // @ts-expect-error -- another owner's detail
   typed<Trace>({ kind: 'internal-failure', stage: 'freshness', diagnostics: { detail: model } });
 
-  // The shape the assessment result takes: timing is required once a review was assessed.
-  type Assessed =
-    | (Readonly<{ kind: 'complete' }> &
-        DiagnosticsAt<'complete'> &
-        Readonly<{ diagnostics: Required<Pick<Diagnostics, 'analysisTiming'>> }>)
-    | (Readonly<{ kind: 'internal-failure' }> & DiagnosticsAt<'assessment'>);
-  typed<Assessed>({ kind: 'complete', diagnostics: { analysisTiming: timing } });
-  // @ts-expect-error -- its timing is required
-  typed<Assessed>({ kind: 'complete', diagnostics: {} });
-  // @ts-expect-error -- its reason is required
-  typed<Assessed>({ kind: 'internal-failure' });
+  // Each owner is an end point, so a mistyped one does not compile here.
+  const endPointOf = (owner: DetailOwner): EndPoint => owner;
+  expect(endPointOf('assessment')).toBe('assessment');
 });

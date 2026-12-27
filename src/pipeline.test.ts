@@ -2333,7 +2333,25 @@ test('carries optional-evidence budget drops into the bounded handoff trace', as
   expect(sink.traces()[0].droppedOptional).toEqual({ reachability: 1, proof: 1 });
 });
 
-test('keeps the evidence drops and the gap of a brief too large to render', async () => {
+test.each<[string, assessmentModule.ReviewResult]>([
+  [
+    'a brief too large to render',
+    {
+      kind: 'internal-failure',
+      diagnostics: { detail: { owner: 'assessment', reason: 'render-size' } },
+      body: null,
+      gaps: [{ source: 'brief', reason: 'budget' }],
+    },
+  ],
+  [
+    'an unavailable model',
+    {
+      kind: 'model-unavailable',
+      diagnostics: { detail: { owner: 'model-unavailable', reason: 'http-auth' } },
+      body: null,
+    },
+  ],
+])('keeps the evidence drops and gaps of %s', async (_name, reviewed) => {
   const { input, sink } = await setup({ evidence: 'changes' });
   vi.mocked(optionalEvidence.fitOptionalEvidence).mockReturnValueOnce({
     dropMore: () => false,
@@ -2343,20 +2361,12 @@ test('keeps the evidence drops and the gap of a brief too large to render', asyn
       dropped: [{ kind: 'proof', ecosystem: 'uv', key: 'two' }],
     }),
   } as never);
-  vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
-    kind: 'internal-failure',
-    diagnostics: { detail: { owner: 'assessment', reason: 'render-size' } },
-    body: null,
-    gaps: [{ source: 'brief', reason: 'budget' }],
-  });
+  vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce(reviewed);
   const kept = {
     droppedOptional: { reachability: 0, proof: 1 },
-    gaps: [{ source: 'brief', reason: 'budget' }],
+    gaps: reviewed.gaps ?? [],
   };
-  expect(await runReview(input)).toMatchObject({
-    outcome: 'internal-failure',
-    handoff: { stage: 'assessment', ...kept },
-  });
+  expect(await runReview(input)).toMatchObject({ outcome: reviewed.kind, handoff: kept });
   expect(sink.traces()[0]).toMatchObject(kept);
 });
 

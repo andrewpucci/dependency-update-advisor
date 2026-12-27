@@ -35,8 +35,8 @@ beforeAll(() => {
 }, SLOW);
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-// measure.ts looks the reason up on the result by name, so a moved field prints null and still
-// type-checks.
+// Printing null is valid for a result with no reason, so the type checker cannot catch a script that
+// always prints it.
 test('prints why a measured review has no model verdict', { timeout: SLOW }, () => {
   // Every reply is an unusable body of exactly this many bytes, kept small so the run is quick.
   const measured = script('measure.ts', [packet], {

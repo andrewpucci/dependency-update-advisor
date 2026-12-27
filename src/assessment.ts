@@ -16,13 +16,14 @@ import type { PacketResult } from './schema.js';
 import { formDecisionUnits, type DecisionCoverage } from './units.js';
 
 type Packet = Extract<PacketResult, { ok: true }>['packet'];
+type AssessedKind = 'complete' | 'incomplete-evidence';
 export type AssessmentResult =
-  | Readonly<{
-      kind: 'complete' | 'incomplete-evidence';
+  | (Readonly<{
       records: readonly UnitRecord[];
       coverage: DecisionCoverage;
-      diagnostics: Readonly<{ analysisTiming: AnalysisTiming; detail?: never }>;
-    }>
+      diagnostics: Readonly<{ analysisTiming: AnalysisTiming }>;
+    }> &
+      { [K in AssessedKind]: Readonly<{ kind: K }> & DiagnosticsAt<K> }[AssessedKind])
   | (Readonly<{ kind: 'model-unavailable' }> & DiagnosticsAt<'model-unavailable'>)
   | (Readonly<{ kind: 'internal-failure' }> & DiagnosticsAt<'assessment'>);
 export type AssessmentInput = Readonly<{
@@ -38,7 +39,7 @@ export type AssessmentInput = Readonly<{
   model?: Readonly<{ now: () => number; analyze: typeof analyzeMistralBatch }>;
 }>;
 
-/** An assessment that failed for `reason`, with M2's timing when M2 had returned an `ok` result. */
+/** An assessment that failed for `reason`. Only a render failure has M2's timing to pass on. */
 const failed = (reason: AssessmentFailureReason, analysisTiming?: AnalysisTiming) => ({
   kind: 'internal-failure' as const,
   diagnostics: {

@@ -32139,7 +32139,7 @@ function renderDecisionBrief(input) {
 }
 
 // src/assessment.ts
-/** An assessment that failed for `reason`, with M2's timing when M2 had returned an `ok` result. */
+/** An assessment that failed for `reason`. Only a render failure has M2's timing to pass on. */
 const failed = (reason, analysisTiming) => ({
 	kind: "internal-failure",
 	diagnostics: {
