@@ -2,14 +2,15 @@
 
 Status: approved for execution, 2026-11-08. The user's `as-plan` invocation
 approved the reviewed draft for planning; the user then approved the plan and
-invoked `as-build auto`. Live publication remains outside this approval.
-The renderer and focused integration tests are implemented, pending overall
-review and merge. A fresh-context reviewer checked the new behavior tests.
-The user-provided desktop preview preceded the approved label and link changes;
-the refreshed narrow preview included them. The user approved linking each
-assessment's `Policy` label to the shared policy guide on 2026-11-08; no
-desktop or narrow preview yet includes that link.
-Module: `shared-review` in the [capability map](README.md). Scope:
+invoked `as-build auto`. Live publication remains outside this approval. The
+renderer and focused integration tests are implemented and merged into `main` in
+[PR #233](https://github.com/andrewpucci/dependency-update-advisor/pull/233). A
+fresh-context reviewer checked the new behavior tests. The user-provided desktop
+preview preceded the approved label and link changes; the refreshed narrow
+preview included them. The user approved linking each assessment's `Policy`
+label to the shared policy guide on 2026-11-08; no desktop or narrow preview yet
+includes that link. Module: `shared-review` in the [capability map](README.md).
+Scope:
 [O1 #23](https://github.com/andrewpucci/dependency-update-advisor/issues/23).
 The approved [comment experience](SPEC-comment-experience.md) remains the
 reader-facing contract. This draft does not amend it.

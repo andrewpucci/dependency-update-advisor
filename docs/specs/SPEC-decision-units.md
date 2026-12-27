@@ -18,11 +18,13 @@ The deferred reachability extension #93 remains outside this execution scope;
 its [multi-anchor amendment](#multi-anchor-grouping-amendment) is approved for
 planning separately.
 
-[N1 inventory](SPEC-npm-inventory.md#declaration-amendment-to-t4-and-t5)
-is approved for planning, 2026-10-26. It amends this contract with standalone
-declaration units while preserving resolved grouping. It is implemented on
-`issue-14`, pending review and merge. Declarations project no versions or
-research gaps and cannot participate in resolved grouping.
+[N1 inventory](SPEC-npm-inventory.md#declaration-amendment-to-t4-and-t5) is
+approved for planning, 2026-10-26. It amends this contract with standalone
+declaration units while preserving resolved grouping. It is implemented and
+merged into `main` in
+[PR #132](https://github.com/andrewpucci/dependency-update-advisor/pull/132).
+Declarations project no versions or research gaps and cannot participate in
+resolved grouping.
 
 ## Objective
 
@@ -384,10 +386,11 @@ outcome. All outputs are detached frozen snapshots.
 Approved for planning 2026-11-10 under
 [#93](https://github.com/andrewpucci/dependency-update-advisor/issues/93); the
 normative rule is the
-[reachability evidence spec](SPEC-reachability-evidence.md). Implemented on
-`issue-93` as #268, pending review and merge. It replaces the initial "exactly
-one direct change per root" restriction above, which stays in force for packets
-whose `reachability` is empty.
+[reachability evidence spec](SPEC-reachability-evidence.md). Implemented as #268
+and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277). It
+replaces the initial "exactly one direct change per root" restriction above,
+which stays in force for packets whose `reachability` is empty.
 
 A member M groups under changed direct anchor A only when the ecosystem
 inventory is `complete`, no change in M's root has an `unknown` role, A has a

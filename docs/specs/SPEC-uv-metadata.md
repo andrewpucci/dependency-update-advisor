@@ -1,12 +1,13 @@
 # Spec: U1 Tested uv Metadata
 
-Status: implemented on `issue-17`, pending review and merge.
-Supporting contract for `uv-evidence` in
-[the capability map](README.md), scoped to
+Status: implemented and merged into `main` in
+[PR #160](https://github.com/andrewpucci/dependency-update-advisor/pull/160).
+Supporting contract for `uv-evidence` in [the capability map](README.md), scoped
+to
 [issue #17: U1](https://github.com/andrewpucci/dependency-update-advisor/issues/17).
-The [approved uv contract](SPEC-uv-evidence.md) remains authoritative.
-No new module or T4/T5 amendment is proposed. Spec, plan, and execution
-approval remain separate gates.
+The [approved uv contract](SPEC-uv-evidence.md) remains authoritative. No new
+module or T4/T5 amendment is proposed. Spec, plan, and execution approval remain
+separate gates.
 
 Approval: after reviewing and revising this draft, the user invoked `as-plan`
 on 2026-11-01 and explicitly requested sub-issues on the implementation

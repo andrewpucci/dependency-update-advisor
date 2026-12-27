@@ -21,11 +21,12 @@ removed, aliased, and duplicate packages are matched in
 
 Confirmed interview decision, 2026-10-26: represent declaration-only edits
 explicitly and allow complete inventory coverage when fully accounted for.
-Approval: after reviewing the saved draft, the user explicitly answered `yes`
-to approval for planning on 2026-10-26. This approves the full specification,
+Approval: after reviewing the saved draft, the user explicitly answered `yes` to
+approval for planning on 2026-10-26. This approves the full specification,
 including the declaration variant, combined `limit:packet.changes` record
 accounting, and minimal T4/T5 amendments. The collector and amendments are
-implemented on `issue-14`, pending review and merge.
+implemented and merged into `main` in
+[PR #132](https://github.com/andrewpucci/dependency-update-advisor/pull/132).
 
 Plan approval, 2026-10-26: after reviewing the eight-task plan, the user
 explicitly answered `approve`. The approved order is N1.1–N1.8,
@@ -423,14 +424,15 @@ separate; the old reviewer stays active.
 
 Approved for planning 2026-11-10 under
 [#93](https://github.com/andrewpucci/dependency-update-advisor/issues/93); see
-the [reachability evidence spec](SPEC-reachability-evidence.md). Implemented on
-`issue-93` as #269, pending review and merge. N1 classified an update's role
-from its head side only, so a package that is direct on base and installed only
-transitively on head was reported `transitive` and vanished from the base-side
-candidate set. An update whose base and head roles conflict, in either
-direction, now becomes `unknown` with a `conflict` coverage reason, matching
-uv. An `unknown` role in a root blocks grouping there until proven.
-Declaration-only changes remain non-candidates.
+the [reachability evidence spec](SPEC-reachability-evidence.md). Implemented as
+#269 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277). N1
+classified an update's role from its head side only, so a package that is direct
+on base and installed only transitively on head was reported `transitive` and
+vanished from the base-side candidate set. An update whose base and head roles
+conflict, in either direction, now becomes `unknown` with a `conflict` coverage
+reason, matching uv. An `unknown` role in a root blocks grouping there until
+proven. Declaration-only changes remain non-candidates.
 
 ## Commands
 

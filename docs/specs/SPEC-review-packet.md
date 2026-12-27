@@ -27,13 +27,14 @@ Clarifications approved by the user on 2026-10-21 during PR #89 review:
 upstream excerpts may contain tabs, and relationship path instances must agree
 with the changes' recorded instances.
 
-[N1 inventory](SPEC-npm-inventory.md#declaration-amendment-to-t4-and-t5)
-is approved for planning, 2026-10-26. It amends this contract with an npm
-declaration variant, matching validation rules, and combined record
-accounting within `limit:packet.changes`. Declarations carry an empty
-`evidence` object, and resolved npm sides require a non-null `lockPath`. The
-amendment is implemented on `issue-14`, pending review and merge; resolved-side
-rules apply to resolved records.
+[N1 inventory](SPEC-npm-inventory.md#declaration-amendment-to-t4-and-t5) is
+approved for planning, 2026-10-26. It amends this contract with an npm
+declaration variant, matching validation rules, and combined record accounting
+within `limit:packet.changes`. Declarations carry an empty `evidence` object,
+and resolved npm sides require a non-null `lockPath`. The amendment is
+implemented and merged into `main` in
+[PR #132](https://github.com/andrewpucci/dependency-update-advisor/pull/132);
+resolved-side rules apply to resolved records.
 
 ## Objective
 
@@ -51,8 +52,9 @@ validates assessments. Provider selection, credentials, effective configuration,
 verdicts, model responses, rendering, and GitHub writes are outside this packet.
 
 Implementation: the isolated [packet validator](../../src/schema.ts) and its
-[fixtures](../../src/schema.test.ts) are implemented on this branch, pending
-merge. [Verification issue #84](https://github.com/andrewpucci/dependency-update-advisor/issues/84)
+[fixtures](../../src/schema.test.ts) are implemented and merged into `main` in
+[PR #89](https://github.com/andrewpucci/dependency-update-advisor/pull/89).
+[Verification issue #84](https://github.com/andrewpucci/dependency-update-advisor/issues/84)
 records exact revisions and remaining integration gates.
 
 ## Inputs and Assumptions
@@ -547,10 +549,11 @@ disclosure, publication, consumer adoption, or cutover.
 
 Approved for planning 2026-11-10 under
 [#93](https://github.com/andrewpucci/dependency-update-advisor/issues/93); the
-normative contract is the [reachability evidence spec](SPEC-reachability-evidence.md),
-and [ADR 0006](../adr/0006-amend-packet-v1-in-place-for-reachability.md)
-records the versioning decision. Implemented on `issue-93` as #267, pending
-review and merge.
+normative contract is the
+[reachability evidence spec](SPEC-reachability-evidence.md), and
+[ADR 0006](../adr/0006-amend-packet-v1-in-place-for-reachability.md) records the
+versioning decision. Implemented as #267 and merged into `main` in
+[PR #277](https://github.com/andrewpucci/dependency-update-advisor/pull/277).
 
 - The envelope gains one required field, `reachability`: a closed array of
   per-pair verdicts (`ecosystem`, `side`, `sourceId`, `anchorId`, `memberId`

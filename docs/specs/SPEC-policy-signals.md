@@ -1,12 +1,13 @@
 # Spec: S3 Advisory Policy Signals
 
-Status: implemented, pending review and merge. Supporting contract for
-`shared-review` in
-[the capability map](README.md), scoped to
+Status: implemented and merged into `main` in
+[PR #208](https://github.com/andrewpucci/dependency-update-advisor/pull/208).
+Supporting contract for `shared-review` in [the capability map](README.md),
+scoped to
 [issue #53: S3](https://github.com/andrewpucci/dependency-update-advisor/issues/53).
-This supplies evidence to the approved [C3 policy](SPEC-advisory-policy.md);
-it adds no capability-map module or dependency direction. Specification,
-planning, and execution approval remain separate gates.
+This supplies evidence to the approved [C3 policy](SPEC-advisory-policy.md); it
+adds no capability-map module or dependency direction. Specification, planning,
+and execution approval remain separate gates.
 
 Limit citation amendment (L10,
 [#382](https://github.com/andrewpucci/dependency-update-advisor/issues/382)):
@@ -25,10 +26,11 @@ and execution approval remain separate and are not recorded by this step.
 
 Implementation handoff:
 [#195–#207 under #53](https://github.com/andrewpucci/dependency-update-advisor/issues/53)
-cover malware, bounded ecosystem metadata, exact artifact attribution,
-license normalization, outcome preservation, integration, and verification.
-Tasks #195–#207 are implemented on the working branch, pending review and
-merge; verification, resolved findings, and remaining integration gates are in
+cover malware, bounded ecosystem metadata, exact artifact attribution, license
+normalization, outcome preservation, integration, and verification. Tasks
+#195–#207 are implemented and merged into `main` in
+[PR #208](https://github.com/andrewpucci/dependency-update-advisor/pull/208);
+verification, resolved findings, and remaining integration gates are in
 [#207](https://github.com/andrewpucci/dependency-update-advisor/issues/207).
 
 Plan and execution approval, 2026-11-07: the user invoked `as-build auto`
@@ -515,17 +517,18 @@ separate plan approval before execution.
 ## Package Name Form Amendment
 
 **Status: approved for planning, 2026-11-20,** with the S1 amendment;
-implemented with it for #403, pending review and merge.
-Plan and execution approval remain separate gates. Effort tier: L,
-with the [S1 amendment](SPEC-advisory-lookup.md#package-name-form-amendment)
-it follows. Malware queries for `pip` and `actions` targets use S1's GitHub
-two-step lookup with `type=malware` in every request: package-only discovery
-of the stored name forms, then one versioned query listing every discovered
-form, or the normalized name when none. OSV is not used for malware: it has
-none of GitHub's malware advisories. A malware discovery is separate from a
-reviewed discovery and is never reused for it. S1's failure, bounds,
-citation, and known-limit rules apply unchanged, and malware coverage keeps
-its existing provider scope. `npm` malware queries are unchanged.
+implemented with it for #403 and merged into `main` in
+[PR #407](https://github.com/andrewpucci/dependency-update-advisor/pull/407).
+Plan and execution approval remain separate gates. Effort tier: L, with the
+[S1 amendment](SPEC-advisory-lookup.md#package-name-form-amendment) it follows.
+Malware queries for `pip` and `actions` targets use S1's GitHub two-step lookup
+with `type=malware` in every request: package-only discovery of the stored name
+forms, then one versioned query listing every discovered form, or the normalized
+name when none. OSV is not used for malware: it has none of GitHub's malware
+advisories. A malware discovery is separate from a reviewed discovery and is
+never reused for it. S1's failure, bounds, citation, and known-limit rules apply
+unchanged, and malware coverage keeps its existing provider scope. `npm` malware
+queries are unchanged.
 
 ## Batched Malware Lookup Amendment
 

@@ -86,7 +86,8 @@ rejected as `reference` from 32 to 8
 
 ## Implemented Interface and Handoff
 
-M1 is implemented locally, pending review and merge.
+M1 is implemented and merged into `main` in
+[PR #219](https://github.com/andrewpucci/dependency-update-advisor/pull/219).
 [Verification #218](https://github.com/andrewpucci/dependency-update-advisor/issues/218)
 records exact-revision checks, review findings, and retained integration gates.
 The [alias decision](../adr/0005-batch-local-analysis-aliases.md) explains the

@@ -537,14 +537,14 @@ does not do that.
 ## Diagnostic Amendment 3: Pre-Startup Allowance
 
 **Status: approved for planning and execution 2026-11-11; implemented
-(#310-#312), pending merge.** The user chose the fixed-margin
-approach and a `preStartupAllowanceMs` of `limit:job.preStartupAllowance`,
-then invoked `as-plan` on this reviewed draft, which is the approval for
-planning. Plan and execution approval were separate gates, and the user approved
-execution the same day.
-It does not authorize live publication or a
-production claim backend. Effort tier: L (crosses `budget`, the GitHub
-transport, and `pipeline`, and amends approved text, as Amendment 2 did).
+(#310-#312) and merged into `main` in
+[PR #313](https://github.com/andrewpucci/dependency-update-advisor/pull/313).**
+The user chose the fixed-margin approach and a `preStartupAllowanceMs` of
+`limit:job.preStartupAllowance`, then invoked `as-plan` on this reviewed draft,
+which is the approval for planning. Plan and execution approval were separate
+gates, and the user approved execution the same day. It does not authorize live
+publication or a production claim backend. Effort tier: L (crosses `budget`, the
+GitHub transport, and `pipeline`, and amends approved text, as Amendment 2 did).
 Evidence is in
 [#306](https://github.com/andrewpucci/dependency-update-advisor/issues/306),
 found in the fresh-context review of PR #305.
