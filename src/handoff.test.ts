@@ -525,12 +525,16 @@ test('requires the detail a trace always has, at compile time', () => {
   const freshness = { owner: 'freshness', field: 'run', reason: 'budget' } as const;
   typed({ kind: 'model-unavailable', diagnostics: { detail: model } });
   // @ts-expect-error -- its reason is required
+  typed({ kind: 'model-unavailable', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
   typed({ kind: 'model-unavailable' });
   // @ts-expect-error -- another owner's detail
   typed({ kind: 'model-unavailable', diagnostics: { detail: freshness } });
   typed({ kind: 'internal-failure', stage: 'assessment', diagnostics: { detail: assessment } });
   // @ts-expect-error -- its reason is required
   typed({ kind: 'internal-failure', stage: 'assessment', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
+  typed({ kind: 'internal-failure', stage: 'assessment' });
   typed({ kind: 'internal-failure', stage: 'freshness' });
   typed({ kind: 'internal-failure', stage: 'freshness', diagnostics: { detail: freshness } });
   typed({ kind: 'internal-failure', stage: 'snapshot' });

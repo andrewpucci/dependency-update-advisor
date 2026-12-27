@@ -79,6 +79,15 @@ test.each<[string, EndPoint, DiagnosticDetail | undefined, unknown]>([
   expect(sinkDiagnostics(end, detail && { detail })).toEqual(expected);
 });
 
+test.each([
+  ['model-unavailable', model],
+  ['assessment', assessment],
+  ['freshness', freshness],
+] as const)('copies only known fields when the owner is %s', (end, detail) => {
+  const given = { ...detail, extra: 'sentinel' };
+  expect(sinkDiagnostics(end, { detail: given })?.diagnostics).toEqual({ detail });
+});
+
 test('copies known fields only, and freezes every level', () => {
   const given = {
     detail: { ...freshness, extra: 'sentinel' },

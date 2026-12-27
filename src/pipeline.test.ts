@@ -2582,6 +2582,9 @@ test('stops a run whose head moves during the model call, aborting it and handin
     handoff: { status: 'none', comment: 'none' },
   });
   expect(sink.traces().map((trace) => trace.kind)).toEqual(['stale']);
+  // The aborted assessment's reason and timing do not outlive it.
+  expect(result).not.toHaveProperty('diagnostics');
+  expect(sink.traces()[0]).not.toHaveProperty('diagnostics');
 });
 
 test('stops a run when a newer CI attempt queues behind it, and skips the older one that comes later', async () => {
@@ -2938,6 +2941,8 @@ test('ties the detail on a pipeline result to its outcome, at compile time', () 
   const freshness = { owner: 'freshness', field: 'run', reason: 'budget' } as const;
   typed({ outcome: 'model-unavailable', diagnostics: { detail: model } });
   // @ts-expect-error -- its reason is required
+  typed({ outcome: 'model-unavailable', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
   typed({ outcome: 'model-unavailable' });
   // @ts-expect-error -- another owner's detail
   typed({ outcome: 'model-unavailable', diagnostics: { detail: freshness } });
@@ -2962,12 +2967,18 @@ test('ties the detail on the internal outcome to its end point, at compile time'
   const failed = { kind: 'internal-failure', body: null } as const;
   typed({ kind: 'model-unavailable', body: null, diagnostics: { detail: model } });
   // @ts-expect-error -- its reason is required
+  typed({ kind: 'model-unavailable', body: null, diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
   typed({ kind: 'model-unavailable', body: null });
   typed({ ...failed, stage: 'assessment', diagnostics: { detail: failure } });
   // @ts-expect-error -- its reason is required
+  typed({ ...failed, stage: 'assessment', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
   typed({ ...failed, stage: 'assessment' });
   typed({ ...failed, stage: 'freshness', diagnostics: { detail: freshness } });
   // @ts-expect-error -- its detail is required, unlike on the trace
+  typed({ ...failed, stage: 'freshness', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
   typed({ ...failed, stage: 'freshness' });
   // @ts-expect-error -- another owner's detail
   typed({ ...failed, stage: 'freshness', diagnostics: { detail: failure } });
