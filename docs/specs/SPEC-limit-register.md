@@ -3123,7 +3123,8 @@ from r), it would read 96.4% at the pooled live density.
      with no `MEASURE_SCALE` above 1 and no `MEASURE_SETTINGS`.
 
   A run that measured nothing gives no verdict on any rule: research did not
-  complete, or no lookup was sent, gave times or ended in `budget`.
+  complete, or no lookup gave times, ended in `budget` or had any of its body
+  delivered, as when the registry is down and every lookup fails.
 
   Two results are neither a pass nor a failure of the charge, and go to the
   maintainer with the numbers:
@@ -3268,11 +3269,12 @@ lookups with a charge at a scale of 1 (a read 5, a token 3, a byte 2):
 - Tests also check a recount made after a run whose settings change the decode
   slice; a lookup whose fetch fails, which is charged its read; a repeat the
   reader sends again, which is recorded again; text that is not UTF-8, whose
-  tokens stop counting there; no verdict for an incomplete run, no lookups, or
-  only uncharged ones; and the floor at R1 alone, at the register's own values.
-  Mutations, each failing a test: the slice read after the run, whole chunks or
-  double slices decoded, a decoder that replaces invalid bytes, a lookup marked
-  sent only once its fetch resolves, and every repeat dropped.
+  tokens stop counting there; no verdict for an incomplete run, no lookups,
+  only uncharged ones, or only ones that failed with nothing delivered; and the
+  floor at R1 alone, at the register's own values. Mutations, each failing a
+  test: the slice read after the run, whole chunks or double slices decoded, a
+  decoder that replaces invalid bytes, a lookup marked sent only once its fetch
+  resolves, and every repeat dropped.
 - A test checks the report holds no name, version, URL or body text from its
   input.
 
@@ -3505,6 +3507,11 @@ be fixed the same day, with H11 and H13 amended where needed:
 - **H13:** the run's own slice, how far past the cap the stop went, the
   undercharge rule 1 can't see, the copied response, and the added tests.
 - **Decision 4:** it no longer says the re-run owes a count rule 1 gives.
+
+A third fresh-context review, on 2026-12-27, covered those fixes and found
+nothing blocking. It showed that a run whose every lookup was sent and failed
+still met rules 1 and 2. The maintainer approved amending H11 the same day, so
+such a run gives no verdict.
 
 ## Change Default Amendment
 

@@ -176,6 +176,12 @@ test('a run that measured nothing gives no verdict', async () => {
   expect((await report(uncharged, 80, { floor: 61 })).rules).toEqual(none);
   const stopped = [sent('times'), sent('times'), sent('budget')];
   expect((await report(stopped, 80, { floor: 61, completed: false })).rules).toEqual(none);
+  // Every lookup sent and failed with nothing delivered, as when the registry is down.
+  const failed = [sent('unknown', ''), sent('rate_limit', ''), sent('missing', '')];
+  expect((await report(failed, 80, { floor: 61 })).rules).toEqual(none);
+  // One lookup that measured something gives a verdict: it gave times, or part of a body came.
+  expect((await report([...failed, sent('times')], 80)).rules.workCap).toBe('met');
+  expect((await report([...failed, sent('malformed')], 80)).rules.workCap).toBe('met');
   // What was seen is still reported.
   expect(await report([refused, ...stopped], 80, { completed: false })).toMatchObject({
     pastCap: 13,

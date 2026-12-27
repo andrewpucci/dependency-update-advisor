@@ -124,8 +124,8 @@ export function publishTimeFloor(run: {
 }
 
 /**
- * `no verdict` is a run that measured nothing: research did not complete, or no lookup was sent,
- * gave times or ended in budget.
+ * `no verdict` is a run that measured nothing: research did not complete, or no lookup gave times,
+ * ended in budget or had any of its body delivered.
  */
 export type RuleResult = 'met' | 'not met' | 'for the maintainer' | 'no verdict';
 export type PublishTimeLookupRow = {
@@ -245,12 +245,11 @@ function workCapRule(
   return { result, problems, stop: stop?.position ?? null, pastCap };
 }
 
-/** Whether the run gives a verdict: it completed, and some lookup was sent, answered or refused. */
+/** Whether the run gives a verdict (H11): it completed, and some lookup measured something. */
 function measuredAnything(completed: boolean, rows: readonly PublishTimeLookupRow[]): boolean {
-  return (
-    completed &&
-    rows.some(({ sent, outcome }) => sent || outcome === 'budget' || outcome === 'times')
-  );
+  const measured = ({ outcome, bytes }: PublishTimeLookupRow) =>
+    outcome === 'times' || outcome === 'budget' || bytes > 0;
+  return completed && rows.some(measured);
 }
 
 /**
