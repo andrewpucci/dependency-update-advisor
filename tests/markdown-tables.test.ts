@@ -39,7 +39,8 @@ test('finds an unescaped pipe in a table code span, and nothing else', () => {
   expect(row('`a | b`'), 'as written').toEqual([3]);
   expect(row('`a  | b` '), 'after the formatter split it').toEqual([3]);
   expect(row('``a ` | b``'), 'longer backtick run').toEqual([3]);
-  expect(splitCodeSpans(`> ${table.replace('\n', '\n> ')}> | \`a | b\` | end |\n`)).toEqual([3]);
+  const quoted = `${table}| \`a | b\` | end |`.replaceAll(/^/gm, '> ');
+  expect(splitCodeSpans(quoted), 'in a block quote').toEqual([3]);
 
   expect(row('`a \\| b`'), 'escaped').toEqual([]);
   expect(row('`a` | `b`'), 'between code spans').toEqual([]);
