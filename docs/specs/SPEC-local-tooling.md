@@ -46,7 +46,7 @@ the Markdown linter. `rumdl` is that linter under the
 [Markdown linter replacement amendment](#markdown-linter-replacement-amendment).
 It replaced `markdownlint-cli`, which had replaced `markdownlint-cli2` under
 [issue #33](https://github.com/andrewpucci/dependency-update-advisor/issues/33).
-The installed Vite+ package supplies Vitest 5.0.1 and exposes its APIs
+The installed Vite+ package supplies Vitest and exposes its APIs
 through `vite-plus/test`; no separate Vitest dependency is needed. This
 matches the [Vite+ test documentation](https://viteplus.dev/guide/test).
 

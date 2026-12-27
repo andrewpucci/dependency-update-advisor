@@ -32,8 +32,11 @@ afterEach(() => {
 function lint() {
   // Linters read their own variables and home config files, which can change the
   // result or, with RUMDL_BINARY, the linter; only the fixture config may apply.
+  // CLICOLOR_FORCE would put color codes in the output that `reported` reads.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !/^(?:markdownlint|rumdl)_/i.test(name)),
+    Object.entries(process.env).filter(
+      ([name]) => !/^(?:(?:markdownlint|rumdl)_|CLICOLOR_FORCE$)/i.test(name),
+    ),
   );
   return spawnSync(lintCommand, {
     shell: true,
@@ -90,7 +93,8 @@ test(
 test(
   'retains disabled rules and excludes workspace notes and installed dependencies',
   () => {
-    const long = 'x'.repeat(100);
+    // Separate words: rumdl exempts one unbroken word from the length limit anyway.
+    const long = 'x '.repeat(50).trim();
     const valid = `# Fixture\n\n\`\`\`text\n${long}\n\`\`\`\n\n| Column |\n| ------ |\n| ${long} |\n\nTrailing spaces.  \n`;
     writeFileSync(join(fixture, 'README.md'), valid);
     for (const directory of ['.context', 'node_modules']) {
@@ -145,7 +149,8 @@ test(
     // Written out, not read from the config: a dropped or misspelled rule is otherwise silent.
     const planted: Readonly<Record<string, readonly [line: number, text: string]>> = {
       MD001: [3, '# Title\n\n### Skipped a level\n'],
-      MD013: [3, `# Title\n\n${'word '.repeat(20)}end\n`],
+      // One word over the limit, so a raised limit is noticed.
+      MD013: [3, `# Title\n\n${'word '.repeat(16)}end\n`],
       MD024: [5, '# Title\n\n## Same\n\n## Same\n'],
       MD025: [3, '# Title\n\n# Second title\n'],
       MD036: [3, '# Title\n\n**Not a heading**\n\nText.\n'],
@@ -176,6 +181,7 @@ test(
   'keeps the strict form of rules whose options can loosen them',
   () => {
     write({
+      'heading.md': `# ${'word '.repeat(16)}end\n`,
       'link-url.md': `# Title\n\n[Text](https://example.com/${'x'.repeat(80)}) and more words.\n`,
       'other-level.md': '# Title\n\n## Same\n\n### Same\n',
       'other-parent.md': '# Title\n\n## One\n\n### Same\n\n## Two\n\n### Same\n',
@@ -183,6 +189,7 @@ test(
     });
 
     expect(reported(lint())).toEqual([
+      'heading.md:1 MD013',
       'link-url.md:3 MD013',
       'other-case.md:5 MD051',
       'other-level.md:5 MD024',

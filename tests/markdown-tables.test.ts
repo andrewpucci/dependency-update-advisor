@@ -14,8 +14,9 @@ function splitCodeSpans(markdown: string): number[] {
   const lines: number[] = [];
   let fence: string | undefined;
   for (const [index, line] of markdown.split('\n').entries()) {
-    const text = line.replace(/^[\s>]+/, '');
-    const [, marker, info] = text.match(/^(`{3,}|~{3,})(.*)$/) ?? [];
+    // Drop indents, quote marks, and list markers: a fence can open on a list item's first line.
+    const text = line.replace(/^(?:[\s>]|[-*+]\s|\d+[.)]\s)+/, '');
+    const [, marker, info] = text.match(/^(`{3,}(?=[^`]*$)|~{3,})(.*)$/) ?? [];
     if (fence !== undefined) {
       if (marker?.startsWith(fence) && !info?.trim()) fence = undefined;
       continue;
@@ -25,7 +26,7 @@ function splitCodeSpans(markdown: string): number[] {
       continue;
     }
     if (!text.startsWith('|')) continue;
-    const codeSpans = text.matchAll(/(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g);
+    const codeSpans = text.matchAll(/(?<![`\\])(`+)(?!`)(.*?)(?<!`)\1(?!`)/g);
     if ([...codeSpans].some(([, , code]) => /(?<!\\)\|/.test(code ?? ''))) lines.push(index + 1);
   }
   return lines;
@@ -42,10 +43,25 @@ test('finds an unescaped pipe in a table code span, and nothing else', () => {
 
   expect(row('`a \\| b`'), 'escaped').toEqual([]);
   expect(row('`a` | `b`'), 'between code spans').toEqual([]);
+  expect(row('\\` `a | b`'), 'after an escaped backtick').toEqual([3]);
+  expect(row('\\` | `b`'), 'escaped backtick in another cell').toEqual([]);
   expect(splitCodeSpans('Prose with `a | b`.\n'), 'prose').toEqual([]);
   const fenced = '````text\n```\n| `a | b` |\n````\n';
   expect(splitCodeSpans(fenced), 'fenced code').toEqual([]);
   expect(splitCodeSpans(`${fenced}\n| \`a | b\` |\n`), 'after fenced code').toEqual([6]);
+  // Only a bare marker at least as long as the opening one closes a fence.
+  for (const [open, close] of [
+    ['```sh', '```'],
+    ['~~~', '~~~~'],
+    ['1. ```sh', '   ```'],
+    ['- ~~~', '  ~~~'],
+  ]) {
+    const block = `${open}\n| \`a | b\` |\n\`\`\`text\n| \`a | b\` |\n${close}\n`;
+    expect(splitCodeSpans(`${block}\n| \`a | b\` |\n`), open).toEqual([7]);
+  }
+  expect(splitCodeSpans(`\`\`\`x\`\`\` is inline code.\n\n${table}| \`a | b\` | end |\n`)).toEqual([
+    5,
+  ]);
 });
 
 test('no tracked Markdown table has a code span split by a pipe', () => {
@@ -56,7 +72,7 @@ test('no tracked Markdown table has a code span split by a pipe', () => {
     .split('\0')
     .filter(Boolean);
 
-  expect(files).toContain('README.md');
+  expect(files).toEqual(expect.arrayContaining(['README.md', 'docs/specs/README.md']));
   expect(
     files.flatMap((file) =>
       splitCodeSpans(readFileSync(join(root, file), 'utf8')).map((line) => `${file}:${line}`),
