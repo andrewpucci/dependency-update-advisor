@@ -512,6 +512,11 @@ By convention, specs are value-free: they cite a register entry as
   [#396](https://github.com/andrewpucci/dependency-update-advisor/issues/396))
   is approved for execution, 2026-11-26, with the C9 tag existence pre-pass in
   PR #454.
+- [Review diagnostics record](SPEC-review-diagnostics.md) — approved for planning,
+  2026-12-27; supporting contract for `shared-review`
+  ([#343](https://github.com/andrewpucci/dependency-update-advisor/issues/343)).
+  It carries W2's failure reasons and analysis timing as one typed record,
+  with no change to what is printed or to which facts are recorded.
 - [Review publication](SPEC-review-publication.md) — approved for planning,
   2026-12-19; plan approved and execution started the same day
   ([#562](https://github.com/andrewpucci/dependency-update-advisor/issues/562)
