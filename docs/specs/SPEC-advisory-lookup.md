@@ -837,7 +837,8 @@ and in the test that uses it; the recorded Pillow data has no
   discovered forms or, when none, the normalized or mapped name, or cite a
   URL that was not fetched.
 
-<!-- markdownlint-disable MD024 -- repeats the approved subheadings. -->
+<!-- The amendment below repeats the approved subheadings. -->
+<!-- markdownlint-disable MD024 -->
 
 ## Batched Lookup Amendment
 

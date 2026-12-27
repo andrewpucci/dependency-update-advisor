@@ -28,7 +28,7 @@
     "test": "vp test",
     "lint": "npm run lint:code && npm run lint:md",
     "lint:code": "vp lint",
-    "lint:md": "markdownlint --config .markdownlint.json --dot --ignore \".context/**\" --ignore \"node_modules/**\" \"**/*.md\"",
+    "lint:md": "rumdl check --no-cache --deny-config-warnings --respect-gitignore=false --config .markdownlint.json --exclude \".context/**,node_modules/**\" .",
     "format": "vp fmt",
     "format:check": "vp fmt --check"
   },
@@ -46,14 +46,9 @@
     "@types/spdx-expression-parse": "4.0.0",
     "ajv": "8.20.0",
     "eslint-plugin-sonarjs": "4.2.3",
-    "markdownlint-cli": "0.50.1",
+    "rumdl": "0.4.4",
     "typescript": "7.0.2",
     "vite-plus": "1.8.0"
-  },
-  "overrides": {
-    "markdownlint-cli": {
-      "run-con": "1.3.2"
-    }
   },
   "engines": {
     "node": ">=24.11.0 <25"
