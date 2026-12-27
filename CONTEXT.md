@@ -12,8 +12,8 @@ The shared workflow remains fail closed and the old reviewer stays active.
 [C4 Dependabot roots](docs/specs/SPEC-dependabot-roots.md) supplies its
 collectors' trusted roots.
 [G1 publication](docs/specs/SPEC-review-publication.md) (#576) makes the
-action write statuses and comments; R1's caller is pinned to it for the live
-trial ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+action write statuses and comments. [R1](docs/specs/SPEC-adoption-self.md), this
+repository's own caller, is live, and its trial passed.
 
 [M1 transport](docs/specs/SPEC-mistral-transport.md), with its #413 reference
 category revision, and [M2 batching](docs/specs/SPEC-analysis-batches.md),
@@ -28,12 +28,12 @@ status and remaining integration gates.
 
 ## Next action
 
-Run the R1 live trial
-([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288));
-its caller carries every amendment its success case waited on, and one retry of
-a rejected reply. A reply rejected twice still fails a review; rerun CI then.
+Follow the [working order](https://github.com/users/andrewpucci/projects/2). The
+next adoption is R2
+([#316](https://github.com/andrewpucci/andrewpucci.com/issues/316)). A model
+reply rejected twice still fails a review; rerun CI then.
 A local R1 measurement or replay accepts each change before any re-pin (waived
-2026-12-20 and 2026-12-21). [Working order](https://github.com/users/andrewpucci/projects/2).
+2026-12-20 and 2026-12-21).
 Adoption, parity, and cutover remain separate gates.
 
 - The [ADR guide](docs/adr/README.md) indexes durable architecture decisions.

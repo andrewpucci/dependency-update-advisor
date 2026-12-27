@@ -2,7 +2,10 @@
 
 Status: approved for planning, 2026-11-11; the user approved the plan
 (`tasks/plan.md`, tasks #283–#289, gate #282) the same day, after a
-fresh-context Opus review. Execution approval is a separate gate.
+fresh-context Opus review. Execution approval is a separate gate. The caller
+is live, and the live trial
+([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+passed its three cases on 2026-12-26. Its records are on #27.
 Supporting consumer record for
 [#27](https://github.com/andrewpucci/dependency-update-advisor/issues/27) under
 `repo-adoption` in [the capability map](README.md). It applies
@@ -14,8 +17,8 @@ of four consumers and adds no shared-contract change.
 Make `andrewpucci/dependency-update-advisor` call its own pinned shared
 reviewer, and prove that it analyzes the current Dependabot PR head, publishes
 the advisory `dependabot-review` status, and manages only its own comment. This
-repository has no previous reviewer, so rollback is reverting the caller and
-config commits. The separate parity and cutover gate is not part of R1.
+repository has no previous reviewer, so [rollback](#rollback) removes the caller
+and config. The separate parity and cutover gate is not part of R1.
 
 The repository is public, so sanitized adoption evidence lives in the R1 issue
 and PR. Secrets, raw model payloads, and unsanitized fixtures stay out.
@@ -177,8 +180,8 @@ The live config is:
 - Verify reusable-workflow and bundled-action resolution at the pinned SHA.
 - No-write rehearsal on a representative current-head Dependabot PR, then a
   controlled PR trial covering the three live cases below. The live trial
-  depends on live publication and a production claim backend; W2 #26 merged
-  only the no-write rehearsal, so those remain separate gates.
+  depended on live publication and a production claim backend, which G1 merged
+  after W2 #26's no-write rehearsal.
 
 ## Boundaries
 
@@ -189,6 +192,44 @@ The live config is:
   enable excerpts, or make `dependabot-review` required.
 - **Never:** commit secrets or raw model payloads, inherit secrets, execute PR
   code with credentials, or claim a live result that did not run.
+
+## Rollback
+
+The user approved these steps on 2026-12-26. They replace the earlier rollback,
+which was to revert the caller and config commits.
+
+To stop using the reviewer, merge one PR that deletes these files:
+
+```sh
+git rm .github/workflows/dependabot-review-caller.yml \
+  .github/dependabot-review.json \
+  tests/adoption/caller.test.ts tests/adoption/config.test.ts
+```
+
+The files arrived in `6707badd` (caller) and `cc5facaa` (config). Don't run
+`git revert` on those two commits: later re-pins changed the same files, so it
+conflicts. Deleting the files needs no history rewrite, and reverting the
+deletion turns the reviewer back on. `tests/adoption/dependabot.test.ts` stays,
+because it covers the Dependabot schedule.
+
+GitHub starts a `workflow_run` workflow only from the default branch, so no new
+review starts after the merge. Statuses and comments already on PRs stay. They
+block nothing, because `dependabot-review` isn't a required check. The
+maintainer can then remove the three secrets and the App installation; turning
+the reviewer back on needs them again.
+
+Two smaller steps are available first:
+
+- **Stop new reviews without a PR:** the maintainer runs
+  `gh workflow disable dependabot-review-caller.yml`. That doesn't stop a review
+  that is already running or queued, which can still post. List those with
+  `gh run list --all --workflow dependabot-review-caller.yml`, and stop each with
+  `gh run cancel <run-id>`. A review cancelled after it starts tries to leave a
+  `failure` status.
+- **Go back to an earlier reviewer:** re-pin the caller, its test and
+  Assumption 4 to an earlier revision listed there. The last one that writes
+  nothing to a PR is `a258af8deb6d8cb6495f4d9023e3510d5aef98f8`; its job always
+  fails, by design.
 
 ## Success Criteria
 
@@ -201,7 +242,7 @@ The live config is:
    preserved; a stale run is rejected without writing.
 4. The R1 issue records shared and consumer revisions, exact commands, observed
    head and status, the no-excerpt choice, the no-write findings, and a
-   revert-based rollback. `dependabot-review` stays advisory.
+   rollback that needs no history rewrite. `dependabot-review` stays advisory.
 5. Reusable-workflow and bundled-action resolution, App permissions, and a
    controlled current-head trial pass before the next adopter starts.
 
@@ -261,11 +302,17 @@ secret, or trigger change to R1.
 
 ## Open Questions
 
-- W2 #26 is merged (2026-11-10) as a no-write rehearsal. Resolved 2026-11-11:
-  the caller merges as a no-write rehearsal before live publication and the
-  production claim backend land; those gates (G1) block only the live trial.
+- Resolved 2026-12-26: G1's live publication and claim backend are merged, and
+  the live trial passed. W2 #26 merged first (2026-11-10) as a no-write
+  rehearsal, and on 2026-11-11 the user decided the order: the caller merges as
+  a no-write rehearsal before live publication and the production claim backend
+  land; those gates (G1) block only the live trial.
   [#282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
-  tracks G1's review-publication specification and production claim backend.
+  tracked G1's review-publication specification and production claim backend.
 - Resolved 2026-11-11: the invalid-config proof uses a temporary invalid config
   on `main`, then a revert. `main` CI is knowingly red for that window.
-- Final caller filename and the App's name and installation.
+- Resolved 2026-11-11: the caller is
+  `.github/workflows/dependabot-review-caller.yml`.
+- The App's installation scope hasn't been read through GitHub's API, which
+  refuses the maintainer's personal token. The maintainer still has to confirm
+  in GitHub's settings that it covers this repository only.

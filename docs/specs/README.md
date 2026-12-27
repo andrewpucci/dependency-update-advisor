@@ -307,9 +307,10 @@ By convention, specs are value-free: they cite a register entry as
   2026-11-11; supporting consumer record for
   [#27](https://github.com/andrewpucci/dependency-update-advisor/issues/27)
   in `repo-adoption`. W2 #26 merged as a no-write rehearsal; G1's live
-  publication and claim backend are merged (#580), and the caller is
-  re-pinned to them for the live trial
-  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
+  publication and claim backend are merged (#580), the caller is live, and
+  the live trial
+  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288))
+  passed on 2026-12-26. The spec has the [rollback](SPEC-adoption-self.md#rollback).
   A [rehearsal evidence amendment](SPEC-adoption-self.md#rehearsal-evidence-amendment)
   for the #329 close-out rehearsal is approved for planning, 2026-11-15.
 - [Comment experience](SPEC-comment-experience.md) — approved supporting contract.
@@ -485,15 +486,15 @@ By convention, specs are value-free: they cite a register entry as
   publishes and a consumer stays no-write by pinning an earlier one. R1's
   caller was re-pinned to the Task 15 merge for the live trial
   ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)),
-  which also closes #282, and then to the merge that lets the App token
+  which also closed #282, and then to the merge that lets the App token
   comment on a pull request (#586), and then to the merge that completes the
   amendments the trial's success case waited on (#615), and then to the merge
   of two fixes the trial showed were needed (#618), and then to a revision with
   the rejected reply retry (#627). Supporting contract
   `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
-  in `shared-review`, the gate for the R1 live trial. It specifies the
-  publisher and a production claim store built on a per-PR Actions
+  in `shared-review`, the gate for the R1 live trial, which passed. It
+  specifies the publisher and a production claim store built on a per-PR Actions
   concurrency group and the `dependabot-review` status record, with no new
   service, secret, or caller change; its comment write needs W1's
   `Pull requests: write` amendment (#585). It amends
