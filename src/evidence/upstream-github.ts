@@ -88,7 +88,8 @@ export async function githubData(
   fresh = false,
 ) {
   const result = await reader.read({ kind: 'github', ...target }, fresh);
-  requireUpstream(result.status === 'available' && result.data, result.reasons[0] ?? 'unknown');
+  if (result.status !== 'available' || !result.data)
+    throw new UpstreamFailure(result.reasons[0] ?? 'unknown', result.refusedBy);
   return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -224,8 +225,11 @@ export async function resolveUpstreamRef(
   fresh = false,
 ): Promise<
   | { status: 'available'; sha: string; ref: string }
-  /** `absent` when GitHub answered that the tag itself does not exist. */
-  | { status: 'unavailable'; reason: EvidenceReason; absent?: true }
+  /**
+   * `absent` when GitHub answered that the tag itself does not exist; `held` when the read would
+   * have used a request kept by `UpstreamReader.hold`.
+   */
+  | { status: 'unavailable'; reason: EvidenceReason; absent?: true; held?: true }
 > {
   // An absent answer settles the tag as a REST 404 would, with no request; `present` and
   // `unknown` are proved over REST, since a GraphQL answer is never proof (amendment items 2-3).
@@ -256,6 +260,7 @@ export async function resolveUpstreamRef(
       status: 'unavailable',
       reason: upstreamFailureReason(error),
       ...(error instanceof AnsweredFailure ? { absent: true } : {}),
+      ...(error instanceof UpstreamFailure && error.limit === 'held' ? { held: true } : {}),
     };
   }
 }

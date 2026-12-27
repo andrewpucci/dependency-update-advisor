@@ -236,7 +236,7 @@ test.each(['Notes.', '', null])(
     opened.reader.close();
   },
 );
-test('a selected release tag moving during another side invalidates the earlier mapping', async () => {
+test('a selected release tag moving during the notes read invalidates its mapping', async () => {
   const base = 'c'.repeat(40),
     head = 'd'.repeat(40);
   let moved = false;
@@ -249,11 +249,12 @@ test('a selected release tag moving during another side invalidates the earlier 
         return Response.json({ sha: path.split('/').at(-1) });
       }
       if (path === '/tags') return Response.json(tagEntries({ 'v1.0.0': base, 'v2.0.0': head }));
-      if (path === '/releases/tags/v2.0.0')
+      // The tag is proved before its release is read, so it moves between that and the recheck.
+      if (path === '/releases/tags/v2.0.0') {
+        moved = true;
         return Response.json(releaseBody('fixture/action', 'v2.0.0'));
+      }
       const tag = path.split('/git/ref/tags/')[1];
-      // The proposed side is mapped first, so its tag moves while the old side is mapped.
-      if (tag === 'v1.0.0') moved = true;
       if (tag)
         return Response.json({
           ref: 'refs/tags/' + tag,
@@ -727,8 +728,8 @@ test('the candidate limit counts the version tags on the commit, not every tag',
 test.each<[string, string, () => ReturnType<NonNullable<ReviewOptions['answer']>>, ReviewOptions]>([
   ['a rate limit', 'rate_limit', () => Response.json({}, { status: 429 }), {}],
   ['a timeout', 'timeout', () => new Promise<Response>(() => {}), { requestTimeoutMs: 20 }],
-  // The repository, both commits and the list, and the request held for the comparison.
-  ['a spent budget', 'budget', () => undefined, { maxRequests: 5 }],
+  // The repository, the proposed commit and the list.
+  ['a spent budget', 'budget', () => undefined, { maxRequests: 3 }],
 ])(
   '%s on the exact read keeps its reason, on the mapping and on the vulnerability gap',
   async (_, reason, refuse, options) => {
@@ -786,12 +787,12 @@ test('a tag without a release gives a version, no notes and a comparison', async
 });
 
 test('the proposed version is found first when the requests cover one side', async () => {
-  // The repository, both commits, the list, the proposed tag, and the held comparison.
+  // The repository, the proposed commit, the list and the tag, then the two kept requests.
   const { versions, lost, research } = await reviewed({ maxRequests: 6 });
   expect(versions).toEqual([['head', '2.0.0']]);
   expect(lost).toEqual([['base', 'budget']]);
   expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
-  // The repository and one ref.
+  // The repository and the proposed ref.
   const one = await reviewed({ maxRequests: 2 });
   expect(one.calls).toEqual(['', '/commits/' + sha]);
   const removal = await reviewed({ maxRequests: 5 }, 'removal');
@@ -799,8 +800,8 @@ test('the proposed version is found first when the requests cover one side', asy
   expect(removal.research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
 });
 
-test('the request held for the comparison is freed once the notes make it unneeded', async () => {
-  // The repository, both commits, the list, the proposed tag and its release, and the old tag.
+test('the requests kept for the comparison are freed once the notes make them unneeded', async () => {
+  // The repository, the proposed commit, the list, the tag and its release, then the old side.
   const { versions, calls } = await reviewed({ maxRequests: 7 });
   expect(versions).toEqual(bothVersions);
   expect(calls).toHaveLength(7);
@@ -983,26 +984,30 @@ test.each<[string, ReviewOptions['refs']]>([
 test.each<[string, ReviewOptions['refs']]>([
   ['commits', undefined],
   ['tags', movingTags],
-])('a rate-limited comparison keeps both versions, between %s', async (_, refs) => {
+])('a rate-limited comparison keeps the proposed version, between %s', async (_, refs) => {
   const { versions, research } = await reviewed({ refs, released: [], ...limited(comparePath) });
-  expect(versions).toEqual(bothVersions);
+  // The old version is looked up after the comparison, so it runs into the same limit.
+  expect(versions).toEqual([['head', '2.0.0']]);
   expect(research).toMatchObject({ status: 'unavailable', reasons: ['rate_limit', 'missing'] });
 });
 
 test.each<[string, ReviewOptions['refs']]>([
   ['commits', undefined],
   ['tags', movingTags],
-])('a comparison that uses the last request keeps both versions, between %s', async (_, refs) => {
-  // Without the run's cache every recheck needs a request of its own.
-  const options = { refs, released: [], cached: false };
-  const { calls } = await reviewed({ ...options, maxRequests: 100 });
-  const { versions, research } = await reviewed({
-    ...options,
-    maxRequests: calls.findIndex((path) => path.startsWith(comparePath)) + 1,
-  });
-  expect(versions).toEqual(bothVersions);
-  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
-});
+])(
+  'a comparison that uses the last request keeps the proposed version, between %s',
+  async (_, refs) => {
+    // Without the run's cache every recheck needs a request of its own.
+    const options = { refs, released: [], cached: false };
+    const { calls } = await reviewed({ ...options, maxRequests: 100 });
+    const { versions, research } = await reviewed({
+      ...options,
+      maxRequests: calls.findIndex((path) => path.startsWith(comparePath)) + 1,
+    });
+    expect(versions).toEqual([['head', '2.0.0']]);
+    expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'compare' }] });
+  },
+);
 
 test.each([
   ['leads to another commit', () => ({ type: 'commit', sha: other })],
@@ -1074,6 +1079,121 @@ test('each side reports why its own ref could not be read', async () => {
     ['base', ['missing']],
   ]);
   reader.close();
+});
+
+const oldRefs: [string, ReviewOptions][] = [
+  ['a commit', {}],
+  ['a lightweight tag', { refs: movingTags }],
+  ['an annotated tag', { refs: { kind: 'tag', shas: bothTags }, annotated: true }],
+];
+test.each(oldRefs)(
+  'exactly the requests the proposed side needs give its version and notes, from %s',
+  async (_, options) => {
+    const full = await reviewed(options);
+    const maxRequests = full.calls.indexOf('/releases/tags/v2.0.0') + 1;
+    const { versions, research, calls } = await reviewed({ ...options, maxRequests });
+    expect(calls).toHaveLength(maxRequests);
+    expect(versions).toEqual([['head', '2.0.0']]);
+    expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+  },
+);
+
+test.each(oldRefs)(
+  'the notes never use the requests the comparison and its old ref need, from %s',
+  async (_, options) => {
+    // The proposed version has two tags, so its notes can take several requests.
+    const tags = { ...only('2.0.0', 'v2.0.0'), 'v1.0.0': pinnedBase };
+    const noNotes = { ...options, tags, released: [] };
+    const full = await reviewed(noNotes);
+    const proved = full.calls.indexOf('/releases/tags/v2.0.0');
+    expect(full.research.sources.map((s) => s.kind)).toEqual(['compare']);
+    // What is kept: the comparison, and the old ref's one request or its most, three.
+    const kept = 1 + (options.refs ? 3 : 1);
+    for (let left = kept; left <= kept + 3; left++) {
+      const { versions, research } = await reviewed({ ...noNotes, maxRequests: proved + left });
+      expect(versions[0], `${left} left`).toEqual(['head', '2.0.0']);
+      expect(research, `${left} left`).toMatchObject({
+        status: 'available',
+        sources: [{ kind: 'compare' }],
+      });
+    }
+  },
+);
+
+test('a recheck refused for a kept request keeps the proposed version', async () => {
+  const options = { refs: movingTags, released: [], cached: false };
+  const full = await reviewed({ ...options, maxRequests: 100 });
+  // The notes are the last read before the kept requests, so the recheck would need one of them.
+  const notes = full.calls.indexOf('/releases/tags/v2.0.0') + 1;
+  const short = await reviewed({ ...options, maxRequests: notes + 4 });
+  expect(short.versions).toEqual([['head', '2.0.0']]);
+  expect(short.calls.slice(notes, notes + 2)).toEqual(['/git/ref/tags/v1', '/git/ref/heads/v1']);
+  expect(short.research.sources.map((source) => source.kind)).toEqual(['compare']);
+  expect(short.research.attempts.flatMap((a) => a.reasons)).not.toContain('conflict');
+});
+
+test("an old ref with more tag objects than are kept for doesn't take the comparison's request", async () => {
+  const [outer, inner] = ['e'.repeat(40), 'f'.repeat(40)];
+  const chain: Record<string, unknown> = {
+    '/git/ref/tags/v1': { ref: 'refs/tags/v1', object: { type: 'tag', sha: outer } },
+    [`/git/tags/${outer}`]: { sha: outer, object: { type: 'tag', sha: inner } },
+    [`/git/tags/${inner}`]: { sha: inner, object: { type: 'commit', sha: pinnedBase } },
+  };
+  const options: ReviewOptions = {
+    refs: movingTags,
+    released: [],
+    answer: (path) => (chain[path] ? Response.json(chain[path]) : undefined),
+  };
+  const full = await reviewed(options);
+  expect(full.research.sources.map((s) => s.kind)).toEqual(['compare']);
+  const maxRequests = full.calls.indexOf('/git/ref/tags/v1') + 4;
+  const { calls, lost } = await reviewed({ ...options, maxRequests });
+  expect(calls.at(-1)).toBe(`/git/tags/${inner}`);
+  expect(calls).toHaveLength(maxRequests - 1);
+  expect(lost).toEqual([['base', 'unknown']]);
+});
+
+test("an old ref that can't be read is a failed mapping and leaves no comparison", async () => {
+  const { lost, research, calls } = await reviewed({
+    released: [],
+    answer: (path) =>
+      path === '/commits/' + pinnedBase ? Response.json({}, { status: 500 }) : undefined,
+  });
+  expect(lost).toEqual([['base', 'unknown']]);
+  expect(research.reasons).toEqual(['unsupported', 'missing', 'unknown']);
+  expect(research.attempts.map((a) => [a.side, a.stage])).toEqual([
+    ['head', 'mapping'],
+    ['head', 'release'],
+    ['base', 'mapping'],
+  ]);
+  expect(calls.filter((path) => path.startsWith('/compare/'))).toEqual([]);
+});
+
+test('records are in order of side, then comparison, whatever order they are read in', async () => {
+  const { research, calls } = await reviewed({ released: [] });
+  expect(research.attempts.map((a) => [a.side, a.stage])).toEqual([
+    ['head', 'mapping'],
+    ['head', 'release'],
+    ['base', 'mapping'],
+    [undefined, 'compare'],
+  ]);
+  expect(calls.findIndex((path) => path.startsWith('/compare/'))).toBeLessThan(
+    calls.indexOf('/git/ref/tags/v1.0.0'),
+  );
+});
+
+test('an update to another repository keeps no requests from its notes', async () => {
+  const review = actionReview({
+    tags: only('2.0.0', 'v2.0.0'),
+    released: ['2.0.0'],
+    maxRequests: 7,
+  });
+  const from = { ...(review.change.from as ActionsSide), action: 'fixture/other' };
+  const moved = { ...review.change, from } as PacketChange;
+  // The repository, the commit, the list, the first tag, both releases and the released tag.
+  const { research } = await collectActionResearch(moved, review.upstream);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+  review.upstream.close();
 });
 
 test('a release list refused for the held request is not retried in smaller pages', async () => {

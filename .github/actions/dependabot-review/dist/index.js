@@ -19773,7 +19773,7 @@ var Reader = class {
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
 	hold(requests) {
-		this.held = requests;
+		this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
 	}
 	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
@@ -21698,7 +21698,7 @@ async function githubData(reader, target, fresh = false) {
 		kind: "github",
 		...target
 	}, fresh);
-	requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
+	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy);
 	return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -21837,7 +21837,8 @@ async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
 		return {
 			status: "unavailable",
 			reason: upstreamFailureReason(error),
-			...error instanceof AnsweredFailure ? { absent: true } : {}
+			...error instanceof AnsweredFailure ? { absent: true } : {},
+			...error instanceof UpstreamFailure && error.limit === "held" ? { held: true } : {}
 		};
 	}
 }
@@ -24434,13 +24435,13 @@ async function observeRef(repository, instance, reader) {
 }
 /**
 * Fails when a ref this run already read no longer gives the same answer: `sha`, or no such ref for
-* null. A read refused because the reader has stopped or GitHub is limiting requests says nothing
-* about the ref, so the earlier answer stands.
+* null. A read refused because the reader has stopped, GitHub is limiting requests, or the requests
+* left are kept says nothing about the ref, so the earlier answer stands.
 */
 async function recheckRef(repository, ref, sha, reader) {
 	const next = await resolveUpstreamRef(repository, ref, reader);
 	if (next.status === "available") return requireUpstream(next.sha === sha, "conflict");
-	if (next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
+	if (next.held || next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
 	requireUpstream(sha === null && next.reason === "missing", "conflict");
 }
 async function recheck(repository, observed, reader) {
@@ -24521,16 +24522,18 @@ async function releasedTags(repository, tags, reader) {
 * The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
 * between versions, and for the target side's notes, where a tag known to have one is preferred.
 * With one version the first tag is proved before any release is read, so a refused release can't
-* cost the version.
+* cost the version. `keep` is how many requests to keep from then on, or null for a side whose notes
+* aren't used.
 */
-async function chooseTag(repository, candidates, sha, isTarget, reader) {
+async function chooseTag(repository, candidates, sha, keep, reader) {
 	const several = new Set(candidates.map((t) => t.version)).size > 1;
 	const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
 	await proveTag(repository, first.tag, sha, reader);
-	if (!isTarget && !several) return {
+	if (keep === null && !several) return {
 		...first,
 		release: null
 	};
+	if (keep !== null) reader.hold?.(keep);
 	const release = await readTagRelease(repository, first.tag, reader);
 	if (release.kind === "published") return {
 		...first,
@@ -24580,12 +24583,12 @@ function mappingProof(repository, chosen) {
 function targetSide(change) {
 	return change.to ? "head" : "base";
 }
-async function mapping(instance, side, observed, isTarget, reader) {
+async function mapping(instance, side, observed, keep, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
 	const tags = await versionTags(repository, observed.sha, reader);
 	requireUpstream(tags.length > 0, "missing");
-	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
+	const chosen = await chooseTag(repository, tags, observed.sha, keep, reader);
 	const { url, title, matched, note } = mappingProof(repository, chosen);
 	return {
 		draft: {
@@ -24610,11 +24613,11 @@ async function mapping(instance, side, observed, isTarget, reader) {
 				}
 			}
 		},
-		release: isTarget ? chosen.release : null
+		release: keep === null ? null : chosen.release
 	};
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
-function retainTargetRelease(side, { draft, release }, research, reader) {
+function retainTargetRelease(side, { draft, release }, research, attempts) {
 	if (release === null) return;
 	try {
 		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
@@ -24630,10 +24633,9 @@ function retainTargetRelease(side, { draft, release }, research, reader) {
 		});
 		research.status = "available";
 		research.reasons = [];
-		reader.hold?.(0);
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
-		research.attempts.push({
+		attempts.push({
 			side,
 			stage: "release",
 			target: draft.action + "@" + draft.tag,
@@ -24651,9 +24653,9 @@ function retainTargetRelease(side, { draft, release }, research, reader) {
 function discardMapping(mappings, side) {
 	for (let i = mappings.length - 1; i >= 0; i--) if (mappings[i].side === side) mappings.splice(i, 1);
 }
-function recheckFailure(research, side, target, error) {
+function recheckFailure(attempts, side, target, error) {
 	const reason = upstreamFailureReason(error);
-	research.attempts.push({
+	attempts.push({
 		side,
 		stage: "mapping",
 		target,
@@ -24677,17 +24679,18 @@ function invalidateComparison(research, reason) {
 async function mappingTagsStable(repository, side, mappings, reader) {
 	for (const proof of mappings.filter((m) => m.side === side)) await recheckRef(repository, "tags/" + proof.tag, proof.sha, reader);
 }
-async function finalMappingCheck(change, side, mappings, research, reader) {
-	const instance = side === "base" ? change.from : change.to;
-	if (!instance) return;
-	const repository = instance.action.split("/").slice(0, 2).join("/");
-	const requiredSide = side === targetSide(change);
+/** The repository an Action's reference names, without the path of a subpath action. */
+function repositoryOf(instance) {
+	return instance.action.split("/").slice(0, 2).join("/");
+}
+async function finalMappingCheck(state, side, instance, attempts) {
+	const { change, mappings, research, reader } = state;
 	try {
-		await mappingTagsStable(repository, side, mappings, reader);
+		await mappingTagsStable(repositoryOf(instance), side, mappings, reader);
 	} catch (error) {
 		discardMapping(mappings, side);
-		const reason = recheckFailure(research, side, "Final release tag recheck: " + instance.ref, error);
-		if (!requiredSide) return;
+		const reason = recheckFailure(attempts, side, "Final release tag recheck: " + instance.ref, error);
+		if (side !== targetSide(change)) return;
 		research.sources = research.sources.filter((doc) => doc.kind !== "release");
 		if (!research.sources.length) {
 			research.status = "unavailable";
@@ -24695,137 +24698,177 @@ async function finalMappingCheck(change, side, mappings, research, reader) {
 		}
 	}
 }
-async function finalRefChecks(change, observed, mappings, research, reader) {
-	for (const [side, value] of observed) {
-		const instance = side === "base" ? change.from : change.to;
-		if (!instance) continue;
-		const repository = instance.action.split("/").slice(0, 2).join("/");
-		const requiredSide = side === targetSide(change);
-		try {
-			await recheck(repository, value, reader);
-		} catch (error) {
-			observed.delete(side);
-			discardMapping(mappings, side);
-			const reason = recheckFailure(research, side, "Final inventory ref recheck: " + instance.ref, error);
-			if (requiredSide) {
-				research.sources = [];
-				research.status = "unavailable";
-				research.reasons = [reason];
-			} else invalidateComparison(research, reason);
-			continue;
-		}
-		await finalMappingCheck(change, side, mappings, research, reader);
+/** Reads a side's ref again, and the tag of its version; what no longer holds is dropped. */
+async function finalRefCheck(state, side, attempts) {
+	const { change, observed, mappings, research, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	const value = observed.get(side);
+	if (!instance || !value) return;
+	try {
+		await recheck(repositoryOf(instance), value, reader);
+	} catch (error) {
+		observed.delete(side);
+		discardMapping(mappings, side);
+		const reason = recheckFailure(attempts, side, "Final inventory ref recheck: " + instance.ref, error);
+		if (side === targetSide(change)) {
+			research.sources = [];
+			research.status = "unavailable";
+			research.reasons = [reason];
+		} else if (attempts === state.attempts.recompared) invalidateComparison(research, reason);
+		return;
 	}
+	await finalMappingCheck(state, side, instance, attempts);
 }
-/** Both sides' commits, when an exact comparison between them is possible. */
-function comparableRefs(change, observed) {
-	const from = observed.get("base"), to = observed.get("head");
-	return from && to && change.from && change.to && change.from.action === change.to.action ? {
-		from,
-		to,
-		base: change.from,
-		head: change.to
-	} : null;
-}
-async function compareActionFallback(change, observed, mappings, research, reader) {
-	const refs = comparableRefs(change, observed);
-	if (research.status !== "available" && refs) {
-		const repository = refs.head.action.split("/").slice(0, 2).join("/");
-		const compared = await collectExactComparison(repository, {
-			sha: refs.from.sha,
-			value: refs.base.ref
-		}, {
-			sha: refs.to.sha,
-			value: refs.head.ref
-		}, reader);
-		research.sources.push(...compared.sources);
-		research.attempts.push(...compared.attempts);
-		research.status = compared.status;
-		research.reasons = compared.reasons;
-		await finalRefChecks(change, observed, mappings, research, reader);
+/** Reads the commit a side's ref names, once. */
+async function observeSide(state, side) {
+	const { change, observed, unobserved, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance || observed.has(side) || unobserved.has(side)) return;
+	try {
+		const repository = repositoryOf(instance);
+		await publicRepository(repository, reader);
+		observed.set(side, await observeRef(repository, instance, reader));
+	} catch (error) {
+		unobserved.set(side, error);
 	}
 }
 /**
-* The commit each side's ref names, the proposed side's first; `refOf` throws why a side's couldn't
-* be read.
+* Finds the version a side's ref stands for, and the target's notes. `keep` is how many requests to
+* keep once the version is proved, or null for a side whose notes aren't used.
 */
-async function observeSides(change, reader) {
-	const observed = /* @__PURE__ */ new Map();
-	const unobserved = /* @__PURE__ */ new Map();
-	for (const [side, instance] of [["head", change.to], ["base", change.from]]) {
-		if (!instance) continue;
-		try {
-			const repository = instance.action.split("/").slice(0, 2).join("/");
-			await publicRepository(repository, reader);
-			observed.set(side, await observeRef(repository, instance, reader));
-		} catch (error) {
-			unobserved.set(side, error);
-		}
-	}
-	const refOf = (side) => {
+async function mapSide(state, side, keep) {
+	const { change, observed, unobserved, mappings, research, sideErrors, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance) return;
+	const attempts = state.attempts[side];
+	const target = instance.action + "@" + instance.ref;
+	try {
 		const ref = observed.get(side);
 		if (!ref) throw unobserved.get(side);
-		return ref;
-	};
-	return {
-		observed,
-		refOf
-	};
+		const mapped = await mapping(instance, side, ref, keep, reader);
+		const { url, range } = mapped.draft.document;
+		mappings.push(mapped.draft);
+		attempts.push({
+			side,
+			stage: "mapping",
+			target,
+			url,
+			outcome: "available",
+			reasons: [],
+			range
+		});
+		const notesFailure = retainTargetRelease(side, mapped, research, attempts);
+		if (notesFailure) sideErrors.push(notesFailure);
+	} catch (error) {
+		const reason = upstreamFailureReason(error);
+		sideErrors.push(reason);
+		attempts.push({
+			side,
+			stage: "mapping",
+			target,
+			url: null,
+			outcome: reason === "unsupported" ? "skipped" : "unavailable",
+			reasons: [reason],
+			range: null
+		});
+	}
+}
+/**
+* How many requests the comparison and the old ref it needs can take. None when there is no
+* comparison to make.
+*/
+function comparisonRequests({ from, to }) {
+	if (!from || !to || from.action !== to.action) return 0;
+	return 1 + (from.refKind === "sha" ? 1 : 3);
+}
+/** Compares the two refs' exact commits. An old ref that can't be read is recorded instead. */
+async function compareSides(state) {
+	const { change, observed, unobserved, research, attempts, reader } = state;
+	const { from, to } = change;
+	if (!from || !to || !observed.has("head")) return;
+	reader.hold?.(1);
+	await observeSide(state, "base");
+	reader.hold?.(0);
+	if (unobserved.has("base")) return mapSide(state, "base", null);
+	const compared = await collectExactComparison(repositoryOf(to), {
+		sha: observed.get("base").sha,
+		value: from.ref
+	}, {
+		sha: observed.get("head").sha,
+		value: to.ref
+	}, reader);
+	research.sources.push(...compared.sources);
+	attempts.compared.push(...compared.attempts);
+	research.status = compared.status;
+	research.reasons = compared.reasons;
+	await finalRefCheck(state, "head", attempts.recompared);
+	await finalRefCheck(state, "base", attempts.recompared);
+}
+/**
+* The proposed ref, its version and its notes, and without notes the comparison. The vulnerability
+* and malware lookups require the version, so nothing is kept from it; its notes could then use the
+* requests the comparison needs, so those are kept until the notes are found.
+*/
+async function requiredLookups(state) {
+	const { change, research, attempts, reader } = state;
+	const side = targetSide(change);
+	const keep = comparisonRequests(change);
+	try {
+		await observeSide(state, side);
+		await mapSide(state, side, keep);
+		if (research.status === "available") reader.hold?.(0);
+		await finalRefCheck(state, side, attempts.rechecked);
+		if (keep && research.status !== "available") await compareSides(state);
+	} finally {
+		reader.hold?.(0);
+	}
+}
+/** The old version, which only tells whether an update introduces or resolves an advisory. */
+async function oldVersionLookup(state) {
+	await observeSide(state, "base");
+	await mapSide(state, "base", null);
+	await finalRefCheck(state, "base", state.attempts.rechecked);
+}
+/** Whether the old version is still to be looked up: not when its ref is known to be unusable. */
+function oldVersionDue({ change, unobserved, attempts }) {
+	const moved = attempts.recompared.some((a) => a.side === "base");
+	return !!change.from && !!change.to && !unobserved.has("base") && !moved;
 }
 async function collectActionResearch(change, reader) {
-	const mappings = [], attempts = [];
 	const research = {
 		status: "unavailable",
 		sources: [],
-		attempts,
+		attempts: [],
 		reasons: ["unsupported"]
 	};
 	if (change.ecosystem !== "actions") return {
 		research,
-		mappings
+		mappings: []
 	};
-	const sideErrors = [];
-	const { observed, refOf } = await observeSides(change, reader);
-	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
-	for (const side of ["head", "base"]) {
-		const instance = side === "base" ? change.from : change.to;
-		if (!instance) continue;
-		try {
-			const isTarget = side === targetSide(change);
-			const mapped = await mapping(instance, side, refOf(side), isTarget, reader);
-			mappings.push(mapped.draft);
-			attempts.push({
-				side,
-				stage: "mapping",
-				target: instance.action + "@" + instance.ref,
-				url: mapped.draft.document.url,
-				outcome: "available",
-				reasons: [],
-				range: mapped.draft.document.range
-			});
-			const notesFailure = retainTargetRelease(side, mapped, research, reader);
-			if (notesFailure) sideErrors.push(notesFailure);
-		} catch (error) {
-			const reason = upstreamFailureReason(error);
-			sideErrors.push(reason);
-			attempts.push({
-				side,
-				stage: "mapping",
-				target: instance.action + "@" + instance.ref,
-				url: null,
-				outcome: reason === "unsupported" ? "skipped" : "unavailable",
-				reasons: [reason],
-				range: null
-			});
-		}
-	}
-	reader.hold?.(0);
-	await finalRefChecks(change, observed, mappings, research, reader);
-	await compareActionFallback(change, observed, mappings, research, reader);
-	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])];
+	const attempts = {
+		head: [],
+		base: [],
+		rechecked: [],
+		compared: [],
+		recompared: []
+	};
+	const state = {
+		change,
+		reader,
+		observed: /* @__PURE__ */ new Map(),
+		unobserved: /* @__PURE__ */ new Map(),
+		mappings: [],
+		research,
+		sideErrors: [],
+		attempts
+	};
+	await requiredLookups(state);
+	if (oldVersionDue(state)) await oldVersionLookup(state);
+	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...state.sideErrors])];
+	research.attempts = Object.values(attempts).flat();
 	return {
 		research,
-		mappings
+		mappings: state.mappings
 	};
 }
 

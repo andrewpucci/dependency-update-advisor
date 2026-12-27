@@ -1568,9 +1568,10 @@ six Actions tried below, alone and as a group.
    malformed, the version is unknown, with that reason. A repeated tag name is
    `conflict`. If the first page's `last` link names more pages than the
    requests left can cover, no further page is read and the reason is `budget`.
-   The requests left don't include the one kept for the comparison, and the list
-   must leave one for the exact read in rule 4. A page this run already holds
-   costs nothing.
+   The list must leave one for the exact read in rule 4. Nothing is kept for the
+   comparison while the proposed side's list is read ([Required Lookups First
+   Amendment](#required-lookups-first-amendment) rule 3). A page this run already
+   holds costs nothing.
 
    A `last` link is checked like `next`: one that can't be read, or that names
    another list, is `conflict`. Without one, pages are read until there is no
@@ -1606,10 +1607,12 @@ six Actions tried below, alone and as a group.
    maintainer approved this paragraph on 2026-12-25, after the review of
    [#613](https://github.com/andrewpucci/dependency-update-advisor/pull/613).
 
-   The rechecks change in two ways. Refs are rechecked once both sides' versions
-   have been looked up, and again after a comparison, instead of after each
-   lookup as well. And if the reader has stopped, or GitHub is refusing requests,
-   a recheck of a ref this run already read uses that earlier answer. Today the
+   The rechecks change in two ways. Each side's refs are rechecked once its
+   version has been looked up, and those a comparison used again after it
+   ([Required Lookups First Amendment](#required-lookups-first-amendment) rule
+   9). And if the reader has stopped, GitHub is refusing requests, or the
+   requests left are kept for the comparison, a recheck of a ref this run already
+   read uses that earlier answer. Today the
    refusal counts as a moved tag and discards a proven version. Within a run the
    run's cache answers the rechecks, so they don't notice a tag that moves during
    the run.
@@ -1639,7 +1642,8 @@ six Actions tried below, alone and as a group.
    [#613](https://github.com/andrewpucci/dependency-update-advisor/pull/613).
 
 7. **Find the proposed version first.** The vulnerability and malware checks
-   require it. The old side uses the requests that are left.
+   require it. Its notes come next, then the comparison when there are none. The
+   old side uses the requests that are left.
 
 Subpath actions and reusable workflows keep today's rule: the repository's root
 versions don't name them.
@@ -1723,8 +1727,9 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
   another list gives `conflict`.
 - A rate limit, a timeout, and a spent budget on the exact read each keep their
   own reason, on the mapping and on the vulnerability gap.
-- A proven version survives a rate-limited release read, a rate-limited
-  comparison, and a comparison that uses the last request. Each fails if the
+- A proven version survives a rate-limited release read. The proposed version
+  also survives a rate-limited comparison and one that uses the last request; the
+  old version is looked up after them. Each fails if the
   final recheck treats a refused read as a moved tag. A recheck that is answered
   with another commit still discards the version.
 - Each case in rule 3 has a fixture, including a floating `v3` beside `v3.5.0`,
