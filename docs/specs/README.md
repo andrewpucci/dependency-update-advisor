@@ -447,6 +447,10 @@ By convention, specs are value-free: they cite a register entry as
   supporting contract for `parity-cutover`; [baseline handoff](../../tests/parity/README.md).
 - [Local tooling](SPEC-local-tooling.md) — implemented on `main` for B2 #3
   in `shared-review`; [verification evidence](https://github.com/andrewpucci/dependency-update-advisor/issues/3).
+  A [Markdown linter replacement amendment](SPEC-local-tooling.md#markdown-linter-replacement-amendment)
+  ([#87](https://github.com/andrewpucci/dependency-update-advisor/issues/87))
+  that swaps `markdownlint-cli` for `rumdl` is approved for execution,
+  2026-12-27.
 - [CI enforcement](SPEC-ci-enforcement.md) — implemented on `main` for B3 #4
   in `shared-review`; [verification evidence](https://github.com/andrewpucci/dependency-update-advisor/issues/37).
 - [Action package](SPEC-action-package.md) — supporting contract for A1 #24
