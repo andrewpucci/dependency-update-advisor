@@ -1389,7 +1389,7 @@ test('limits.analysis.maxConcurrentCalls below its default: no more calls are in
 // Rejected-reply retry (#621): a rejected batch is sent once more after all other work.
 type RetryInput = Awaited<ReturnType<typeof inventoryOf>>;
 type Call = { first: number; size: number; attempt: number };
-/** `ok`, `length`, `unbound`, `mismatched`, `unsent`, `throw`, or a category M1 failed with. */
+/** `ok`, `length`, `unbound`, `unbound-schema`, `mismatched`, `unsent`, `throw`, or a category M1 failed with. */
 type Script = (call: Call) => string;
 const REJECTED = ['json', 'schema', 'reference', 'policy'];
 
@@ -1397,6 +1397,8 @@ async function scriptedReply(step: string, batch: Batch, options: Parameters<Ana
   if (step === 'throw') throw new Error('transport');
   if (step === 'length') return answered(batch, options, truncatedReply());
   if (step === 'unsent') return analyzeMistralBatch(batch, { deadlineMs: 700_000 });
+  // A category worth a retry, on a result that belongs to another batch.
+  if (step === 'unbound-schema') return { ...failed(batch, 'schema'), batchId: 'other-batch' };
   if (!['ok', 'unbound', 'mismatched'].includes(step)) return failed(batch, step);
   const result = await answered(batch, options);
   if (result.kind !== 'validated') throw new Error('fixture failed');
@@ -1534,6 +1536,7 @@ test.each([
   'unlisted',
   'throw',
   'unbound',
+  'unbound-schema',
   'mismatched',
   'unsent',
 ])('retries a first call that ended as %s only when its content was rejected', async (step) => {
