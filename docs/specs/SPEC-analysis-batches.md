@@ -379,4 +379,276 @@ M2 does not establish live provider behavior, current-head publication,
 workflow credential wiring, packaging, adoption, parity, or cutover. The old
 reviewer remains active until those separate gates pass.
 
+## Rejected Reply Retry Amendment
+
+**Status: draft, 2026-12-26. Not approved, and nothing in it is implemented.**
+It changes approved text here, in the parent
+[provider contract](SPEC-analysis-providers.md), in M1, in W2 and in G1, so
+each change listed under
+[Retry supersession](#retry-supersession) needs the maintainer's yes. Effort
+tier: L. It supports the success case of
+[#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288).
+
+### Retry problem and evidence
+
+A review succeeds only when every unit is assessed. A reply that breaks one
+validation rule in one row loses its whole batch, and a rejected batch is
+final. So one bad row fails the review, however many other replies were valid.
+
+Observed:
+
+- **#579, 2026-12-26, `6d90fa71`.** Two local no-write runs of 131 updates made
+  17 calls each. The first left 8 consecutive updates unassessed and ended as
+  `failure`. That fits one rejected reply; its category was not recorded. The
+  second accepted all 17 replies and ended as `success`.
+- **#413 remeasure, `9998827`.** 1 of 14 replies was rejected as `reference`,
+  on another PR's input. In one row, two citations named the wrong `side` of an
+  upstream source. The other 7 rows had no failure
+  ([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
+- **Replies vary at `temperature: 0`.** Before the #413 prompt change, three
+  fresh runs on the same input left 8, 24 and 32 units unresolved.
+
+These runs are too few, and their inputs too different, to give a rejection
+rate.
+
+Inferred, not measured: a second reply to the same request is often valid. The
+evidence shows that whole runs differ, not that one rejected request succeeds
+when it is sent again. For scale only: if 1 reply in 34 were rejected, each
+independently, a run of 17 calls would lose a batch about 40% of the time, and
+about 1.5% of the time with one retry.
+
+### Retry options compared
+
+| Option                                | Can the review still succeed?                              | Extra calls                                            | Time                                         | Fail-secure coverage                                                                                       |
+| ------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Retry the batch once (proposed)**   | Yes, if the second reply is valid                          | 1 per rejected batch, inside `limit:analysis.maxCalls` | About one wave for one or two rejections     | Same checks on every accepted reply. Units stay `rejected` if the retry fails                              |
+| Keep valid rows, reject invalid units | No. The invalid unit is still unassessed                   | None                                                   | None                                         | Weaker: M1 would return part of a reply that failed validation, against its identity and references item 1 |
+| Keep valid rows, retry invalid units  | Yes, if the second reply is valid                          | 1 smaller call per rejected batch                      | About one wave                               | Same weakening of M1, and more code in the validator                                                       |
+| Split the batch and retry             | Yes, if both halves are valid                              | 2 per rejected batch, more if halves split again       | One wave for one rejection, more for several | Same checks. If a half fails, fewer units are lost                                                         |
+| Leave as is                           | Only if a person reruns CI, which repeats the whole review | None in the run; a rerun repeats every call            | None                                         | Unchanged                                                                                                  |
+
+Splitting helps when a batch is too large, which is the truncation case. A
+wrong citation belongs to a row, and halving the batch leaves the same rows to
+get right, at twice the calls. Keeping valid rows makes a failed review more
+useful, but cannot make it succeed.
+
+### Retry decisions
+
+1. **What is retried.** M2 sends a batch once more when its call was
+   dispatched and M1 returned `failed`, bound to that batch, with category
+   `json`, `schema`, `reference` or `policy`. These mean that a complete reply
+   had wrong content. Nothing else is retried:
+   - `envelope`, which includes `model_length` and refusals;
+   - transport, HTTP, media type, response size, encoding, deadline and
+     cancellation failures;
+   - truncation, which keeps its split rule; and
+   - a result not bound to its batch, or one whose units M2 finds mismatched,
+     although both are recorded as `reference`. They mean a defect in this
+     code, not a bad reply.
+2. **Once.** A batch is retried at most once, and a retry is never split or
+   retried. A rejected child of a truncation split is its own batch and may be
+   retried once. No unit is in more than one retry.
+3. **Same request.** The retry prepares the same units again and sends the same
+   request, with the same `batchId`. It carries no part of the first reply and
+   no validation message, so no model text enters a prompt. M1 still makes one
+   request per invocation and rejects a reply whole.
+4. **After all other work.** Retries start only when the queue of first
+   attempts and split children is empty and every call has settled. They run
+   in inventory order, in waves under `limit:analysis.maxConcurrentCalls`. So a
+   retry never takes a call or time from a unit that has had no attempt, and
+   the first pass sends exactly the calls it sends today. The cost is that a
+   retry does not use a free slot in the last first-pass wave.
+5. **Same limits.** Retries count against `limit:analysis.maxCalls` and stop at
+   the analysis deadline and on cancellation, like any call. No limit value
+   changes and none is added.
+   `limit:analysis.maxCallsMax` keeps its value and formula; its basis becomes
+   the most calls a run's first pass can need. A run that uses the cap in its
+   first pass makes no retry.
+6. **Only success changes a record.** If M1 validates the retry, its units
+   become `assessed` with that reply's assessments. In every other case,
+   including a retry that is never sent, the units keep their first record:
+   `rejected`, attempted, with the first category and `batchId`. A retry that
+   times out does not turn `rejected` into `unavailable`, and one stopped by
+   the call cap does not become `call_budget`.
+7. **Fail-secure.** The retry adds a second chance to reply, not a second
+   standard. Every accepted reply passes the unchanged M1 validator, and
+   deterministic findings, holds, ceilings and evidence gaps still come from
+   T5 and C3. A unit with no validated reply still makes the review fail.
+   A valid verdict is never retried, so the run cannot ask again for a
+   better one.
+
+   One effect needs a decision. A `policy` rejection covers a verdict above
+   the ceiling, follow-ups or blockers that don't match the verdict, and a
+   `do_not_merge` with no effective hold. In the last case the retry may return
+   `merge`, and the review may succeed where it fails today. M1 already says
+   that a model cannot create a blocker, so no authorized signal is lost, but
+   the disagreement is then visible only in the diagnostics below. See
+   [Retry open questions](#retry-open-questions).
+
+### Retry cost and time
+
+- **#579.** One rejected reply makes 18 calls instead of 17. The first pass
+  takes 9 waves, about 48 to 55 s each in the runs behind
+  [K2](SPEC-limit-register.md#k2-the-call-cap-stays), and analysis can run to
+  about 808 s after the job starts. One more wave fits.
+- **Largest default PR.** `limit:packet.changes` units need 20 calls with no
+  split, which leaves 12 for splits and then retries.
+- **Every reply rejected.** Calls at most double, and never pass
+  `limit:analysis.maxCalls`. For #579 that is 32 calls instead of 17. A model
+  that never follows the contract costs this on every review.
+- **Slow evidence.** When evidence uses its whole deadline, a large PR may have
+  no time left. The retry is then not sent, or is cut at the deadline, and the
+  review fails as it does today. A retry cut this way is still paid for.
+
+### Rejection diagnostics
+
+Today neither the log nor the comment names the category of a rejected batch
+when other batches succeed. M2 returns `failureCategories`, but
+`src/assessment.ts` drops it. It would also miss a rejection that a retry
+fixed, because the record then has no category.
+
+1. M2's diagnostics add `callOutcomes`: one literal per entry of
+   `callDurationsMs`, in the same order. It is `validated`, or the category M2
+   settled the call with, from the closed list in
+   [W2 Amendment 4](SPEC-review-orchestration.md#diagnostic-amendment-4-fixed-model-unavailable-reason)
+   (`length` for a truncated call), or `unknown` for anything else.
+2. M2's diagnostics add `retryCalls`: how many dispatched calls were retries.
+   By decision 4 these are always the last entries.
+3. `analysisTiming` carries both to the trace and the log line. The timing
+   segment gains `, <n> retry` or `, <n> retries` when there were any, then
+   `, not accepted: <category> <count>` when any call was not `validated`, with
+   categories in alphabetical order, separated by commas. A run with neither
+   keeps today's line exactly.
+
+   ```text
+   dependabot-review: published complete; analysis 3 calls (51144, 37441, 42310 ms), max split depth 0, 1 retry, not accepted: reference 1; status success.
+   ```
+
+4. Neither field reaches the comment, the status or `ReviewHandoff`, and
+   neither changes an outcome. They hold fixed literals and integers only.
+
+A category narrows the cause but does not name the broken rule: `reference`
+covers unit, member, source, side, category and context checks. #413 needed
+field paths to find its cause.
+
+### Retry supersession
+
+If approved and implemented, this amendment changes:
+
+- **[Provider contract](SPEC-analysis-providers.md) requirement 6:** "Malformed
+  JSON, schema violations, ... do not trigger a model retry" keeps transport,
+  HTTP and timeout failures, and allows one retry of a reply rejected for its
+  content.
+- **This spec:**
+  - item 5, "No other dispatched failure causes a retry or split", and its
+    list entries for malformed replies and validation failures;
+  - item 11's field list, which gains `callOutcomes` and `retryCalls`;
+  - the state mapping row for `json`, `schema`, `reference` and `policy`, which
+    applies after the retry; `envelope` is unchanged;
+  - the test bullet that says malformed and schema failures never retry;
+  - "Never: retry ordinary failures", which gains this one exception; and
+  - item 4 of the timing diagnostics contract, "Both fields are integers only",
+    which still describes its own two fields.
+- **[M1](SPEC-mistral-transport.md):** the handoff row for output validation,
+  which points to this retry. Its Transport item 4, whole-batch rejection and
+  validator do not change.
+- **[W2 Amendment 5](SPEC-review-orchestration.md#diagnostic-amendment-5-assessment-failure-reason-and-analysis-timing):**
+  item 2's `analysisTiming` fields; item 3's "copies only the integer fields",
+  which becomes the integers and the closed literals; item 4's line forms; and
+  item 5, whose bound on the line covers the new literals.
+- **[G1](SPEC-review-publication.md) requirement 14:** `<analysis timing>` has
+  the new form. The line table does not change.
+- **Limit register:** the descriptions of `limit:analysis.maxCalls` and
+  `limit:analysis.maxCallsMax`, and the budget guide generated from them.
+
+### Retry success criteria
+
+Each check runs offline with scripted replies, is written first, and is shown
+failing on the prior code or a named mutation. Those marked M1 go through the
+real M1 validator with an injected `fetch`.
+
+1. **Recovery (M1).** In a run of several batches, one reply has one row with
+   an upstream citation on the wrong side, and the second reply to that batch
+   is valid. Every unit is `assessed`, each unit has one record in inventory
+   order, one extra call is made, and the assessment outcome is `complete`.
+2. **Same request (M1).** The two request bodies for the retried batch are
+   byte-identical, and a sentinel in the first reply appears in no later
+   request, result or diagnostic.
+3. **Categories.** Each of `json`, `schema`, `reference` and `policy` causes
+   exactly one retry. Each other attempted category causes none, and neither do
+   an unbound result nor a validated result with mismatched units.
+4. **Once.** A batch rejected twice makes two calls and keeps its first
+   category, also when the second category differs. A rejected child of a
+   truncation split is retried once.
+5. **First record stands.** A retry that ends in transport failure, HTTP
+   failure, `length`, deadline or cancellation leaves the first record
+   unchanged, and `length` causes no split.
+6. **First pass unchanged.** For the same scripted replies, the first-pass
+   calls and their order equal those of the prior code, including a truncation
+   in the same wave as a rejection. No retry starts before the last
+   first-pass call settles.
+7. **Limits.** With no call left after the first pass, or the deadline passed,
+   or the run cancelled, no retry is sent and the units stay `rejected` with
+   their first category. With one call left and two rejected batches, only the
+   first in inventory order is retried. Retries never exceed
+   `limit:analysis.maxConcurrentCalls`.
+8. **Fail-secure.** For any scripted first and second replies, a unit is
+   `assessed` only if a validated reply contains it, and every other unit has
+   the record the prior code gives it. A verified hold survives a retry that
+   returns a valid reply without it. A run with one batch rejected twice is
+   not `complete`.
+9. **Order.** Completion order within a wave changes neither the retries sent
+   nor the final records.
+10. **Diagnostics.** `callOutcomes`, `callDurationsMs` and `callsDispatched`
+    have equal lengths. A recovered run reports the rejected call's category
+    and `retryCalls` 1. The printed line matches the form above for no failure,
+    one retry, two retries and mixed categories; a category outside the closed
+    list prints as `unknown`; and the shipped bundle prints the new form.
+    Comment, status and `ReviewHandoff` are unchanged by the fields.
+
+Named mutations that must each fail a check: retrying `envelope` or an HTTP
+category; retrying an unbound result; retrying twice; splitting a truncated
+retry; putting a retry in the first-pass queue; recording an unsent retry as
+`call_budget`; replacing the first record with the retry's failure; adding the
+validation category to the retry request; not counting retries against the call
+cap; dropping the rejected call from `callOutcomes`; and printing an unlisted
+category.
+
+The commands are those in [Testing and acceptance](#testing-and-acceptance),
+plus `npm run check:limits` and `npm run build`. These checks do not show how
+often a live retry succeeds. The next approved live run records that through
+the log line.
+
+### Retry boundaries
+
+- **Always:** validate every reply with the unchanged validator; keep a unit
+  `rejected` unless a validated reply contains it; run retries last.
+- **Ask first:** retry another category; allow a second retry; change the
+  request on a retry; add a limit or change one; show these diagnostics in the
+  comment or status; make a paid run.
+- **Never:** accept part of a rejected reply; send a reply or a validation
+  message back to the model; retry a validated verdict; or log model text,
+  aliases, field values or URLs.
+
+### Retry out of scope
+
+- Changing the prompt or a validation rule to make rejections rarer.
+- The recovery text in the comment for units that stay `rejected`.
+- Retrying transport, rate-limit or server failures.
+
+### Retry open questions
+
+1. **Retry `policy` rejections?** Best guess: yes. A reply with follow-ups on a
+   `merge` verdict is a formatting slip that a second reply can fix. The
+   alternative excludes the whole category, so a model's unauthorized
+   `do_not_merge` always fails the review. No recorded rejection was `policy`.
+2. **Cap retries below the call cap?** Best guess: no.
+   `limit:analysis.maxCalls` already bounds the cost, and a new limit needs a
+   register entry and a basis that two runs cannot give. A cap would save money
+   only when many replies are rejected.
+3. **Name the broken rule as well as the category?** Best guess: not now. A
+   fixed literal per validator check, such as `reference-side`, would have
+   explained the #413 rejection, but it changes M1's result type and every
+   check. Add it if `reference` rejections continue.
+
 [a4-309]: SPEC-review-orchestration.md#diagnostic-amendment-4-fixed-model-unavailable-reason

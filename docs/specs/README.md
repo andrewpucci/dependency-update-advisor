@@ -202,6 +202,8 @@ By convention, specs are value-free: they cite a register entry as
   [W2 Amendment 5](SPEC-review-orchestration.md#diagnostic-amendment-5-assessment-failure-reason-and-analysis-timing)
   (#334, #337) is implemented and merged in PR #345, which prints the values
   on the no-write rehearsal line and trace.
+  A [rejected reply retry amendment](SPEC-analysis-batches.md#rejected-reply-retry-amendment)
+  is a draft, 2026-12-26, and awaits approval.
 - [Mistral transport and single-batch validation](SPEC-mistral-transport.md) —
   approved for execution for M1 #21 in `analysis-providers`, 2026-11-07,
   after the user's edits, plan review, and `as-build auto`.
