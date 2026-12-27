@@ -1795,13 +1795,15 @@ Checked 2026-12-24 and 2026-12-25 against public GitHub, with nothing published.
 
 ## Required Lookups First Amendment
 
-**Status: approved for planning, 2026-12-27.** Scoped to
+**Status: approved for execution, 2026-12-27.** Scoped to
 [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
 Effort tier: L. The maintainer approved it with all four
-[decisions](#required-first-decisions-for-approval) as recommended, after one
-fresh-context review whose findings are applied here. The text revised after
-that review hasn't had an independent review. Plan and execution approval remain
-separate gates.
+[decisions](#required-first-decisions-for-approval) as recommended, after a
+fresh-context review whose findings are applied here, and approved the
+implementation plan the same day. A second fresh-context review, of the revised
+text, then led to changes in rules 1, 3, 5, 6, 8, and 9 and in the success
+criteria, which the maintainer approved before any code. The maintainer then
+approved execution the same day.
 
 It changes the order of the upstream stage's lookups. It adds no limit,
 endpoint, or packet field, and changes no limit value.
@@ -1831,12 +1833,12 @@ although GitHub would have answered. Rerunning doesn't help.
    the Actions first and then the packages, each in that order, because an old
    version costs few requests and can decide a policy rule.
 
-   | Change              | Required                                                                                                     | Optional                                     |
-   | ------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-   | npm or uv update    | Target release, then the comparison when it is needed                                                        | In-range releases, changelog                 |
-   | npm or uv, one side | Target release                                                                                               | Changelog                                    |
-   | Action update       | The proposed ref, its version, and its notes. Without usable notes, also the old ref and then the comparison | The old ref if not yet read, the old version |
-   | Action, one side    | That side's ref, version, and notes                                                                          | None                                         |
+   | Change              | Required                                                                                                                                 | Optional                                     |
+   | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+   | npm or uv update    | Target release, then the comparison when it is needed                                                                                    | In-range releases, changelog                 |
+   | npm or uv, one side | Target release                                                                                                                           | Changelog                                    |
+   | Action update       | The proposed ref, its version, and its notes. Without usable notes, if the two can be compared, also the old ref and then the comparison | The old ref if not yet read, the old version |
+   | Action, one side    | That side's ref, version, and notes                                                                                                      | None                                         |
 
    A removal's one side is the version being removed.
 
@@ -1844,12 +1846,14 @@ although GitHub would have answered. Rerunning doesn't help.
    covers every limit the changes share, not only requests: pages, bytes, JSON
    entries, work, time, attempts, retained bytes, and room in the packet. It
    also covers a GitHub rate limit that an optional lookup runs into.
-3. **Requests kept for a comparison.** The proposed side is now read before the
-   old ref, so its tag list could use what the comparison needs. Until the notes
+3. **Requests kept for a comparison.** The proposed version comes first: nothing
+   is kept while its ref, the tag list, and its tag are read. The notes are read
+   next and could use what the comparison needs. So from then until the notes
    are found, the reader keeps one request for the comparison and those for the
    old ref: one for a commit, or three for a tag or branch (the tag, one
-   annotated tag object, and the branch of the same name). Without a comparison
-   to make, it keeps none.
+   annotated tag object, and the branch of the same name). If fewer than that
+   are left, it keeps none. Each is released when the lookup it is kept for
+   starts. Without a comparison to make, it keeps none.
 4. **A stop in the required pass.** Changes keep the evidence they would keep
    today, less any optional context. No optional lookup starts for any change.
    Whether every change was decided is worked out as today. A stop while
@@ -1857,18 +1861,23 @@ although GitHub would have answered. Rerunning doesn't help.
 5. **A stop in the optional pass.** Every change keeps what its required lookups
    found: evidence, disposition, version, and identity proofs. The stop is
    reported as one that came after every change was decided, so it doesn't block
-   success by itself.
+   success by itself. The research stage, which marks changes a stopped stage
+   didn't reach, leaves every change as the upstream stage returned it.
+   Otherwise a package missing from its registry would have its reason replaced
+   by the stop's.
 6. **Recording optional stages a stop prevented.** This applies to a change
    whose required lookups had started, for each optional stage that was due and
    hadn't begun when the reader stopped. It gets one `skipped` attempt with the
    stop's reason, and the change's evidence reasons don't change. Adding
-   `budget` there would turn "rerun CI later" into "check manually" for a change
-   that failed on a timeout.
+   `budget` there would turn "rerun CI later" into "check manually" for an
+   Action whose only reason is a timeout.
    - A stage that had begun records what it does today. The changelog of a
      change whose in-range stage stopped hadn't begun.
    - Changes the required pass never reached have no attempts, as today.
-   - A stage that wasn't needed, or that a one-sided change can't have, keeps
-     today's record, made in the required pass.
+   - A stage that wasn't needed, that a one-sided change can't have, or that
+     missing registry metadata rules out keeps today's record, made in the
+     required pass. The record of the metadata fallback is written only after
+     the changelog stage has run, as today.
    - A GitHub rate limit or a spent `maxPages` refuses lookups without stopping
      the reader. Later optional stages then start and record that reason, as
      today.
@@ -1879,16 +1888,20 @@ although GitHub would have answered. Rerunning doesn't help.
    are today.
 8. **An optional result that doesn't fit** is dropped alone. It never removes or
    changes another change's evidence, whichever pass produced it, nor the same
-   change's required evidence. For an Action this is new: today an overflow
-   drops everything found for it. An old version that is dropped leaves a
-   `mapping` attempt with `budget`, for the same reason as rule 7. A skip or
-   `budget` record that doesn't fit either is left out; it never displaces
-   evidence.
+   change's required evidence. As today, `budget` is added to the reasons of a
+   package without complete evidence, when it fits. After an in-range result
+   that doesn't fit, the package's changelog isn't read or recorded, as today.
+   For an Action this is new: today an overflow drops everything found for it.
+   An old version that is dropped leaves a `mapping` attempt with `budget`, for
+   the same reason as rule 7. A skip or `budget` record that doesn't fit either
+   is left out; it never displaces evidence.
 9. **Rechecks for Actions.** The proposed ref and its version's tag are
    rechecked once that version is looked up. After a comparison, they and the
    old ref are rechecked. The old ref and the old version's tag are rechecked in
    the optional pass, before the old version is returned. If either fails there,
-   only the old version is dropped; a comparison rests on its own recheck.
+   only the old version is dropped; a comparison rests on its own recheck. A
+   recheck refused only because requests are kept (rule 3) says nothing about
+   the ref, so the earlier answer stands.
 10. **The result is the same when nothing runs out.** Every list in the stage's
     result has the same entries in the same order as today, because the order of
     sources decides how the model sees them. With the run's research cache,
@@ -1909,6 +1922,10 @@ although GitHub would have answered. Rerunning doesn't help.
   default, or whatever the repository sets, including `do_not_merge`. The review
   can still succeed. This already happens today when an old version isn't found;
   it would happen to more updates in a group.
+- **A comparison instead of notes in a narrow case.** When only the requests
+  rule 3 keeps are left after the proposed version is found, an Action gets its
+  comparison and not its release notes. That happens today for commits; for some
+  tags it is new.
 - **A transitive change's required lookups now come before a direct change's
   optional ones.** Today's priority puts everything for direct changes first.
 - **Required lookups can still run short.** Order adds no requests. A long
@@ -1976,17 +1993,21 @@ on.
   releases. Running one change's optional stages early fails it.
 - The same protection holds for a limit other than requests: a first change
   whose release list uses up `maxPages` doesn't cost the second its comparison,
-  and neither does a rate limit on the first change's release list.
+  and neither does a rate limit on the first change's release list. The
+  `maxPages` case sets its own limits, since a real review allows as many pages
+  as requests.
 - An optional source on the first change that fills the packet doesn't cost the
   second its required evidence.
 - A stop in the first change's in-range stage leaves every change decided, and
   the review can succeed. This replaces a success criterion of the Answered
   Release Lookup Amendment, and the test that pins it.
-- A stop in the last change's comparison starts no optional lookup.
+- A stop in the last change's comparison starts no optional lookup. The check
+  looks for the `skipped` attempts and the unchanged reasons, because a stopped
+  reader sends no request either way.
 - Each case in rule 6 has a fixture. An optional stage that the stop prevented
   has one `skipped` attempt with the stop's reason, and the change's evidence is
-  the same as before the stop. A change that failed on a timeout keeps the
-  advice to rerun.
+  the same as before the stop. An Action whose only reason is a timeout keeps
+  the advice to rerun.
 - An optional overflow in one change leaves every other change deep-equal to a
   run without it, whether that change comes before or after. A rollback to a
   mark from the required pass fails this.
@@ -2019,6 +2040,15 @@ on.
   requests are sent. Appending the optional pass's sources at the end fails it.
 - No change records more attempts than `limit:research.maxAttempts` allows for.
   Recording both a skip and today's failure for one stage fails it.
+- An Action reached with exactly the requests its proposed ref, version, and
+  notes need gets the version and the notes, whether the old ref is a commit, a
+  lightweight tag, or an annotated tag. Keeping requests while the version is
+  looked up fails it.
+- A package missing from its registry keeps `missing` and its disposition after
+  a stop in the optional pass, in the result of the whole research stage.
+  Marking it with the stop's reason fails it.
+- A recheck refused for a kept request keeps the proposed version. Treating it
+  as a moved ref fails it.
 
 #591 also asks that an Action with a typical number of releases gets its version
 within one review's share. The [Actions Tag List

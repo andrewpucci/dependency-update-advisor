@@ -129,7 +129,7 @@ By convention, specs are value-free: they cite a register entry as
   tag of every release.
   A [required lookups first
   amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment) is
-  approved for planning, 2026-12-27, for
+  approved for execution, 2026-12-27, for
   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591):
   run every change's required lookups before any change's optional ones.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
