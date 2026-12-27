@@ -88,8 +88,7 @@ their presence does not prove workflow integration or production parity.
    dispatched failure causes a retry or split. That includes HTTP failures
    such as HTTP 400; envelope failures, including M1's ordinary
    `model_length` result; and timeouts. Preparation failures do not become
-   truncation. No final
-   aggregation model call occurs.
+   truncation. No final aggregation model call occurs.
 6. Account for every inventory unit exactly once in stable order: validated
    `assessed`, or an explicit `unavailable`, `rejected`, or `unattempted`
    state with a bounded actionable reason, using the
@@ -127,9 +126,8 @@ their presence does not prove workflow integration or production parity.
     maximum split depth (`maxSplitDepth`), per-call durations
     (`callDurationsMs`), how each call ended (`callOutcomes`), how many calls
     were retries (`retryCalls`), per-state unit counts, and failure categories.
-    Never
-    expose credentials, source excerpts, raw model responses, arbitrary error
-    text, or payloads.
+    Never expose credentials, source excerpts, raw model responses, arbitrary
+    error text, or payloads.
 
 ### State mapping
 

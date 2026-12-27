@@ -1759,3 +1759,99 @@ test('still retries when the last queued unit is too large to prepare', async ()
     ['budget', 1],
   ]);
 });
+
+test.each(['forward', 'reverse'] as const)(
+  'settles each retry on its own, in inventory order, when calls complete in %s order',
+  async (order) => {
+    const { waves, records, diagnostics } = await runScript(
+      await inventoryOf(24),
+      ({ first, attempt }) => {
+        if (attempt === 1) return 'schema';
+        return first === 0 ? 'policy' : 'ok';
+      },
+      { order },
+    );
+    // The failed retry neither stops the third one nor changes its own batch's first record.
+    expect(waves).toEqual([['0+8', '8+8'], ['16+8'], ['0+8', '8+8'], ['16+8']]);
+    expect(categories(records)).toEqual([
+      ['schema', 8],
+      [null, 16],
+    ]);
+    expect(diagnostics.callOutcomes.join(' ')).toBe(
+      'schema schema schema policy validated validated',
+    );
+    expect(diagnostics.retryCalls).toBe(3);
+  },
+);
+
+/** When analysis stops: the caller's deadline less the time kept for publication. */
+const analysisCutoff = () => 700_000 - limit('analysis.publicationReserveMs');
+
+test.each([['deadline'], ['cancelled']])(
+  'sends no further retry once the current ones end as %s, and keeps what they recovered',
+  async (ending) => {
+    const controller = new AbortController();
+    let time = 0;
+    const { waves, records, diagnostics } = await runScript(
+      await inventoryOf(24),
+      ({ first, attempt }) => {
+        if (attempt === 1) return 'schema';
+        if (first === 8 && ending === 'deadline') time = analysisCutoff();
+        if (first === 8 && ending === 'cancelled') controller.abort();
+        return 'ok';
+      },
+      { now: () => time, signal: controller.signal },
+    );
+    expect(waves).toEqual([['0+8', '8+8'], ['16+8'], ['0+8', '8+8']]);
+    expect(categories(records)).toEqual([
+      [null, 8],
+      ['schema', 16],
+    ]);
+    expect(diagnostics.callOutcomes.slice(3)).toEqual(['validated', ending]);
+  },
+);
+
+test('sends no retry when preparing it uses up the analysis time', async () => {
+  const input = await inventoryOf(8);
+  const contract = await import('./contract.js');
+  const prepare = contract.prepareRunBatch;
+  let time = 0;
+  let prepared = 0;
+  const spy = vi.spyOn(contract, 'prepareRunBatch').mockImplementation((run, value) => {
+    if (++prepared === 2) time = analysisCutoff();
+    return prepare(run, value);
+  });
+  try {
+    const { waves, records } = await runScript(input, () => 'schema', { now: () => time });
+    expect(prepared).toBe(2);
+    expect(waves).toEqual([['0+8']]);
+    expectFirstRejection(records, 'schema');
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('retries a rejected batch even when another batch already failed the review', async () => {
+  const { waves, records } = await runScript(await inventoryOf(16), ({ first, attempt }) => {
+    if (first === 0) return 'http-server';
+    return attempt === 1 ? 'schema' : 'ok';
+  });
+  expect(waves).toEqual([['0+8', '8+8'], ['8+8']]);
+  expect(categories(records)).toEqual([
+    ['http-server', 8],
+    [null, 8],
+  ]);
+});
+
+test('records how long a retry took, after the call it repeats', async () => {
+  let time = 0;
+  const { diagnostics } = await runScript(
+    await inventoryOf(8),
+    ({ attempt }) => {
+      time += attempt === 1 ? 5 : 40;
+      return attempt === 1 ? 'schema' : 'ok';
+    },
+    { now: () => time },
+  );
+  expect(diagnostics.callDurationsMs).toEqual([5, 40]);
+});
