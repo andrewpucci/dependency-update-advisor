@@ -554,7 +554,7 @@ reads fit their bounds, are
 3. **Consumer App setup.** A consumer's App needs **Pull requests: Read and
    write** in addition to Issues and Commit statuses, and its installation
    must accept the new permission. The pinned
-   [`create-github-app-token` README](https://github.com/actions/create-github-app-token/blob/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc/README.md)
+   [`create-github-app-token` README](https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/README.md)
    says a requested permission the installation does not have "will result
    in an error", and that an account administrator must approve permissions
    an App adds after installation. W1 has no always-run step, so a consumer
