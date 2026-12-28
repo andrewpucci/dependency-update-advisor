@@ -307,13 +307,17 @@ export function graphqlCost(body: ArrayBuffer): number | null {
 }
 
 /**
- * The response with its body replaced by one that counts, into `sample.bytes`, only the bytes the
- * consumer reads. A reader that cancels part way (a share that stops a stream) is charged what it
+ * The response with its body replaced by one that hands `onChunk` each chunk the consumer reads,
+ * and no other: `countedResponse` counts them into a sample, and the publish-time recorder keeps
+ * them (`publish-times.ts`). A reader that cancels part way (a share that stops a stream) is charged what it
  * read, as its share was, not the whole body: a copy read in full beside it over-counted. A body
  * the consumer never reads counts 0. A response whose body cannot be wrapped is returned as it is,
- * with its bytes left at 0.
+ * with no chunk seen.
  */
-function countedResponse(response: Response, sample: Sample): Response {
+export function observedResponse(
+  response: Response,
+  onChunk: (chunk: Uint8Array) => void,
+): Response {
   const source = response.body;
   if (!source) return response;
   // Taken on the consumer's first read, so a response that cannot be wrapped keeps its body.
@@ -327,7 +331,7 @@ function countedResponse(response: Response, sample: Sample): Response {
           controller.close();
           return;
         }
-        sample.bytes += part.value.byteLength;
+        onChunk(part.value);
         controller.enqueue(part.value);
       },
       cancel(reason) {
@@ -351,6 +355,12 @@ function countedResponse(response: Response, sample: Sample): Response {
   for (const key of ['url', 'redirected', 'type'] as const)
     Object.defineProperty(counted, key, { value: response[key], enumerable: true });
   return counted;
+}
+
+function countedResponse(response: Response, sample: Sample): Response {
+  return observedResponse(response, (chunk) => {
+    sample.bytes += chunk.byteLength;
+  });
 }
 
 function githubCounts(samples: readonly Sample[]) {

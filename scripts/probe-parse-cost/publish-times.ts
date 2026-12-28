@@ -51,9 +51,9 @@ export const SMALL_CHUNK = Object.freeze({ shape: 'surrogate pairs', chunkBytes:
 /**
  * The top size: four times limit:signals.publishTimes.maxTotalBytesMax at the defaults when the
  * probe first ran (24,310,282 bytes, charging a whole work unit for each parser token, #514). It is
- * kept, so a re-run
- * times the same sizes: limit:npm.publishTimeProbedBytes records it, and since #523 the share's
- * maximum is capped there rather than setting it. Timing larger sizes is Ask first (#523, H7).
+ * kept, so a re-run times the same sizes. Bodies are built from whole repeats, so most fall a little
+ * short of it: limit:npm.publishTimeProbedBytes records the largest size every shape reached, and
+ * since #523 the share's maximum is capped there. Timing larger sizes is Ask first (#523, H7).
  */
 const TOP_BYTES = 97_241_128;
 /** Sizes below the top, each half the next: five sizes from a sixteenth of the top. */

@@ -5,6 +5,7 @@ import {
   publishTimestamp,
 } from './npm-publish-times.js';
 import { limit, WORK_SUB_UNITS } from '../limits.js';
+import { packetLimits } from '../schema.js';
 import { researchShares } from '../budget.js';
 import { atSettings, LARGE_CHANGE } from '../../tests/support/settings.js';
 import { createResearchCache } from './research-cache.js';
@@ -222,6 +223,23 @@ test.each([
   if (r.kind !== 'ready') throw new Error('reader');
   expect(await r.read(target)).toMatchObject({ kind: 'unavailable', reason });
   r.close();
+});
+test('a body that ends partway through a character is malformed, not read as times', async () => {
+  const body = new TextEncoder().encode(npmBody(target.name));
+  const read = async (tail: number[]) => {
+    const r = chargedReader({}, [
+      () =>
+        new Response(new Uint8Array([...body, ...tail]), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    ]);
+    const result = await r.read();
+    r.close();
+    return result;
+  };
+  expect(await read([])).toMatchObject({ kind: 'times' });
+  // The first byte of a three-byte character: only the decoder's final flush sees it is cut off.
+  expect(await read([0xe2])).toEqual({ kind: 'unavailable', reason: 'malformed' });
 });
 test('a future or missing side is unknown without erasing the valid opposite timestamp', async () => {
   const r = createNpmPublishTimeReader(limits, {
@@ -547,7 +565,15 @@ test('at a scale of 10 the 31 sub-unit read fits 4 units and leaves too little f
   r.close();
   expect(r.sent).toBe(1);
 });
-test('a lookup whose fetch fails is charged its read', async () => {
+test.each([
+  [
+    'fetch fails',
+    async (): Promise<Response> => {
+      throw new Error('offline');
+    },
+  ],
+  ['response is a 404', async () => new Response('{}', { status: 404 })],
+])('a lookup whose %s is charged its read', async (_name, answer) => {
   // L = 10: after one failed lookup charged 5, a cap of 14 leaves 9 and refuses the next unsent;
   // a cap of 15 leaves exactly 10 and sends it.
   for (const [maxWork, sent] of [
@@ -561,7 +587,7 @@ test('a lookup whose fetch fails is charged its read', async () => {
         now: () => 0,
         fetch: async () => {
           calls++;
-          throw new Error('offline');
+          return answer();
         },
       },
     );
@@ -603,6 +629,62 @@ test('a chunk whose bytes pass what is left stops with budget before any of its 
   };
   expect(await read(1 + 1000 * bytes + 1000)).toEqual({ kind: 'unavailable', reason: 'conflict' });
   expect(await read(1 + 1000 * bytes - 1)).toEqual({ kind: 'unavailable', reason: 'budget' });
+});
+test('a chunk longer than one decode slice is charged whole before any of its tokens', async () => {
+  // The duplicate time, a conflict once parsed, sits in the first slice; padding fills a second.
+  const slice = packetLimits().textBytes;
+  const text = `{"name":"@fixture/pkg","time":{"1.0.0":"2026-01-01T00:00:00Z","1.0.0":"2026-01-02T00:00:00Z"},"pad":"${'x'.repeat(slice)}"}`;
+  const bytes = Buffer.byteLength(text);
+  expect(bytes).toBeGreaterThan(slice);
+  const read = async (maxWork: number) => {
+    const r = chargedReader({ workScale: 1, readWork: 1, tokenWork: 1, byteWork: 1000, maxWork }, [
+      () => new Response(text, { headers: { 'content-type': 'application/json' } }),
+    ]);
+    const result = await r.read();
+    r.close();
+    return result;
+  };
+  expect(await read(1 + 1000 * bytes + 1000)).toEqual({ kind: 'unavailable', reason: 'conflict' });
+  expect(await read(1 + 1000 * bytes - 1)).toEqual({ kind: 'unavailable', reason: 'budget' });
+});
+test('a refused charge is not added, so a later lookup that still fits is read', async () => {
+  // One 5,000-byte chunk passes the cap of 1,000; only its read, 100, was charged. The empty
+  // packument needs 193 of the 900 left. (At the register's charge this needs a chunk of more than
+  // 202,669 bytes: a smaller refused chunk leaves less than a lookup's least, #523, H3.)
+  const json = (text: string) => () =>
+    new Response(text, { headers: { 'content-type': 'application/json' } });
+  const r = chargedReader({ ...SMALL_CHARGE, maxWork: 1000 }, [
+    json(JSON.stringify({ name: target.name, pad: 'x'.repeat(5000), time: {} })),
+    json(EMPTY_PACKUMENT),
+  ]);
+  expect(await r.read()).toEqual({ kind: 'unavailable', reason: 'budget' });
+  expect(await r.read('probe')).toMatchObject({ kind: 'times' });
+  r.close();
+  expect(r.sent).toBe(2);
+});
+test('a cache hit is charged its read, tokens and bytes to work', async () => {
+  // The empty packument at the small charge: a read 100, 25 tokens and 68 bytes.
+  const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 22 });
+  let calls = 0;
+  const deps = {
+    now: () => 0,
+    fetch: async () => {
+      calls++;
+      return new Response(EMPTY_PACKUMENT, { headers: { 'content-type': 'application/json' } });
+    },
+    cache,
+  };
+  const read = async (maxWork: number) => {
+    const r = createNpmPublishTimeReader({ ...limits, ...SMALL_CHARGE, maxWork }, deps);
+    if (r.kind !== 'ready') throw new Error('reader');
+    const result = await r.read({ ...target, name: 'probe' });
+    r.close();
+    return result;
+  };
+  expect(await read(193)).toMatchObject({ kind: 'times' });
+  expect(await read(193)).toMatchObject({ kind: 'times' });
+  expect(await read(192)).toEqual({ kind: 'unavailable', reason: 'budget' });
+  expect(calls).toBe(1);
 });
 test('ten charges of 0.1 unit and ten of 0.2 spend exactly a cap of 3 units at a scale of 10', async () => {
   // A floating-point running total in units would pass the cap on the twentieth charge.
