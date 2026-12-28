@@ -96,7 +96,12 @@ retained bytes. Package count overstates the first and ignores the second.
 2. When a stage's request, byte, or time share is exhausted, every completed
    member result is retained. Members not yet researched become
    `unavailable` with the stage's actual reason, such as `budget` or
-   `timeout`, never a substituted `missing` or `unsupported`.
+   `timeout`, never a substituted `missing` or `unsupported`. A stop in the
+   upstream stage's optional pass leaves no member unresearched. Each optional
+   stage a stop prevented gets one `skipped` attempt with the stop's reason,
+   and the member's evidence stays as its required lookups left it (rule 6 of
+   the [Required Lookups First
+   Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)).
 3. Public identity proofs established from npm registry reads are retained
    when the upstream stage stops early, so S1 lookups can run for every
    member with a proof. S1's identity rule is unchanged.
@@ -108,7 +113,9 @@ retained bytes. Package count overstates the first and ignores the second.
    having run.
 5. Retained evidence stays within the review packet limits. When retention
    would exceed them, members are kept in the priority order of section 3.5,
-   and members beyond the limit become `unavailable` with `budget`.
+   and members beyond the limit become `unavailable` with `budget`. In the
+   upstream stage, an optional result that doesn't fit is dropped alone: its
+   member gets the reason `budget`, and every other member stays as it was.
 
    Amended (#457, 2026-11-29; approved by the maintainer on 2026-11-26,
    [#457](https://github.com/andrewpucci/dependency-update-advisor/issues/457)):
@@ -207,6 +214,10 @@ share(stage) = min(ceiling(stage), base(stage) + Σ rate(stage, unit) × count(u
 5. **Priority when a ceiling binds.** Direct and added members are researched
    first, then members with install scripts, then the remaining members in
    inventory order. Reaching a ceiling never drops a member from accounting.
+   In the upstream stage this order applies within each of its two passes, so a
+   later member's required lookups come before an earlier member's optional ones
+   ([Required Lookups First
+   Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)).
 
 ### 4. Reader-facing evidence states
 

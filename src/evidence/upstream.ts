@@ -19,7 +19,12 @@ import {
   validPacketBytes,
 } from './common.js';
 import { publicRegistry } from './advisory-evidence.js';
-import { collectActionResearch, type ActionMappingDraft } from './upstream-actions.js';
+import {
+  collectActionResearch,
+  type ActionMappingDraft,
+  type ActionResearch,
+  type OldVersionLookup,
+} from './upstream-actions.js';
 import {
   everyChangeDecided,
   upstreamDisposition,
@@ -86,7 +91,7 @@ export type UpstreamEnrichment = {
   attempts: UpstreamAttempt[];
   publicIdentities: PublicPackageIdentity[];
   actionVersions: ActionVersionMapping[];
-  /** Set when the reader stopped early; members after the stop carry this reason. */
+  /** Set when the reader stopped early; a member it left unresearched carries this reason. */
   stopped?: EvidenceReason;
   /** Set with `stopped` when the stop left no change undecided. */
   everyChangeDecided?: true;
@@ -322,7 +327,8 @@ function retain(output: UpstreamEnrichment, source: PacketSource) {
   requireUpstream(!previous || isDeepStrictEqual(previous, source), 'conflict');
   if (!previous) output.sources.push(source);
 }
-// Retained entries are never mutated after they are pushed, except the change being enriched.
+// Retained entries are never mutated after they are pushed, except the change being enriched. Its
+// size is forgotten when it is measured, so later edits count the next time.
 const entryBytes = new WeakMap<object, number>();
 function arrayBytes(entries: readonly object[], current?: PacketChange) {
   let total = 2 + Math.max(0, entries.length - 1);
@@ -330,7 +336,8 @@ function arrayBytes(entries: readonly object[], current?: PacketChange) {
     let size = entry === current ? undefined : entryBytes.get(entry);
     if (size === undefined) {
       size = Buffer.byteLength(JSON.stringify(entry));
-      entryBytes.set(entry, size);
+      if (entry === current) entryBytes.delete(entry);
+      else entryBytes.set(entry, size);
     }
     total += size;
   }
@@ -662,6 +669,30 @@ function decide(
     ...stages,
   });
 }
+/** A lookup that decides nothing required, left for the optional pass. */
+type OptionalStage = Readonly<{
+  run: (part: Part) => Promise<void>;
+  /** Records that a stop prevented it; the change's evidence stays as it is. */
+  skip: (part: Part, reason: EvidenceReason) => void;
+  /** Puts back what was there before it, and records why its result was dropped. */
+  drop: (before: Checkpoint, reason: EvidenceReason) => void;
+}>;
+/** A package's optional stage, which adds partial context. */
+function contextStage(
+  stage: UpstreamAttempt['stage'],
+  run: (part: Part, change: PacketChange) => Promise<void>,
+): OptionalStage {
+  return {
+    run: (part) => run(part, part.changes[0]),
+    skip: (part, reason) =>
+      skippedStages(part, part.changes[0], [stage], [reason], 'Research stopped before this stage'),
+    drop: rollback,
+  };
+}
+/**
+ * Runs a package's deciding stages and saves what they found. Returns the optional stages still
+ * due, in order, which run once every change's required lookups have ended.
+ */
 async function packageResearch(
   input: UpstreamInput,
   output: UpstreamEnrichment,
@@ -669,11 +700,11 @@ async function packageResearch(
   lookups: Map<string, UpstreamLookup>,
   reader: UpstreamReader,
   save: () => void,
-) {
-  if (change.ecosystem === 'actions' || 'basis' in change) return;
+): Promise<OptionalStage[]> {
+  if (change.ecosystem === 'actions' || 'basis' in change) return [];
   const instance = change.to ?? change.from,
     lookup = lookups.get(change.to ? 'head' : 'base');
-  if (!instance) return;
+  if (!instance) return [];
   if (!lookup?.data) {
     decide(change, lookups);
     save();
@@ -684,7 +715,7 @@ async function packageResearch(
       lookup?.reasons ?? ['missing'],
       'No attributable metadata',
     );
-    return;
+    return [];
   }
   const research = await collectTargetRelease(
     {
@@ -706,7 +737,7 @@ async function packageResearch(
       [],
       'Target notes satisfied upstream research',
     );
-    return;
+    return [];
   }
   const base = lookups.get('base');
   let compared: UpstreamResearch | undefined;
@@ -738,7 +769,7 @@ async function packageResearch(
       [],
       'Comparison satisfied upstream research',
     );
-    return;
+    return [];
   }
   const target = {
     ecosystem: change.ecosystem,
@@ -746,19 +777,11 @@ async function packageResearch(
     version: instance.version,
     metadata: lookup.data,
   };
-  if (change.from && change.to && base?.data) {
-    const range = await collectRangeFallback(
-      {
-        ecosystem: change.ecosystem,
-        name: change.from.name,
-        version: change.from.version,
-        metadata: base.data,
-      },
-      target,
-      reader,
-    );
-    attachUpstreamResearch(input, output, change, range);
-  } else
+  const changelog = contextStage('changelog', async (part, current) => {
+    attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
+    metadataFallback(part, current, lookup.url);
+  });
+  if (!change.from || !change.to || !base?.data) {
     skippedStages(
       output,
       change,
@@ -766,27 +789,45 @@ async function packageResearch(
       base?.reasons ?? ['unsupported'],
       'No proven two-side range',
     );
-  save();
-  attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
+    return [changelog];
+  }
+  const before = {
+    ecosystem: change.ecosystem,
+    name: change.from.name,
+    version: change.from.version,
+    metadata: base.data,
+  };
+  const range = contextStage('range', async (part, current) =>
+    attachUpstreamResearch(
+      input,
+      part,
+      current,
+      await collectRangeFallback(before, target, reader),
+    ),
+  );
+  return [range, changelog];
+}
+/** Records that the metadata read for the change is its last fallback. */
+function metadataFallback(output: UpstreamEnrichment, change: PacketChange, url: string | null) {
+  const side = change.to ? 'head' : 'base';
   const sourceIds = output.sources
     .filter(
       (s) =>
         s.kind === 'metadata' &&
         s.provenance.kind === 'upstream' &&
-        s.provenance.url === lookup.url &&
+        s.provenance.url === url &&
         s.provenance.subjects.some(
-          (subject) =>
-            subject.memberId === change.id && subject.side === (change.to ? 'head' : 'base'),
+          (subject) => subject.memberId === change.id && subject.side === side,
         ),
     )
     .map((s) => s.id);
   output.attempts.push({
     memberId: change.id,
-    side: change.to ? 'head' : 'base',
+    side,
     stage: 'metadata',
     target: 'Metadata fallback already fetched for exact identity',
     range: null,
-    url: lookup.url,
+    url,
     outcome: 'available',
     reasons: [],
     sourceIds,
@@ -861,35 +902,66 @@ function attachActionMappings(
       };
   }
 }
-type Checkpoint = Readonly<{
-  index: number;
-  change: PacketChange;
-  lengths: readonly [number, number, number, number, number];
-}>;
-function lists(output: UpstreamEnrichment) {
-  return [
-    output.sources,
-    output.findings,
-    output.attempts,
-    output.publicIdentities,
-    output.actionVersions,
-  ] as const;
+/**
+ * One change's own result: the whole result's shape, with that change alone, the input's sources
+ * first, and then only what was found for the change. Dropping something from it can't reach
+ * another change's evidence, whichever was found first.
+ */
+type Part = UpstreamEnrichment;
+type Research = Readonly<{ output: UpstreamEnrichment; parts: readonly Part[] }>;
+function openResearch(output: UpstreamEnrichment): Research {
+  const parts = output.changes.map((change) => ({
+    ...output,
+    changes: [change],
+    sources: [...output.sources],
+    attempts: [],
+    publicIdentities: [],
+    actionVersions: [],
+  }));
+  return { output, parts };
 }
-function checkpoint(output: UpstreamEnrichment, index: number): Checkpoint {
+/** The whole result, with every list in the order of the changes. */
+function assemble({ output, parts }: Research): UpstreamEnrichment {
+  const given = output.sources.length;
   return {
-    index,
-    change: structuredClone(output.changes[index]),
-    lengths: lists(output).map((l) => l.length) as unknown as Checkpoint['lengths'],
+    ...output,
+    changes: parts.map((part) => part.changes[0]),
+    sources: [...output.sources, ...parts.flatMap((part) => part.sources.slice(given))],
+    attempts: parts.flatMap((part) => part.attempts),
+    publicIdentities: parts.flatMap((part) => part.publicIdentities),
+    actionVersions: parts.flatMap((part) => part.actionVersions),
+  };
+}
+/** Whether everything found so far still fits, after `part` was changed. */
+function requireFit(input: UpstreamInput, research: Research, part: Part) {
+  bounds(assemble(research), input, part.changes[0]);
+}
+type Checkpoint = Readonly<{
+  part: Part;
+  change: PacketChange;
+  entries: readonly (readonly object[])[];
+}>;
+function lists(part: Part) {
+  return [part.sources, part.attempts, part.publicIdentities, part.actionVersions] as const;
+}
+function checkpoint(part: Part): Checkpoint {
+  return {
+    part,
+    change: structuredClone(part.changes[0]),
+    entries: lists(part).map((list) => [...list]),
   };
 }
 /** Drops everything the member added after `point`. */
-function restore(output: UpstreamEnrichment, point: Checkpoint): PacketChange {
-  lists(output).forEach((list, i) => (list.length = point.lengths[i]));
-  return (output.changes[point.index] = structuredClone(point.change));
+function restore({ part, change, entries }: Checkpoint): PacketChange {
+  lists(part).forEach((list: object[], i) => {
+    list.length = 0;
+    for (const entry of entries[i]) list.push(entry);
+  });
+  return (part.changes[0] = structuredClone(change));
 }
 /** Drops everything the member added after `point`, then records why its research stopped. */
-function rollback(output: UpstreamEnrichment, point: Checkpoint, reason: EvidenceReason) {
-  const change = restore(output, point);
+function rollback(point: Checkpoint, reason: EvidenceReason) {
+  const change = restore(point);
   const previous = change.evidence.upstream;
   const { sourceIds, disposition } = previous;
   // Complete evidence was saved, so only the records of skipped stages were dropped.
@@ -909,22 +981,22 @@ function rollback(output: UpstreamEnrichment, point: Checkpoint, reason: Evidenc
  */
 function dropToFit(
   input: UpstreamInput,
-  output: UpstreamEnrichment,
+  research: Research,
   marks: readonly Checkpoint[],
   reason: EvidenceReason,
 ) {
   for (const point of [...marks].reverse()) {
-    rollback(output, point, reason);
+    rollback(point, reason);
     try {
-      return bounds(output, input, output.changes[point.index]);
+      return requireFit(input, research, point.part);
     } catch {
-      if (point.change.evidence.upstream.disposition) return restore(output, point);
+      if (point.change.evidence.upstream.disposition) return restore(point);
     }
   }
 }
-function markUnresearched(output: UpstreamEnrichment, from: number, reason: EvidenceReason) {
-  for (let index = from; index < output.changes.length; index++)
-    if (!('basis' in output.changes[index])) rollback(output, checkpoint(output, index), reason);
+function markUnresearched({ parts }: Research, from: number, reason: EvidenceReason) {
+  for (const part of parts.slice(from))
+    if (!('basis' in part.changes[0])) rollback(checkpoint(part), reason);
 }
 /** A member side's metadata lookup as read ahead, or what it threw. */
 type Prefetched = Readonly<{ lookup?: UpstreamLookup; error?: unknown }>;
@@ -948,24 +1020,25 @@ async function prefetchMetadata(
   pypiReader: PolicyMetadataReader | undefined,
 ) {
   const members = new Map<number, MemberLookups>();
-  const scratch = structuredClone(output);
+  const scratch = openResearch(structuredClone(output));
   for (const [index, change] of output.changes.entries()) {
     if ('basis' in change || change.ecosystem === 'actions') continue;
     const sides: MemberLookups = new Map();
     members.set(index, sides);
-    const point = checkpoint(scratch, index);
+    const part = scratch.parts[index];
+    const point = checkpoint(part);
     for (const side of ['base', 'head'] as const) {
       try {
         const lookup = await metadataLookup(input, change, side, reader, pypiReader);
         sides.set(side, { lookup });
-        metadata(input, scratch, scratch.changes[index], side, lookup);
-        bounds(scratch, input, scratch.changes[index]);
+        metadata(input, part, part.changes[0], side, lookup);
+        requireFit(input, scratch, part);
       } catch (error) {
         // A failed read ends the member here; a failed bound ends it at the next side. Either
         // way the scratch drops the member's metadata, as the member loop's rollback does.
         if (!sides.has(side)) sides.set(side, { error });
         else if (side === 'base') sides.set('head', { error });
-        rollback(scratch, point, upstreamFailureReason(error));
+        rollback(point, upstreamFailureReason(error));
         break;
       }
     }
@@ -977,8 +1050,8 @@ async function prefetchMetadata(
 /** Retains a member's read-ahead metadata as the member loop does; what it throws ends the member. */
 function attachMetadata(
   input: UpstreamInput,
-  output: UpstreamEnrichment,
-  change: PacketChange,
+  research: Research,
+  part: Part,
   prefetched: MemberLookups | undefined,
 ) {
   const lookups = new Map<string, UpstreamLookup>();
@@ -986,9 +1059,9 @@ function attachMetadata(
     const read = prefetched?.get(side);
     if (read && 'error' in read) throw read.error;
     const lookup = read?.lookup;
-    metadata(input, output, change, side, lookup);
+    metadata(input, part, part.changes[0], side, lookup);
     if (lookup) lookups.set(side, lookup);
-    bounds(output, input, change);
+    requireFit(input, research, part);
   }
   return lookups;
 }
@@ -999,24 +1072,24 @@ function attachMetadata(
  */
 function stopAfterPrefetch(
   input: UpstreamInput,
-  output: UpstreamEnrichment,
+  research: Research,
   members: Map<number, MemberLookups>,
   stopAt: number,
   reason: EvidenceReason,
 ) {
-  for (let index = 0; index <= stopAt; index++) {
-    const change = output.changes[index];
+  for (const [index, part] of research.parts.slice(0, stopAt + 1).entries()) {
+    const [change] = part.changes;
     if ('basis' in change) continue;
-    const point = checkpoint(output, index);
+    const point = checkpoint(part);
     try {
-      if (change.ecosystem !== 'actions') attachMetadata(input, output, change, members.get(index));
+      if (change.ecosystem !== 'actions') attachMetadata(input, research, part, members.get(index));
     } catch (error) {
-      rollback(output, point, upstreamFailureReason(error));
+      rollback(point, upstreamFailureReason(error));
     }
-    rollback(output, checkpoint(output, index), reason);
+    rollback(checkpoint(part), reason);
   }
-  output.stopped = reason;
-  markUnresearched(output, stopAt + 1, reason);
+  research.output.stopped = reason;
+  markUnresearched(research, stopAt + 1, reason);
 }
 /** The exact tags the upstream stage may probe for one member: its target and comparison base. */
 function memberTagCandidates(
@@ -1067,65 +1140,159 @@ async function tagPrepass(
     // Unanswered candidates are probed over REST as today.
   }
 }
+/** Records everything found for an Action in place of what its part held since `start`. */
+function attachAction(input: UpstreamInput, start: Checkpoint, result: ActionResearch) {
+  const change = restore(start);
+  attachActionMappings(input, start.part, change, result.mappings);
+  attachUpstreamResearch(input, start.part, change, result.research);
+}
+/**
+ * The old version's records come between the proposed side's and the comparison's, so the Action's
+ * are all written again with it.
+ */
+function oldVersionStage(
+  input: UpstreamInput,
+  start: Checkpoint,
+  old: OldVersionLookup,
+): OptionalStage {
+  return {
+    run: async () => attachAction(input, start, await old.run()),
+    skip: (_, reason) => attachAction(input, start, old.without('skipped', reason)),
+    drop: (_, reason) => attachAction(input, start, old.without('unavailable', reason)),
+  };
+}
+/** Runs one change's required lookups, and returns its optional ones that are still due. */
 async function enrichChange(
   input: UpstreamInput,
-  output: UpstreamEnrichment,
-  change: PacketChange,
+  research: Research,
+  part: Part,
   reader: UpstreamReader,
   prefetched: MemberLookups | undefined,
-  index: number,
   mark: (point: Checkpoint) => unknown,
-) {
-  if ('basis' in change) return;
+): Promise<OptionalStage[]> {
+  const [change] = part.changes;
+  if ('basis' in change) return [];
+  const start = checkpoint(part);
+  mark(start);
   if (change.ecosystem === 'actions') {
-    mark(checkpoint(output, index));
-    const result = await collectActionResearch(change, reader);
-    attachActionMappings(input, output, change, result.mappings);
-    attachUpstreamResearch(input, output, change, result.research);
-    bounds(output, input, change);
-    return;
+    const { old, ...result } = await collectActionResearch(change, reader);
+    attachAction(input, start, result);
+    requireFit(input, research, part);
+    return old ? [oldVersionStage(input, start, old)] : [];
   }
-  mark(checkpoint(output, index));
-  const lookups = attachMetadata(input, output, change, prefetched);
-  mark(checkpoint(output, index));
-  // What is saved stays when a later, optional stage does not fit.
-  await packageResearch(input, output, change, lookups, reader, () => {
-    bounds(output, input, change);
-    mark(checkpoint(output, index));
+  const lookups = attachMetadata(input, research, part, prefetched);
+  mark(checkpoint(part));
+  // What is saved stays when a later record does not fit.
+  const due = await packageResearch(input, part, change, lookups, reader, () => {
+    requireFit(input, research, part);
+    mark(checkpoint(part));
   });
-  bounds(output, input, change);
+  requireFit(input, research, part);
+  return due;
 }
-/** Researches each member in order, from its read-ahead metadata, until the reader stops. */
-async function researchMembers(
+/**
+ * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
+ * stops. Returns each member's optional stages that are still due; a member not reached has none.
+ */
+async function requiredPass(
   input: UpstreamInput,
-  output: UpstreamEnrichment,
+  research: Research,
   members: Map<number, MemberLookups>,
   reader: UpstreamReader,
-) {
-  for (let index = 0; index < output.changes.length; index++) {
+): Promise<OptionalStage[][]> {
+  const { output, parts } = research;
+  const due: OptionalStage[][] = parts.map(() => []);
+  for (const [index, part] of parts.entries()) {
     const marks: Checkpoint[] = [];
     try {
-      await enrichChange(
-        input,
-        output,
-        output.changes[index],
-        reader,
-        members.get(index),
-        index,
-        (p) => marks.push(p),
+      const prefetched = members.get(index);
+      due[index] = await enrichChange(input, research, part, reader, prefetched, (p) =>
+        marks.push(p),
       );
     } catch (error) {
-      dropToFit(input, output, marks, upstreamFailureReason(error));
+      dropToFit(input, research, marks, upstreamFailureReason(error));
     }
     // A stopped reader refuses every later read, so the rest are unresearched, not failed.
     const stopped = reader.stopped?.() ?? null;
     if (stopped) {
       output.stopped = stopped;
-      markUnresearched(output, index + 1, stopped);
-      if (everyChangeDecided(output.changes, index)) output.everyChangeDecided = true;
-      return;
+      markUnresearched(research, index + 1, stopped);
+      const changes = parts.map((p) => p.changes[0]);
+      if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
+      break;
     }
   }
+  return due;
+}
+/** Makes a record about a change, or leaves the change as it was `before` when it doesn't fit. */
+function recordIfFits(
+  input: UpstreamInput,
+  research: Research,
+  before: Checkpoint,
+  record: () => void,
+) {
+  try {
+    record();
+    requireFit(input, research, before.part);
+  } catch {
+    restore(before);
+  }
+}
+/**
+ * Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
+ * that doesn't fit is dropped, and the change's later ones with it.
+ */
+async function runOptional(
+  input: UpstreamInput,
+  research: Research,
+  part: Part,
+  due: OptionalStage[],
+  reader: UpstreamReader,
+) {
+  while (due.length && !reader.stopped?.()) {
+    const stage = due.shift()!;
+    const before = checkpoint(part);
+    try {
+      await stage.run(part);
+      requireFit(input, research, part);
+    } catch (error) {
+      due.length = 0;
+      const reason = upstreamFailureReason(error);
+      recordIfFits(input, research, before, () => stage.drop(before, reason));
+    }
+  }
+}
+/**
+ * Runs the optional lookups once every required one has ended, so whatever they use up, a change
+ * keeps what decides it. Actions come first: an old version costs few requests and can decide a
+ * policy rule. A stop here comes after every change was decided.
+ */
+async function optionalPass(
+  input: UpstreamInput,
+  research: Research,
+  due: readonly OptionalStage[][],
+  reader: UpstreamReader,
+) {
+  const parts = [...research.parts.entries()];
+  const isAction = ([, part]: (typeof parts)[number]) => part.changes[0].ecosystem === 'actions';
+  for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))])
+    await runOptional(input, research, part, due[index], reader);
+  const stopped = reader.stopped?.();
+  if (stopped) Object.assign(research.output, { stopped, everyChangeDecided: true });
+}
+/**
+ * Records each optional stage a stop prevented. The change's evidence stays as it is: the stop says
+ * nothing about it. A record that doesn't fit is left out.
+ */
+function recordPrevented(
+  input: UpstreamInput,
+  research: Research,
+  due: readonly OptionalStage[][],
+  reason: EvidenceReason,
+) {
+  for (const [index, part] of research.parts.entries())
+    for (const stage of due[index])
+      recordIfFits(input, research, checkpoint(part), () => stage.skip(part, reason));
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 export async function enrichUpstream(
@@ -1162,12 +1329,15 @@ export async function enrichUpstream(
     bounds(output, input);
     const { reader, pypiReader } = dependencies;
     const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
-    if (stop) stopAfterPrefetch(input, output, members, stop.index, stop.reason);
+    const research = openResearch(output);
+    if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
     else {
       await tagPrepass(output.changes, members, reader);
-      await researchMembers(input, output, members, reader);
+      const due = await requiredPass(input, research, members, reader);
+      if (!output.stopped) await optionalPass(input, research, due, reader);
+      if (output.stopped) recordPrevented(input, research, due, output.stopped);
     }
-    return freeze(output);
+    return freeze(assemble(research));
   } catch (error) {
     return {
       kind: 'unavailable',

@@ -23,6 +23,12 @@ export const HTTP_STATUS = Object.freeze({
   max: 599,
 });
 
+/**
+ * GitHub's REST requests to read a name that is a tag or a branch: the tag, the object of an
+ * annotated tag, and the branch of that name.
+ */
+export const NAMED_REF_REQUESTS = 3;
+
 /** UTF-16 code units with fixed meaning: line breaks, control ranges, and surrogates. */
 export const CHAR_CODE = Object.freeze({
   tab: 9,

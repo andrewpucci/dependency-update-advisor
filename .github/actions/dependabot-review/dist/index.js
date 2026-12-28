@@ -4482,7 +4482,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["packet.changes", "research.maxTagCandidates"],
 			formula: (changes, candidates) => changes * (candidates + 1 + 11),
-			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only truncates. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
+			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
 			structuralTest: "src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts"
 		},
 		test: "src/evidence/upstream.test.ts > upstream bounds keep exactly research.maxAttempts attempts and refuse one more"
@@ -19773,7 +19773,7 @@ var Reader = class {
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
 	hold(requests) {
-		this.held = requests;
+		this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
 	}
 	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
@@ -21698,7 +21698,7 @@ async function githubData(reader, target, fresh = false) {
 		kind: "github",
 		...target
 	}, fresh);
-	requireUpstream(result.status === "available" && result.data, result.reasons[0] ?? "unknown");
+	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy);
 	return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -21837,7 +21837,8 @@ async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
 		return {
 			status: "unavailable",
 			reason: upstreamFailureReason(error),
-			...error instanceof AnsweredFailure ? { absent: true } : {}
+			...error instanceof AnsweredFailure ? { absent: true } : {},
+			...error instanceof UpstreamFailure && error.limit === "held" ? { held: true } : {}
 		};
 	}
 }
@@ -24430,17 +24431,18 @@ async function observeRef(repository, instance, reader) {
 		sha: branch.sha,
 		namespace: "heads/" + instance.ref
 	};
+	if (branch.status === "unavailable" && (branch.held || branch.reason === reader.stopped?.())) throw new UpstreamFailure(branch.reason);
 	throw new UpstreamFailure(tag.status === "unavailable" ? tag.reason : "unknown");
 }
 /**
 * Fails when a ref this run already read no longer gives the same answer: `sha`, or no such ref for
-* null. A read refused because the reader has stopped or GitHub is limiting requests says nothing
-* about the ref, so the earlier answer stands.
+* null. A read refused because the reader has stopped, GitHub is limiting requests, or the requests
+* left are kept says nothing about the ref, so the earlier answer stands.
 */
 async function recheckRef(repository, ref, sha, reader) {
 	const next = await resolveUpstreamRef(repository, ref, reader);
 	if (next.status === "available") return requireUpstream(next.sha === sha, "conflict");
-	if (next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
+	if (next.held || next.reason === "rate_limit" || next.reason === reader.stopped?.()) return;
 	requireUpstream(sha === null && next.reason === "missing", "conflict");
 }
 async function recheck(repository, observed, reader) {
@@ -24477,9 +24479,12 @@ async function readTagRelease(repository, tag, reader) {
 		});
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
-		return reason === "missing" ? { kind: "none" } : {
+		if (reason === "missing") return { kind: "none" };
+		const held = error instanceof UpstreamFailure && error.limit === "held";
+		return {
 			kind: "failed",
-			reason
+			reason,
+			...held ? { held } : {}
 		};
 	}
 	try {
@@ -24521,23 +24526,65 @@ async function releasedTags(repository, tags, reader) {
 * The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
 * between versions, and for the target side's notes, where a tag known to have one is preferred.
 * With one version the first tag is proved before any release is read, so a refused release can't
-* cost the version.
+* cost the version. `keep` is how many requests to keep from then on, or null for a side whose notes
+* aren't used.
 */
-async function chooseTag(repository, candidates, sha, isTarget, reader) {
+async function chooseTag(repository, candidates, sha, keep, reader) {
 	const several = new Set(candidates.map((t) => t.version)).size > 1;
-	const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
+	const tags = several ? await releasedTags(repository, candidates, reader) : candidates;
+	const [first] = tags;
 	await proveTag(repository, first.tag, sha, reader);
-	if (!isTarget && !several) return {
+	if (keep === null && !several) return {
 		...first,
 		release: null
 	};
+	if (keep !== null) reader.hold?.(keep);
+	const chosen = await versionNotes(repository, tags, sha, reader);
+	if (chosen.release?.kind !== "failed" || !chosen.release.held) return chosen;
+	return {
+		...chosen,
+		retry: () => retriedNotes(repository, tags, sha, reader)
+	};
+}
+/** The same reader, except that a read no request is left for fails with `budget` and stops nothing. */
+function withinRequests(reader) {
+	return {
+		...reader,
+		read: async (target, fresh) => reader.affords?.([target]) ?? true ? reader.read(target, fresh) : {
+			status: "unavailable",
+			fetched: false,
+			url: null,
+			data: null,
+			reasons: ["budget"]
+		}
+	};
+}
+/**
+* Reads skipped notes again. Asking for one request too many would stop the reader for every later
+* change. The version was proved before, so a failure costs only the notes.
+*/
+async function retriedNotes(repository, tags, sha, reader) {
+	try {
+		return await versionNotes(repository, tags, sha, withinRequests(reader));
+	} catch (error) {
+		return {
+			...tags[0],
+			release: {
+				kind: "failed",
+				reason: upstreamFailureReason(error)
+			}
+		};
+	}
+}
+/** A proved version's notes, from whichever of its tags has a published release. */
+async function versionNotes(repository, [first, other], sha, reader) {
 	const release = await readTagRelease(repository, first.tag, reader);
 	if (release.kind === "published") return {
 		...first,
 		release
 	};
 	const found = other && await readTagRelease(repository, other.tag, reader);
-	if (found?.kind === "failed" && release.kind === "none") return {
+	if (found?.kind === "failed" && (release.kind === "none" || found.held)) return {
 		...first,
 		release: found
 	};
@@ -24550,7 +24597,8 @@ async function chooseTag(repository, candidates, sha, isTarget, reader) {
 		...first,
 		release: {
 			kind: "failed",
-			reason: read.reason
+			reason: read.reason,
+			...read.held ? { held: true } : {}
 		}
 	};
 	requireUpstream(read.sha === sha, "conflict");
@@ -24580,41 +24628,50 @@ function mappingProof(repository, chosen) {
 function targetSide(change) {
 	return change.to ? "head" : "base";
 }
-async function mapping(instance, side, observed, isTarget, reader) {
+async function mapping(instance, side, observed, keep, reader) {
 	const repository = instance.action.split("/").slice(0, 2).join("/");
 	requireUpstream(instance.action === repository, "unsupported");
 	const tags = await versionTags(repository, observed.sha, reader);
 	requireUpstream(tags.length > 0, "missing");
-	const chosen = await chooseTag(repository, tags, observed.sha, isTarget, reader);
+	const chosen = await chooseTag(repository, tags, observed.sha, keep, reader);
+	const mapped = (from) => ({
+		draft: mappingDraft(instance, side, observed.sha, from),
+		release: keep === null ? null : from.release
+	});
+	const { retry } = chosen;
+	return {
+		...mapped(chosen),
+		...retry ? { retry: () => retry().then(mapped) } : {}
+	};
+}
+function mappingDraft(instance, side, sha, chosen) {
+	const repository = repositoryOf(instance);
 	const { url, title, matched, note } = mappingProof(repository, chosen);
 	return {
-		draft: {
-			tag: chosen.tag,
-			sha: observed.sha,
-			side,
-			action: instance.action,
-			ref: instance.ref,
-			name: repository,
-			version: chosen.version,
-			document: {
-				kind: "metadata",
-				url,
-				title,
-				text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
-				range: side === "base" ? {
-					from: instance.ref,
-					to: null
-				} : {
-					from: null,
-					to: instance.ref
-				}
+		tag: chosen.tag,
+		sha,
+		side,
+		action: instance.action,
+		ref: instance.ref,
+		name: repository,
+		version: chosen.version,
+		document: {
+			kind: "metadata",
+			url,
+			title,
+			text: `Action ${instance.action}@${instance.ref} resolves to ${sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
+			range: side === "base" ? {
+				from: instance.ref,
+				to: null
+			} : {
+				from: null,
+				to: instance.ref
 			}
-		},
-		release: isTarget ? chosen.release : null
+		}
 	};
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
-function retainTargetRelease(side, { draft, release }, research, reader) {
+function retainTargetRelease(side, { draft, release }, research, attempts) {
 	if (release === null) return;
 	try {
 		if (release.kind === "failed") throw new UpstreamFailure(release.reason);
@@ -24630,10 +24687,9 @@ function retainTargetRelease(side, { draft, release }, research, reader) {
 		});
 		research.status = "available";
 		research.reasons = [];
-		reader.hold?.(0);
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
-		research.attempts.push({
+		attempts.push({
 			side,
 			stage: "release",
 			target: draft.action + "@" + draft.tag,
@@ -24651,9 +24707,9 @@ function retainTargetRelease(side, { draft, release }, research, reader) {
 function discardMapping(mappings, side) {
 	for (let i = mappings.length - 1; i >= 0; i--) if (mappings[i].side === side) mappings.splice(i, 1);
 }
-function recheckFailure(research, side, target, error) {
+function recheckFailure(attempts, side, target, error) {
 	const reason = upstreamFailureReason(error);
-	research.attempts.push({
+	attempts.push({
 		side,
 		stage: "mapping",
 		target,
@@ -24677,17 +24733,18 @@ function invalidateComparison(research, reason) {
 async function mappingTagsStable(repository, side, mappings, reader) {
 	for (const proof of mappings.filter((m) => m.side === side)) await recheckRef(repository, "tags/" + proof.tag, proof.sha, reader);
 }
-async function finalMappingCheck(change, side, mappings, research, reader) {
-	const instance = side === "base" ? change.from : change.to;
-	if (!instance) return;
-	const repository = instance.action.split("/").slice(0, 2).join("/");
-	const requiredSide = side === targetSide(change);
+/** The repository an Action's reference names, without the path of a subpath action. */
+function repositoryOf(instance) {
+	return instance.action.split("/").slice(0, 2).join("/");
+}
+async function finalMappingCheck(state, side, instance, attempts) {
+	const { change, mappings, research, reader } = state;
 	try {
-		await mappingTagsStable(repository, side, mappings, reader);
+		await mappingTagsStable(repositoryOf(instance), side, mappings, reader);
 	} catch (error) {
 		discardMapping(mappings, side);
-		const reason = recheckFailure(research, side, "Final release tag recheck: " + instance.ref, error);
-		if (!requiredSide) return;
+		const reason = recheckFailure(attempts, side, "Final release tag recheck: " + instance.ref, error);
+		if (side !== targetSide(change)) return;
 		research.sources = research.sources.filter((doc) => doc.kind !== "release");
 		if (!research.sources.length) {
 			research.status = "unavailable";
@@ -24695,137 +24752,238 @@ async function finalMappingCheck(change, side, mappings, research, reader) {
 		}
 	}
 }
-async function finalRefChecks(change, observed, mappings, research, reader) {
-	for (const [side, value] of observed) {
-		const instance = side === "base" ? change.from : change.to;
-		if (!instance) continue;
-		const repository = instance.action.split("/").slice(0, 2).join("/");
-		const requiredSide = side === targetSide(change);
-		try {
-			await recheck(repository, value, reader);
-		} catch (error) {
-			observed.delete(side);
-			discardMapping(mappings, side);
-			const reason = recheckFailure(research, side, "Final inventory ref recheck: " + instance.ref, error);
-			if (requiredSide) {
-				research.sources = [];
-				research.status = "unavailable";
-				research.reasons = [reason];
-			} else invalidateComparison(research, reason);
-			continue;
-		}
-		await finalMappingCheck(change, side, mappings, research, reader);
+/** Reads a side's ref again, and the tag of its version; what no longer holds is dropped. */
+async function finalRefCheck(state, side, attempts) {
+	const { change, observed, mappings, research, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	const value = observed.get(side);
+	if (!instance || !value) return;
+	try {
+		await recheck(repositoryOf(instance), value, reader);
+	} catch (error) {
+		observed.delete(side);
+		discardMapping(mappings, side);
+		const reason = recheckFailure(attempts, side, "Final inventory ref recheck: " + instance.ref, error);
+		if (side === targetSide(change)) {
+			research.sources = [];
+			research.status = "unavailable";
+			research.reasons = [reason];
+		} else if (attempts === state.attempts.recompared) invalidateComparison(research, reason);
+		return;
 	}
+	await finalMappingCheck(state, side, instance, attempts);
 }
-/** Both sides' commits, when an exact comparison between them is possible. */
-function comparableRefs(change, observed) {
-	const from = observed.get("base"), to = observed.get("head");
-	return from && to && change.from && change.to && change.from.action === change.to.action ? {
-		from,
-		to,
-		base: change.from,
-		head: change.to
-	} : null;
-}
-async function compareActionFallback(change, observed, mappings, research, reader) {
-	const refs = comparableRefs(change, observed);
-	if (research.status !== "available" && refs) {
-		const repository = refs.head.action.split("/").slice(0, 2).join("/");
-		const compared = await collectExactComparison(repository, {
-			sha: refs.from.sha,
-			value: refs.base.ref
-		}, {
-			sha: refs.to.sha,
-			value: refs.head.ref
-		}, reader);
-		research.sources.push(...compared.sources);
-		research.attempts.push(...compared.attempts);
-		research.status = compared.status;
-		research.reasons = compared.reasons;
-		await finalRefChecks(change, observed, mappings, research, reader);
+/** Reads the commit a side's ref names, once. */
+async function observeSide(state, side) {
+	const { change, observed, unobserved, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance || observed.has(side) || unobserved.has(side)) return;
+	try {
+		const repository = repositoryOf(instance);
+		await publicRepository(repository, reader);
+		observed.set(side, await observeRef(repository, instance, reader));
+	} catch (error) {
+		unobserved.set(side, error);
 	}
 }
 /**
-* The commit each side's ref names, the proposed side's first; `refOf` throws why a side's couldn't
-* be read.
+* Finds the version a side's ref stands for, and the target's notes. `keep` is how many requests to
+* keep once the version is proved, or null for a side whose notes aren't used.
 */
-async function observeSides(change, reader) {
-	const observed = /* @__PURE__ */ new Map();
-	const unobserved = /* @__PURE__ */ new Map();
-	for (const [side, instance] of [["head", change.to], ["base", change.from]]) {
-		if (!instance) continue;
-		try {
-			const repository = instance.action.split("/").slice(0, 2).join("/");
-			await publicRepository(repository, reader);
-			observed.set(side, await observeRef(repository, instance, reader));
-		} catch (error) {
-			unobserved.set(side, error);
-		}
-	}
-	const refOf = (side) => {
+async function mapSide(state, side, keep) {
+	const { change, observed, unobserved, sideErrors, reader } = state;
+	const instance = side === "base" ? change.from : change.to;
+	if (!instance) return;
+	const target = instance.action + "@" + instance.ref;
+	try {
 		const ref = observed.get(side);
 		if (!ref) throw unobserved.get(side);
-		return ref;
-	};
+		const mapped = await mapping(instance, side, ref, keep, reader);
+		recordVersion(state, side, mapped);
+		if (mapped.retry) state.retryNotes = mapped.retry;
+	} catch (error) {
+		const reason = upstreamFailureReason(error);
+		sideErrors.push(reason);
+		state.attempts[side].push({
+			side,
+			stage: "mapping",
+			target,
+			url: null,
+			outcome: reason === "unsupported" ? "skipped" : "unavailable",
+			reasons: [reason],
+			range: null
+		});
+	}
+}
+/** Keeps a side's version, and the target's notes or why there are none. */
+function recordVersion(state, side, mapped) {
+	const { draft } = mapped;
+	const attempts = state.attempts[side];
+	state.mappings.push(draft);
+	attempts.push({
+		side,
+		stage: "mapping",
+		target: draft.action + "@" + draft.ref,
+		url: draft.document.url,
+		outcome: "available",
+		reasons: [],
+		range: draft.document.range
+	});
+	const notesFailure = retainTargetRelease(side, mapped, state.research, attempts);
+	if (notesFailure) state.sideErrors.push(notesFailure);
+}
+/**
+* Reads the notes skipped for a comparison that then didn't give enough. What they show replaces the
+* record of the skip, and usable notes replace the comparison's source; its attempt was made, so it
+* stays.
+*/
+async function readSkippedNotes(state, side) {
+	const { mappings, research, sideErrors, attempts } = state;
+	if (!state.retryNotes || !mappings.some((m) => m.side === side)) return;
+	const mapped = await state.retryNotes();
+	discardMapping(mappings, side);
+	attempts[side] = [];
+	const [, ...others] = sideErrors.splice(0);
+	recordVersion(state, side, mapped);
+	sideErrors.push(...others);
+	if (research.status !== "available") return;
+	research.sources = research.sources.filter((doc) => doc.kind === "release");
+	await finalRefCheck(state, side, attempts.recompared);
+}
+/**
+* How many requests the comparison and the old ref it needs can take. None when there is no
+* comparison to make.
+*/
+function comparisonRequests({ from, to }) {
+	if (!from || !to || from.action !== to.action) return 0;
+	return 1 + (from.refKind === "sha" ? 1 : 3);
+}
+/** Compares the two refs' exact commits. An old ref that can't be read is recorded instead. */
+async function compareSides(state) {
+	const { change, observed, unobserved, research, attempts, reader } = state;
+	const { from, to } = change;
+	if (!from || !to || !observed.has("head")) return;
+	reader.hold?.(1);
+	await observeSide(state, "base");
+	reader.hold?.(0);
+	if (unobserved.has("base")) return mapSide(state, "base", null);
+	const compared = await collectExactComparison(repositoryOf(to), {
+		sha: observed.get("base").sha,
+		value: from.ref
+	}, {
+		sha: observed.get("head").sha,
+		value: to.ref
+	}, reader);
+	research.sources.push(...compared.sources);
+	attempts.compared.push(...compared.attempts);
+	research.status = compared.status;
+	research.reasons = compared.reasons;
+	await finalRefCheck(state, "head", attempts.recompared);
+	await finalRefCheck(state, "base", attempts.recompared);
+}
+/**
+* The proposed ref, its version and its notes, and without notes the comparison. The vulnerability
+* and malware lookups require the version, so nothing is kept from it; its notes could then use the
+* requests the comparison needs, so those are kept until the notes are found. Notes skipped for that
+* are read after all when the comparison doesn't give enough.
+*/
+async function requiredLookups(state) {
+	const { change, research, attempts, reader } = state;
+	const side = targetSide(change);
+	const keep = comparisonRequests(change);
+	try {
+		await observeSide(state, side);
+		await mapSide(state, side, keep);
+		if (research.status === "available") reader.hold?.(0);
+		await finalRefCheck(state, side, attempts.rechecked);
+		if (keep && research.status !== "available") await compareSides(state);
+		if (research.status !== "available") await readSkippedNotes(state, side);
+	} finally {
+		reader.hold?.(0);
+	}
+}
+/** The old version, which only tells whether an update introduces or resolves an advisory. */
+async function oldVersionLookup(state) {
+	await observeSide(state, "base");
+	await mapSide(state, "base", null);
+	await finalRefCheck(state, "base", state.attempts.rechecked);
+}
+/** Whether the old version is still to be looked up: not when its ref is known to be unusable. */
+function oldVersionDue({ change, unobserved, attempts }) {
+	const moved = attempts.recompared.some((a) => a.side === "base");
+	return !!change.from && !!change.to && !unobserved.has("base") && !moved;
+}
+function found({ research, sideErrors, attempts, mappings }) {
+	const reasons = research.status === "unavailable" ? [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])] : research.reasons;
 	return {
-		observed,
-		refOf
+		research: {
+			...research,
+			reasons,
+			attempts: Object.values(attempts).flat()
+		},
+		mappings: [...mappings]
 	};
 }
-async function collectActionResearch(change, reader) {
-	const mappings = [], attempts = [];
-	const research = {
-		status: "unavailable",
-		sources: [],
-		attempts,
-		reasons: ["unsupported"]
-	};
-	if (change.ecosystem !== "actions") return {
-		research,
-		mappings
-	};
-	const sideErrors = [];
-	const { observed, refOf } = await observeSides(change, reader);
-	reader.hold?.(comparableRefs(change, observed) ? 1 : 0);
-	for (const side of ["head", "base"]) {
-		const instance = side === "base" ? change.from : change.to;
-		if (!instance) continue;
-		try {
-			const isTarget = side === targetSide(change);
-			const mapped = await mapping(instance, side, refOf(side), isTarget, reader);
-			mappings.push(mapped.draft);
-			attempts.push({
-				side,
+function oldVersion(state, old) {
+	const before = structuredClone(found(state));
+	const at = state.attempts.head.length;
+	return {
+		run: async () => {
+			await oldVersionLookup(state);
+			return found(state);
+		},
+		without: (outcome, reason) => {
+			const attempts = [...before.research.attempts];
+			attempts.splice(at, 0, {
+				side: "base",
 				stage: "mapping",
-				target: instance.action + "@" + instance.ref,
-				url: mapped.draft.document.url,
-				outcome: "available",
-				reasons: [],
-				range: mapped.draft.document.range
-			});
-			const notesFailure = retainTargetRelease(side, mapped, research, reader);
-			if (notesFailure) sideErrors.push(notesFailure);
-		} catch (error) {
-			const reason = upstreamFailureReason(error);
-			sideErrors.push(reason);
-			attempts.push({
-				side,
-				stage: "mapping",
-				target: instance.action + "@" + instance.ref,
+				target: old.action + "@" + old.ref,
 				url: null,
-				outcome: reason === "unsupported" ? "skipped" : "unavailable",
+				outcome,
 				reasons: [reason],
 				range: null
 			});
+			return {
+				...before,
+				research: {
+					...before.research,
+					attempts
+				}
+			};
 		}
-	}
-	reader.hold?.(0);
-	await finalRefChecks(change, observed, mappings, research, reader);
-	await compareActionFallback(change, observed, mappings, research, reader);
-	if (research.status === "unavailable") research.reasons = [.../* @__PURE__ */ new Set([...research.reasons, ...sideErrors])];
+	};
+}
+/**
+* Runs an Action's required lookups. `old` looks up its old version, or is null when there is none
+* to find.
+*/
+async function collectActionResearch(change, reader) {
+	const state = {
+		change,
+		reader,
+		observed: /* @__PURE__ */ new Map(),
+		unobserved: /* @__PURE__ */ new Map(),
+		mappings: [],
+		research: {
+			status: "unavailable",
+			sources: [],
+			attempts: [],
+			reasons: ["unsupported"]
+		},
+		sideErrors: [],
+		attempts: {
+			head: [],
+			base: [],
+			rechecked: [],
+			compared: [],
+			recompared: []
+		}
+	};
+	await requiredLookups(state);
+	const old = change.from && oldVersionDue(state) ? oldVersion(state, change.from) : null;
 	return {
-		research,
-		mappings
+		...found(state),
+		old
 	};
 }
 
@@ -25224,7 +25382,8 @@ function arrayBytes(entries, current) {
 		let size = entry === current ? void 0 : entryBytes.get(entry);
 		if (size === void 0) {
 			size = Buffer.byteLength(JSON.stringify(entry));
-			entryBytes.set(entry, size);
+			if (entry === current) entryBytes.delete(entry);
+			else entryBytes.set(entry, size);
 		}
 		total += size;
 	}
@@ -25474,10 +25633,22 @@ function decide(change, lookups, stages = {}) {
 		...stages
 	});
 }
+/** A package's optional stage, which adds partial context. */
+function contextStage(stage, run) {
+	return {
+		run: (part) => run(part, part.changes[0]),
+		skip: (part, reason) => skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage"),
+		drop: rollback
+	};
+}
+/**
+* Runs a package's deciding stages and saves what they found. Returns the optional stages still
+* due, in order, which run once every change's required lookups have ended.
+*/
 async function packageResearch(input, output, change, lookups, reader, save) {
-	if (change.ecosystem === "actions" || "basis" in change) return;
+	if (change.ecosystem === "actions" || "basis" in change) return [];
 	const instance = change.to ?? change.from, lookup = lookups.get(change.to ? "head" : "base");
-	if (!instance) return;
+	if (!instance) return [];
 	if (!lookup?.data) {
 		decide(change, lookups);
 		save();
@@ -25487,7 +25658,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 			"range",
 			"changelog"
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
-		return;
+		return [];
 	}
 	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
@@ -25504,7 +25675,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 			"range",
 			"changelog"
 		], [], "Target notes satisfied upstream research");
-		return;
+		return [];
 	}
 	const base = lookups.get("base");
 	let compared;
@@ -25529,7 +25700,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 	save();
 	if (upstreamComplete(change)) {
 		skippedStages(output, change, ["range", "changelog"], [], "Comparison satisfied upstream research");
-		return;
+		return [];
 	}
 	const target = {
 		ecosystem: change.ecosystem,
@@ -25537,23 +25708,33 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: instance.version,
 		metadata: lookup.data
 	};
-	if (change.from && change.to && base?.data) attachUpstreamResearch(input, output, change, await collectRangeFallback({
+	const changelog = contextStage("changelog", async (part, current) => {
+		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
+		metadataFallback(part, current, lookup.url);
+	});
+	if (!change.from || !change.to || !base?.data) {
+		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
+		return [changelog];
+	}
+	const before = {
 		ecosystem: change.ecosystem,
 		name: change.from.name,
 		version: change.from.version,
 		metadata: base.data
-	}, target, reader));
-	else skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
-	save();
-	attachUpstreamResearch(input, output, change, await collectChangelog(target, reader));
-	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === lookup.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === (change.to ? "head" : "base"))).map((s) => s.id);
+	};
+	return [contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader))), changelog];
+}
+/** Records that the metadata read for the change is its last fallback. */
+function metadataFallback(output, change, url) {
+	const side = change.to ? "head" : "base";
+	const sourceIds = output.sources.filter((s) => s.kind === "metadata" && s.provenance.kind === "upstream" && s.provenance.url === url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === side)).map((s) => s.id);
 	output.attempts.push({
 		memberId: change.id,
-		side: change.to ? "head" : "base",
+		side,
 		stage: "metadata",
 		target: "Metadata fallback already fetched for exact identity",
 		range: null,
-		url: lookup.url,
+		url,
 		outcome: "available",
 		reasons: [],
 		sourceIds,
@@ -25620,30 +25801,61 @@ function attachActionMappings(input, output, change, mappings) {
 		};
 	}
 }
-function lists(output) {
+function openResearch(output) {
+	return {
+		output,
+		parts: output.changes.map((change) => ({
+			...output,
+			changes: [change],
+			sources: [...output.sources],
+			attempts: [],
+			publicIdentities: [],
+			actionVersions: []
+		}))
+	};
+}
+/** The whole result, with every list in the order of the changes. */
+function assemble$2({ output, parts }) {
+	const given = output.sources.length;
+	return {
+		...output,
+		changes: parts.map((part) => part.changes[0]),
+		sources: [...output.sources, ...parts.flatMap((part) => part.sources.slice(given))],
+		attempts: parts.flatMap((part) => part.attempts),
+		publicIdentities: parts.flatMap((part) => part.publicIdentities),
+		actionVersions: parts.flatMap((part) => part.actionVersions)
+	};
+}
+/** Whether everything found so far still fits, after `part` was changed. */
+function requireFit(input, research, part) {
+	bounds(assemble$2(research), input, part.changes[0]);
+}
+function lists(part) {
 	return [
-		output.sources,
-		output.findings,
-		output.attempts,
-		output.publicIdentities,
-		output.actionVersions
+		part.sources,
+		part.attempts,
+		part.publicIdentities,
+		part.actionVersions
 	];
 }
-function checkpoint(output, index) {
+function checkpoint(part) {
 	return {
-		index,
-		change: structuredClone(output.changes[index]),
-		lengths: lists(output).map((l) => l.length)
+		part,
+		change: structuredClone(part.changes[0]),
+		entries: lists(part).map((list) => [...list])
 	};
 }
 /** Drops everything the member added after `point`. */
-function restore(output, point) {
-	lists(output).forEach((list, i) => list.length = point.lengths[i]);
-	return output.changes[point.index] = structuredClone(point.change);
+function restore({ part, change, entries }) {
+	lists(part).forEach((list, i) => {
+		list.length = 0;
+		for (const entry of entries[i]) list.push(entry);
+	});
+	return part.changes[0] = structuredClone(change);
 }
 /** Drops everything the member added after `point`, then records why its research stopped. */
-function rollback(output, point, reason) {
-	const change = restore(output, point);
+function rollback(point, reason) {
+	const change = restore(point);
 	const previous = change.evidence.upstream;
 	const { sourceIds, disposition } = previous;
 	if (disposition === "reviewed") return;
@@ -25666,18 +25878,18 @@ function rollback(output, point, reason) {
 * change keeps its evidence without the reason; any other goes back further. Without its deciding
 * stages' evidence a change has no disposition, which counts as `failed`.
 */
-function dropToFit(input, output, marks, reason) {
+function dropToFit(input, research, marks, reason) {
 	for (const point of [...marks].reverse()) {
-		rollback(output, point, reason);
+		rollback(point, reason);
 		try {
-			return bounds(output, input, output.changes[point.index]);
+			return requireFit(input, research, point.part);
 		} catch {
-			if (point.change.evidence.upstream.disposition) return restore(output, point);
+			if (point.change.evidence.upstream.disposition) return restore(point);
 		}
 	}
 }
-function markUnresearched(output, from, reason) {
-	for (let index = from; index < output.changes.length; index++) if (!("basis" in output.changes[index])) rollback(output, checkpoint(output, index), reason);
+function markUnresearched({ parts }, from, reason) {
+	for (const part of parts.slice(from)) if (!("basis" in part.changes[0])) rollback(checkpoint(part), reason);
 }
 /**
 * Reads every package member's metadata before any member's tags are probed, so the pre-pass sees
@@ -25693,21 +25905,22 @@ function markUnresearched(output, from, reason) {
 */
 async function prefetchMetadata(input, output, reader, pypiReader) {
 	const members = /* @__PURE__ */ new Map();
-	const scratch = structuredClone(output);
+	const scratch = openResearch(structuredClone(output));
 	for (const [index, change] of output.changes.entries()) {
 		if ("basis" in change || change.ecosystem === "actions") continue;
 		const sides = /* @__PURE__ */ new Map();
 		members.set(index, sides);
-		const point = checkpoint(scratch, index);
+		const part = scratch.parts[index];
+		const point = checkpoint(part);
 		for (const side of ["base", "head"]) try {
 			const lookup = await metadataLookup(input, change, side, reader, pypiReader);
 			sides.set(side, { lookup });
-			metadata$3(input, scratch, scratch.changes[index], side, lookup);
-			bounds(scratch, input, scratch.changes[index]);
+			metadata$3(input, part, part.changes[0], side, lookup);
+			requireFit(input, scratch, part);
 		} catch (error) {
 			if (!sides.has(side)) sides.set(side, { error });
 			else if (side === "base") sides.set("head", { error });
-			rollback(scratch, point, upstreamFailureReason(error));
+			rollback(point, upstreamFailureReason(error));
 			break;
 		}
 		const reason = reader.stopped?.();
@@ -25725,15 +25938,15 @@ async function prefetchMetadata(input, output, reader, pypiReader) {
 	};
 }
 /** Retains a member's read-ahead metadata as the member loop does; what it throws ends the member. */
-function attachMetadata(input, output, change, prefetched) {
+function attachMetadata(input, research, part, prefetched) {
 	const lookups = /* @__PURE__ */ new Map();
 	for (const side of ["base", "head"]) {
 		const read = prefetched?.get(side);
 		if (read && "error" in read) throw read.error;
 		const lookup = read?.lookup;
-		metadata$3(input, output, change, side, lookup);
+		metadata$3(input, part, part.changes[0], side, lookup);
 		if (lookup) lookups.set(side, lookup);
-		bounds(output, input, change);
+		requireFit(input, research, part);
 	}
 	return lookups;
 }
@@ -25742,20 +25955,20 @@ function attachMetadata(input, output, change, prefetched) {
 * read for it and is then marked stopped exactly as a later member is marked unresearched, with no
 * GitHub stage read. Members after it are unresearched as before.
 */
-function stopAfterPrefetch(input, output, members, stopAt, reason) {
-	for (let index = 0; index <= stopAt; index++) {
-		const change = output.changes[index];
+function stopAfterPrefetch(input, research, members, stopAt, reason) {
+	for (const [index, part] of research.parts.slice(0, stopAt + 1).entries()) {
+		const [change] = part.changes;
 		if ("basis" in change) continue;
-		const point = checkpoint(output, index);
+		const point = checkpoint(part);
 		try {
-			if (change.ecosystem !== "actions") attachMetadata(input, output, change, members.get(index));
+			if (change.ecosystem !== "actions") attachMetadata(input, research, part, members.get(index));
 		} catch (error) {
-			rollback(output, point, upstreamFailureReason(error));
+			rollback(point, upstreamFailureReason(error));
 		}
-		rollback(output, checkpoint(output, index), reason);
+		rollback(checkpoint(part), reason);
 	}
-	output.stopped = reason;
-	markUnresearched(output, stopAt + 1, reason);
+	research.output.stopped = reason;
+	markUnresearched(research, stopAt + 1, reason);
 }
 /** The exact tags the upstream stage may probe for one member: its target and comparison base. */
 function memberTagCandidates(change, sides, reader) {
@@ -25788,42 +26001,117 @@ async function tagPrepass(changes, members, reader) {
 		await settleTagExistence(reader, candidates);
 	} catch {}
 }
-async function enrichChange(input, output, change, reader, prefetched, index, mark) {
-	if ("basis" in change) return;
-	if (change.ecosystem === "actions") {
-		mark(checkpoint(output, index));
-		const result = await collectActionResearch(change, reader);
-		attachActionMappings(input, output, change, result.mappings);
-		attachUpstreamResearch(input, output, change, result.research);
-		bounds(output, input, change);
-		return;
-	}
-	mark(checkpoint(output, index));
-	const lookups = attachMetadata(input, output, change, prefetched);
-	mark(checkpoint(output, index));
-	await packageResearch(input, output, change, lookups, reader, () => {
-		bounds(output, input, change);
-		mark(checkpoint(output, index));
-	});
-	bounds(output, input, change);
+/** Records everything found for an Action in place of what its part held since `start`. */
+function attachAction(input, start, result) {
+	const change = restore(start);
+	attachActionMappings(input, start.part, change, result.mappings);
+	attachUpstreamResearch(input, start.part, change, result.research);
 }
-/** Researches each member in order, from its read-ahead metadata, until the reader stops. */
-async function researchMembers(input, output, members, reader) {
-	for (let index = 0; index < output.changes.length; index++) {
+/**
+* The old version's records come between the proposed side's and the comparison's, so the Action's
+* are all written again with it.
+*/
+function oldVersionStage(input, start, old) {
+	return {
+		run: async () => attachAction(input, start, await old.run()),
+		skip: (_, reason) => attachAction(input, start, old.without("skipped", reason)),
+		drop: (_, reason) => attachAction(input, start, old.without("unavailable", reason))
+	};
+}
+/** Runs one change's required lookups, and returns its optional ones that are still due. */
+async function enrichChange(input, research, part, reader, prefetched, mark) {
+	const [change] = part.changes;
+	if ("basis" in change) return [];
+	const start = checkpoint(part);
+	mark(start);
+	if (change.ecosystem === "actions") {
+		const { old, ...result } = await collectActionResearch(change, reader);
+		attachAction(input, start, result);
+		requireFit(input, research, part);
+		return old ? [oldVersionStage(input, start, old)] : [];
+	}
+	const lookups = attachMetadata(input, research, part, prefetched);
+	mark(checkpoint(part));
+	const due = await packageResearch(input, part, change, lookups, reader, () => {
+		requireFit(input, research, part);
+		mark(checkpoint(part));
+	});
+	requireFit(input, research, part);
+	return due;
+}
+/**
+* Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
+* stops. Returns each member's optional stages that are still due; a member not reached has none.
+*/
+async function requiredPass(input, research, members, reader) {
+	const { output, parts } = research;
+	const due = parts.map(() => []);
+	for (const [index, part] of parts.entries()) {
 		const marks = [];
 		try {
-			await enrichChange(input, output, output.changes[index], reader, members.get(index), index, (p) => marks.push(p));
+			due[index] = await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
 		} catch (error) {
-			dropToFit(input, output, marks, upstreamFailureReason(error));
+			dropToFit(input, research, marks, upstreamFailureReason(error));
 		}
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
-			markUnresearched(output, index + 1, stopped);
-			if (everyChangeDecided(output.changes, index)) output.everyChangeDecided = true;
-			return;
+			markUnresearched(research, index + 1, stopped);
+			const changes = parts.map((p) => p.changes[0]);
+			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
+			break;
 		}
 	}
+	return due;
+}
+/** Makes a record about a change, or leaves the change as it was `before` when it doesn't fit. */
+function recordIfFits(input, research, before, record) {
+	try {
+		record();
+		requireFit(input, research, before.part);
+	} catch {
+		restore(before);
+	}
+}
+/**
+* Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
+* that doesn't fit is dropped, and the change's later ones with it.
+*/
+async function runOptional(input, research, part, due, reader) {
+	while (due.length && !reader.stopped?.()) {
+		const stage = due.shift();
+		const before = checkpoint(part);
+		try {
+			await stage.run(part);
+			requireFit(input, research, part);
+		} catch (error) {
+			due.length = 0;
+			const reason = upstreamFailureReason(error);
+			recordIfFits(input, research, before, () => stage.drop(before, reason));
+		}
+	}
+}
+/**
+* Runs the optional lookups once every required one has ended, so whatever they use up, a change
+* keeps what decides it. Actions come first: an old version costs few requests and can decide a
+* policy rule. A stop here comes after every change was decided.
+*/
+async function optionalPass(input, research, due, reader) {
+	const parts = [...research.parts.entries()];
+	const isAction = ([, part]) => part.changes[0].ecosystem === "actions";
+	for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))]) await runOptional(input, research, part, due[index], reader);
+	const stopped = reader.stopped?.();
+	if (stopped) Object.assign(research.output, {
+		stopped,
+		everyChangeDecided: true
+	});
+}
+/**
+* Records each optional stage a stop prevented. The change's evidence stays as it is: the stop says
+* nothing about it. A record that doesn't fit is left out.
+*/
+function recordPrevented(input, research, due, reason) {
+	for (const [index, part] of research.parts.entries()) for (const stage of due[index]) recordIfFits(input, research, checkpoint(part), () => stage.skip(part, reason));
 }
 /** Enrich exact inventory identities; caller retains inventory coverage and relationships separately. */
 async function enrichUpstream(value, dependencies) {
@@ -25856,12 +26144,15 @@ async function enrichUpstream(value, dependencies) {
 		bounds(output, input);
 		const { reader, pypiReader } = dependencies;
 		const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
-		if (stop) stopAfterPrefetch(input, output, members, stop.index, stop.reason);
+		const research = openResearch(output);
+		if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
 		else {
 			await tagPrepass(output.changes, members, reader);
-			await researchMembers(input, output, members, reader);
+			const due = await requiredPass(input, research, members, reader);
+			if (!output.stopped) await optionalPass(input, research, due, reader);
+			if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		}
-		return freeze$3(output);
+		return freeze$3(assemble$2(research));
 	} catch (error) {
 		return {
 			kind: "unavailable",
@@ -39925,7 +40216,7 @@ async function runResearch(input) {
 				...everyChangeDecided ? { everyChangeDecided } : {}
 			});
 			if (limit) stopLimits.set(stage, limit);
-			markStage(progress, stage, reason);
+			if (!everyChangeDecided) markStage(progress, stage, reason);
 		};
 		const shares = researchShares(researchShareUnits(packet.changes), input.shareParameters);
 		const metadata = createPolicySignalReader(limits(shares.signals.readers.metadata, input), dependencies);

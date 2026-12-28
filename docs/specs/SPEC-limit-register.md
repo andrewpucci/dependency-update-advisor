@@ -3967,9 +3967,9 @@ Verification on the implementation revision: `npm test -- --run`,
      [Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)
      covers it.
 
-   Both are implemented. How requests are shared in
-   large groups is tracked in
-   [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591).
+   Both are implemented. In large groups, every change's required lookups come
+   before any optional one, under the
+   [Required Lookups First Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment).
 
 ### Change default review record
 

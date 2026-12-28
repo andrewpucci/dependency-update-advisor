@@ -194,7 +194,7 @@ test('clipped target notes beside an unavailable comparison keep the whole enric
   expect(npm?.evidence.upstream.status).toBe('partial');
   expect(npm?.evidence.upstream.reasons).toContain('truncated');
 });
-test('the retained-output budget admits the exact enriched size and rolls back one member at one byte less', async () => {
+test('the retained-output budget admits the exact enriched size and gives up optional results first', async () => {
   const run = async (maxRetainedBytes: number) => {
     const f = await upstreamScenario();
     const scoped = { ...upstreamTestLimits, maxRetainedBytes };
@@ -208,21 +208,41 @@ test('the retained-output budget admits the exact enriched size and rolls back o
   if (full.kind !== 'enriched') throw new Error('upstream');
   const exact = Buffer.byteLength(JSON.stringify(full));
   expect(await run(exact)).toEqual(full);
-  // One byte less drops only the records of the stages the last member's notes made unneeded.
-  const trimmed = await run(exact - 1);
-  if (trimmed.kind !== 'enriched') throw new Error('upstream');
-  expect({ ...trimmed, attempts: [] }).toEqual({ ...full, attempts: [] });
+  const enriched = async (maxRetainedBytes: number) => {
+    const r = await run(maxRetainedBytes);
+    if (r.kind !== 'enriched') throw new Error('upstream');
+    return r;
+  };
+  const size = (r: object) => Buffer.byteLength(JSON.stringify(r));
+  // One byte less drops only the Action's old version, which is looked up last, and says so.
+  const noOld = await enriched(exact - 1);
+  expect(noOld.changes).toEqual(full.changes);
+  expect(noOld.actionVersions).toEqual(full.actionVersions.filter((v) => v.side === 'head'));
+  expect(noOld.publicIdentities).toEqual(full.publicIdentities);
+  expect(noOld.attempts.filter((a) => a.reasons.includes('budget'))).toMatchObject([
+    { side: 'base', stage: 'mapping' },
+  ]);
+  // Without room for that record either, what the required lookups found stays.
+  const required = await enriched(size(noOld) - 1);
+  expect(required).toEqual({
+    ...noOld,
+    attempts: noOld.attempts.filter((a) => !a.reasons.includes('budget')),
+  });
+  // Less again drops only the records of the stages the last member's notes made unneeded.
+  const trimmed = await enriched(size(required) - 1);
+  expect({ ...trimmed, attempts: [] }).toEqual({ ...required, attempts: [] });
   const last = full.changes.at(-1)!;
   expect(last.evidence.upstream.disposition).toBe('reviewed');
-  expect(full.attempts.slice(0, trimmed.attempts.length)).toEqual(trimmed.attempts);
-  const dropped = full.attempts.slice(trimmed.attempts.length);
+  const dropped = required.attempts.filter((a) => a.memberId === last.id).slice(-3);
+  const kept = required.attempts.filter((a) => !dropped.includes(a));
+  // The room they leave can fit the Action's record again.
+  expect(trimmed.attempts.filter((a) => !a.reasons.includes('budget'))).toEqual(kept);
   expect(dropped.length).toBeGreaterThan(0);
   expect(dropped.every((a) => a.memberId === last.id && a.outcome === 'skipped')).toBe(true);
   // One byte less again rolls back only the member that crossed the limit, never the whole stage.
-  const short = await run(Buffer.byteLength(JSON.stringify(trimmed)) - 1);
-  if (short.kind !== 'enriched') throw new Error('upstream');
+  const short = await enriched(size({ ...required, attempts: kept }) - 1);
   expect(short).not.toHaveProperty('stopped');
-  expect(Buffer.byteLength(JSON.stringify(short))).toBeLessThan(exact);
+  expect(size(short)).toBeLessThan(exact);
   const budgeted = short.changes.filter((c) => c.evidence.upstream.reasons.includes('budget'));
   expect(budgeted).toHaveLength(1);
   const others = short.changes.filter((c) => !budgeted.includes(c));

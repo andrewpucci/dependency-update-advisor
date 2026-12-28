@@ -482,7 +482,8 @@ export async function runResearch(input: ResearchInput): Promise<ResearchResult>
     const fail: Fail = (stage, reason, limit, everyChangeDecided) => {
       unavailable.push({ stage, reason, ...(everyChangeDecided ? { everyChangeDecided } : {}) });
       if (limit) stopLimits.set(stage, limit);
-      markStage(progress, stage, reason);
+      // A stop after every change was decided leaves what the stage returned for each of them.
+      if (!everyChangeDecided) markStage(progress, stage, reason);
     };
     // Every unit is known before research starts, so each reader's share is final when it opens.
     const shares = researchShares(researchShareUnits(packet.changes), input.shareParameters);

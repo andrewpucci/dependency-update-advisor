@@ -128,9 +128,13 @@ By convention, specs are value-free: they cite a register entry as
   find an Action's version from its repository's tag list instead of reading the
   tag of every release.
   A [required lookups first
-  amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment) is
-  approved for planning, 2026-12-27, for
-  [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591):
+  amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment),
+  approved for execution 2026-12-27 for
+  [#591](https://github.com/andrewpucci/dependency-update-advisor/issues/591), is
+  implemented by
+  [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
+  through
+  [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655):
   run every change's required lookups before any change's optional ones.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented and merged into `main` in

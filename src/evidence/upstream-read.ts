@@ -134,8 +134,9 @@ export type UpstreamReader = Readonly<{
   /** The reason this reader refuses all further reads, or null while it can still read. */
   stopped?: () => EvidenceReason | null;
   /**
-   * Keeps the last `requests` requests for a later read, until called again with 0. A live read that
-   * would use one is refused with `budget`, but the reader isn't stopped.
+   * Keeps the last `requests` requests for a later read, until called again. It keeps none when
+   * fewer are left. A live read that would use one is refused with `budget`, but the reader isn't
+   * stopped.
    */
   hold?: (requests: number) => void;
   /**
@@ -678,7 +679,7 @@ class Reader {
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
   }
   hold(requests: number) {
-    this.held = requests;
+    this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
   }
   affords(targets: readonly unknown[], after = 0) {
     const live = targets.filter((target) => !this.answeredByRun(target)).length;
