@@ -5432,7 +5432,7 @@ test.each([
   'the next action says what an answered lookup that ends as %s left out',
   async (disposition, said) => {
     const { PR_579_SHAPE } = await shapes();
-    const { body } = await renderLargeInventory({
+    const { body, render } = await renderLargeInventory({
       ...PR_579_SHAPE,
       members: 3,
       evidence: (_index, category, current) =>
@@ -5442,6 +5442,12 @@ test.each([
     });
     expect(headerOf(body, '**Next action:** ')).toBe(
       `**Next action:** You can merge. Then read the release notes for \`carrier\`: this review ${said}. See Non-blocking follow-ups.`,
+    );
+    // The digest counts every update, so it names none and says "them".
+    const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
+    const all = said.replace('for it and for 5 transitive updates', 'for them');
+    expect(headerOf(digest.body, '**Next action:** ')).toBe(
+      `**Next action:** You can merge. Then read the release notes for 6 updates: this review ${all}. See the step summary.`,
     );
   },
 );
@@ -5486,6 +5492,14 @@ test.each([
   ['Read them (see the docs.)', 'Read them \\(see the docs.\\)'],
   ['Read them (see the docs)', 'Read them \\(see the docs\\).'],
   ['Read "the docs."', 'Read "the docs."'],
+  ["Read 'the docs.'", "Read 'the docs.'"],
+  ['Read “the docs.”', 'Read “the docs.”'],
+  ['Read ‘the docs.’', 'Read ‘the docs.’'],
+  ['Read [the docs.]', 'Read \\[the docs.\\]'],
+  ['Read *the docs.*', 'Read \\*the docs.\\*'],
+  ['Read _the docs._', 'Read \\_the docs.\\_'],
+  ['Run `npm ci.`', 'Run \\`npm ci.\\`'],
+  ['Read (**the docs.**)', 'Read \\(\\*\\*the docs.\\*\\*\\)'],
 ])('the next action ends the follow-up %j once', async (description, shown) => {
   const { render } = await followupShape();
   const units = render.coverage.inventory.units;
