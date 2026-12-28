@@ -1989,8 +1989,9 @@ function whatChanges(body: string) {
 }
 
 async function shapes() {
-  const { PR_579_SHAPE, PR_590_SHAPE } = await import('../tests/parity/large-inventory.js');
-  return { PR_579_SHAPE, PR_590_SHAPE };
+  const { HOLD_SHAPE, PR_579_SHAPE, PR_590_SHAPE } =
+    await import('../tests/parity/large-inventory.js');
+  return { HOLD_SHAPE, PR_579_SHAPE, PR_590_SHAPE };
 }
 
 test('What changes shows every direct change and collapses the transitive ones', async () => {
@@ -4113,6 +4114,26 @@ test('no other outcome has an alert', async () => {
   expect(unavailable.body).toContain(' Analysis is unavailable.');
   for (const { body } of [merge, followups, unresolved, unavailable, digest, empty])
     expect(quotedLines(body)).toEqual([]);
+});
+
+/** SHAPE_PROBE writes each comment to `<value>-<shape>.md`, for GitHub's renderer and previews. */
+test.each([
+  ['HOLD_SHAPE', 3, ['Reasons not to merge', 'Decision queue']],
+  ['PR_579_SHAPE', 0, []],
+  ['PR_590_SHAPE', 0, []],
+] as const)('%s renders whole, with an alert only on the hold', async (shape, quoted, urgent) => {
+  const { body, summary } = await renderLargeInventory((await shapes())[shape]);
+  expect(summary).toBeUndefined();
+  expectOwnDetails(body);
+  expect(quotedLines(body)).toHaveLength(quoted);
+  for (const heading of ['Reasons not to merge', 'Decision queue'] as const)
+    expect(body.includes(`\n## ${heading}\n`), heading).toBe(
+      (urgent as readonly string[]).includes(heading),
+    );
+  if (process.env.SHAPE_PROBE) {
+    const fs = await import('node:fs/promises');
+    await fs.writeFile(`${process.env.SHAPE_PROBE}-${shape}.md`, body);
+  }
 });
 
 test("external text can't leave the alert or start another one", async () => {

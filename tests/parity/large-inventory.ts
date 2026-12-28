@@ -242,6 +242,14 @@ export const PR_579_SHAPE: LargeInventoryOptions = Object.freeze({
     `Complete the upstream evidence for ${alias} and re-run the review.`,
 });
 
+/** A hold: malware on one package and an unresolved update, in a smaller PR #579-shaped review. */
+export const HOLD_SHAPE: LargeInventoryOptions = Object.freeze({
+  ...PR_579_SHAPE,
+  members: 12,
+  mode: 'malware',
+  unresolved: 1,
+});
+
 /**
  * Shaped like the review of PR #590: one Action pinned by commit, past its release-age window and
  * with complete evidence, where a follow-up about that window is all that holds the merge back.
