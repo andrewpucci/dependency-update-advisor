@@ -2530,7 +2530,10 @@ asked that each be settled by its recommendation, the pick that sets the
 project up best for the long term, and that the amendment be implemented; the
 picks are recorded as decisions (see Token charge decisions). Implemented in
 [PR #535](https://github.com/andrewpucci/dependency-update-advisor/pull/535),
-merged on 2026-12-13, except criterion 13, the R1 re-run. Second revision,
+merged on 2026-12-13, except criterion 13, the R1 re-run, met on 2026-12-28
+(UTC) with its
+[results on #523](https://github.com/andrewpucci/dependency-update-advisor/issues/523#issuecomment-8136219325).
+Second revision,
 2026-12-27: fixes the findings of the first fresh-context review (see Token
 charge review record) and adds H13, how the R1 re-run is measured. Approved by
 the maintainer on 2026-12-27, both revisions, H13 included.** This
@@ -2572,8 +2575,8 @@ main ones:
 1. Price against the work unit's cost at the largest count timed (H4).
 2. Charge each read enough to cover the slowest small live read (H5).
 3. Don't re-run the whole `harm` probe now (H4).
-4. State the R1 target as a rule over R1's per-member numbers, which are not
-   recorded yet (H11).
+4. State the R1 target as a rule over R1's per-member numbers, which were not
+   recorded before the re-run (H11).
 
 ### Token charge sources
 
@@ -3064,7 +3067,7 @@ sub-units over the scale).
 
 What is recorded about R1 is in Token charge sources: 105 reads, 61 members
 covered, about 7.8M tokens and 49.8 MB over the 105 packuments. R1's
-per-member tokens and bytes are not recorded.
+per-member tokens and bytes were not recorded on 2026-11-30.
 
 - **Floor: the 61 stay covered.** Before this revision they fit at one unit a
   token, with no byte-share stop, so the tokens of every read up to the last
@@ -3402,8 +3405,8 @@ reverse any of them.
    them** (aggregates by research-order position), and the target is H11's
    rule, with today's 61 as the floor, as recommended. No per-member numbers
    are recorded from the 2026-11-30 run, so H11 states no member count; the
-   maintainer's R1 re-run owes them. The second revision records them for each
-   lookup sent, not for each member:
+   maintainer's R1 re-run gives them on #523. The second revision records
+   them for each lookup sent, not for each member:
    the target needs nothing from a refused lookup (H13).
 5. **The register entries. Decided 2026-12-12: as H12 names them,** four
    measured entries, three of them weights in whole sub-units, as recommended.
@@ -3456,8 +3459,9 @@ made these choices where the plan left room.
 - **The measurement scale.** At `MEASURE_SCALE=10` the unset share's scaled
   maximum is now capped at the largest size timed (H7), so the scale test of
   a share that follows its maximum checks that cap.
-- **Still owed:** criterion 13, the R1 re-run, which needs the maintainer's
-  go-ahead and a `GITHUB_TOKEN`.
+- **The R1 re-run (criterion 13)** met all three of H11's rules at `50033032`,
+  covering 76 of 105 members against the floor of 61, with the
+  [results on #523](https://github.com/andrewpucci/dependency-update-advisor/issues/523#issuecomment-8136219325).
 
 ### Token charge open questions
 

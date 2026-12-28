@@ -440,7 +440,9 @@ By convention, specs are value-free: they cite a register entry as
   measured cost, in whole millionths of a work unit, against the same cap. A
   second revision, 2026-12-27, fixes the first fresh-context review's findings
   and says how the R1 re-run is measured (H13). Approved by the maintainer,
-  2026-12-27, both revisions; the R1 re-run is still owed.
+  2026-12-27, both revisions; the R1 re-run met its target on 2026-12-28
+  (UTC), with its
+  [results on #523](https://github.com/andrewpucci/dependency-update-advisor/issues/523#issuecomment-8136219325).
   A [change default amendment](SPEC-limit-register.md#change-default-amendment)
   ([#583](https://github.com/andrewpucci/dependency-update-advisor/issues/583))
   is implemented (#602, #603, #604), with its no-write run recorded on #583
