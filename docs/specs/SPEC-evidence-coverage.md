@@ -250,8 +250,8 @@ allows it:
 | `missing`, `unsupported`                        | No          | No supported source was found; check them manually.                               |
 | `malformed`, `truncated`, `conflict`, `unknown` | No          | The source could not be trusted; check them manually.                             |
 
-The comment writes each reason as a fixed plain phrase, and a collapsed list
-keeps the raw reason in its title ([progressive
+The comment writes each reason as a fixed plain phrase. Unchecked signals keep
+the raw reason, and so does the title of a gap's collapsed list ([progressive
 disclosure](SPEC-comment-disclosure.md), section 3):
 
 | Reason        | Phrase                   |
@@ -266,6 +266,9 @@ disclosure](SPEC-comment-disclosure.md), section 3):
 | `truncated`   | cut short                |
 | `conflict`    | details don't match      |
 | `unknown`     | cause unknown            |
+
+An inventory gap reads `unsupported` as "not supported", because the gap can be
+a file, layout, or change that the inventory doesn't support.
 
 "Check them manually" names the category's concrete step: the GitHub Advisory
 Database for vulnerability and malware, the package's install scripts for

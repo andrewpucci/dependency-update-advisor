@@ -31614,9 +31614,14 @@ const REASON_PHRASES = {
 	conflict: "details don't match",
 	unknown: "cause unknown"
 };
-function reasonText(reasons) {
-	return reasons.map((reason) => REASON_PHRASES[reason]).join(", ");
+function reasonText(reasons, phrases = REASON_PHRASES) {
+	return reasons.map((reason) => phrases[reason]).join(", ");
 }
+/** An inventory gap can be a file, layout, or change it has no support for, not a missing source. */
+const INVENTORY_PHRASES = {
+	...REASON_PHRASES,
+	unsupported: "not supported"
+};
 /** The manual check for a category, said of one package ("it") or of each listed package. */
 function manualStep(category, plural) {
 	const it = plural ? "each package" : "it";
@@ -32000,11 +32005,11 @@ function nextAction(r, opening, firstUnresolved) {
 	return "Review the evidence, then merge.";
 }
 /**
-* The action for every package that shares the selected gap. The digest only counts them, so a long
-* list of names can't push it over the comment limit.
+* The action for every package that shares the selected gap, which is always its group's first. The
+* digest only counts them, so a long list of names can't push it over the comment limit.
 */
 function gapAction(r, { gap }, opening) {
-	const group = gapGroups(r).find(({ sourceIds }) => sourceIds.has(gap.sourceId));
+	const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
 	if (!group) throw new RenderFailure("reference");
 	const { members, sentence } = group;
 	return opening === "digest" ? `${plural(members.length, "update")}: ${sentence} Listed in the step summary.` : `${packageList(r, members).names}: ${sentence} Listed under Non-blocking follow-ups.`;
@@ -32404,7 +32409,7 @@ function coverageLines(r) {
 		...stacked([
 			...checkedNoneFoundLines(r),
 			...harmless.map(({ stage, reason }) => [`- ${STAGES[stage].label} stopped early (${reasonText([reason])}), but only after it had reached every package.`]),
-			...inventoryGaps.map((gap) => [`- ${text(gap.ecosystem)}: ${reasonText(gap.reasons)}. ${gap.nextActions.map(text).join(" ")}`]),
+			...inventoryGaps.map((gap) => [`- ${text(gap.ecosystem)}: ${reasonText(gap.reasons, INVENTORY_PHRASES)}. ${gap.nextActions.map(text).join(" ")}`]),
 			...releaseAgeLines(r),
 			...findingLines(r)
 		])
@@ -32446,8 +32451,8 @@ function findingLine(r, sentence, about, members) {
 /**
 * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
 * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
-* large update can hold a hundred of them. Packages on one line can differ: a
-* license finding limits only an update whose license changed.
+* large update can hold a hundred of them. Packages on one line can differ: a license finding
+* limits only an update whose license changed.
 */
 function isPinned(unit, finding) {
 	return finding.kind === "vulnerability" || finding.kind === "malware" || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
@@ -32496,8 +32501,7 @@ function releaseAgeLines(r) {
 	].flatMap((result) => {
 		const group = ages.filter((age) => age.result === result);
 		if (!group.length) return [];
-		const [{ windowEndsAt, publishedAt }] = group;
-		const state = RELEASE_AGES[result]((windowEndsAt - publishedAt) / MS_PER_DAY);
+		const state = RELEASE_AGES[result](summary.policy.minimumReleaseAgeDays);
 		const inside = result === "inside";
 		const last = Math.max(...group.map((age) => age.windowEndsAt));
 		const action = inside && summary.policy.verdicts.recentRelease !== "merge" ? ` Rerun CI after ${utcMinute(minuteAfter(last))}.` : "";
@@ -32506,10 +32510,11 @@ function releaseAgeLines(r) {
 			const own = group.filter((age) => age.member === member);
 			const latest = own.reduce((a, b) => b.publishedAt > a.publishedAt ? b : a);
 			const published = new Date(latest.publishedAt).toISOString().slice(0, ISO_DATE_TIME.day[1]);
+			const first = member.ecosystem === "actions" ? ", the first release of this version at its commit" : "";
 			const ends = inside ? `, window ends ${utcMinute(minuteAfter(latest.windowEndsAt))}` : "";
 			members.set(member.id, {
 				member,
-				name: `${displayName(r, member)} (published ${published}${ends})`,
+				name: `${displayName(r, member)} (published ${published}${first}${ends})`,
 				citations: [...new Set(own.flatMap(({ citations }) => citations))],
 				pinned: false
 			});
@@ -32595,17 +32600,14 @@ function gapGroups({ input, units, summary }) {
 			const group = groups.get(key) ?? {
 				link,
 				answered,
-				members: /* @__PURE__ */ new Map(),
-				sourceIds: /* @__PURE__ */ new Set()
+				members: /* @__PURE__ */ new Map()
 			};
 			group.members.set(member.id, member);
-			group.sourceIds.add(link.id);
 			groups.set(key, group);
 		}
 	}
-	return [...groups.values()].map(({ link, answered, members, sourceIds }) => ({
+	return [...groups.values()].map(({ link, answered, members }) => ({
 		link,
-		sourceIds,
 		members: [...members.values()],
 		sentence: gapSentence([link], members.size > 1, input.retryAfter ?? null, answered)
 	}));

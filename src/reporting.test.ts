@@ -1551,6 +1551,22 @@ test('rejects an inventory gap whose reasons disagree with the packet', () => {
   });
 });
 
+test('an inventory gap gives each reason its plain phrase', () => {
+  const input = emptyBrief();
+  const original = input.coverage.inventory.packet;
+  const npm = { status: 'unavailable' as const, reasons: [...EVIDENCE_REASONS], sourceIds: [] };
+  const packet = { ...original, coverage: { ...original.coverage, npm } };
+  const config = parseReviewConfig('{"version":1}');
+  const coverage = summarizeDecisionCoverage(formDecisionUnits(packet), config, 0, {});
+  if (!coverage.ok) throw new Error('invalid fixture');
+  const result = renderDecisionBrief({ ...input, coverage });
+  if (!result.ok) throw new Error(result.category);
+  const phrases = EVIDENCE_REASONS.map((reason) =>
+    reason === 'unsupported' ? 'not supported' : REASON_TEXT[reason],
+  );
+  expect(coverageSectionOf(result.body)).toContain(`\n- npm: ${phrases.join(', ')}. `);
+});
+
 test('neutralizes hostile Markdown in every model blocker field', async () => {
   const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
   const { analyzeDecisionUnits } = await import('./analysis/batches.js');
@@ -4855,7 +4871,69 @@ test('the latest window sets when to rerun, and a yanked release keeps its own f
   expect(inside.summary).toBe(
     '<summary>All 3 updates with a release still inside the 1-day window</summary>',
   );
+  // Each package shows when its own window ends.
+  expect(inside.entries.map((entry) => entry.replace(/ \[.*$/u, ''))).toEqual([
+    '- `child-0` (published 2026-11-07, window ends 2026-11-08 00:00 UTC)',
+    '- `child-1` (published 2026-11-07, window ends 2026-11-08 01:00 UTC)',
+    '- `child-2` (published 2026-11-07, window ends 2026-11-08 00:00 UTC)',
+  ]);
   expect(coverageSectionOf(body)).toContain(`release metadata: ${UNDER_TEST.rationale}`);
+});
+
+test('a named release shows when its window ends, above a list of the others', async () => {
+  const { body } = await reviewFindings(
+    (findingsOf, packet) => {
+      for (const name of ['child-0', 'child-1'])
+        Object.assign(findingsOf(name).find(isReleaseAge)!, { publishedAt: FRESH_AT });
+      Object.assign(
+        packet.changes.find((change) => changeName(change) === 'child-0')!,
+        {
+          role: 'direct',
+        },
+      );
+    },
+    { evaluatedAt: FRESH_AT + 1000 },
+  );
+  const [{ line, entries }] = releaseAgesOf(body);
+  expect(line).toMatch(
+    /^- `child-0` \(published 2026-11-07, window ends 2026-11-08 00:00 UTC\) and 1 transitive update — /u,
+  );
+  expect(entries).toHaveLength(2);
+});
+
+test.each([
+  [0, 1],
+  [1, 0],
+])(
+  'a package with two release dates has one entry, dated by the later: %i then %i days',
+  async (...days) => {
+    const { body } = await reviewFindings((findingsOf) => {
+      const own = findingsOf('child-0');
+      const file = own.find((finding) => finding.kind === 'informational')!;
+      const published = own.find(isReleaseAge)!;
+      for (const [index, finding] of [file, published].entries())
+        Object.assign(finding, {
+          kind: 'releaseMetadata',
+          publishedAt: Date.parse('2026-10-01T00:00:00Z') + days[index] * 86_400_000,
+        });
+    });
+    const entries = releaseAgesOf(body).flatMap((age) => age.entries);
+    const own = entries.filter((entry) => entry.startsWith('- `child-0`'));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain('- `child-0` (published 2026-10-02) ');
+    for (const label of ['proposed file', '[publication time](<']) expect(own[0]).toContain(label);
+  },
+);
+
+test("an Action's date says which release it is", async () => {
+  const { body } = await reviewFindings(() => {});
+  const named = releaseAgesOf(body).map(({ line }) => line.split(' — ')[0]);
+  expect(named.join('\n')).toMatch(
+    /`fixture\/action` \(published \d{4}-\d\d-\d\d, the first release of this version at its commit\)/u,
+  );
+  // No other package gets those words, on the line or in its list.
+  const said = [...body.matchAll(/`([^`]+)` \([^)]*the first release of this version/gu)];
+  expect(new Set(said.map(([, name]) => name))).toEqual(new Set(['fixture/action']));
 });
 
 test.each([

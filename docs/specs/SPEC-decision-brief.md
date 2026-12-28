@@ -183,7 +183,7 @@ is a planning choice.
      completeness and attribution), then one line per decision unit with its
      position, whether it is unresolved, its blocker count, its follow-up
      count, its changed-update count and its first changed update's packet
-     id. An evidence gap's next action there counts its packages and doesn't
+     id. An evidence gap's next action there counts its updates and doesn't
      name them. The lines sit in a fenced code block, so ids need no Markdown
      escape; `<!--` is broken so an id cannot repeat a managed-comment
      marker. The full body, with nothing omitted, is returned beside it as

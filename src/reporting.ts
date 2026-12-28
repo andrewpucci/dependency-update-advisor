@@ -3,7 +3,6 @@ import {
   CHAR_CODE,
   DURATION_MS,
   ISO_DATE_TIME,
-  MS_PER_DAY,
   SHORT_SHA_LENGTH,
 } from './format.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -183,9 +182,12 @@ const REASON_PHRASES: Record<EvidenceReason, string> = {
   unknown: 'cause unknown',
 };
 
-function reasonText(reasons: readonly EvidenceReason[]): string {
-  return reasons.map((reason) => REASON_PHRASES[reason]).join(', ');
+function reasonText(reasons: readonly EvidenceReason[], phrases = REASON_PHRASES): string {
+  return reasons.map((reason) => phrases[reason]).join(', ');
 }
+
+/** An inventory gap can be a file, layout, or change it has no support for, not a missing source. */
+const INVENTORY_PHRASES = { ...REASON_PHRASES, unsupported: 'not supported' };
 
 /** The manual check for a category, said of one package ("it") or of each listed package. */
 function manualStep(category: string, plural: boolean): string {
@@ -814,11 +816,11 @@ function nextAction(r: Review, opening: Opening, firstUnresolved?: UnitRecord): 
 }
 
 /**
- * The action for every package that shares the selected gap. The digest only counts them, so a long
- * list of names can't push it over the comment limit.
+ * The action for every package that shares the selected gap, which is always its group's first. The
+ * digest only counts them, so a long list of names can't push it over the comment limit.
  */
 function gapAction(r: Review, { gap }: RequiredGap, opening: Opening): string {
-  const group = gapGroups(r).find(({ sourceIds }) => sourceIds.has(gap.sourceId));
+  const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
   if (!group) throw new RenderFailure('reference');
   const { members, sentence } = group;
   return opening === 'digest'
@@ -1337,7 +1339,7 @@ function coverageLines(r: Review): string[] {
         `- ${STAGES[stage].label} stopped early (${reasonText([reason])}), but only after it had reached every package.`,
       ]),
       ...inventoryGaps.map((gap) => [
-        `- ${text(gap.ecosystem)}: ${reasonText(gap.reasons)}. ${gap.nextActions.map(text).join(' ')}`,
+        `- ${text(gap.ecosystem)}: ${reasonText(gap.reasons, INVENTORY_PHRASES)}. ${gap.nextActions.map(text).join(' ')}`,
       ]),
       ...releaseAgeLines(r),
       ...findingLines(r),
@@ -1415,8 +1417,8 @@ function findingLine(
 /**
  * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
  * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
- * large update can hold a hundred of them. Packages on one line can differ: a
- * license finding limits only an update whose license changed.
+ * large update can hold a hundred of them. Packages on one line can differ: a license finding
+ * limits only an update whose license changed.
  */
 function isPinned(unit: Summary['units'][number], finding: DecisionUnit['findings'][number]) {
   return (
@@ -1492,8 +1494,7 @@ function releaseAgeLines(r: Review): string[][] {
   return (['inside', 'exempt', 'passed'] as const).flatMap((result) => {
     const group = ages.filter((age) => age.result === result);
     if (!group.length) return [];
-    const [{ windowEndsAt, publishedAt }] = group;
-    const state = RELEASE_AGES[result]((windowEndsAt - publishedAt) / MS_PER_DAY);
+    const state = RELEASE_AGES[result](summary.policy.minimumReleaseAgeDays);
     const inside = result === 'inside';
     const last = Math.max(...group.map((age) => age.windowEndsAt));
     // A rerun changes nothing when the repository lets a fresh release merge.
@@ -1505,10 +1506,13 @@ function releaseAgeLines(r: Review): string[][] {
       const own = group.filter((age) => age.member === member);
       const latest = own.reduce((a, b) => (b.publishedAt > a.publishedAt ? b : a));
       const published = new Date(latest.publishedAt).toISOString().slice(0, ISO_DATE_TIME.day[1]);
+      // Several tags can share an Action's commit; the collector dates it by the first release.
+      const first =
+        member.ecosystem === 'actions' ? ', the first release of this version at its commit' : '';
       const ends = inside ? `, window ends ${utcMinute(minuteAfter(latest.windowEndsAt))}` : '';
       members.set(member.id, {
         member,
-        name: `${displayName(r, member)} (published ${published}${ends})`,
+        name: `${displayName(r, member)} (published ${published}${first}${ends})`,
         citations: [...new Set(own.flatMap(({ citations }) => citations))],
         pinned: false,
       });
@@ -1613,7 +1617,6 @@ function gapGroups({ input, units, summary }: Review) {
       link: EvidenceLink;
       answered: AnsweredCase | null;
       members: Map<string, Member>;
-      sourceIds: Set<string>;
     }
   >();
   for (const [index, unit] of units.entries()) {
@@ -1624,20 +1627,13 @@ function gapGroups({ input, units, summary }: Review) {
       if (!link || !member) throw new RenderFailure('reference');
       const answered = answeredCase(input.coverage.inventory.packet, link);
       const key = JSON.stringify([link.category, link.status, link.reasons, answered]);
-      const group = groups.get(key) ?? {
-        link,
-        answered,
-        members: new Map(),
-        sourceIds: new Set(),
-      };
+      const group = groups.get(key) ?? { link, answered, members: new Map() };
       group.members.set(member.id, member);
-      group.sourceIds.add(link.id);
       groups.set(key, group);
     }
   }
-  return [...groups.values()].map(({ link, answered, members, sourceIds }) => ({
+  return [...groups.values()].map(({ link, answered, members }) => ({
     link,
-    sourceIds,
     members: [...members.values()],
     sentence: gapSentence([link], members.size > 1, input.retryAfter ?? null, answered),
   }));

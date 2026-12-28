@@ -265,7 +265,8 @@ below must confirm the implemented result before any re-pin.
      time renders in a release-age line instead. There is one line for each
      result policy recorded: inside the window, exempt, or past it. Each
      package shows its publication date and, inside the window, when that
-     ends. The line for releases inside says when to rerun CI, unless
+     ends. An Action's date says it is the first release of that version at the
+     Action's commit. The line for releases inside says when to rerun CI, unless
      `recentRelease` is set to `merge`. The renderer never works out a result.
      A finding that also reports a deprecation keeps its finding line.
    - Amended ([#667](https://github.com/andrewpucci/dependency-update-advisor/issues/667),
