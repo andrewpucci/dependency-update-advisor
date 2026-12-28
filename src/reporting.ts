@@ -6,6 +6,7 @@ import {
   SHORT_SHA_LENGTH,
 } from './format.js';
 import { isDeepStrictEqual } from 'node:util';
+import { byCodeUnit } from './evidence/common.js';
 import { parseReviewBinding, type ReviewBinding } from './event.js';
 import {
   changeLocation,
@@ -1055,6 +1056,170 @@ function checkedNoneFoundLines(r: Review): string[] {
   );
 }
 
+/** A collapsed section. `summary` is renderer-owned: Markdown escapes don't work inside it. */
+function collapsed(summary: string, lines: readonly string[]): string[] {
+  return ['', '<details>', `<summary>${summary}</summary>`, '', ...lines, '', '</details>'];
+}
+
+type Packet = DecisionCoverage['inventory']['packet'];
+type Change = Packet['changes'][number];
+type Declaration = Extract<Change, { basis: 'declaration' }>;
+
+/** A tag from a URL path, or null when its percent-encoding is broken. */
+function decodedTag(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/** The release tag a side's mapping source proves. A title can be a release name, so only the URL counts. */
+function provenTag(packet: Packet, memberId: string, side: 'base' | 'head', ref: string) {
+  for (const { kind, status, provenance } of packet.sources) {
+    if (kind !== 'metadata' || status !== 'available' || provenance.kind !== 'upstream') continue;
+    if (
+      !provenance.subjects.some(
+        (subject) =>
+          subject.memberId === memberId && subject.side === side && subject.value === ref,
+      )
+    )
+      continue;
+    const url = URL.parse(provenance.url);
+    const tag = /^\/[^/]+\/[^/]+\/releases\/tag\/(.+)$/u.exec(url?.pathname ?? '')?.[1];
+    if (url?.origin === 'https://github.com' && tag) return decodedTag(tag);
+  }
+  return null;
+}
+
+/** A ref as written, with a commit SHA shortened. */
+function shownRef(value: Readonly<{ ref: string; refKind: string }>): string {
+  return text(value.refKind === 'sha' ? value.ref.slice(0, SHORT_SHA_LENGTH) : value.ref);
+}
+
+function changeVersion(packet: Packet, change: Change, side: 'base' | 'head'): string | null {
+  const value = side === 'base' ? change.from : change.to;
+  if (!value || 'specifiers' in value) return null;
+  if (!('ref' in value)) return text(value.version);
+  const tag = provenTag(packet, change.id, side, value.ref);
+  return tag === null ? shownRef(value) : text(tag);
+}
+
+/** What changed when both versions read the same, such as a tag now pinned by its commit. */
+function sameVersionNote({ from, to }: Change): string {
+  return from && to && 'ref' in from && 'ref' in to
+    ? `written as ${shownRef(from)} → ${shownRef(to)}`
+    : 'same version; its source or options changed';
+}
+
+type Side = NonNullable<Change['from'] | Change['to']>;
+
+/** Where a change is made, with the lock path or marker when `others` are at the same place. */
+function changePlace(side: Side, others: readonly Side[]): string {
+  const place = changeLocation(side);
+  if (others.filter((other) => changeLocation(other) === place).length < 2) return place;
+  const detail = 'lockPath' in side ? side.lockPath : 'marker' in side ? side.marker : null;
+  return detail ? `${place}, ${detail}` : place;
+}
+
+/** A declared-range change; its dependency sections are named only when there are several. */
+function declaredText({ from, to }: Declaration): string {
+  const sections = new Set([from, to].flatMap((side) => Object.keys(side?.specifiers ?? {})));
+  const ranges = (side: NonNullable<Declaration['from']>) =>
+    Object.entries(side.specifiers)
+      .map(
+        ([section, range]) =>
+          (range ? text(range) : 'any version') + (sections.size > 1 ? ` in ${section}` : ''),
+      )
+      .join(', ');
+  if (from && to) return `declared ${ranges(from)} → ${ranges(to)}`;
+  return to ? `newly declared ${ranges(to)}` : `no longer declared, was ${ranges(from!)}`;
+}
+
+/** Each change with the declared range that joins it: its name and root's one direct resolved change. */
+function joinedChanges(packet: Packet) {
+  const declarations = packet.changes.filter((change): change is Declaration => 'basis' in change);
+  const joined = new Map<string, Declaration>();
+  for (const declaration of declarations) {
+    const { root, name } = (declaration.to ?? declaration.from)!;
+    const matches = packet.changes.filter((change) => {
+      const side = change.to ?? change.from;
+      return (
+        change.ecosystem === 'npm' &&
+        !('basis' in change) &&
+        change.role === 'direct' &&
+        side &&
+        'root' in side &&
+        side.root === root &&
+        side.name === name
+      );
+    });
+    if (matches.length === 1) joined.set(matches[0].id, declaration);
+  }
+  const hidden = new Set([...joined.values()].map(({ id }) => id));
+  return packet.changes
+    .filter(({ id }) => !hidden.has(id))
+    .map((change) => ({ change, declaration: joined.get(change.id) }));
+}
+
+/** Reads digits as numbers, so step 2 comes before step 10. */
+const inOrder = new Intl.Collator('en', { numeric: true });
+
+/** Every change's versions (SPEC-comment-disclosure, What changes): required, so never omitted. */
+export function changeLines(packet: Packet): string[] {
+  const entries = joinedChanges(packet).map(({ change, declaration }) => {
+    const side = change.to ?? change.from;
+    if (!side) throw new RenderFailure('reference');
+    return { change, declaration, side, name: 'action' in side ? side.action : side.name };
+  });
+  if (!entries.length) return [];
+  const line = ({ change, declaration, side, name }: (typeof entries)[number]) => {
+    const same = entries.filter((entry) => entry.name === name);
+    const local = same.filter((entry) => entry.change.ecosystem === change.ecosystem);
+    const place = () =>
+      changePlace(
+        side,
+        local.map((entry) => entry.side),
+      );
+    const qualifier = local.length > 1 ? `, ${text(place())}` : '';
+    const label = `${packageName(name)}${same.length > 1 ? ` (${change.ecosystem}${qualifier})` : ''}`;
+    if ('basis' in change) return `- ${label}: ${declaredText(change)}`;
+    const versions = [changeVersion(packet, change, 'base'), changeVersion(packet, change, 'head')];
+    const unchanged = versions[0] === versions[1];
+    const notes = [
+      ...(change.from ? [] : ['added']),
+      ...(change.to ? [] : ['removed']),
+      ...(unchanged ? [sameVersionNote(change)] : []),
+      ...(declaration ? [declaredText(declaration)] : []),
+    ];
+    return `- ${label}: ${versions.filter((version) => version !== null).join(' → ')}${notes.length ? ` (${notes.join(', ')})` : ''}`;
+  };
+  const lines = entries
+    .map((entry) => ({ name: entry.name, role: entry.change.role, line: line(entry) }))
+    .sort((a, b) => byCodeUnit(a.name, b.name) || inOrder.compare(a.line, b.line));
+  const visible = lines.filter(({ role }) => role !== 'transitive').map((entry) => entry.line);
+  const transitive = lines.filter(({ role }) => role === 'transitive').map((entry) => entry.line);
+  const joined = entries.filter(({ declaration }) => declaration).length;
+  const total = `${plural(entries.length, 'update')}, ${transitive.length || 'none'} transitive.`;
+  return [
+    '',
+    '## What changes',
+    '',
+    joined
+      ? `${total} Decision coverage also counts ${plural(joined, 'declared range')} listed here with an update.`
+      : total,
+    ...visible,
+    ...(transitive.length
+      ? collapsed(
+          transitive.length === 1
+            ? 'The transitive update'
+            : `All ${transitive.length} transitive updates`,
+          transitive,
+        )
+      : []),
+  ];
+}
+
 function coverageLines(r: Review): string[] {
   const { counts, inventoryGaps } = r.input.coverage;
   const harmless = r.input.unavailableStages.filter(
@@ -1329,13 +1494,10 @@ function capabilitySections(r: Review): string[][] {
   ] as const) {
     const entries = capabilities.filter(({ capability }) => capability.usefulness === kind);
     if (!entries.length) continue;
-    sections.push([
-      ...(kind === 'not_relevant'
-        ? ['', '<details>', '<summary>Not relevant</summary>', '']
-        : ['', `## ${heading}`, '']),
-      ...entries.map(({ capability, unit }) => capabilityLine(r, capability, unit)),
-      ...(kind === 'not_relevant' ? ['', '</details>'] : []),
-    ]);
+    const lines = entries.map(({ capability, unit }) => capabilityLine(r, capability, unit));
+    sections.push(
+      kind === 'not_relevant' ? collapsed(heading, lines) : ['', `## ${heading}`, '', ...lines],
+    );
   }
   return sections;
 }
@@ -1416,6 +1578,7 @@ function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): Deci
     ...headerLines(r),
     ...blockerLines(r),
     ...queueLines(r),
+    ...changeLines(input.coverage.inventory.packet),
     ...coverageLines(r),
     ...findingLines(r),
   ];

@@ -115,9 +115,12 @@ is a planning choice.
      no reviewed notes. A stop of the upstream reader that left every change
      decided doesn't count either, and Decision coverage reports it.
 3. Show applicable sections in the approved order: Reasons not to merge,
-   Decision queue, Decision coverage, Package assessments, Non-blocking
-   follow-ups, New capabilities to adopt now, and lower-priority detail.
-   Use one heading level for peer sections. Include changed-update,
+   Decision queue, What changes, Decision coverage, Package assessments,
+   Non-blocking follow-ups, New capabilities to adopt now, and lower-priority
+   detail. What changes is required content: it lists every change with its
+   versions, as [progressive disclosure](SPEC-comment-disclosure.md), section
+   2 says. The normal comment never omits it; with the digest it is in the
+   step summary. Use one heading level for peer sections. Include changed-update,
    assessed-unit, and unresolved-unit counts with their meanings; explain
    grouped assessment without implying separate research for each member.
    Preserve packet-wide and ecosystem coverage gaps.

@@ -9,7 +9,7 @@ import {
   type ReviewPacket,
 } from './schema.js';
 import { formDecisionUnits, summarizeDecisionCoverage, type DecisionUnit } from './units.js';
-import { digestLine, evidenceGap, renderDecisionBrief } from './reporting.js';
+import { changeLines, digestLine, evidenceGap, renderDecisionBrief } from './reporting.js';
 import type { UnavailableStage } from './research.js';
 import { limit } from './limits.js';
 import { atSettings } from '../tests/support/settings.js';
@@ -1251,7 +1251,9 @@ test('neutralizes external Markdown, HTML and GitHub autolinks in assessment tex
   expect(result.body).not.toContain(':smile:');
   expect(result.body).not.toContain('ffffffffffffffffffffffffffffffffffffffff');
   expect(result.body).not.toContain('https://evil.example');
-  expect(result.body).not.toContain('</details>');
+  // The one collapsed list is the renderer's own.
+  expect(result.body.split('</details>')).toHaveLength(2);
+  expect(result.body.split('<details>')).toHaveLength(2);
   expect(result.body).not.toContain('<!-- reviewed-head: fake -->');
   if (process.env.O1_MARKDOWN_PROBE) {
     const fs = await import('node:fs/promises');
@@ -1575,7 +1577,9 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
   expect(result.body).not.toContain(':smile:');
   expect(result.body).not.toContain('ffffffffffffffffffffffffffffffffffffffff');
   expect(result.body).not.toContain('https://evil.example');
-  expect(result.body).not.toContain('</details>');
+  // The one collapsed list is the renderer's own.
+  expect(result.body.split('</details>')).toHaveLength(2);
+  expect(result.body.split('<details>')).toHaveLength(2);
   if (process.env.O1_BLOCKER_PROBE) {
     const fs = await import('node:fs/promises');
     await fs.writeFile(process.env.O1_BLOCKER_PROBE, result.body);
@@ -1696,7 +1700,7 @@ test('retains assessed and unresolved units together without recommending merge'
   expect(rendered.body).toContain('Decision queue');
   expect(rendered.body).toContain('Package assessments');
   expect(rendered.body).toContain('1 unresolved decision unit.');
-  const queue = rendered.body.split('## Decision queue')[1].split('## Decision coverage')[0];
+  const queue = rendered.body.split('## Decision queue')[1].split('\n## ')[0];
   const queueItems = queue.split('\n').filter((line) => line.startsWith('- '));
   expect(queueItems).toHaveLength(1);
   expect(queueItems[0]).toContain(input.inventory.units[0].members[0].name);
@@ -1872,28 +1876,407 @@ test('shows the date to the minute and a short linked head, and keeps the full h
   }
 });
 
-/** A small inventory with every package called `from` renamed, which leaves every unit's identity. */
-async function renderRenamed(
-  name: string,
-  from = 'child-0',
-  options: LargeInventoryOptions = { members: 3, duplicateNames: 0, followups: 3 },
-) {
+/** Renders a scenario after editing its packet; the edit must leave the order of the units. */
+async function renderEdited(options: LargeInventoryOptions, edit: (packet: ReviewPacket) => void) {
   const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
   const { input, render } = await largeInventoryScenario(options);
-  const packet = structuredClone(render.coverage.inventory.packet);
-  for (const change of packet.changes)
-    for (const side of [change.from, change.to])
-      if (side && 'name' in side && side.name === from) Object.assign(side, { name });
+  const packet = structuredClone(render.coverage.inventory.packet) as ReviewPacket;
+  edit(packet);
   const inventory = formDecisionUnits(packet);
   const states = Object.fromEntries(
     inventory.units.map((unit, index) => [unit.id, render.records[index].state]),
   );
   const coverage = summarizeDecisionCoverage(inventory, input.config, input.evaluatedAt, states);
-  if (!coverage.ok) throw new Error('invalid renamed coverage');
+  if (!coverage.ok) throw new Error('invalid edited coverage');
   const result = renderDecisionBrief({ ...render, coverage });
   if (!result.ok) throw new Error(result.category);
   return result.body;
 }
+
+/** A small inventory with every package called `from` renamed. */
+function renderRenamed(
+  name: string,
+  from = 'child-0',
+  options: LargeInventoryOptions = { members: 3, duplicateNames: 0, followups: 3 },
+) {
+  return renderEdited(options, (packet) => {
+    for (const change of packet.changes)
+      for (const side of [change.from, change.to])
+        if (side && 'name' in side && side.name === from) Object.assign(side, { name });
+  });
+}
+
+/** The What changes section: its count line, its visible entries, and its collapsed ones. */
+function whatChanges(body: string) {
+  const section = body.split('\n## What changes\n')[1].split('\n## ')[0];
+  const [visible, collapsed = ''] = section.split('<details>');
+  const entries = (part: string) => part.split('\n').filter((line) => line.startsWith('- '));
+  return {
+    count: visible.trim().split('\n')[0],
+    visible: entries(visible),
+    summary: /<summary>(.*)<\/summary>/u.exec(collapsed)?.[1],
+    collapsed: entries(collapsed),
+  };
+}
+
+async function shapes() {
+  const { PR_579_SHAPE, PR_590_SHAPE } = await import('../tests/parity/large-inventory.js');
+  return { PR_579_SHAPE, PR_590_SHAPE };
+}
+
+test('What changes shows every direct change and collapses the transitive ones', async () => {
+  const { PR_579_SHAPE } = await shapes();
+  const { body, packet } = await renderLargeInventory(PR_579_SHAPE);
+  const found = whatChanges(body);
+  const transitive = packet.changes.filter((change) => change.role === 'transitive');
+  expect(transitive.length).toBeGreaterThan(100);
+  expect(found.count).toBe(`${packet.changes.length} updates, ${transitive.length} transitive.`);
+  expect(found.visible).toEqual([
+    '- `carrier`: 1.0.0 → 2.0.0',
+    '- `fixture/action`: v1.0.0 → v2.0.0',
+    '- `orbit`: 1.0.0 → 2.0.0',
+    '- `pydirect-0`: 1.0.0 → 2.0.0',
+    '- `pydirect-1`: 1.0.0 → 2.0.0',
+    '- `steady`: declared ^1 → ^1.0',
+  ]);
+  expect(found.summary).toBe(`All ${transitive.length} transitive updates`);
+  expect(found.collapsed).toHaveLength(transitive.length);
+  expect(found.collapsed).toContain('- `added`: 2.0.0 (added)');
+  expect(found.collapsed).toContain('- `removed`: 1.0.0 (removed)');
+  // The nested child-0 copy is an addition; the hoisted one moves. The lock path tells them apart.
+  expect(found.collapsed.filter((line) => line.includes('`child-0`'))).toEqual([
+    '- `child-0` (npm, root ., node\\_modules/child-0): 1.0.0 → 2.0.0',
+    '- `child-0` (npm, root ., node\\_modules/orbit/node\\_modules/child-0): 1.0.0 (added)',
+  ]);
+  for (const change of transitive)
+    expect(
+      found.collapsed.some((line) => line.startsWith(`- ${nameSpan(changeName(change)!)}`)),
+    ).toBe(true);
+  expect(body.split('<details>')[0]).toContain('`steady`: declared');
+  // GitHub reads Markdown inside the element only after a blank line.
+  expect(body).toMatch(/\n\n<details>\n<summary>[^\n]*<\/summary>\n\n- /u);
+  expect(body).toMatch(/\n\n<\/details>\n\n## Decision coverage/u);
+});
+
+test('What changes follows the decision queue, and stays when lower-priority detail goes', async () => {
+  const queued = await renderLargeInventory({ members: 3, unresolved: 1 });
+  const headings = [...queued.body.matchAll(/^## (.*)$/gmu)].map((match) => match[1]);
+  expect(headings.slice(0, 3)).toEqual(['Decision queue', 'What changes', 'Decision coverage']);
+
+  const options = { members: 3, duplicateNames: 0, followups: 3 };
+  const full = await renderLargeInventory(options);
+  const lines = full.body.split('\n');
+  const assessments = lines.indexOf('## Package assessments');
+  const pressured = await renderLargeInventory({
+    ...options,
+    settings: undefined,
+    followupsPerUnit: 20,
+    followupText: (index) => `${index} ${'Confirm the recorded evidence. '.repeat(60)}`,
+  });
+  expect(assessments).toBeGreaterThan(0);
+  expect(pressured.body).not.toContain('## Package assessments');
+  expect(whatChanges(pressured.body)).toEqual(whatChanges(full.body));
+});
+
+test('a direct or unknown role is visible, and a section without transitive changes has no list', async () => {
+  const unknown = await renderEdited({ members: 2, duplicateNames: 0 }, (packet) => {
+    for (const change of packet.changes)
+      if (changeName(change) === 'child-0') Object.assign(change, { role: 'unknown' });
+  });
+  expect(whatChanges(unknown)).toMatchObject({ count: '4 updates, 1 transitive.' });
+  expect(whatChanges(unknown).visible).toContain('- `child-0`: 1.0.0 → 2.0.0');
+  expect(whatChanges(unknown).collapsed).toEqual(['- `child-1`: 1.0.0 → 2.0.0']);
+
+  const { PR_590_SHAPE } = await shapes();
+  const { body } = await renderLargeInventory(PR_590_SHAPE);
+  expect(whatChanges(body)).toEqual({
+    count: '1 update, none transitive.',
+    visible: ['- `fixture/action`: v1.0.0 → v2.0.0'],
+    summary: undefined,
+    collapsed: [],
+  });
+});
+
+type ActionEdit = (packet: ReviewPacket) => void;
+const sideMapping = (packet: ReviewPacket, side: 'base' | 'head') =>
+  packet.sources.find(
+    (source) =>
+      source.kind === 'metadata' &&
+      source.provenance?.kind === 'upstream' &&
+      source.provenance.subjects[0].side === side,
+  )!;
+const editMapping =
+  (values: Record<string, unknown>): ActionEdit =>
+  (packet) => {
+    Object.assign(sideMapping(packet, 'base').provenance!, values);
+  };
+test.each<[string, ActionEdit, string]>([
+  [
+    'a side with no mapping',
+    (p) => void p.sources.splice(p.sources.indexOf(sideMapping(p, 'base')), 1),
+    '111111\u200b1',
+  ],
+  ['a title that looks like a tag', editMapping({ title: 'v9.9.9' }), 'v1.0.0'],
+  [
+    'a mapping of another ref',
+    (p) => {
+      const { provenance } = sideMapping(p, 'base');
+      if (provenance?.kind === 'upstream') provenance.subjects[0].value = '3'.repeat(40);
+    },
+    '111111\u200b1',
+  ],
+  [
+    'a truncated mapping',
+    (p) => Object.assign(sideMapping(p, 'base'), { status: 'partial', reasons: ['truncated'] }),
+    '111111\u200b1',
+  ],
+  [
+    'a release source and no mapping',
+    (p) => Object.assign(sideMapping(p, 'base'), { kind: 'release' }),
+    '111111\u200b1',
+  ],
+  [
+    "another change's mapping",
+    (p) => {
+      const { provenance } = sideMapping(p, 'base');
+      if (provenance?.kind === 'upstream') provenance.subjects[0].memberId = 'actions:change:other';
+    },
+    '111111\u200b1',
+  ],
+  [
+    'a mapping of the other side',
+    (p) => {
+      const { provenance } = sideMapping(p, 'base');
+      if (provenance?.kind === 'upstream') provenance.subjects[0].side = 'head';
+    },
+    '111111\u200b1',
+  ],
+  [
+    'a page that is not a release',
+    editMapping({ url: 'https://github.com/fixture/action/tree/v1.0.0', title: 'v1.0.0' }),
+    '111111\u200b1',
+  ],
+  [
+    'a release page on another host',
+    editMapping({ url: 'https://example.com/fixture/action/releases/tag/v1.0.0' }),
+    '111111\u200b1',
+  ],
+  [
+    'a tag with broken encoding',
+    editMapping({ url: 'https://github.com/fixture/action/releases/tag/v%zz' }),
+    '111111\u200b1',
+  ],
+  [
+    'a tag GitHub encodes',
+    editMapping({ url: 'https://github.com/fixture/action/releases/tag/pkg%2Fv1%40x' }),
+    'pkg/v1@\u200bx',
+  ],
+  [
+    'a mutable ref with no mapping',
+    (p) => {
+      p.sources.splice(p.sources.indexOf(sideMapping(p, 'base')), 1);
+      Object.assign(p.changes[0].from!, { ref: 'v4', refKind: 'unknown' });
+    },
+    'v4',
+  ],
+])('an Action with %s shows only what is proven', async (_name, edit, from) => {
+  const { PR_590_SHAPE } = await shapes();
+  const body = await renderEdited(PR_590_SHAPE, edit);
+  expect(whatChanges(body).visible).toEqual([`- \`fixture/action\`: ${from} → v2.0.0`]);
+});
+
+/** What changes for made-up changes, in the PR #590 packet. */
+async function listed(changes: readonly object[]) {
+  const { PR_590_SHAPE } = await shapes();
+  const { packet } = await renderLargeInventory(PR_590_SHAPE);
+  const full = changes.map((change, index) => ({
+    id: `change-${index}`,
+    kind: 'update',
+    role: 'direct',
+    evidence: {},
+    ...change,
+  }));
+  return whatChanges(
+    ['', ...changeLines({ ...packet, changes: full } as unknown as typeof packet)].join('\n'),
+  );
+}
+const actionSide = (jobId: string, stepIndex: number | null, ref: string) => ({
+  workflow: '.github/workflows/ci.yml',
+  jobId,
+  stepIndex,
+  action: 'o/r',
+  ref,
+  refKind: /^[a-f\d]{40}$/u.test(ref) ? 'sha' : 'unknown',
+  sourceId: 's',
+});
+const uvSide = (version: string, values: object = {}) => ({
+  root: '.',
+  name: 'numpy',
+  version,
+  source: { kind: 'registry', identity: 'https://pypi.org/simple' },
+  marker: null,
+  extras: [],
+  groups: [],
+  sourceId: 's',
+  ...values,
+});
+
+test('uses of one Action are told apart by job and step, in step order', async () => {
+  const use = (jobId: string, stepIndex: number | null) => ({
+    ecosystem: 'actions',
+    from: actionSide(jobId, stepIndex, 'v4'),
+    to: actionSide(jobId, stepIndex, 'v5'),
+  });
+  // A job that calls a reusable workflow has no step.
+  const { visible } = await listed([
+    use('test', 10),
+    use('test', 2),
+    use('lint', null),
+    use('@x', 0),
+  ]);
+  const at = '.github/workflows/ci.yml';
+  expect(visible).toEqual([
+    `- \`o/r\` (actions, ${at}, @\u200bx, step 0): v4 → v5`,
+    `- \`o/r\` (actions, ${at}, lint): v4 → v5`,
+    `- \`o/r\` (actions, ${at}, test, step 2): v4 → v5`,
+    `- \`o/r\` (actions, ${at}, test, step 10): v4 → v5`,
+  ]);
+});
+
+test('copies of one package are told apart by ecosystem, then by root, path or marker', async () => {
+  const uv = (values: object) => ({
+    ecosystem: 'uv',
+    from: uvSide('1.0.0', values),
+    to: uvSide('2.0.0@x', values),
+  });
+  const npm = {
+    root: '.',
+    name: 'numpy',
+    lockPath: 'node_modules/numpy',
+    source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
+    sourceId: 's',
+  };
+  const other = {
+    ecosystem: 'npm',
+    role: 'transitive',
+    from: { ...npm, version: '1.0.0' },
+    to: { ...npm, version: '3.0.0' },
+  };
+  const pair = await listed([uv({}), other]);
+  expect(pair.visible).toEqual(['- `numpy` (uv): 1.0.0 → 2.0.0@\u200bx']);
+  expect(pair.summary).toBe('The transitive update');
+  expect(pair.collapsed).toEqual(['- `numpy` (npm): 1.0.0 → 3.0.0']);
+  const forks = await listed([uv({ marker: "python_version < '3'" }), uv({ root: 'app' }), uv({})]);
+  expect(forks.visible).toEqual([
+    "- `numpy` (uv, root ., python\\_version &lt; '3'): 1.0.0 → 2.0.0@\u200bx",
+    '- `numpy` (uv, root .): 1.0.0 → 2.0.0@\u200bx',
+    '- `numpy` (uv, root app): 1.0.0 → 2.0.0@\u200bx',
+  ]);
+});
+
+test('an update whose versions read the same says what else changed', async () => {
+  const extras = { ecosystem: 'uv', from: uvSide('2.0.0'), to: uvSide('2.0.0', { extras: ['x'] }) };
+  expect((await listed([extras])).visible).toEqual([
+    '- `numpy`: 2.0.0 → 2.0.0 (same version; its source or options changed)',
+  ]);
+  const { PR_590_SHAPE } = await shapes();
+  const pinned = await renderEdited(PR_590_SHAPE, (packet) => {
+    Object.assign(packet.changes[0].from!, { ref: 'v2', refKind: 'unknown' });
+    const { provenance } = sideMapping(packet, 'base');
+    if (provenance?.kind !== 'upstream') throw new Error('mapping fixture');
+    provenance.subjects[0].value = 'v2';
+    provenance.url = 'https://github.com/fixture/action/releases/tag/v2.0.0';
+  });
+  expect(whatChanges(pinned).visible).toEqual([
+    '- `fixture/action`: v2.0.0 → v2.0.0 (written as v2 → 222222\u200b2)',
+  ]);
+});
+
+test('an empty declared range reads as any version', async () => {
+  const side = (range: string) => ({
+    root: '.',
+    name: 'steady',
+    specifiers: { dependencies: range },
+    sourceId: 's',
+  });
+  const change = { ecosystem: 'npm', basis: 'declaration' };
+  const line = async (from: object | null, to: object | null) =>
+    (await listed([{ ...change, from, to }])).visible;
+  expect(await line(side(''), side('^1.0'))).toEqual(['- `steady`: declared any version → ^1.0']);
+  expect(await line(null, side(''))).toEqual(['- `steady`: newly declared any version']);
+});
+
+test('a declared range joins its one direct resolved change and otherwise stands alone', async () => {
+  const { PR_579_SHAPE } = await shapes();
+  const options = { ...PR_579_SHAPE, members: 2, duplicateNames: 0 };
+  const declaration = (packet: ReviewPacket) =>
+    packet.changes.find((change) => 'basis' in change) as Extract<
+      ReviewPacket['changes'][number],
+      { basis: 'declaration' }
+    >;
+  const rename = (packet: ReviewPacket, values: object) => {
+    for (const side of [declaration(packet).from, declaration(packet).to])
+      Object.assign(side!, { name: 'carrier', ...values });
+  };
+  const lines = async (edit: (packet: ReviewPacket) => void, scenario = options) => {
+    const found = whatChanges(await renderEdited(scenario, edit));
+    const all = [...found.visible, ...found.collapsed];
+    expect(all.join()).not.toContain('unknown');
+    expect(found.count.split(' ')[0]).toBe(String(all.length));
+    return all.filter((line) => /carrier|steady|child-0/u.test(line));
+  };
+  const child = '- `child-0`: 1.0.0 → 2.0.0';
+  // Decision coverage counts packet records, so a joined range says why its total is higher.
+  const both = await renderEdited(options, (packet) => rename(packet, {}));
+  const total = Number(/^(\d+) changed updates;/mu.exec(both)![1]);
+  expect(whatChanges(both).count).toBe(
+    `${total - 1} updates, 4 transitive. Decision coverage also counts 1 declared range listed here with an update.`,
+  );
+  expect(await lines((packet) => rename(packet, {}))).toEqual([
+    '- `carrier`: 1.0.0 → 2.0.0 (declared ^1 → ^1.0)',
+    child,
+  ]);
+  // Another root, or a resolved change that is only transitive, is not the declared package's.
+  expect(await lines((packet) => rename(packet, { root: 'packages/other' }))).toEqual([
+    '- `carrier` (npm, root .): 1.0.0 → 2.0.0',
+    '- `carrier` (npm, root packages/other): declared ^1 → ^1.0',
+    child,
+  ]);
+  expect(await lines((packet) => rename(packet, { name: 'child-0' }))).toEqual([
+    '- `carrier`: 1.0.0 → 2.0.0',
+    '- `child-0` (npm, root .): declared ^1 → ^1.0',
+    '- `child-0` (npm, root ., node\\_modules/child-0): 1.0.0 → 2.0.0',
+  ]);
+  // Two direct resolved changes: neither can be told to be the declared one.
+  // Without the carrier's group, so a second direct change can't split it.
+  const children = { members: 2, duplicateNames: 0, inventory: { declaration: true } };
+  expect(
+    await lines((packet) => {
+      rename(packet, {});
+      for (const change of packet.changes)
+        if (changeName(change)?.startsWith('child-')) {
+          Object.assign(change, { role: 'direct' });
+          for (const side of [change.from, change.to]) Object.assign(side!, { name: 'carrier' });
+        }
+    }, children),
+  ).toEqual([
+    '- `carrier` (npm, root ., node\\_modules/child-0): 1.0.0 → 2.0.0',
+    '- `carrier` (npm, root ., node\\_modules/child-1): 1.0.0 → 2.0.0',
+    '- `carrier` (npm, root .): declared ^1 → ^1.0',
+  ]);
+  // A range that moved between dependency sections names them; one side alone says what happened.
+  expect(
+    await lines((packet) => {
+      declaration(packet).to!.specifiers = { devDependencies: '~1' };
+    }),
+  ).toContain('- `steady`: declared ^1 in dependencies → \\~1 in devDependencies');
+  expect(await lines((packet) => Object.assign(declaration(packet), { from: null }))).toContain(
+    '- `steady`: newly declared ^1.0',
+  );
+  expect(await lines((packet) => Object.assign(declaration(packet), { to: null }))).toContain(
+    '- `steady`: no longer declared, was ^1',
+  );
+});
 
 test.each(['@scope/child-0', 'gh-123', 'www.child', 'abcdef1234567', 'a_b*c[d](e)|~!', '#12:x:'])(
   'writes the package name %s as a code span that copies exactly',

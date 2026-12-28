@@ -83,10 +83,10 @@ reviewed head SHA in machine-readable metadata.
 ### 2. Give the reader a route through the evidence
 
 1. Follow the opening with only the sections that apply, in this order:
-   **Reasons not to merge**, **Decision queue**, **Decision coverage**,
-   **Package assessments**, **Non-blocking follow-ups**, **New capabilities to
-   adopt now**, and lower-priority detail. This is priority order, not package
-   or collection order.
+   **Reasons not to merge**, **Decision queue**, **What changes**, **Decision
+   coverage**, **Package assessments**, **Non-blocking follow-ups**, **New
+   capabilities to adopt now**, and lower-priority detail. This is priority
+   order, not package or collection order.
 2. Each decision-queue item names the affected package or direct-update
    group, the changed-update count, the evidence gap, and one concrete action.
    Never substitute a generic "manual review required" or "and N others" for
