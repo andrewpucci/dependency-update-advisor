@@ -239,6 +239,15 @@ below must confirm the implemented result before any re-pin.
    member; it never substitutes a count or "and N others". Members that share
    a name are distinguished with the qualifier that Unchecked signals already
    uses (ecosystem, location, and version).
+   - Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 1;
+     approved by the maintainer on 2026-12-27,
+     [#667](https://github.com/andrewpucci/dependency-update-advisor/issues/667)):
+     a merged line names its direct and unknown-role packages and counts the
+     transitive ones. A count needs a collapsed list directly below it that
+     names every package on the line, each with its own citations. The line
+     still names a transitive package with an advisory, or with a finding whose
+     rule keeps the update below `merge`. A release inside its age window is
+     only counted. Unresolved units are never counted or collapsed.
 2. **Group unresolved units only when identical.** Decision-queue units whose
    reason, recovery action, changed-update count, and complete gap set
    (each gap's category, status, and reasons) are identical, apart from
@@ -259,7 +268,10 @@ below must confirm the implemented result before any re-pin.
      survives size pressure like a coverage limit. This amends §2.1 of this
      contract and O1 requirement 3, which place it, and §3.4 of this contract
      and O1 requirement 7, which add it to the content preserved when the
-     body is too large.
+     body is too large. Amended (progressive disclosure, sections 1 and 3):
+     the line follows item 1's rule for transitive packages, and upstream
+     evidence reads "release evidence read", because "none found" suggests
+     that no release exists.
    - **Not checked:** the merged gap lines of item 1 and the queue items of
      item 2. Each states the action that the evidence coverage spec assigns
      to its reasons. A gap says to rerun CI only when that spec's action for
@@ -315,12 +327,13 @@ must satisfy the verification below.
   `timeout` does.
 - **Named mutations fail those checks:** merging records that differ in any
   rendered field or citation; dropping one member from a merged line;
-  collapsing same-named members; replacing names with a count; grouping
-  unresolved units with different actions or gaps; moving an unresolved unit's
-  gaps into Non-blocking follow-ups; merging, shortening, or dropping model
-  text; rendering a `partial` category with a finding as found only; listing
-  an unchecked package as checked; omitting a checked line under size
-  pressure; and saying to rerun CI for a `budget` gap.
+  collapsing same-named members; replacing names with a count that has no
+  full list below it; grouping unresolved units with different actions or
+  gaps; moving an unresolved unit's gaps into Non-blocking follow-ups;
+  merging, shortening, or dropping model text; rendering a `partial` category
+  with a finding as found only; listing an unchecked package as checked;
+  omitting a checked line under size pressure; and saying to rerun CI for a
+  `budget` gap.
 - **Irreducible boundary:** a fixture whose distinct required records cannot
   fit after merging still returns `size`, and W2 still reports
   `internal-failure` with reason `render-size` and the `brief`/`budget` gap.
@@ -355,7 +368,9 @@ still holds.
   `- upstream, vulnerability, and malware: checked, none found for a, b.`
   A package never appears on a line for a category it was not checked for.
   The checked-state fixture asserts this form in place of "one line per
-  category".
+  category". Amended (progressive disclosure, section 3): with upstream in the
+  set, the line reads `- upstream: release evidence read; vulnerability and
+  malware: checked, none found for a, b.`
 - **Queue gaps:** in a decision-queue item, gaps that share a status and
   reasons are one sentence that lists their categories once and states each
   distinct manual step once, for example
@@ -763,10 +778,10 @@ Verification for this revision: `npm run lint:md`, `npm run format:check`,
 - **Ask first:** change which records are required, merge or shorten
   model-authored text, change the size limit, the managed-comment identity,
   status semantics, workflow permissions, or M1 validation.
-- **Never:** replace named members or units with a count, omit or shorten a
-  blocker, gap, or action, show an unchecked category as checked, expose a raw
-  model response or other sensitive input, or treat a comment as completed
-  publication.
+- **Never:** replace named units with a count, or named members with a count
+  that has no full list directly below it, omit or shorten a blocker, gap, or
+  action, show an unchecked category as checked, expose a raw model response
+  or other sensitive input, or treat a comment as completed publication.
 
 ### Out of scope
 

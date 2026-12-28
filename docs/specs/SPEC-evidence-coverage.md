@@ -230,6 +230,9 @@ have findings:
 | Found               | `available` or `partial`, with an attributable finding. |
 | Not checked         | `partial` or `unavailable`.                             |
 
+For upstream evidence, the comment writes the first state as "release evidence
+read" ([progressive disclosure](SPEC-comment-disclosure.md), section 3).
+
 A `partial` category with a finding is both found and not checked; the
 finding never hides the coverage limit. Not checked keeps today's fail-secure
 effect: it withholds a merge recommendation as policy requires. Absence from

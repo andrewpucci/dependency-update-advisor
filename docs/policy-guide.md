@@ -53,7 +53,7 @@ to replace the default verdict of any rule above with `merge`,
 `policy.minimumReleaseAgeDays`. Rules left out keep their defaults.
 
 - An override changes the advice, not the evidence. A relaxed finding stays
-  in the comment with its remediation.
+  in the comment with its reason.
 - Relaxing one rule may not change the displayed outcome when another
   finding still sets the same or a stricter one.
 - Unresolved units and evidence gaps remain visible whatever the overrides.

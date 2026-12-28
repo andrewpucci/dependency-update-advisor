@@ -1251,9 +1251,7 @@ test('neutralizes external Markdown, HTML and GitHub autolinks in assessment tex
   expect(result.body).not.toContain(':smile:');
   expect(result.body).not.toContain('ffffffffffffffffffffffffffffffffffffffff');
   expect(result.body).not.toContain('https://evil.example');
-  // The one collapsed list is the renderer's own.
-  expect(result.body.split('</details>')).toHaveLength(2);
-  expect(result.body.split('<details>')).toHaveLength(2);
+  expectOwnDetails(result.body);
   expect(result.body).not.toContain('<!-- reviewed-head: fake -->');
   if (process.env.O1_MARKDOWN_PROBE) {
     const fs = await import('node:fs/promises');
@@ -1403,10 +1401,8 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
       entry.category === 'malware' && gapUnit.gaps.some((gap) => gap.sourceId === entry.id),
   )!;
   const member = unit.members.find((entry) => entry.id === link.memberId)!;
-  const gapAction = `${nameSpan(member.name)}: malware evidence is ${link.status} (${link.reasons.join(', ')}). Source could not be trusted; check manually: search the GitHub Advisory Database for it.`;
-  const followupSection = (body: string) =>
-    body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
-  expect(followupSection(result.body)).toContain(gapAction);
+  const gapAction = `- ${nameSpan(member.name)}: malware evidence is ${link.status} (${link.reasons.join(', ')}). Source could not be trusted; check manually: search the GitHub Advisory Database for it.`;
+  expect(gapLinesOf(result.body).join('\n')).toContain(gapAction);
   const records = analysis.records.map((record, index) =>
     index || !record.assessment
       ? record
@@ -1433,7 +1429,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
   expect(boundary.body).toContain('omitted');
   expect(boundary.body).toContain('malware evidence');
   expect(boundary.body).toContain('Non-blocking follow-ups');
-  expect(followupSection(boundary.body)).toContain(gapAction);
+  expect(gapLinesOf(boundary.body).join('\n')).toContain(gapAction);
 });
 
 test('shows the gap and its action for a gap-only update without a follow-up', async () => {
@@ -1479,8 +1475,8 @@ test('shows the gap and its action for a gap-only update without a follow-up', a
   expect(result.body).toContain('**Recommendation:** Merge with follow-ups.');
   expect(next).toContain('child-0');
   expect(next).toContain(action);
-  const section = result.body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
-  expect(section).toContain('`child-0`: malware evidence is');
+  const section = gapLinesOf(result.body).join('\n');
+  expect(section).toContain('- `child-0`: malware evidence is');
   expect(section).toContain(action);
 });
 
@@ -1577,9 +1573,7 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
   expect(result.body).not.toContain(':smile:');
   expect(result.body).not.toContain('ffffffffffffffffffffffffffffffffffffffff');
   expect(result.body).not.toContain('https://evil.example');
-  // The one collapsed list is the renderer's own.
-  expect(result.body.split('</details>')).toHaveLength(2);
-  expect(result.body.split('<details>')).toHaveLength(2);
+  expectOwnDetails(result.body);
   if (process.env.O1_BLOCKER_PROBE) {
     const fs = await import('node:fs/promises');
     await fs.writeFile(process.env.O1_BLOCKER_PROBE, result.body);
@@ -2456,7 +2450,8 @@ test('neutralizes hostile text in model follow-ups', async () => {
   });
   expect(rendered.ok).toBe(true);
   if (!rendered.ok) throw new Error('render failed');
-  const section = rendered.body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
+  expectOwnDetails(rendered.body);
+  const section = unfolded(followupSectionOf(rendered.body)).join('\n');
   expect(section).toContain('@\u200balice');
   for (const value of [
     '@alice',
@@ -2684,7 +2679,8 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
     });
     expect(rendered.ok).toBe(true);
     if (!rendered.ok) throw new Error('render failed');
-    const coverage = rendered.body.split('## Decision coverage')[1].split('\n## ')[0];
+    expectOwnDetails(rendered.body);
+    const coverage = unfolded(coverageSectionOf(rendered.body)).join('\n');
     expect(coverage).toContain('@\u200balice');
     const assessments = rendered.body.split('## Package assessments')[1].split('\n## ')[0];
     // GitHub writes no reference inside a code span, so the name is exact there and absent elsewhere.
@@ -2861,9 +2857,10 @@ async function renderLargeInventory(options: Omit<LargeInventoryOptions, 'duplic
   const render = () => renderDecisionBrief(scenario.render);
   const result = options.settings ? atSettings(options.settings, render) : render();
   if (!result.ok) throw new Error(`large inventory render failed: ${result.category}`);
-  const lines = result.body
-    .split('\n')
-    .filter((line) => line.startsWith('- ') && line.includes(' — '));
+  // A digest has no Decision coverage; its full review, for the step summary, does.
+  const lines = unfolded(coverageSectionOf(result.summary ?? result.body)).filter(
+    (line) => line.startsWith('- ') && line.includes(' — '),
+  );
   return {
     packet: scenario.packet,
     body: result.body,
@@ -2879,10 +2876,95 @@ function followupSectionOf(body: string) {
   return body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
 }
 
+/**
+ * Every `<details>` in the comment is the renderer's own: closed, never nested, never `open`, set
+ * off by blank lines, and titled in plain words with no package name.
+ */
+function expectOwnDetails(body: string) {
+  const lines = body.split('\n');
+  let start = -1;
+  for (const [index, line] of lines.entries()) {
+    if (/<\/?(?:details|summary)/iu.test(line))
+      expect(line).toMatch(/^(?:<details>|<\/details>|<summary>[A-Za-z0-9 ,]+<\/summary>)$/u);
+    if (line === '<details>') {
+      expect(start, 'no list inside a list').toBe(-1);
+      expect(lines[index - 1]).toBe('');
+      expect(lines[index + 1]).toMatch(/^<summary>/u);
+      expect(lines[index + 2]).toBe('');
+      start = index;
+    } else if (line === '</details>') {
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(lines[index - 1]).toBe('');
+      expect(lines[index + 1] ?? '').toBe('');
+      start = -1;
+    }
+  }
+  expect(start, 'every list is closed').toBe(-1);
+}
+
+/** The names a line or list entry holds, without its citations. */
+function entryNames(value: string) {
+  return value
+    .replace(CITATION, '')
+    .trim()
+    .split(/, (?=`)/u);
+}
+
+/**
+ * A section's lines with each collapsed package list folded back into the line above it, in place
+ * of the names and count that line shows. It checks what every such pair must hold: the line names
+ * only packages on the list, and its names and count add up to the list and to the list's summary.
+ */
+function unfolded(section: string): string[] {
+  const out: string[] = [];
+  const lines = section.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== '<details>') {
+      if (lines[i] !== '') out.push(lines[i]);
+      continue;
+    }
+    const end = lines.indexOf('</details>', i);
+    const [open, summary, before] = lines.slice(i, i + 3);
+    expect([open, before, lines[end - 1], lines[end + 1]]).toEqual(['<details>', '', '', '']);
+    const entries = lines.slice(i + 3, end - 1);
+    const line = out.pop()!;
+    const [, count, noun] = / ?(\d+) transitive (packages?)\b/u.exec(line)!;
+    expect(noun).toBe(count === '1' ? 'package' : 'packages');
+    const start =
+      line.includes(' — ') || !/ transitive packages?\.$/u.test(line)
+        ? 2
+        : line.lastIndexOf(' for ') + ' for '.length;
+    const stop = line.indexOf(noun) + noun.length;
+    const visible = line
+      .slice(start, stop)
+      .replace(/(?:,? and )?\d+ transitive packages?$/u, '')
+      .split(/, (?=`)| and (?=`)/u)
+      .filter(Boolean);
+    const groups = new Map<string, string[]>();
+    for (const entry of entries) {
+      expect(entry).toMatch(/^- /u);
+      const citations = (entry.match(CITATION) ?? []).join(' ');
+      groups.set(citations, [...(groups.get(citations) ?? []), ...entryNames(entry.slice(2))]);
+    }
+    const listed = [...groups.values()].flat();
+    expect(listed).toHaveLength(visible.length + Number(count));
+    for (const name of visible) expect(listed).toContain(name);
+    expect(summary).toMatch(
+      listed.length === 1
+        ? /^<summary>The package /u
+        : new RegExp(`^<summary>All ${listed.length} packages `, 'u'),
+    );
+    const names = [...groups].map(([citations, own]) => `${own.join(', ')} ${citations}`.trimEnd());
+    out.push(line.slice(0, start) + names.join('; ') + line.slice(stop));
+    i = end;
+  }
+  return out;
+}
+
 function gapLinesOf(body: string) {
-  return followupSectionOf(body)
-    .split('\n')
-    .filter((line) => line.startsWith('- ') && line.includes(' evidence is '));
+  return unfolded(followupSectionOf(body)).filter(
+    (line) => line.startsWith('- ') && line.includes(' evidence is '),
+  );
 }
 
 function assessedGapsOf(render: LargeRender) {
@@ -3062,9 +3144,9 @@ test('keeps findings that differ only in kind, applicability, or severity on sep
       analysisUnavailable: analysis.analysisUnavailable,
     });
     if (!result.ok) throw new Error(`edited render rejected: ${result.category}`);
-    const findingLines = result.body
-      .split('\n')
-      .filter((line) => line.startsWith('- ') && line.includes(' — '));
+    const findingLines = unfolded(coverageSectionOf(result.body)).filter(
+      (line) => line.startsWith('- ') && line.includes(' — '),
+    );
     const units = inventory.units;
     return [a, b].map((finding) => {
       const member = units.flatMap((unit) => unit.members).find((m) => m.id === finding.memberId)!;
@@ -3780,9 +3862,9 @@ test('renders every model follow-up citation on its line', async () => {
     return ref.side;
   });
   expect(new Set(sides), 'fixture cites both lockfile sides').toEqual(new Set(['base', 'head']));
-  const lines = followupSectionOf(body)
-    .split('\n')
-    .filter((line) => line.startsWith('- ') && !line.includes(' evidence is '));
+  const lines = unfolded(followupSectionOf(body)).filter(
+    (line) => line.startsWith('- ') && !line.includes(' evidence is '),
+  );
   expect(lines).toHaveLength(71);
   // Follow-up lines are in record order, so each line shows its own follow-up's citation.
   for (const [index, line] of lines.entries()) {
@@ -3966,15 +4048,17 @@ function coverageSectionOf(body: string) {
   return body.split('## Decision coverage')[1].split('\n## ')[0];
 }
 
+const CHECKED = /(?:: checked, none found|release evidence read) for /u;
+
 function checkedLinesOf(body: string) {
-  return coverageSectionOf(body)
-    .split('\n')
-    .filter((line) => line.includes(': checked, none found for '));
+  return unfolded(coverageSectionOf(body)).filter((line) => CHECKED.test(line));
 }
 
 /** The categories a checked line lists, as labels. */
 function checkedCategoriesOf(line: string) {
-  return line.slice(2, line.indexOf(': checked, none found for ')).split(/, and |, | and /u);
+  const [, upstream, others] =
+    /^- (upstream: release evidence read)?(?:; )?(?:(.*): checked, none found)? for /u.exec(line)!;
+  return [...(upstream ? ['upstream'] : []), ...(others ? others.split(/, and |, | and /u) : [])];
 }
 
 /** Every checked line that lists `category` (a label such as "install script"). */
@@ -4068,11 +4152,145 @@ function expectedCheckedNoneFound(render: LargeRender, category: string) {
 }
 
 function checkedNamesOf(line: string) {
-  return line.slice(
-    line.indexOf(': checked, none found for ') + ': checked, none found for '.length,
-    -1,
-  );
+  return line.slice(line.indexOf(' for ') + ' for '.length, -1);
 }
+
+test('one visible line names direct packages and counts transitive ones over a full list', async () => {
+  const { PR_579_SHAPE } = await shapes();
+  const { body } = await renderLargeInventory({ ...PR_579_SHAPE, members: 3 });
+  const coverage = coverageSectionOf(body);
+  expect(coverage).toContain(
+    [
+      '- vulnerability, malware, and install script: checked, none found for `carrier` and 5 transitive packages.',
+      '',
+      '<details>',
+      '<summary>All 6 packages checked for vulnerability, malware, and install script</summary>',
+      '',
+      '- `carrier`',
+    ].join('\n'),
+  );
+  // No transitive package, so no list.
+  const lines = coverage.split('\n');
+  const direct = lines.findIndex((line) => line.includes('for `fixture/action`'));
+  expect(lines[direct]).toBe(
+    '- upstream: release evidence read; vulnerability and malware: checked, none found for `fixture/action`, `pydirect-1`, `orbit`, `pydirect-0`.',
+  );
+  expect(lines[direct + 1]).toMatch(/^- /u);
+  expect(followupSectionOf(body)).toMatch(
+    /\n- `carrier` and 5 transitive packages: upstream evidence is partial \(missing, unsupported, conflict\)\. [^\n]* Read each project's own notes\.\n\n<details>\n<summary>All 6 packages with this upstream gap<\/summary>\n\n- `/u,
+  );
+  // Release dates are counted for transitive packages, and each keeps its own link in the list.
+  const dates = coverage
+    .split('\n')
+    .findIndex((line) => line.includes('— release metadata: The public registry'));
+  const block = coverage.split('\n').slice(dates, dates + 11);
+  expect(block[0]).toMatch(/^- `carrier` and \d transitive packages — release metadata: /u);
+  expect(block[0]).not.toContain('](<');
+  expect(block[3]).toMatch(
+    /^<summary>All \d packages with this release metadata finding<\/summary>$/u,
+  );
+  expect(block[5]).toMatch(/^- `[^`]+` \[publication time\]\(<https:\/\/registry\.npmjs\.org\//u);
+});
+
+test('collapsed lists stay whole in the normal, shortened, digest, and step-summary forms', async () => {
+  const hostile = '</details> <details open> <summary>x</summary>\n</details>\n<details>\n';
+  const at = async (repeat: number, options: Parameters<typeof renderLargeInventory>[0]) => {
+    const { body, summary } = await renderLargeInventory({
+      followups: 71,
+      followupsPerUnit: 2,
+      followupText: (index, name) => `${hostile} ${index} ${name} ${'Look again. '.repeat(repeat)}`,
+      ...options,
+    });
+    expectOwnDetails(body);
+    if (summary !== undefined) expectOwnDetails(summary);
+    return { body, summary };
+  };
+  const omitted = 'Some lower-priority detail was omitted to fit the comment.';
+  const normal = await at(0, {});
+  expect(normal.summary).toBeUndefined();
+  expect(normal.body).toContain('<details>');
+  expect(normal.body).not.toContain(omitted);
+  const shortened = await at(22, {});
+  expect(shortened.summary).toBeUndefined();
+  expect(shortened.body).toContain(omitted);
+  expect(shortened.body).toContain('<details>');
+  const digest = await at(22, { followupsPerUnit: limit('analysis.steps') });
+  expect(digest.summary).toContain('<details>');
+});
+
+test('names a package of unknown role on every line that covers it', async () => {
+  const body = await renderEdited({ members: 3, duplicateNames: 0 }, (packet) => {
+    for (const change of packet.changes)
+      if (changeName(change) === 'child-0') Object.assign(change, { role: 'unknown' });
+  });
+  const lines = coverageSectionOf(body).split('\n');
+  const covering = lines.filter((line, index) => {
+    if (line.includes(nameSpan('child-0'))) return line.includes(' for ') || line.includes(' — ');
+    // A counting line whose list holds the package but which does not name it.
+    const list = lines.slice(index, lines.indexOf('</details>', index));
+    expect(
+      lines[index + 2] === '<details>' && list.some((entry) => entry.includes(nameSpan('child-0'))),
+      line,
+    ).toBe(false);
+    return false;
+  });
+  expect(covering.length).toBeGreaterThan(1);
+});
+
+test('names an advisory and a finding that limits the merge on the visible line, whatever the role', async () => {
+  const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
+  const { analyzeDecisionUnits } = await import('./analysis/batches.js');
+  const scenario = await largeInventoryScenario({ members: 3, duplicateNames: 0 });
+  const packet = scenario.render.coverage.inventory.packet;
+  const child = packet.changes.find((change) => changeName(change) === 'child-0')!;
+  const own = packet.findings.filter((finding) => finding.memberId === child.id);
+  const [template] = own;
+  const visible = async (finding: object, config: object = {}, evaluatedAt?: number) => {
+    const findings = packet.findings.map((item) =>
+      item.id === template.id
+        ? { ...item, rationale: 'The finding under test.', ...finding }
+        : item,
+    ) as unknown as typeof packet.findings;
+    const inventory = formDecisionUnits({ ...packet, findings });
+    const input = {
+      ...scenario.input,
+      ...(evaluatedAt === undefined ? {} : { evaluatedAt }),
+      config: parseReviewConfig(JSON.stringify({ version: 1, ...config })),
+      inventory,
+      unitIds: inventory.units.map((unit) => unit.id),
+    };
+    const analysis = await analyzeDecisionUnits(input, { deadlineMs: 700_000 }, { now: () => 0 });
+    if (!analysis.ok) throw new Error(`analysis failed: ${analysis.category}`);
+    const result = renderDecisionBrief({
+      ...scenario.render,
+      coverage: analysis.coverage,
+      records: analysis.records,
+      analysisUnavailable: analysis.analysisUnavailable,
+    });
+    if (!result.ok) throw new Error(result.category);
+    return coverageSectionOf(result.body)
+      .split('\n')
+      .find((line) => line.includes('The finding under test.'))!;
+  };
+  const advisory = { kind: 'vulnerability', severity: 'low' };
+  for (const applicability of ['affects_proposed', 'resolved_by_proposed'])
+    expect(await visible({ ...advisory, applicability }), applicability).toMatch(/^- `child-0` /u);
+  // An informational finding holds nothing back, so its transitive package is counted.
+  const counted = /^- 1 transitive package — /u;
+  expect(await visible({ kind: 'informational' })).toMatch(counted);
+  const script = { kind: 'supplyChainChange', change: 'install_script' };
+  expect(await visible(script)).toMatch(/^- `child-0` /u);
+  expect(await visible(script, { policy: { verdicts: { supplyChainChange: 'merge' } } })).toMatch(
+    counted,
+  );
+  // A fresh release is counted even though its rule limits the merge; a deprecated one is named.
+  const publishedAt = Date.parse('2026-11-07T00:00:00Z');
+  const fresh = { kind: 'releaseMetadata', publishedAt };
+  expect(await visible(fresh, {}, publishedAt + 1000)).toMatch(counted);
+  expect(
+    await visible({ ...fresh, deprecated: { marker: 'deprecated' } }, {}, publishedAt + 1000),
+  ).toMatch(/^- `child-0` /u);
+});
 
 test('names each checked-none-found member once, on the line for its checked categories', async () => {
   const { render, body } = await renderLargeInventory();
@@ -5092,9 +5310,7 @@ test('ends a merged finding line with the citations every member shares, once', 
 
 test('renders the checked lines after the coverage counts and before the finding lines', async () => {
   const { body } = await renderLargeInventory();
-  const lines = coverageSectionOf(body)
-    .split('\n')
-    .filter((line) => line.trim() !== '');
+  const lines = unfolded(coverageSectionOf(body));
   const counts = lines.findIndex((line) => /^\d+ changed updates?; /u.test(line));
   expect(counts, 'the coverage counts open the section').toBe(0);
   const checked = checkedLinesOf(body).map((line) => lines.indexOf(line));

@@ -1024,7 +1024,7 @@ const REQUIRED_CATEGORIES = ['upstream', 'vulnerability', 'malware', 'installScr
  * Action-free lines for available required categories with no finding. Each package is named
  * once, on the line for the exact set of categories checked for it.
  */
-function checkedNoneFoundLines(r: Review): string[] {
+function checkedNoneFoundLines(r: Review): string[][] {
   const attributed = new Set(
     r.units.flatMap((unit) =>
       unit.findings.flatMap((finding) =>
@@ -1032,7 +1032,7 @@ function checkedNoneFoundLines(r: Review): string[] {
       ),
     ),
   );
-  const sets = new Map<string, { categories: string[]; names: string[] }>();
+  const sets = new Map<string, { categories: string[]; members: Member[] }>();
   for (const unit of r.units)
     for (const member of unit.members) {
       const categories = REQUIRED_CATEGORIES.filter((category) => {
@@ -1046,19 +1046,68 @@ function checkedNoneFoundLines(r: Review): string[] {
       });
       if (!categories.length) continue;
       const key = categories.join();
-      const set = sets.get(key) ?? { categories, names: [] };
-      set.names.push(displayName(r, member));
+      const set = sets.get(key) ?? { categories, members: [] };
+      set.members.push(member);
       sets.set(key, set);
     }
-  return [...sets.values()].map(
-    ({ categories, names }) =>
-      `- ${listOf(categories.map(readableLabel))}: checked, none found for ${names.join(', ')}.`,
-  );
+  return [...sets.values()].map(({ categories, members }) => {
+    const others = categories.filter((category) => category !== 'upstream').map(readableLabel);
+    const states = [
+      // "None found" would suggest that no release exists.
+      ...(others.length < categories.length ? ['upstream: release evidence read'] : []),
+      ...(others.length ? [`${listOf(others)}: checked, none found`] : []),
+    ];
+    const packages = packageList(r, members);
+    return [
+      `- ${states.join('; ')} for ${packages.names}.`,
+      ...packages.details(`checked for ${listOf(categories.map(readableLabel))}`),
+    ];
+  });
 }
 
 /** A collapsed section. `summary` is renderer-owned: Markdown escapes don't work inside it. */
 function collapsed(summary: string, lines: readonly string[]): string[] {
   return ['', '<details>', `<summary>${summary}</summary>`, '', ...lines, '', '</details>'];
+}
+
+/** Joins lines that may each have a list below; Markdown restarts only after a blank line. */
+function stacked(items: readonly (readonly string[])[]): string[] {
+  return items.flatMap((item, index) =>
+    items[index - 1]?.at(-1) === '</details>' ? ['', ...item] : item,
+  );
+}
+
+/**
+ * The packages one line covers. `names` is what the line shows: each direct or unknown-role package,
+ * each one `pinned` for its finding, and a count of the other transitive ones. When it counts any,
+ * `details` lists every package; `about` finishes that list's title in renderer-owned words.
+ */
+function packageList(
+  r: Review,
+  members: readonly Member[],
+  pinned: ReadonlySet<string> = new Set(),
+) {
+  const all = members.map((member) => ({ name: displayName(r, member), member }));
+  const shown = all.filter(({ member }) => pinned.has(member.id) || !isTransitive(r, member));
+  const hidden = all.length - shown.length;
+  const names = shown.map(({ name }) => name);
+  return {
+    names: hidden ? listOf([...names, plural(hidden, 'transitive package')]) : names.join(', '),
+    details: (about: string, entries: readonly string[] = all.map(({ name }) => name)) =>
+      hidden
+        ? collapsed(
+            `${all.length === 1 ? 'The package' : `All ${all.length} packages`} ${about}`,
+            entries.map((entry) => `- ${entry}`),
+          )
+        : [],
+  };
+}
+
+type Member = DecisionUnit['members'][number];
+
+function isTransitive({ input }: Review, { id }: Member): boolean {
+  const { changes } = input.coverage.inventory.packet;
+  return changes.find((change) => change.id === id)?.role === 'transitive';
 }
 
 type Packet = DecisionCoverage['inventory']['packet'];
@@ -1237,15 +1286,16 @@ function coverageLines(r: Review): string[] {
     ...(counts.groupedUnits
       ? ['A direct-update group is assessed as one unit, not as separately researched members.']
       : []),
-    ...checkedNoneFoundLines(r),
-    ...harmless.map(
-      ({ stage, reason }) =>
+    ...stacked([
+      ...checkedNoneFoundLines(r),
+      ...harmless.map(({ stage, reason }) => [
         `- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`,
-    ),
-    ...inventoryGaps.map(
-      (gap) =>
+      ]),
+      ...inventoryGaps.map((gap) => [
         `- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(', ')}. ${gap.nextActions.map(text).join(' ')}`,
-    ),
+      ]),
+      ...findingLines(r),
+    ]),
   ];
 }
 
@@ -1266,33 +1316,81 @@ function findingSentence(finding: DecisionUnit['findings'][number]): string {
   return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${'applicability' in finding ? readableLabel(finding.applicability) : ''} ${'severity' in finding && finding.severity ? text(finding.severity) : ''}`;
 }
 
+type FindingMember = Readonly<{ member: Member; citations: string[]; pinned: boolean }>;
+
+/** Members with the same citations of their own, in first-seen order. */
+function byCitations(members: readonly { name: string; citations: readonly string[] }[]) {
+  const groups = new Map<string, { names: string[]; citations: readonly string[] }>();
+  for (const { name, citations } of members) {
+    const key = JSON.stringify(citations);
+    const group = groups.get(key) ?? { names: [], citations };
+    group.names.push(name);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 /**
- * One finding line: members with identical citations are listed together, followed by those
- * citations; the citations every member shares end the line once. Each member keeps exactly its
- * own citations.
+ * One finding line and any list below it. The citations every member shares end the line once.
+ * Each member keeps exactly its own citations beside its name, in the list when there is one.
  */
-function findingLine(sentence: string, members: readonly { name: string; citations: string[] }[]) {
+function findingLine(
+  r: Review,
+  finding: DecisionUnit['findings'][number],
+  members: readonly FindingMember[],
+): string[] {
   const shared = members[0].citations.filter((citation) =>
     members.every((member) => member.citations.includes(citation)),
   );
-  const groups = new Map<string, { names: string[]; citations: string[] }>();
-  for (const member of members) {
-    const own = member.citations.filter((citation) => !shared.includes(citation));
-    const key = JSON.stringify(own);
-    const group = groups.get(key) ?? { names: [], citations: own };
-    group.names.push(member.name);
-    groups.set(key, group);
-  }
-  const names = [...groups.values()]
-    .map((group) => [group.names.join(', '), ...group.citations].join(' '))
-    .join('; ');
-  return `- ${names}${sentence} ${shared.join(' ')}`.trimEnd();
+  const groups = byCitations(
+    members.map(({ member, citations }) => ({
+      name: displayName(r, member),
+      citations: citations.filter((citation) => !shared.includes(citation)),
+    })),
+  );
+  const packages = packageList(
+    r,
+    members.map(({ member }) => member),
+    new Set(members.filter(({ pinned }) => pinned).map(({ member }) => member.id)),
+  );
+  // A linked citation is written once for its packages; repeating it could overfill the comment.
+  const entries = groups.flatMap(({ names, citations }) =>
+    citations.some((citation) => citation.startsWith('['))
+      ? [[names.join(', '), ...citations].join(' ')]
+      : names.map((name) => [name, ...citations].join(' ')),
+  );
+  const details = packages.details(`with this ${readableLabel(finding.kind)} finding`, entries);
+  const names = details.length
+    ? packages.names
+    : groups.map((group) => [group.names.join(', '), ...group.citations].join(' ')).join('; ');
+  return [`- ${names}${findingSentence(finding)} ${shared.join(' ')}`.trimEnd(), ...details];
 }
 
-function findingLines(r: Review): string[] {
-  const { input, units } = r;
-  const groups = new Map<string, Map<string, { name: string; citations: string[] }>>();
-  for (const unit of units) {
+/**
+ * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
+ * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
+ * large update can hold a hundred of them.
+ */
+function isPinned(unit: Summary['units'][number], finding: DecisionUnit['findings'][number]) {
+  return (
+    finding.kind === 'vulnerability' ||
+    finding.kind === 'malware' ||
+    unit.rules.some(
+      (rule) =>
+        rule.findingId === finding.id &&
+        rule.rule !== 'recentRelease' &&
+        rule.effectiveVerdict !== 'merge',
+    )
+  );
+}
+
+function findingLines(r: Review): string[][] {
+  const { input, units, summary } = r;
+  const groups = new Map<
+    string,
+    { finding: DecisionUnit['findings'][number]; members: Map<string, FindingMember> }
+  >();
+  for (const [index, unit] of units.entries()) {
     for (const finding of unit.findings) {
       const member = unit.members.find((item) => item.id === finding.memberId);
       if (!member || !finding.references.length) throw new RenderFailure('reference');
@@ -1329,15 +1427,17 @@ function findingLines(r: Review): string[] {
         );
       });
       const sentence = findingSentence(finding);
-      const members = groups.get(sentence) ?? new Map();
-      const entry = members.get(member.id) ?? { name: displayName(r, member), citations: [] };
-      for (const citation of citations)
-        if (!entry.citations.includes(citation)) entry.citations.push(citation);
-      members.set(member.id, entry);
-      groups.set(sentence, members);
+      const group = groups.get(sentence) ?? { finding, members: new Map() };
+      const entry = group.members.get(member.id);
+      const all = new Set([...(entry?.citations ?? []), ...citations]);
+      const pinned = entry?.pinned || isPinned(summary.units[index], finding);
+      group.members.set(member.id, { member, citations: [...all], pinned });
+      groups.set(sentence, group);
     }
   }
-  return [...groups].map(([sentence, members]) => findingLine(sentence, [...members.values()]));
+  return [...groups.values()].map(({ finding, members }) =>
+    findingLine(r, finding, [...members.values()]),
+  );
 }
 
 function assessmentLines({ input, units, summary }: Review): string[] {
@@ -1379,7 +1479,7 @@ function assessmentLines({ input, units, summary }: Review): string[] {
 function gapLines(
   r: Review,
   assessedGaps: { unit: DecisionUnit; gap: { sourceId: string } }[],
-): string[] {
+): string[][] {
   const groups = new Map<
     string,
     {
@@ -1399,9 +1499,12 @@ function gapLines(
     groups.set(key, group);
   }
   return [...groups.values()].map(({ link, answered, members }) => {
-    const list = [...members.values()];
-    const names = list.map((member) => displayName(r, member)).join(', ');
-    return `- ${names}: ${gapSentence([link], list.length > 1, r.input.retryAfter ?? null, answered)}`;
+    const packages = packageList(r, [...members.values()]);
+    const sentence = gapSentence([link], members.size > 1, r.input.retryAfter ?? null, answered);
+    return [
+      `- ${packages.names}: ${sentence}`,
+      ...packages.details(`with this ${readableLabel(link.category)} gap`),
+    ];
   });
 }
 
@@ -1412,7 +1515,7 @@ function followupsByUnit(
     unit: DecisionUnit;
     followup: NonNullable<UnitRecord['assessment']>['followups'][number];
   }[],
-): string[] {
+): string[][] {
   const byUnit = new Map<DecisionUnit, (typeof followups)[number]['followup'][]>();
   for (const { unit, followup } of followups)
     byUnit.set(unit, [...(byUnit.get(unit) ?? []), followup]);
@@ -1420,8 +1523,8 @@ function followupsByUnit(
     const names = unit.members.map((member) => displayName(r, member)).join(', ');
     const line = (followup: (typeof entries)[number]) =>
       `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`;
-    if (entries.length === 1) return [`- ${names}: ${line(entries[0])}`];
-    return [`- ${names}:`, ...entries.map((followup) => `  - ${lineStart(line(followup))}`)];
+    if (entries.length === 1) return [[`- ${names}: ${line(entries[0])}`]];
+    return [[`- ${names}:`, ...entries.map((followup) => `  - ${lineStart(line(followup))}`)]];
   });
 }
 
@@ -1439,8 +1542,7 @@ function followupLines(r: Review): string[] {
     '',
     '## Non-blocking follow-ups',
     '',
-    ...gapLines(r, assessedGaps),
-    ...followupsByUnit(r, followups),
+    ...stacked([...gapLines(r, assessedGaps), ...followupsByUnit(r, followups)]),
   ];
 }
 
@@ -1529,7 +1631,6 @@ function uncheckedSections(r: Review): string[][] {
     unit.uncheckedSignals.map((signal) => ({ unit: units[index], signal })),
   );
   if (!licenseFailures.length && !unchecked.length) return [];
-  type Member = DecisionUnit['members'][number];
   const groups = new Map<string, { member: Member; details: Map<string, string[]> }>();
   function add(member: Member, label: string, detail: string) {
     let group = groups.get(member.id);
@@ -1584,7 +1685,6 @@ function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): Deci
     ...queueLines(r),
     ...changeLines(input.coverage.inventory.packet),
     ...coverageLines(r),
-    ...findingLines(r),
   ];
   return fitComment(
     head,
