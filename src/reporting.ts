@@ -1167,8 +1167,13 @@ type Side = NonNullable<Change['from'] | Change['to']>;
 function changePlace(side: Side, others: readonly Side[]): string {
   const place = changeLocation(side);
   if (others.filter((other) => changeLocation(other) === place).length < 2) return place;
-  const detail = 'lockPath' in side ? side.lockPath : 'marker' in side ? side.marker : null;
+  const detail = placeDetail(side);
   return detail ? `${place}, ${detail}` : place;
+}
+
+/** What tells apart two copies of a package at one place. */
+function placeDetail(side: Side): string | null {
+  return 'lockPath' in side ? side.lockPath : 'marker' in side ? side.marker : null;
 }
 
 /** A declared-range change; its dependency sections are named only when there are several. */
@@ -1197,7 +1202,6 @@ function joinedChanges(packet: Packet) {
     const install = packet.changes.find((change) => {
       const side = change.to ?? change.from;
       return (
-        change.ecosystem === 'npm' &&
         !('basis' in change) &&
         change.role === 'direct' &&
         side &&
@@ -1318,21 +1322,10 @@ function findingSentence(finding: DecisionUnit['findings'][number]): string {
 
 type FindingMember = Readonly<{ member: Member; citations: string[]; pinned: boolean }>;
 
-/** Members with the same citations of their own, in first-seen order. */
-function byCitations(members: readonly { name: string; citations: readonly string[] }[]) {
-  const groups = new Map<string, { names: string[]; citations: readonly string[] }>();
-  for (const { name, citations } of members) {
-    const key = JSON.stringify(citations);
-    const group = groups.get(key) ?? { names: [], citations };
-    group.names.push(name);
-    groups.set(key, group);
-  }
-  return [...groups.values()];
-}
-
 /**
  * One finding line and any list below it. The citations every member shares end the line once.
- * Each member keeps exactly its own citations beside its name, in the list when there is one.
+ * Each member keeps exactly its own citations beside its name, in the list when there is one;
+ * without a list, members with the same citations are named together.
  */
 function findingLine(
   r: Review,
@@ -1342,34 +1335,37 @@ function findingLine(
   const shared = members[0].citations.filter((citation) =>
     members.every((member) => member.citations.includes(citation)),
   );
-  const groups = byCitations(
-    members.map(({ member, citations }) => ({
-      name: displayName(r, member),
-      citations: citations.filter((citation) => !shared.includes(citation)),
-    })),
-  );
+  const own = members.map(({ member, citations }) => ({
+    name: displayName(r, member),
+    citations: citations.filter((citation) => !shared.includes(citation)),
+  }));
+  const sentence = `${findingSentence(finding)} ${shared.join(' ')}`.trimEnd();
   const packages = packageList(
     r,
     members.map(({ member }) => member),
     new Set(members.filter(({ pinned }) => pinned).map(({ member }) => member.id)),
   );
-  // A linked citation is written once for its packages; repeating it could overfill the comment.
-  const entries = groups.flatMap(({ names, citations }) =>
-    citations.some((citation) => citation.startsWith('['))
-      ? [[names.join(', '), ...citations].join(' ')]
-      : names.map((name) => [name, ...citations].join(' ')),
+  const details = packages.details(
+    `with this ${readableLabel(finding.kind)} finding`,
+    own.map(({ name, citations }) => [name, ...citations].join(' ')),
   );
-  const details = packages.details(`with this ${readableLabel(finding.kind)} finding`, entries);
-  const names = details.length
-    ? packages.names
-    : groups.map((group) => [group.names.join(', '), ...group.citations].join(' ')).join('; ');
-  return [`- ${names}${findingSentence(finding)} ${shared.join(' ')}`.trimEnd(), ...details];
+  if (details.length) return [`- ${packages.names}${sentence}`, ...details];
+  const groups = new Map<string, string[]>();
+  for (const { name, citations } of own) {
+    const key = citations.join(' ');
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  }
+  const names = [...groups].map(([citations, group]) =>
+    `${group.join(', ')} ${citations}`.trimEnd(),
+  );
+  return [`- ${names.join('; ')}${sentence}`];
 }
 
 /**
  * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
  * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
- * large update can hold a hundred of them.
+ * large update can hold a hundred of them. Packages on one line can differ: PyPI writes the same
+ * sentence for a yanked release and a fresh one.
  */
 function isPinned(unit: Summary['units'][number], finding: DecisionUnit['findings'][number]) {
   return (
@@ -1608,18 +1604,22 @@ function capabilitySections(r: Review): string[][] {
   return sections;
 }
 
-function uncheckedQualifier(
-  { input, units }: Review,
-  member: DecisionUnit['members'][number],
-): string {
-  const duplicates = units
+function uncheckedQualifier({ input, units }: Review, member: Member): string {
+  const copies = units
     .flatMap((unit) => unit.members)
     .filter((item) => item.name === member.name && item.ecosystem === member.ecosystem);
-  if (duplicates.length < 2) return member.ecosystem;
-  const change = input.coverage.inventory.packet.changes.find((item) => item.id === member.id);
-  const side = change?.to ?? change?.from;
-  if (!side) throw new RenderFailure('reference');
-  return `${member.ecosystem}, ${text(changeLocation(side))}, ${text(member.proposedVersion ?? member.currentVersion ?? 'unknown')}`;
+  if (copies.length < 2) return member.ecosystem;
+  const describe = ({ id, proposedVersion, currentVersion }: Member) => {
+    const change = input.coverage.inventory.packet.changes.find((item) => item.id === id);
+    const side = change?.to ?? change?.from;
+    if (!side) throw new RenderFailure('reference');
+    const version = proposedVersion ?? currentVersion ?? 'unknown';
+    return { side, place: `${changeLocation(side)}, ${version}` };
+  };
+  const { side, place } = describe(member);
+  const tied = copies.filter((copy) => describe(copy).place === place).length > 1;
+  const detail = tied ? placeDetail(side) : null;
+  return [member.ecosystem, text(place), ...(detail ? [text(detail)] : [])].join(', ');
 }
 
 function uncheckedSections(r: Review): string[][] {

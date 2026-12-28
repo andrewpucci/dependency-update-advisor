@@ -93,6 +93,8 @@ reviewed head SHA in machine-readable metadata.
    unresolved decision units.
    When evidence is partial but the decision unit is assessed, name the
    affected package and its exact next action in **Non-blocking follow-ups**.
+   There a line may count transitive packages, with the full list directly
+   below ([Proposed contract](#proposed-contract), item 1).
    Amended ([Answered Release Lookup
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
    rule 7): an upstream gap that got an answer says which case it is, here and
@@ -248,6 +250,8 @@ below must confirm the implemented result before any re-pin.
      still names a transitive package with an advisory, or with a finding whose
      rule keeps the update below `merge`. A release inside its age window is
      only counted. Unresolved units are never counted or collapsed.
+   - Amended (same issue, maintainer 2026-12-27): copies of one package at the same
+     place and version also get their lock file path or, for uv, their marker.
 2. **Group unresolved units only when identical.** Decision-queue units whose
    reason, recovery action, changed-update count, and complete gap set
    (each gap's category, status, and reasons) are identical, apart from

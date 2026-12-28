@@ -135,6 +135,10 @@ is a planning choice.
    [policy guide](../policy-guide.md) through a renderer-owned constant URL;
    the guide describes defaults, and the displayed result stays specific to
    the review and its overrides.
+   - Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 1;
+     approved by the maintainer on 2026-12-27): an assessed unit's gap line
+     may count transitive packages when a collapsed list directly below names
+     every package on the line. Unresolved units are still always named.
 5. Only show actionable, supported Use now items; place Consider later after
    decision-relevant material and Not relevant rationale in controlled
    `<details>`. Keep long remediation prompts and research handoffs below the
@@ -193,7 +197,8 @@ requirement 4 to let identical unresolved units share one item that
 names each unit, and requirements 3 and 7, to place a required "checked, none
 found" line per evidence category in Decision coverage and preserve it when
 the body is too large. Repeated deterministic findings and evidence gaps
-render once, naming every affected package; no required text is shortened.
+render once, naming every affected package, on the line or in the list
+directly below it; no required text is shortened.
 Until it is implemented, the renderer follows requirements 3, 4, and 7 as
 written.
 

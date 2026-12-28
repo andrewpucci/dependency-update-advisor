@@ -2245,6 +2245,16 @@ test('a declared range never joins an npm alias of its package', async () => {
     '- `react` (npm, root ., node\\_modules/react-18): 18.2.0 → 18.3.1',
     '- `react` (npm, root ., node\\_modules/react): 19.0.0 → 19.1.0 (declared ^19.0.0 → ^19.1.0)',
   ]);
+  // A removed dependency keeps its last range.
+  const gone = [declared, own].map((change) => ({ ...change, to: null }));
+  expect((await listed(gone)).visible).toEqual([
+    '- `react`: 19.0.0 (removed, no longer declared, was ^19.0.0)',
+  ]);
+  // An install whose role is unknown may not be the declared one.
+  expect((await listed([declared, { ...own, role: 'unknown' }])).visible).toEqual([
+    '- `react` (npm, root ., node\\_modules/react): 19.0.0 → 19.1.0',
+    '- `react` (npm, root .): declared ^19.0.0 → ^19.1.0',
+  ]);
 });
 
 test('a declared range joins its one direct resolved change and otherwise stands alone', async () => {
@@ -2943,6 +2953,7 @@ function unfolded(section: string): string[] {
     const groups = new Map<string, string[]>();
     for (const entry of entries) {
       expect(entry).toMatch(/^- /u);
+      expect(entryNames(entry.slice(2)), 'one entry per package').toHaveLength(1);
       const citations = (entry.match(CITATION) ?? []).join(' ');
       groups.set(citations, [...(groups.get(citations) ?? []), ...entryNames(entry.slice(2))]);
     }
@@ -4095,7 +4106,8 @@ function entryPattern(render: LargeRender, member: DecisionUnit['members'][numbe
 
 /**
  * A names-list entry for `member`. A member sharing its name and ecosystem with another carries
- * the exact qualifier the spec names: ecosystem, location, and version.
+ * the exact qualifier the spec names: ecosystem, location, and version. No fixture that uses this has
+ * two copies at one version, which would add the lock path.
  */
 function memberPattern(
   inventory: LargeRender['coverage']['inventory'],
@@ -4176,6 +4188,10 @@ test('one visible line names direct packages and counts transitive ones over a f
     '- upstream: release evidence read; vulnerability and malware: checked, none found for `fixture/action`, `pydirect-1`, `orbit`, `pydirect-0`.',
   );
   expect(lines[direct + 1]).toMatch(/^- /u);
+  // Without a list, each package's own citation follows its name on the line.
+  expect(lines.find((line) => line.includes('The exact PyPI release supplies'))).toMatch(
+    /^- `pydirect-1` \[publication time\]\(<[^>]*\/pydirect-1\/[^>]*>\); `orbit` \[publication time\]\(<[^>]*\/orbit\/[^>]*>\); /u,
+  );
   expect(followupSectionOf(body)).toMatch(
     /\n- `carrier` and 5 transitive packages: upstream evidence is partial \(missing, unsupported, conflict\)\. [^\n]* Read each project's own notes\.\n\n<details>\n<summary>All 6 packages with this upstream gap<\/summary>\n\n- `/u,
   );
@@ -4237,59 +4253,140 @@ test('names a package of unknown role on every line that covers it', async () =>
   expect(covering.length).toBeGreaterThan(1);
 });
 
-test('names an advisory and a finding that limits the merge on the visible line, whatever the role', async () => {
+type PacketFindings = ReviewPacket['findings'];
+
+/** A small review of transitive packages, analyzed again after `edit` changes its findings. */
+async function renderFindings(
+  edit: (findingsOf: (name: string) => PacketFindings[number][]) => void,
+  { config = {}, evaluatedAt }: { config?: object; evaluatedAt?: number } = {},
+) {
   const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
   const { analyzeDecisionUnits } = await import('./analysis/batches.js');
   const scenario = await largeInventoryScenario({ members: 3, duplicateNames: 0 });
-  const packet = scenario.render.coverage.inventory.packet;
-  const child = packet.changes.find((change) => changeName(change) === 'child-0')!;
-  const own = packet.findings.filter((finding) => finding.memberId === child.id);
-  const [template] = own;
-  const visible = async (finding: object, config: object = {}, evaluatedAt?: number) => {
-    const findings = packet.findings.map((item) =>
-      item.id === template.id
-        ? { ...item, rationale: 'The finding under test.', ...finding }
-        : item,
-    ) as unknown as typeof packet.findings;
-    const inventory = formDecisionUnits({ ...packet, findings });
-    const input = {
-      ...scenario.input,
-      ...(evaluatedAt === undefined ? {} : { evaluatedAt }),
-      config: parseReviewConfig(JSON.stringify({ version: 1, ...config })),
-      inventory,
-      unitIds: inventory.units.map((unit) => unit.id),
-    };
-    const analysis = await analyzeDecisionUnits(input, { deadlineMs: 700_000 }, { now: () => 0 });
-    if (!analysis.ok) throw new Error(`analysis failed: ${analysis.category}`);
-    const result = renderDecisionBrief({
-      ...scenario.render,
-      coverage: analysis.coverage,
-      records: analysis.records,
-      analysisUnavailable: analysis.analysisUnavailable,
-    });
-    if (!result.ok) throw new Error(result.category);
-    return coverageSectionOf(result.body)
-      .split('\n')
-      .find((line) => line.includes('The finding under test.'))!;
+  const packet = structuredClone(scenario.render.coverage.inventory.packet) as ReviewPacket;
+  edit((name) => {
+    const child = packet.changes.find((change) => changeName(change) === name)!;
+    return packet.findings.filter((finding) => finding.memberId === child.id);
+  });
+  const inventory = formDecisionUnits(packet);
+  const input = {
+    ...scenario.input,
+    ...(evaluatedAt === undefined ? {} : { evaluatedAt }),
+    config: parseReviewConfig(JSON.stringify({ version: 1, ...config })),
+    inventory,
+    unitIds: inventory.units.map((unit) => unit.id),
   };
-  const advisory = { kind: 'vulnerability', severity: 'low' };
+  const analysis = await analyzeDecisionUnits(input, { deadlineMs: 700_000 }, { now: () => 0 });
+  if (!analysis.ok) throw new Error(`analysis failed: ${analysis.category}`);
+  const result = renderDecisionBrief({
+    ...scenario.render,
+    coverage: analysis.coverage,
+    records: analysis.records,
+    analysisUnavailable: analysis.analysisUnavailable,
+  });
+  if (!result.ok) throw new Error(result.category);
+  const lines = coverageSectionOf(result.body).split('\n');
+  return lines.slice(lines.findIndex((line) => line.includes('The finding under test.')));
+}
+
+const FRESH_AT = Date.parse('2026-11-07T00:00:00Z');
+const FRESH = {
+  kind: 'releaseMetadata',
+  rationale: 'The finding under test.',
+  publishedAt: FRESH_AT,
+};
+const YANKED = { ...FRESH, deprecated: { marker: 'yanked' } };
+
+test('names an advisory and a finding that limits the merge on the visible line, whatever the role', async () => {
+  const visible = async (finding: object, options?: Parameters<typeof renderFindings>[1]) => {
+    const [line] = await renderFindings(
+      (findingsOf) =>
+        Object.assign(findingsOf('child-0')[0], { rationale: FRESH.rationale }, finding),
+      options,
+    );
+    return line;
+  };
   for (const applicability of ['affects_proposed', 'resolved_by_proposed'])
-    expect(await visible({ ...advisory, applicability }), applicability).toMatch(/^- `child-0` /u);
+    expect(
+      await visible({ kind: 'vulnerability', severity: 'low', applicability }),
+      applicability,
+    ).toMatch(/^- `child-0` /u);
+  // No policy rule applies to this one: the advisory itself is what gets it named.
+  expect(await visible({ kind: 'malware', applicability: 'unaffected' })).toMatch(/^- `child-0` /u);
   // An informational finding holds nothing back, so its transitive package is counted.
   const counted = /^- 1 transitive package — /u;
   expect(await visible({ kind: 'informational' })).toMatch(counted);
   const script = { kind: 'supplyChainChange', change: 'install_script' };
   expect(await visible(script)).toMatch(/^- `child-0` /u);
-  expect(await visible(script, { policy: { verdicts: { supplyChainChange: 'merge' } } })).toMatch(
-    counted,
+  const relaxed = { policy: { verdicts: { supplyChainChange: 'merge' } } };
+  expect(await visible(script, { config: relaxed })).toMatch(counted);
+  // A fresh release is counted even though its rule limits the merge; a yanked one is named.
+  const evaluatedAt = FRESH_AT + 1000;
+  expect(await visible(FRESH, { evaluatedAt })).toMatch(counted);
+  expect(await visible(YANKED, { evaluatedAt })).toMatch(/^- `child-0` /u);
+});
+
+test('one finding line names the packages its rules require and counts the rest', async () => {
+  // PyPI writes one sentence for a yanked release and for a merely fresh one.
+  const lines = await renderFindings(
+    (findingsOf) => {
+      Object.assign(findingsOf('child-0')[0], YANKED);
+      Object.assign(findingsOf('child-1')[0], FRESH);
+    },
+    { evaluatedAt: FRESH_AT + 1000 },
   );
-  // A fresh release is counted even though its rule limits the merge; a deprecated one is named.
-  const publishedAt = Date.parse('2026-11-07T00:00:00Z');
-  const fresh = { kind: 'releaseMetadata', publishedAt };
-  expect(await visible(fresh, {}, publishedAt + 1000)).toMatch(counted);
-  expect(
-    await visible({ ...fresh, deprecated: { marker: 'deprecated' } }, {}, publishedAt + 1000),
-  ).toMatch(/^- `child-0` /u);
+  expect(lines[0]).toMatch(/^- `child-0` and 1 transitive package — /u);
+  expect(lines[3]).toBe('<summary>All 2 packages with this release metadata finding</summary>');
+});
+
+test.each([
+  [YANKED, FRESH],
+  [FRESH, YANKED],
+])(
+  'a package with two findings on one line is named for either and keeps both citations',
+  async (...pair) => {
+    const [line] = await renderFindings(
+      (findingsOf) => {
+        const own = findingsOf('child-0');
+        const file = own.find((finding) => finding.kind === 'informational')!;
+        const published = own.find((finding) => finding.kind === 'releaseMetadata')!;
+        Object.assign(file, pair[0]);
+        Object.assign(published, pair[1]);
+      },
+      { evaluatedAt: FRESH_AT + 1000 },
+    );
+    expect(line).toMatch(/^- `child-0` — /u);
+    for (const label of ['proposed file', '[publication time](<']) expect(line).toContain(label);
+  },
+);
+
+test('copies of one package at one version are told apart by lock path', async () => {
+  const body = await renderRenamed('child-0', 'child-1', { members: 3, duplicateNames: 0 });
+  const copies = ['child-0', 'child-1'].map(
+    (path) => `\`child-0\` (npm, root ., 2.0.0, node\\_modules/${path})`,
+  );
+  const lists = coverageSectionOf(body).split('<details>').slice(1);
+  expect(lists.length).toBeGreaterThan(0);
+  for (const list of lists)
+    for (const copy of copies) expect(list.split(`- ${copy}`), list).toHaveLength(2);
+});
+
+test('uv copies of one package at one version are told apart by marker, in escaped text', async () => {
+  const markers = ["python_version < '3.9'", "sys_platform == 'win32'"];
+  const options = { members: 3, duplicateNames: 0, inventory: { uvDirect: 2 } };
+  const body = await renderEdited(options, (packet) => {
+    for (const change of packet.changes)
+      for (const side of [change.from, change.to]) {
+        const index = ['pydirect-0', 'pydirect-1'].indexOf(
+          (side && 'name' in side && side.name) || '',
+        );
+        if (index >= 0)
+          Object.assign(side!, { name: 'pydirect', root: '@app', marker: markers[index] });
+      }
+  });
+  const coverage = coverageSectionOf(body);
+  for (const marker of ["python\\_version &lt; '3.9'", "sys\\_platform == 'win32'"])
+    expect(coverage).toContain(`\`pydirect\` (uv, root @\u200bapp, 2.0.0, ${marker})`);
 });
 
 test('names each checked-none-found member once, on the line for its checked categories', async () => {
