@@ -152,10 +152,12 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
 4. Transitive changes appear in a `<details>` directly below, in the same
    form. The visible text gives the total and the transitive count.
 5. An npm change to a declared range is its own packet record with no resolved
-   version. When exactly one direct resolved change has the same name and root,
-   the range joins that entry, as in "1.11.0 → 1.12.0 (declared ^1.11.0 →
-   ^1.12.0)", and the two count once. Otherwise the entry shows the old and new
-   declared ranges and says they are declared. It never shows "unknown".
+   version. When a direct resolved change has the same name and root and is the
+   package's own top-level install, `node_modules/<name>`, the range joins that
+   entry, as in "1.11.0 → 1.12.0 (declared ^1.11.0 → ^1.12.0)", and the two
+   count once. An install under an npm alias never matches (maintainer,
+   2026-12-27). Otherwise the entry shows the old and new declared ranges and
+   says they are declared. It never shows "unknown".
 
 ### 3. Next action and evidence wording
 

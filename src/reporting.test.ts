@@ -2206,6 +2206,53 @@ test('an empty declared range reads as any version', async () => {
   expect(await line(null, side(''))).toEqual(['- `steady`: newly declared any version']);
 });
 
+test('a declared range never joins an npm alias of its package', async () => {
+  const install = (slot: string, version: string) => ({
+    root: '.',
+    name: 'react',
+    lockPath: `node_modules/${slot}`,
+    version,
+    source: { kind: 'registry', identity: 'https://registry.npmjs.org' },
+    sourceId: 's',
+  });
+  const range = (value: string) => ({
+    root: '.',
+    name: 'react',
+    specifiers: { dependencies: value },
+    sourceId: 's',
+  });
+  const declared = {
+    ecosystem: 'npm',
+    basis: 'declaration',
+    from: range('^19.0.0'),
+    to: range('^19.1.0'),
+  };
+  const alias = {
+    ecosystem: 'npm',
+    from: install('react-18', '18.2.0'),
+    to: install('react-18', '18.3.1'),
+  };
+  expect((await listed([declared, alias])).visible).toEqual([
+    '- `react` (npm, root ., node\\_modules/react-18): 18.2.0 → 18.3.1',
+    '- `react` (npm, root .): declared ^19.0.0 → ^19.1.0',
+  ]);
+  // The alias's own range is declared under the alias, so it stands alone too.
+  const slot = { ...declared, from: { ...range('npm:react@18.2'), name: 'react-18' }, to: null };
+  expect((await listed([slot, alias])).visible).toEqual([
+    '- `react`: 18.2.0 → 18.3.1',
+    '- `react-18`: no longer declared, was npm:\u200breact@\u200b18.2',
+  ]);
+  const own = {
+    ecosystem: 'npm',
+    from: install('react', '19.0.0'),
+    to: install('react', '19.1.0'),
+  };
+  expect((await listed([declared, alias, own])).visible).toEqual([
+    '- `react` (npm, root ., node\\_modules/react-18): 18.2.0 → 18.3.1',
+    '- `react` (npm, root ., node\\_modules/react): 19.0.0 → 19.1.0 (declared ^19.0.0 → ^19.1.0)',
+  ]);
+});
+
 test('a declared range joins its one direct resolved change and otherwise stands alone', async () => {
   const { PR_579_SHAPE } = await shapes();
   const options = { ...PR_579_SHAPE, members: 2, duplicateNames: 0 };
@@ -2247,7 +2294,7 @@ test('a declared range joins its one direct resolved change and otherwise stands
     '- `child-0` (npm, root .): declared ^1 → ^1.0',
     '- `child-0` (npm, root ., node\\_modules/child-0): 1.0.0 → 2.0.0',
   ]);
-  // Two direct resolved changes: neither can be told to be the declared one.
+  // Direct installs of the package under other names are aliases, with their own ranges.
   // Without the carrier's group, so a second direct change can't split it.
   const children = { members: 2, duplicateNames: 0, inventory: { declaration: true } };
   expect(

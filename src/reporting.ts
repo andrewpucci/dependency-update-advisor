@@ -1136,25 +1136,29 @@ function declaredText({ from, to }: Declaration): string {
   return to ? `newly declared ${ranges(to)}` : `no longer declared, was ${ranges(from!)}`;
 }
 
-/** Each change with the declared range that joins it: its name and root's one direct resolved change. */
+/**
+ * Each change with the declared range that joins it: the one for its own name, at its own top-level
+ * install. An npm alias installs a package under another name, which has its own range.
+ */
 function joinedChanges(packet: Packet) {
   const declarations = packet.changes.filter((change): change is Declaration => 'basis' in change);
   const joined = new Map<string, Declaration>();
   for (const declaration of declarations) {
     const { root, name } = (declaration.to ?? declaration.from)!;
-    const matches = packet.changes.filter((change) => {
+    const install = packet.changes.find((change) => {
       const side = change.to ?? change.from;
       return (
         change.ecosystem === 'npm' &&
         !('basis' in change) &&
         change.role === 'direct' &&
         side &&
-        'root' in side &&
+        'lockPath' in side &&
         side.root === root &&
-        side.name === name
+        side.name === name &&
+        side.lockPath === `node_modules/${name}`
       );
     });
-    if (matches.length === 1) joined.set(matches[0].id, declaration);
+    if (install) joined.set(install.id, declaration);
   }
   const hidden = new Set([...joined.values()].map(({ id }) => id));
   return packet.changes
