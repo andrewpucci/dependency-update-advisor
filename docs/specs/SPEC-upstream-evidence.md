@@ -1813,7 +1813,9 @@ text, then led to changes in rules 1, 3, 5, 6, 8, and 9 and in the success
 criteria, which the maintainer approved before any code. The maintainer then
 approved execution the same day. After the implementation was compared with
 `main` on random reviews, the maintainer approved rule 3's second paragraph and
-the two losses it doesn't cure, also on 2026-12-27. It is implemented by
+the two losses it doesn't cure, also on 2026-12-27. A later review found the
+annotated tag loss listed below, which the maintainer accepted too. It is
+implemented by
 [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
 through
 [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655).
@@ -1954,6 +1956,13 @@ although GitHub would have answered. Rerunning doesn't help.
   left, none are kept, so that read can use the one the comparison needed.
   Before this amendment the comparison could still fit. The reader can't know
   that there are no notes without asking.
+- **Neither, when an annotated tag takes the last request.** A tag list longer
+  than one page leaves one request for the exact read of the version's tag, but
+  an annotated tag needs two. If requests run out between them, the version
+  isn't proved, and nothing was kept for the comparison (rule 3). Before this
+  amendment the comparison could still fit. Leaving two requests would cost some
+  Actions with ordinary tags a version they find today, so the list still leaves
+  one. The review fails; it doesn't pass without the evidence.
 - **An earlier change's evidence can take a later one's place in the packet.**
   Required evidence that an earlier change used to lose now stays, so when
   packet room is short a later change's may no longer fit. That follows from

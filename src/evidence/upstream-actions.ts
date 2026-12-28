@@ -193,10 +193,19 @@ async function chooseTag(
   if (chosen.release?.kind !== 'failed' || !chosen.release.held) return chosen;
   return { ...chosen, retry: () => retriedNotes(repository, tags, sha, reader) };
 }
+/** The same reader, except that a read no request is left for fails with `budget` and stops nothing. */
+function withinRequests(reader: UpstreamReader): UpstreamReader {
+  return {
+    ...reader,
+    read: async (target, fresh) =>
+      (reader.affords?.([target]) ?? true)
+        ? reader.read(target, fresh)
+        : { status: 'unavailable', fetched: false, url: null, data: null, reasons: ['budget'] },
+  };
+}
 /**
  * Reads skipped notes again. Asking for one request too many would stop the reader for every later
- * change, so a read that none is left for isn't made. The version was proved before, so a failure
- * costs only the notes.
+ * change. The version was proved before, so a failure costs only the notes.
  */
 async function retriedNotes(
   repository: string,
@@ -204,40 +213,28 @@ async function retriedNotes(
   sha: string,
   reader: UpstreamReader,
 ): Promise<ChosenTag> {
-  const affords = (resource: 'release' | 'ref', ref: string) =>
-    reader.affords?.([{ kind: 'github', repository, resource, ref }]) ?? true;
   try {
-    return await versionNotes(repository, tags, sha, reader, affords);
+    return await versionNotes(repository, tags, sha, withinRequests(reader));
   } catch (error) {
     return { ...tags[0], release: { kind: 'failed', reason: upstreamFailureReason(error) } };
   }
 }
-/**
- * A proved version's notes, from whichever of its tags has a published release. A read that `affords`
- * refuses fails with `budget`.
- */
+/** A proved version's notes, from whichever of its tags has a published release. */
 async function versionNotes(
   repository: string,
   [first, other]: readonly VersionTag[],
   sha: string,
   reader: UpstreamReader,
-  affords: (resource: 'release' | 'ref', ref: string) => boolean = () => true,
 ): Promise<ChosenTag> {
-  const releaseOf = async ({ tag }: VersionTag): Promise<TagRelease> =>
-    affords('release', tag)
-      ? readTagRelease(repository, tag, reader)
-      : { kind: 'failed', reason: 'budget' };
-  const release = await releaseOf(first);
+  const release = await readTagRelease(repository, first.tag, reader);
   if (release.kind === 'published') return { ...first, release };
   // One version has at most two tags, with and without the `v`.
-  const found = other && (await releaseOf(other));
+  const found = other && (await readTagRelease(repository, other.tag, reader));
   // An unread release could exist, so it is the reason there are no notes. One a kept request
   // refused can still be read, so it comes before another failure.
   if (found?.kind === 'failed' && (release.kind === 'none' || found.held))
     return { ...first, release: found };
   if (found?.kind !== 'published') return { ...first, release };
-  if (!affords('ref', 'tags/' + other.tag))
-    return { ...first, release: { kind: 'failed', reason: 'budget' } };
   const read = await resolveUpstreamRef(repository, 'tags/' + other.tag, reader);
   // The first tag already proves the version, so only the notes are lost.
   if (read.status === 'unavailable')

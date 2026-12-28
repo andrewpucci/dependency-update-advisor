@@ -1263,15 +1263,19 @@ test.each<[string, () => ReviewOptions]>([
   expect(research.sources.map((source) => source.kind)).not.toContain('release');
 });
 
-test.each<[string, string[], number]>([
-  ["the other tag's release", [], 0],
-  ["the other tag's ref", ['2.0.0'], 1],
-])("skipped notes don't stop the reader at %s", async (_, released, extra) => {
-  const options = { refs: movingTags, tags: twoTags, released, ...cutComparison };
+test.each<[string, string[], number, boolean]>([
+  ["the other tag's release", [], 0, false],
+  ["the other tag's ref", ['2.0.0'], 1, false],
+  ["the other tag's annotated object", ['2.0.0'], 2, true],
+])("skipped notes don't stop the reader at %s", async (_, released, extra, annotated) => {
+  const options = { refs: movingTags, tags: twoTags, released, annotated, ...cutComparison };
   const full = await reviewed(options);
   const maxRequests = full.calls.indexOf('/releases/tags/v2.0.0') + 4 + extra;
   const review = actionReview({ ...options, maxRequests });
-  await requiredResearch(review.change as ActionsChange, review.upstream);
+  const { research } = await requiredResearch(review.change as ActionsChange, review.upstream);
+  expect(research.attempts.filter((a) => a.stage === 'release')).toMatchObject([
+    { side: 'head', outcome: 'unavailable', reasons: ['budget'] },
+  ]);
   // The last request was used, but nothing asked for one more.
   expect(review.calls).toHaveLength(maxRequests);
   expect(review.upstream.stopped?.()).toBeNull();
