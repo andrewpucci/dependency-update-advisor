@@ -24,6 +24,8 @@ export type LargeInventoryOptions = {
     category: string,
     current: ChangeEvidence | undefined,
   ) => ChangeEvidence | null;
+  /** Other npm packages whose evidence `evidence` also replaces, called with index -1. */
+  evidenceAlso?: readonly string[];
   unresolved?: number;
   followups?: number;
   /**
@@ -31,7 +33,12 @@ export type LargeInventoryOptions = {
    * A function gets the child's index, as `evidence` does; other units get one.
    */
   followupsPerUnit?: number | ((memberIndex: number) => number);
-  followupText?: (index: number, name: string) => string;
+  /** `alias` is the unit's batch alias, for text that leaks it as a real model does. */
+  followupText?: (index: number, name: string, alias: string) => string;
+  /** The model asks for a follow-up on each unit policy would merge, so it is stricter than policy. */
+  stricterModel?: boolean;
+  /** Collector options beside the ones this builder sets; these win. */
+  inventory?: SignalScenarioOptions['inventory'];
   /** Each follow-up cites its unit's first member's lockfile source, alternating proposed and base. */
   followupCitations?: boolean;
   /**
@@ -67,21 +74,23 @@ function withEvidence(
   packet: Packet,
   evidence: NonNullable<LargeInventoryOptions['evidence']>,
   incompleteFrom: number,
+  also: readonly string[],
 ) {
   let memberIndex = 0;
   const changes = packet.changes.map((change) => {
-    if (!isChild(change)) return change;
+    const child = isChild(change);
+    if (!child && !(change.ecosystem === 'npm' && also.includes(nameOf(change)))) return change;
+    const index = child ? memberIndex++ : -1;
     const replaced: Record<string, ChangeEvidence> = {};
     for (const category of CHILD_CATEGORIES) {
       const incomplete: ChangeEvidence | null =
-        category === 'vulnerability' && memberIndex >= incompleteFrom
+        category === 'vulnerability' && index >= incompleteFrom
           ? { status: 'unavailable', reasons: ['budget'], sourceIds: [] }
           : null;
       const current = (change.evidence as Record<string, ChangeEvidence | undefined>)[category];
-      const next = evidence(memberIndex, category, current) ?? incomplete;
+      const next = evidence(index, category, current) ?? incomplete;
       if (next && category in change.evidence) replaced[category] = next;
     }
-    memberIndex++;
     return { ...change, evidence: { ...change.evidence, ...replaced } };
   });
   return { ...packet, changes };
@@ -141,7 +150,8 @@ function stubReply(
     order: Map<string, number>;
     names: Map<string, string>;
     childOrder: Map<string, number>;
-    followupText: (index: number, name: string) => string;
+    followupText: (index: number, name: string, alias: string) => string;
+    stricterModel: boolean;
     followupsPerUnit: number | ((memberIndex: number) => number);
     followupCitations: boolean;
     replayShape: boolean;
@@ -153,9 +163,15 @@ function stubReply(
   const snapshot = preparedSnapshot(batch)!;
   const document = analysisDocument(batch);
   const assessments = document.assessments.map((entry) => {
-    if (entry.verdict !== 'merge_with_followups') return entry;
+    const verdict =
+      state.stricterModel && entry.verdict === 'merge' ? 'merge_with_followups' : entry.verdict;
+    if (verdict !== 'merge_with_followups') return entry;
     const unit = snapshot.units.find((item) => item.alias === entry.unitId)!;
-    const base = state.followupText(state.order.get(unit.id)!, state.names.get(unit.id)!);
+    const base = state.followupText(
+      state.order.get(unit.id)!,
+      state.names.get(unit.id)!,
+      unit.alias,
+    );
     const side = state.order.get(unit.id)! % 2 ? 'base' : 'head';
     const citations = state.followupCitations
       ? [lockfileReference(snapshot, unit.value, side)]
@@ -179,7 +195,7 @@ function stubReply(
       blocking: false,
       references: references(index),
     }));
-    return { ...entry, followups };
+    return { ...entry, verdict, followups };
   });
   return completion('stop', JSON.stringify({ assessments }));
 }
@@ -204,6 +220,42 @@ export const TWICE_R1 = Object.freeze({
 });
 
 /**
+ * Shaped like the review of PR #579: a few direct updates and more than a hundred transitive ones,
+ * with additions, a removal, a changed declared range, one evidence gap repeated on every child and
+ * on one direct update, and follow-ups that repeat the gap under a batch alias. Every value is
+ * invented.
+ */
+export const PR_579_SHAPE: LargeInventoryOptions = Object.freeze({
+  members: 120,
+  inventory: { extras: true, extrasCarrier: true, declaration: true, uvDirect: 2 },
+  evidenceAlso: ['carrier'],
+  evidence: (_index: number, category: string, current: ChangeEvidence | undefined) =>
+    category === 'upstream'
+      ? {
+          status: 'partial' as const,
+          reasons: ['missing' as const, 'unsupported' as const, 'conflict' as const],
+          sourceIds: current?.sourceIds ?? [],
+          disposition: 'none' as const,
+        }
+      : null,
+  followupText: (_index: number, _name: string, alias: string) =>
+    `Complete the upstream evidence for ${alias} and re-run the review.`,
+});
+
+/**
+ * Shaped like the review of PR #590: one Action pinned by commit, past its release-age window and
+ * with complete evidence, where a follow-up about that window is all that holds the merge back.
+ */
+export const PR_590_SHAPE: LargeInventoryOptions = Object.freeze({
+  members: 1,
+  duplicateNames: 0,
+  inventory: { actionOnly: true },
+  stricterModel: true,
+  followupText: () =>
+    'Review the release against the minimum release-age window and recheck the release time before merging.',
+});
+
+/**
  * Invented npm inventory through the real collectors and unit formation. Members are the
  * standalone children of an unchanged anchor, with nested same-named copies appended.
  * `unresolved` marks the first children unresolved; `followups` puts an incomplete-evidence
@@ -222,7 +274,12 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
   const followups = options.followups ?? 0;
   const { scenario, input: base } = await analysisScenario({
     mode: options.mode,
-    inventory: { children: members, anchorUnchanged: true, duplicateNames },
+    inventory: {
+      children: members,
+      anchorUnchanged: true,
+      duplicateNames,
+      ...options.inventory,
+    },
     retainedBytes: options.retainedBytes,
     settings: options.settings,
   });
@@ -233,6 +290,7 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
     base.inventory.packet,
     options.evidence ?? (() => null),
     childCount - followups,
+    options.evidenceAlso ?? [],
   );
   const shaped = options.replayShape
     ? shapeForReplay(edited, scenario.fixture.expected)
@@ -253,7 +311,7 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
   const state = {
     unresolved: new Set(
       inventory.units
-        .filter((unit) => childOrder.get(unit.members[0].id)! < unresolved)
+        .filter((unit) => unit.members.some(({ id }) => childOrder.get(id)! < unresolved))
         .map((unit) => unit.id),
     ),
     order: new Map(inventory.units.map((unit, index) => [unit.id, index])),
@@ -265,6 +323,7 @@ async function buildLargeInventory(options: LargeInventoryOptions) {
       }),
     ),
     followupText: options.followupText ?? followupText,
+    stricterModel: options.stricterModel ?? false,
     followupsPerUnit: options.followupsPerUnit ?? 1,
     followupCitations: options.followupCitations ?? false,
     replayShape: options.replayShape ?? false,

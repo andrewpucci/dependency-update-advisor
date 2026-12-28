@@ -31529,6 +31529,13 @@ var RenderFailure = class extends Error {
 function text(value) {
 	return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/([\\`*_[\]{}()!|~])/gu, "\\$1").replace(/([@#:])/gu, "$1​").replace(/\bwww\./giu, "www.​").replace(/\b(gh)-(?=\d)/giu, "$1-​").replace(/\b[\da-f]{7,40}\b/giu, (value) => value.slice(0, 6) + "​" + value.slice(6)).replace(/[\r\n]+/gu, " ");
 }
+/**
+* A package name as a code span, so it copies exactly and GitHub writes no mention or link for it.
+* Names that SPEC-comment-disclosure, section 4, item 5 lists are escaped instead.
+*/
+function packageName(name) {
+	return /^[^\s`<>&\p{Cc}](?:[^`<>&\p{Cc}]*[^\s`<>&\p{Cc}])?$/u.test(name) ? `\`${name}\`` : text(name);
+}
 /** For untrusted text that starts a list item, where a leading marker would nest a block. */
 function lineStart(value) {
 	return value.trimStart().replace(/^[-+]/u, "\\$&").replace(/^(\d+)\./u, "$1\\.");
@@ -31686,7 +31693,7 @@ function evidenceGap(unit, sourceId, retryAfter = null, packet = null) {
 	const member = unit.members.find((entry) => entry.id === link?.memberId);
 	if (!link || !member) throw new RenderFailure("reference");
 	const answered = packet && answeredCase(packet, link);
-	return `${text(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
+	return `${packageName(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 function unsafeUrl(value) {
 	return /\s/u.test(value) || Array.from(value).some((char) => char.charCodeAt(0) < CHAR_CODE.firstPrintable || char.charCodeAt(0) === CHAR_CODE.delete);
@@ -31701,6 +31708,10 @@ function utcTimestamp(value) {
 	if (!match) return false;
 	const canonical = `${match[1]}.${(match[2] ?? "").padEnd(ISO_DATE_TIME.millisecondDigits, "0")}Z`;
 	return new Date(value).toISOString() === canonical;
+}
+/** A checked timestamp to the minute, such as `2026-11-08 17:48 UTC`. */
+function utcMinute(value) {
+	return `${value.slice(ISO_DATE_TIME.year[0], ISO_DATE_TIME.day[1])} ${value.slice(ISO_DATE_TIME.hour[0], ISO_DATE_TIME.minute[1])} UTC`;
 }
 function contextReference(ref, input) {
 	const index = input.coverage.inventory.packet.context.dependencies.find((item) => item.id === ref.memberId)?.facts.findIndex((fact, i) => JSON.stringify([
@@ -31987,7 +31998,7 @@ function metadataLines(input, binding) {
 }
 function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
-	return [`Reviewed head: [${binding.headSha}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${input.generatedAt}`];
+	return [`Reviewed head: [${binding.headSha.slice(0, 7)}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${utcMinute(input.generatedAt)}`];
 }
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
@@ -32143,7 +32154,7 @@ function queueLines(r) {
 			if (!named) return sentence;
 			const member = unit.members.find((entry) => entry.id === shared[0].memberId);
 			if (!member) throw new RenderFailure("reference");
-			return `${text(member.name)}: ${sentence}`;
+			return `${packageName(member.name)}: ${sentence}`;
 		}).join(" ");
 		lines.push(`- ${entries.join("; ")}: ${tail}${gapText ? ` ${gapText}` : ""}`);
 	}
@@ -32193,7 +32204,7 @@ function coverageLines(r) {
 	];
 }
 function displayName(r, member) {
-	return r.units.flatMap((unit) => unit.members).some((item) => item.id !== member.id && item.name === member.name) ? `${text(member.name)} (${uncheckedQualifier(r, member)})` : text(member.name);
+	return r.units.flatMap((unit) => unit.members).some((item) => item.id !== member.id && item.name === member.name) ? `${packageName(member.name)} (${uncheckedQualifier(r, member)})` : packageName(member.name);
 }
 /**
 * The sentence after the names, without citations; findings with the same sentence share one
@@ -32268,11 +32279,11 @@ function assessmentLines({ input, units, summary }) {
 		const evaluation = summary.units[index];
 		if (unit.kind === "direct_group") {
 			lines.push(`- **Direct-update group** (${unit.ecosystem}; ${plural(unit.memberCount, "changed update")})`);
-			for (const member of unit.members) lines.push(`  - ${text(member.name)}: ${text(member.currentVersion ?? "unknown")} → ${text(member.proposedVersion ?? "unknown")}`);
+			for (const member of unit.members) lines.push(`  - ${packageName(member.name)}: ${text(member.currentVersion ?? "unknown")} → ${text(member.proposedVersion ?? "unknown")}`);
 		} else {
 			const member = unit.members[0];
 			const role = input.coverage.inventory.packet.changes.find((change) => unit.memberIds.includes(change.id))?.role ?? "unknown";
-			lines.push(`- **${text(member.name)}** (${unit.ecosystem}, ${text(role)}): ${text(member.currentVersion ?? "unknown")} → ${text(member.proposedVersion ?? "unknown")}`);
+			lines.push(`- **${packageName(member.name)}** (${unit.ecosystem}, ${text(role)}): ${text(member.currentVersion ?? "unknown")} → ${text(member.proposedVersion ?? "unknown")}`);
 		}
 		const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
 		const upstream = assessmentSource(unit, input);
@@ -32438,7 +32449,7 @@ function uncheckedSections(r) {
 		""
 	];
 	for (const { member, details } of groups.values()) {
-		lines.push(`- **${text(member.name)}** (${uncheckedQualifier(r, member)})`);
+		lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
 		for (const [detail, labels] of details) lines.push(`  - ${labels.join(", ")}: ${detail}.`);
 	}
 	return [lines];

@@ -258,7 +258,7 @@ test("keeps each gap's member name on a one-unit queue item with several members
       const member = unit.members.find((entry) => entry.id === link.memberId)!;
       // The gap sentence follows its own member's name, not only the unit entry.
       const named = new RegExp(
-        `${escapeRegExp(member.name)}: (?:[a-z ,]+ )?${escapeRegExp(categoryLabel(link.category))}`,
+        `${escapeRegExp(nameSpan(member.name))}: (?:[a-z ,]+ )?${escapeRegExp(categoryLabel(link.category))}`,
         'u',
       );
       expect(item, `${member.name} ${link.category}`).toMatch(named);
@@ -270,7 +270,7 @@ test("keeps each gap's member name on a one-unit queue item with several members
         (gap) => unit.evidenceLinks.find((link) => link.id === gap.sourceId)?.memberId === entry.id,
       ),
     ))
-      expect(item!.split(`${member.name}: `).length - 1, member.name).toBe(1);
+      expect(item!.split(`${nameSpan(member.name)}: `).length - 1, member.name).toBe(1);
   }
 });
 
@@ -415,7 +415,7 @@ test('merges a model blocker into the finding-backed hold it explains', async ()
     .filter((line) => line.startsWith('- '));
   expect(items).toHaveLength(1);
   const [item] = items;
-  expect(item).toMatch(/^- child-0: /u);
+  expect(item).toMatch(/^- `child-0`: /u);
   expect(item).not.toContain('orbit');
   for (const value of [
     'The cited active malware advisory affects this exact proposed target.',
@@ -528,7 +528,7 @@ test.each([false, true])(
     expect(items).toHaveLength(new Set(held.map((rule) => rule.findingId)).size);
     expect(items[0]).toMatch(
       // orbit also exists in npm, so the uv package is qualified by its ecosystem.
-      /^- orbit \(uv\): The exact PyPI release supplies the cited release metadata\./u,
+      /^- `orbit` \(uv\): The exact PyPI release supplies the cited release metadata\./u,
     );
     expect(analysis.records.some((record) => record.assessment?.blockers.length === 2)).toBe(model);
     for (const rule of ['recentRelease', 'deprecatedRelease']) {
@@ -570,7 +570,7 @@ test('labels each finding-backed hold with the member the finding is about', asy
     .map((line) => line.slice(2, line.indexOf(':')));
   // Both deprecated members share one group; orbit is not the group's first member.
   // orbit exists in npm and uv, so its label carries the ecosystem.
-  expect(labels.sort()).toEqual(['child-0', 'orbit (npm)']);
+  expect(labels.sort()).toEqual(['`child-0`', '`orbit` (npm)']);
 });
 
 test('renders assessed decision units without treating required evidence gaps as complete', async () => {
@@ -646,17 +646,17 @@ test('renders assessed decision units without treating required evidence gaps as
     'https://github.com/fixture/npm-child-0/releases/tag/v2.0.0',
   );
   expect(assessmentBlocks[2]).toContain('https://github.com/fixture/py-orbit/releases/tag/v2.0.0');
-  expect(assessmentBlocks[2]).toContain('**orbit** (uv, direct): 1.0.0 → 2.0.0');
+  expect(assessmentBlocks[2]).toContain('**`orbit`** (uv, direct): 1.0.0 → 2.0.0');
   const groupedUnit = input.inventory.units[1];
   expect(groupedUnit.members.length).toBeGreaterThan(1);
   for (const member of groupedUnit.members)
     expect(assessmentBlocks[1]).toContain(
-      `${member.name}: ${member.currentVersion} → ${member.proposedVersion}`,
+      `${nameSpan(member.name)}: ${member.currentVersion} → ${member.proposedVersion}`,
     );
   const unchecked = result.body.split('## Unchecked signals')[1];
-  expect(unchecked).toContain('- **fixture/action** (actions)');
-  expect(unchecked).toContain('- **orbit** (uv)');
-  expect(unchecked.match(/- \*\*fixture\/action\*\*/gu)).toHaveLength(1);
+  expect(unchecked).toContain('- **`fixture/action`** (actions)');
+  expect(unchecked).toContain('- **`orbit`** (uv)');
+  expect(unchecked.match(/- \*\*`fixture\/action`\*\*/gu)).toHaveLength(1);
   expect(unchecked).toContain('deprecation, publisher, trust: unsupported; unavailable.');
   const members = input.inventory.units.flatMap((unit) => unit.members);
   const npmOrbit = members.find((member) => member.name === 'orbit' && member.ecosystem === 'npm');
@@ -696,8 +696,8 @@ test('renders assessed decision units without treating required evidence gaps as
   });
   if (!signals.ok) throw new Error('render failed');
   const signalSection = signals.body.split('## Unchecked signals')[1];
-  const npmSignals = signalSection.split('- **orbit** (npm)')[1].split('\n- **')[0];
-  const uvSignals = signalSection.split('- **orbit** (uv)')[1].split('\n- **')[0];
+  const npmSignals = signalSection.split('- **`orbit`** (npm)')[1].split('\n- **')[0];
+  const uvSignals = signalSection.split('- **`orbit`** (uv)')[1].split('\n- **')[0];
   expect(npmSignals).toContain('license (base): timeout; unavailable.');
   expect(npmSignals).not.toContain('license (proposed): permission');
   expect(uvSignals).toContain('license (proposed): permission; unavailable.');
@@ -792,7 +792,7 @@ test('distinguishes unchecked signals for same-name packages in different roots'
   const unchecked = result.body.split('## Unchecked signals')[1];
   for (const [index, member] of variants.entries()) {
     const root = member.id === originalVariants[1].id ? 'packages/other' : '.';
-    const heading = `- **orbit** (uv, root ${root}, ${member.proposedVersion})`;
+    const heading = `- **\`orbit\`** (uv, root ${root}, ${member.proposedVersion})`;
     const block = unchecked.split(heading)[1]?.split('\n- **')[0];
     expect(block).toContain(
       `license (proposed): ${index === 0 ? 'timeout' : 'permission'}; unavailable.`,
@@ -877,7 +877,7 @@ test('shows a failed exact-version license lookup without inventing license info
   if (!member) throw new Error('missing member fixture');
   const unchecked = result.body.split('## Unchecked signals')[1];
   const memberBlock = unchecked
-    .split(`- **${member.name}** (${member.ecosystem})`)[1]
+    .split(`- **${nameSpan(member.name)}** (${member.ecosystem})`)[1]
     .split('\n- **')[0];
   expect(memberBlock).toContain(
     `license (${attempt.side === 'head' ? 'proposed' : 'base'}): timeout; unavailable.`,
@@ -1062,7 +1062,7 @@ test.each(['child-0', 'orbit'])(
     expect(reasons[0]).toMatch(
       // orbit exists in npm and uv, so the npm gap owner is qualified by its ecosystem.
       new RegExp(
-        `^- ${owner === 'orbit' ? 'orbit \\(npm\\)' : owner}: The supplied policy requires a hold\\.`,
+        `^- ${owner === 'orbit' ? '`orbit` \\(npm\\)' : nameSpan(owner)}: The supplied policy requires a hold\\.`,
         'u',
       ),
     );
@@ -1401,7 +1401,7 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
       entry.category === 'malware' && gapUnit.gaps.some((gap) => gap.sourceId === entry.id),
   )!;
   const member = unit.members.find((entry) => entry.id === link.memberId)!;
-  const gapAction = `${member.name}: malware evidence is ${link.status} (${link.reasons.join(', ')}). Source could not be trusted; check manually: search the GitHub Advisory Database for it.`;
+  const gapAction = `${nameSpan(member.name)}: malware evidence is ${link.status} (${link.reasons.join(', ')}). Source could not be trusted; check manually: search the GitHub Advisory Database for it.`;
   const followupSection = (body: string) =>
     body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
   expect(followupSection(result.body)).toContain(gapAction);
@@ -1478,7 +1478,7 @@ test('shows the gap and its action for a gap-only update without a follow-up', a
   expect(next).toContain('child-0');
   expect(next).toContain(action);
   const section = result.body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
-  expect(section).toContain('child-0: malware evidence is');
+  expect(section).toContain('`child-0`: malware evidence is');
   expect(section).toContain(action);
 });
 
@@ -1849,11 +1849,135 @@ test('accepts valid UTC generation times with and without fractional seconds', (
     const result = renderDecisionBrief({ ...input, generatedAt });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(generatedAt);
-    expect(result.body).toContain(`Generated: ${generatedAt}`);
+    expect(result.body).toMatch(/^Generated: 2026-11-08 00:00 UTC$/mu);
   }
   expect(renderDecisionBrief({ ...input, generatedAt: '2026-02-30T00:00:00Z' })).toEqual({
     ok: false,
     category: 'input',
+  });
+});
+
+test('shows the date to the minute and a short linked head, and keeps the full head in the marker', async () => {
+  const { render } = await renderLargeInventory({ members: 1 });
+  for (const brief of [emptyBrief(), render]) {
+    const { headSha, repository } = brief.binding as LargeRender['binding'];
+    const result = renderDecisionBrief({ ...brief, generatedAt: '2026-11-08T17:48:59.999Z' });
+    if (!result.ok) throw new Error(result.category);
+    const lines = result.body.split('\n');
+    expect(lines[1]).toBe(`<!-- reviewed-head: ${headSha} -->`);
+    expect(lines).toContain(
+      `Reviewed head: [${headSha.slice(0, 7)}](https://github.com/${repository.owner}/${repository.name}/commit/${headSha})`,
+    );
+    expect(lines).toContain('Generated: 2026-11-08 17:48 UTC');
+  }
+});
+
+/** A small inventory with every package called `from` renamed, which leaves every unit's identity. */
+async function renderRenamed(
+  name: string,
+  from = 'child-0',
+  options: LargeInventoryOptions = { members: 3, duplicateNames: 0, followups: 3 },
+) {
+  const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
+  const { input, render } = await largeInventoryScenario(options);
+  const packet = structuredClone(render.coverage.inventory.packet);
+  for (const change of packet.changes)
+    for (const side of [change.from, change.to])
+      if (side && 'name' in side && side.name === from) Object.assign(side, { name });
+  const inventory = formDecisionUnits(packet);
+  const states = Object.fromEntries(
+    inventory.units.map((unit, index) => [unit.id, render.records[index].state]),
+  );
+  const coverage = summarizeDecisionCoverage(inventory, input.config, input.evaluatedAt, states);
+  if (!coverage.ok) throw new Error('invalid renamed coverage');
+  const result = renderDecisionBrief({ ...render, coverage });
+  if (!result.ok) throw new Error(result.category);
+  return result.body;
+}
+
+test.each(['@scope/child-0', 'gh-123', 'www.child', 'abcdef1234567', 'a_b*c[d](e)|~!', '#12:x:'])(
+  'writes the package name %s as a code span that copies exactly',
+  async (name) => {
+    const body = await renderRenamed(name);
+    for (const heading of ['Decision coverage', 'Package assessments', 'Non-blocking follow-ups']) {
+      const section = body.split(`## ${heading}`)[1].split('\n## ')[0];
+      expect(section, heading).toContain(`\`${name}\``);
+      // Every mention is the span itself, never the bare or escaped name.
+      expect(section.replaceAll(`\`${name}\``, '').replaceAll('\u200b', '')).not.toContain(name);
+    }
+  },
+);
+
+test.each([
+  ['a`b', 'a\\`b'],
+  ['a<b', 'a&lt;b'],
+  ['a>b', 'a&gt;b'],
+  ['a&b', 'a&amp;b'],
+  ['a\nb', 'a b'],
+  ['a\tb', 'a\tb'],
+  [' a@b', ' a@\u200bb'],
+  ['a@b ', 'a@\u200bb '],
+  [
+    '</details><!-- reviewed-head: x -->',
+    '&lt;/details&gt;&lt;\\!-- reviewed-head:\u200b x --&gt;',
+  ],
+])('escapes the package name %j instead of writing a code span', async (name, escaped) => {
+  const body = await renderRenamed(name);
+  expect(body).toContain(escaped);
+  expect(body).not.toContain(`\`${name}\``);
+  expect(body).not.toContain('</details><!--');
+});
+
+test('escapes a hostile package name at every place the comment writes one', async () => {
+  // orbit is in npm and uv, so its name is shared, in a direct-update group, and unchecked for uv.
+  // child-0 is in the same group, whose unresolved queue item names the member of each gap.
+  const options = (unresolved: number): LargeInventoryOptions => ({
+    members: 2,
+    duplicateNames: 1,
+    unresolved,
+    inventory: { anchorUnchanged: false },
+    evidence: (_index, category) =>
+      category === 'malware' ? { status: 'unavailable', reasons: ['budget'], sourceIds: [] } : null,
+  });
+  const name = 'a`<b';
+  const escaped = 'a\\`&lt;b';
+  const assessed = await renderRenamed(name, 'orbit', options(0));
+  const queued = await renderRenamed(name, 'child-0', options(3));
+  const section = (body: string, heading: string) =>
+    body.split(`## ${heading}`)[1].split('\n## ')[0];
+  expect(section(assessed, 'Decision coverage')).toContain(`${escaped} (uv)`);
+  expect(section(assessed, 'Package assessments')).toContain(`\n  - ${escaped}: 1.0.0 → 2.0.0`);
+  expect(section(assessed, 'Unchecked signals')).toContain(`- **${escaped}** (uv)`);
+  expect(section(queued, 'Decision queue')).toContain(` ${escaped}: malware evidence is `);
+  for (const body of [assessed, queued]) expect(body).not.toContain(name);
+});
+
+test('a name with a reviewed-head marker leaves the comment recognized as its own', async () => {
+  const { discoverManagedComment } = await import('./comments.js');
+  const { binding } = emptyBrief();
+  const { headSha } = (await renderLargeInventory({ members: 1 })).render.binding;
+  const body = await renderRenamed('<!-- reviewed-head');
+  const found = await discoverManagedComment(
+    { binding, publisher: { appId: 801, botUserId: 802 } },
+    {
+      listComments: async () => ({
+        status: 200,
+        complete: true,
+        data: [
+          {
+            id: 901,
+            body,
+            user: { id: 802, type: 'Bot' },
+            performed_via_github_app: { id: 801 },
+            issue_url: 'https://api.github.com/repos/example/consumer/issues/42',
+          },
+        ],
+      }),
+    },
+  );
+  expect(found).toEqual({
+    kind: 'discovered',
+    comment: { commentId: 901, reviewedHeadSha: headSha },
   });
 });
 
@@ -2132,10 +2256,10 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
     if (!rendered.ok) throw new Error('render failed');
     const coverage = rendered.body.split('## Decision coverage')[1].split('\n## ')[0];
     expect(coverage).toContain('@\u200balice');
-    expect(rendered.body).toContain('fixture/#\u200b123');
     const assessments = rendered.body.split('## Package assessments')[1].split('\n## ')[0];
-    expect(assessments).toContain('fixture/#\u200b123');
-    expect(assessments).not.toContain('fixture/#123');
+    // GitHub writes no reference inside a code span, so the name is exact there and absent elsewhere.
+    const name = nameSpan('fixture/#123');
+    for (const section of [coverage, assessments]) expect(section).toContain(name);
     expect(assessments).toContain('@\u200bcarol');
     const raw = [
       '@alice',
@@ -2149,8 +2273,8 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
       '<!-- reviewed-head: fake -->',
     ];
     for (const value of raw) {
-      expect(coverage).not.toContain(value);
-      expect(assessments).not.toContain(value);
+      expect(coverage.replaceAll(name, '')).not.toContain(value);
+      expect(assessments.replaceAll(name, '')).not.toContain(value);
     }
     // A finding line shows a title only for an advisory or malware citation, escaped.
     const titled = coverage
@@ -2258,7 +2382,7 @@ test('orders distinct actions by group and renders each once', () => {
 test('names a concrete manual step for each category', () => {
   // The line already names the package, so the step refers to it rather than repeating the name.
   expect(gap(['budget'], 'vulnerability')).toMatch(
-    /^pkg: .*search the GitHub Advisory Database for it\.$/u,
+    /^`pkg`: .*search the GitHub Advisory Database for it\.$/u,
   );
   expect(gap(['budget'], 'malware')).toContain('search the GitHub Advisory Database for it');
   expect(gap(['budget'], 'upstream')).toContain('read its release notes');
@@ -2379,6 +2503,11 @@ function tailOf(line: string) {
   return line.slice(line.indexOf(' — '));
 }
 
+/** A package name as the comment writes it, when it holds no character that needs escaping. */
+function nameSpan(name: string) {
+  return `\`${name}\``;
+}
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
@@ -2451,13 +2580,13 @@ test('names every member of a merged finding line', async () => {
 test('qualifies same-named members with distinct qualifiers on a merged line', async () => {
   const { packet, lines } = await renderLargeInventory();
   for (const name of ['child-0', 'child-1']) {
-    const qualified = new RegExp(`(?:^|, )${escapeRegExp(name)} \\((npm[^)]*)\\)`, 'gu');
+    const qualified = new RegExp(`(?:^|, )${escapeRegExp(nameSpan(name))} \\((npm[^)]*)\\)`, 'gu');
     const merged = lines
       .map((line) => [...namesPart(line).matchAll(qualified)].map((match) => match[1]))
       .find((qualifiers) => qualifiers.length === 2);
     expect(merged, `${name} copies on one finding line`).toBeDefined();
     expect(merged![0]).not.toBe(merged![1]);
-    const bare = new RegExp(`(?:^|, )${escapeRegExp(name)}(?:,|$)`, 'u');
+    const bare = new RegExp(`(?:^|, )${escapeRegExp(nameSpan(name))}(?:,|$)`, 'u');
     expect(lines.some((line) => bare.test(namesPart(line)))).toBe(false);
     expect(packet.changes.filter((change) => changeName(change) === name).length).toBe(2);
   }
@@ -2904,7 +3033,7 @@ test('keeps each model follow-up as its own line in record order', async () => {
     for (const member of expectedUnits[index].members)
       expect(entryPattern(render, member).test(names), member.name).toBe(true);
     expect(names.replace(/ \([^)]*\)/gu, '')).toBe(
-      expectedUnits[index].members.map((member) => member.name).join(', '),
+      expectedUnits[index].members.map((member) => nameSpan(member.name)).join(', '),
     );
   }
 });
@@ -2918,7 +3047,7 @@ test("groups a unit's follow-ups under one name prefix with the model text uncha
     const followups = record.assessment?.followups ?? [];
     if (followups.length < 2) continue;
     checked++;
-    const names = units[index].members.map((member) => member.name);
+    const names = units[index].members.map((member) => nameSpan(member.name));
     const start = section.findIndex(
       (line) =>
         line.startsWith('- ') &&
@@ -2952,7 +3081,7 @@ function queueEntriesOf(item: string) {
 function entryMatches(entry: string, name: string, count = 1) {
   const noun = count === 1 ? 'update' : 'updates';
   return new RegExp(
-    `^${escapeRegExp(name)}(?: \\([^)]*\\))? \\(${count} changed ${noun}\\)$`,
+    `^${escapeRegExp(nameSpan(name))}(?: \\([^)]*\\))? \\(${count} changed ${noun}\\)$`,
     'u',
   ).test(entry);
 }
@@ -3047,7 +3176,7 @@ test('keeps queue-only gaps of unresolved units out of non-blocking follow-ups',
   );
   expect(gappedUnique.length).toBeGreaterThan(0);
   for (const member of unique) {
-    const whole = new RegExp(`(?:^- |, )${escapeRegExp(member.name)}(?=:|,| \\()`, 'u');
+    const whole = new RegExp(`(?:^- |, )${escapeRegExp(nameSpan(member.name))}(?=:|,| \\()`, 'u');
     for (const line of gapLines) expect(line, member.name).not.toMatch(whole);
   }
 });
@@ -3109,7 +3238,7 @@ test('renders a single unresolved unit as one unchanged queue line', async () =>
   const { body, render } = await renderLargeInventory({ unresolved: 1, followups: 71 });
   const [{ unit, reason }] = unresolvedOf(render);
   expect(queueItemsOf(body)).toEqual([
-    `- ${unit.members[0].name} (1 changed update): ${reason} Rerun CI to retry dependency analysis.`,
+    `- ${nameSpan(unit.members[0].name)} (1 changed update): ${reason} Rerun CI to retry dependency analysis.`,
   ]);
 });
 
@@ -3462,8 +3591,8 @@ function memberPattern(
 }
 
 /**
- * A member's exact names-list entry: its name, and for a member sharing its name and ecosystem
- * with another, the qualifier the spec names: ecosystem, location, and version.
+ * A member's exact names-list entry: its name as a code span, and for a member sharing its name
+ * and ecosystem with another, the qualifier the spec names: ecosystem, location, and version.
  */
 function exactName(
   inventory: LargeRender['coverage']['inventory'],
@@ -3475,12 +3604,12 @@ function exactName(
       (item) =>
         item.id !== member.id && item.name === member.name && item.ecosystem === member.ecosystem,
     );
-  if (!shared) return member.name;
+  if (!shared) return nameSpan(member.name);
   const change = inventory.packet.changes.find((item) => item.id === member.id);
   const side = change?.to ?? change?.from;
   if (!side || !('root' in side)) throw new Error(`no root side for ${member.name}`);
   const version = member.proposedVersion ?? member.currentVersion ?? 'unknown';
-  return `${member.name} (${member.ecosystem}, root ${side.root}, ${version})`;
+  return `${nameSpan(member.name)} (${member.ecosystem}, root ${side.root}, ${version})`;
 }
 
 /** A unit's exact names prefix: each member's exact entry, comma-separated. */
@@ -3624,7 +3753,8 @@ test('leaves a member with an attributable finding off its category checked line
       .map((link) => unit.members.find((member) => member.id === link.memberId)!.name),
   );
   expect(found).toEqual(['child-0']);
-  const named = (name: string) => new RegExp(`(?:for |, )${escapeRegExp(name)}(?:,|\\.$)`, 'u');
+  const named = (name: string) =>
+    new RegExp(`(?:for |, )${escapeRegExp(nameSpan(name))}(?:,|\\.$)`, 'u');
   const malware = checkedLinesFor(result.body, 'malware');
   expect(malware.length).toBeGreaterThan(0);
   expect(malware.some((line) => named('child-0').test(line))).toBe(false);

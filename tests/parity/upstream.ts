@@ -51,6 +51,8 @@ type Options = {
   /** The last this many npm children declare an install script on both sides. */
   installScriptChildren?: number;
   extras?: boolean;
+  /** Hangs `extras` from its own direct package that changes version, so `orbit` can stay the same. */
+  extrasCarrier?: boolean;
   declaration?: boolean;
   missingPyPI?: boolean;
   vulnerableNpm?: boolean;
@@ -77,6 +79,8 @@ type Options = {
   pipRepositoryBytes?: number;
   /** Leaves the npm and Actions files the same on both sides, so only uv members change. */
   uvOnly?: boolean;
+  /** Leaves the npm and uv files the same on both sides, so only the Action changes. */
+  actionOnly?: boolean;
   /** Discovery records for one spelling; the harness default stores each target as itself. */
   stored?: Parameters<typeof viaAdvisoryHttp>[1];
   /** Every npm package names one shared repository directory, so its tags are `<name>@<version>`. */
@@ -93,16 +97,30 @@ function packageNode(name: string, version: string, hasInstallScript = false) {
 function npmFiles(head: boolean, options: Options) {
   const version = head ? '2.0.0' : '1.0.0';
   const manifest = {
-    dependencies: { orbit: '*', ...(options.declaration ? { steady: head ? '^1.0' : '^1' } : {}) },
+    dependencies: {
+      orbit: '*',
+      ...(options.extrasCarrier ? { carrier: '*' } : {}),
+      ...(options.declaration ? { steady: head ? '^1.0' : '^1' } : {}),
+    },
   };
   const names = Array.from({ length: options.children ?? 1 }, (_, i) => 'child-' + i);
-  if (options.extras) names.push(head ? 'added' : 'removed');
+  const extra = head ? 'added' : 'removed';
+  if (options.extras) names.push(extra);
+  const anchored = options.extrasCarrier ? names.filter((name) => name !== extra) : names;
   const packages = {
     '': manifest,
     'node_modules/orbit': {
       ...packageNode('orbit', options.anchorUnchanged ? '1.0.0' : version),
-      dependencies: Object.fromEntries(names.map((n) => [n, '*'])),
+      dependencies: Object.fromEntries(anchored.map((n) => [n, '*'])),
     },
+    ...(options.extrasCarrier
+      ? {
+          'node_modules/carrier': {
+            ...packageNode('carrier', version),
+            dependencies: { [extra]: '*' },
+          },
+        }
+      : {}),
     ...(options.declaration ? { 'node_modules/steady': packageNode('steady', '1.0.0') } : {}),
     ...Object.fromEntries(
       names.map((name, i) => [
@@ -350,9 +368,9 @@ export async function upstreamScenario(options: Options = {}) {
   const files = (proposed: boolean) => {
     const head = proposed && !options.uvOnly;
     return {
-      ...npmFiles(head, options),
+      ...npmFiles(head && !options.actionOnly, options),
       'pyproject.toml': manifest,
-      'uv.lock': python(proposed),
+      'uv.lock': python(proposed && !options.actionOnly),
       '.github/workflows/ci.yml': `jobs:\n  review:\n    steps:\n      - uses: ${head && options.actionChange === 'owner' ? 'other-owner/action' : 'fixture/action'}${options.actionsSubpath ? '/component' : ''}@${head && options.actionChange === 'mutable' ? 'v2.0.0' : (head ? '2' : '1').repeat(40)}\n`,
     };
   };

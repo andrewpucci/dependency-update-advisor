@@ -1269,7 +1269,7 @@ test.each<[string, Record<string, Answer>, string, string]>([
     // The gap still limits the verdict.
     recommendation: '**Recommendation:** Merge with follow-ups.',
   });
-  expect(review.next).toMatch(/^\*\*Next action:\*\* orbit: upstream evidence is /u);
+  expect(review.next).toMatch(/^\*\*Next action:\*\* `orbit`: upstream evidence is /u);
   expect(review.next).toContain(said);
   expect(review.next?.endsWith(" Read the project's own notes.")).toBe(true);
 });
@@ -1918,7 +1918,7 @@ test('wires the clock, model key, signal attempts, and npm inventory into resear
     }),
   );
   if (result.kind === 'handed-off')
-    expect(result.body).toEqual(expect.stringContaining('Generated: 2026-11-07T00:00:00.000Z'));
+    expect(result.body).toEqual(expect.stringContaining('Generated: 2026-11-07 00:00 UTC'));
 });
 
 test('renders a verified vulnerability as a reason not to merge instead of failing', async () => {

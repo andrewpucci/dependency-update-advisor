@@ -133,14 +133,18 @@ reviewed head SHA in machine-readable metadata.
    than publish a misleading partial recommendation.
 5. Escape Markdown structure, HTML, code fences, and links supplied by
    external evidence so a package name or model string cannot alter headings,
-   hide a warning, or add an unvetted destination.
+   hide a warning, or add an unvetted destination. A package name is written as
+   a code span, or escaped where
+   [progressive disclosure](SPEC-comment-disclosure.md), section 4, item 5 says
+   so.
 
 ### 4. Make the review's scope and age visible
 
 1. The title must identify the document as a Dependabot review and include
-   the repository and PR context. Show the generated date in UTC and a visible
-   link to the reviewed head near the opening. Retain the full SHA in the
-   managed marker or adjacent metadata for exact matching.
+   the repository and PR context. Show the generated date in UTC, to the
+   minute, and a visible link to the reviewed head near the opening. The link
+   shows a short SHA. Retain the full SHA in the managed marker for exact
+   matching.
 2. A rerun updates the same managed comment. The displayed head and date must
    change with the reviewed result. If a later run fails before it can safely
    update the comment, the older comment remains unchanged and the current

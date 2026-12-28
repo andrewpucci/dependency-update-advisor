@@ -1,4 +1,10 @@
-import { AUTOLINK_SAFE_HEX_PREFIX, CHAR_CODE, DURATION_MS, ISO_DATE_TIME } from './format.js';
+import {
+  AUTOLINK_SAFE_HEX_PREFIX,
+  CHAR_CODE,
+  DURATION_MS,
+  ISO_DATE_TIME,
+  SHORT_SHA_LENGTH,
+} from './format.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from './event.js';
 import {
@@ -69,6 +75,16 @@ function text(value: string): string {
         value.slice(0, AUTOLINK_SAFE_HEX_PREFIX) + '\u200b' + value.slice(AUTOLINK_SAFE_HEX_PREFIX),
     )
     .replace(/[\r\n]+/gu, ' ');
+}
+
+/**
+ * A package name as a code span, so it copies exactly and GitHub writes no mention or link for it.
+ * Names that SPEC-comment-disclosure, section 4, item 5 lists are escaped instead.
+ */
+function packageName(name: string): string {
+  return /^[^\s`<>&\p{Cc}](?:[^`<>&\p{Cc}]*[^\s`<>&\p{Cc}])?$/u.test(name)
+    ? `\`${name}\``
+    : text(name);
 }
 
 /** For untrusted text that starts a list item, where a leading marker would nest a block. */
@@ -280,7 +296,7 @@ export function evidenceGap(
   const member = unit.members.find((entry) => entry.id === link?.memberId);
   if (!link || !member) throw new RenderFailure('reference');
   const answered = packet && answeredCase(packet, link);
-  return `${text(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
+  return `${packageName(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 
 function unsafeUrl(value: string): boolean {
@@ -305,6 +321,11 @@ function utcTimestamp(value: string): boolean {
   if (!match) return false;
   const canonical = `${match[1]}.${(match[2] ?? '').padEnd(ISO_DATE_TIME.millisecondDigits, '0')}Z`;
   return new Date(value).toISOString() === canonical;
+}
+
+/** A checked timestamp to the minute, such as `2026-11-08 17:48 UTC`. */
+function utcMinute(value: string): string {
+  return `${value.slice(ISO_DATE_TIME.year[0], ISO_DATE_TIME.day[1])} ${value.slice(ISO_DATE_TIME.hour[0], ISO_DATE_TIME.minute[1])} UTC`;
 }
 
 function contextReference(
@@ -789,8 +810,8 @@ function metadataLines(input: DecisionBriefInput, binding: ReviewBinding): strin
 function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): string[] {
   const { owner, name } = binding.repository;
   return [
-    `Reviewed head: [${binding.headSha}](https://github.com/${owner}/${name}/commit/${binding.headSha})`,
-    `Generated: ${input.generatedAt}`,
+    `Reviewed head: [${binding.headSha.slice(0, SHORT_SHA_LENGTH)}](https://github.com/${owner}/${name}/commit/${binding.headSha})`,
+    `Generated: ${utcMinute(input.generatedAt)}`,
   ];
 }
 
@@ -988,7 +1009,7 @@ function queueLines(r: Review): string[] {
         if (!named) return sentence;
         const member = unit.members.find((entry) => entry.id === shared[0].memberId);
         if (!member) throw new RenderFailure('reference');
-        return `${text(member.name)}: ${sentence}`;
+        return `${packageName(member.name)}: ${sentence}`;
       })
       .join(' ');
     lines.push(`- ${entries.join('; ')}: ${tail}${gapText ? ` ${gapText}` : ''}`);
@@ -1063,7 +1084,9 @@ function displayName(r: Review, member: DecisionUnit['members'][number]): string
   const shared = r.units
     .flatMap((unit) => unit.members)
     .some((item) => item.id !== member.id && item.name === member.name);
-  return shared ? `${text(member.name)} (${uncheckedQualifier(r, member)})` : text(member.name);
+  return shared
+    ? `${packageName(member.name)} (${uncheckedQualifier(r, member)})`
+    : packageName(member.name);
 }
 
 /**
@@ -1161,7 +1184,7 @@ function assessmentLines({ input, units, summary }: Review): string[] {
       );
       for (const member of unit.members)
         lines.push(
-          `  - ${text(member.name)}: ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
+          `  - ${packageName(member.name)}: ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
         );
     } else {
       const member = unit.members[0];
@@ -1169,7 +1192,7 @@ function assessmentLines({ input, units, summary }: Review): string[] {
         input.coverage.inventory.packet.changes.find((change) => unit.memberIds.includes(change.id))
           ?.role ?? 'unknown';
       lines.push(
-        `- **${text(member.name)}** (${unit.ecosystem}, ${text(role)}): ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
+        `- **${packageName(member.name)}** (${unit.ecosystem}, ${text(role)}): ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
       );
     }
     const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
@@ -1369,7 +1392,7 @@ function uncheckedSections(r: Review): string[][] {
   }
   const lines = ['', '## Unchecked signals', ''];
   for (const { member, details } of groups.values()) {
-    lines.push(`- **${text(member.name)}** (${uncheckedQualifier(r, member)})`);
+    lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
     for (const [detail, labels] of details) lines.push(`  - ${labels.join(', ')}: ${detail}.`);
   }
   return [lines];

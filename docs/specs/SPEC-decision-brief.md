@@ -140,10 +140,14 @@ is a planning choice.
    after structural validation. Escape Markdown, HTML, code fences and link
    syntax in context. Also neutralize GitHub's autolinks: user and team
    mentions, `#123` and `owner/repo#123` references, bare URLs, commit SHAs,
-   and emoji shortcodes. Do not allow text or URLs to create headings, hidden
-   content, metadata, mentions, references, or unvetted destinations. Only
-   renderer-owned controlled HTML and vetted links are allowed. Do not expose
-   raw provider responses, secrets, or private source excerpts.
+   and emoji shortcodes. A package name in a code span needs none of this,
+   since GitHub writes no link or mention there;
+   [progressive disclosure](SPEC-comment-disclosure.md), section 4, item 5
+   lists the names that are escaped instead. Do not allow text or URLs to
+   create headings, hidden content, metadata, mentions, references, or unvetted
+   destinations. Only renderer-owned controlled HTML and vetted links are
+   allowed. Do not expose raw provider responses, secrets, or private source
+   excerpts.
 7. When the full body is too large, deterministically omit lower-priority
    material, such as Use now, Consider later, and Not relevant detail, and
    disclose the omission. Preserve the opening, coverage limits, every blocker

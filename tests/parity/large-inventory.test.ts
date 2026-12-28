@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { limit } from '../../src/limits.js';
 import { renderDecisionBrief } from '../../src/reporting.js';
-import { largeInventoryScenario, TWICE_R1 } from './large-inventory.js';
+import { largeInventoryScenario, PR_579_SHAPE, PR_590_SHAPE, TWICE_R1 } from './large-inventory.js';
 
 // These tests build a 93-member inventory, some of them twice; that is about 2 s locally and
 // several times that on a busy CI runner, so they share the reporting tests' fixed allowance.
@@ -147,4 +147,40 @@ test('a function followupsPerUnit gives the children it picks two follow-ups', a
   const counts = analysis.records.map((record) => record.assessment?.followups.length ?? 0);
   expect(counts.filter((count) => count === 2)).toHaveLength(5);
   expect(counts.reduce((sum, count) => sum + count, 0)).toBe(76);
+});
+
+test('the PR #579 shape has direct, transitive, added and removed updates that repeat one gap', async () => {
+  const { packet, render } = await largeInventoryScenario(PR_579_SHAPE);
+  const roles = packet.changes.map((change) => change.role);
+  expect(roles.filter((role) => role === 'direct')).toHaveLength(6);
+  expect(roles.filter((role) => role === 'transitive').length).toBeGreaterThan(100);
+  expect(packet.changes.filter((change) => !change.from).map(nameOf)).toContain('added');
+  expect(packet.changes.filter((change) => !change.to).map(nameOf)).toEqual(['removed']);
+  const gaps = packet.changes.filter((change) => change.evidence.upstream?.status === 'partial');
+  expect(gaps.length).toBeGreaterThan(100);
+  expect(new Set(gaps.map((change) => String(change.evidence.upstream.reasons))).size).toBe(1);
+  const followups = render.records.flatMap((record) => record.assessment?.followups ?? []);
+  expect(followups.length).toBeGreaterThan(70);
+  expect(render.records.every((record) => record.assessment)).toBe(true);
+  expect(render.coverage.inventoryGaps).toEqual([]);
+  expect(gaps.filter((change) => change.role === 'direct').map(nameOf)).toEqual(['carrier']);
+  const result = renderDecisionBrief(render);
+  if (!result.ok) throw new Error(result.category);
+  expect(result.body).toContain('**Recommendation:** Merge with follow-ups.');
+  expect(result.body).toMatch(/^Required evidence: Lookups finished, but \d+ packages /mu);
+  expect(result.body).toMatch(
+    /^\*\*Next action:\*\* `[^`]+`: upstream evidence is partial \(missing, unsupported, conflict\)/mu,
+  );
+});
+
+test('the PR #590 shape is one Action that policy would merge and the model would not', async () => {
+  const { packet, render } = await largeInventoryScenario(PR_590_SHAPE);
+  expect(packet.changes.map((change) => change.ecosystem)).toEqual(['actions']);
+  const [unit] = render.coverage.policyProvenance.assessments.units;
+  expect(unit).toMatchObject({ effectiveCeiling: 'merge', gaps: [] });
+  expect(unit.releaseAges.map((age) => age.result)).toEqual(['passed']);
+  expect(render.records[0].assessment).toMatchObject({ verdict: 'merge_with_followups' });
+  const result = renderDecisionBrief(render);
+  if (!result.ok) throw new Error(result.category);
+  expect(result.body).toContain('Required evidence: Complete.');
 });
