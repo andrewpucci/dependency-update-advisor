@@ -376,6 +376,11 @@ TypeScript shape and named limits without weakening these semantics:
    untrusted text; O1 must escape it and render links only from vetted references.
    Reference validation establishes attribution, not semantic proof that a
    model's paraphrase is true. Model claims never become deterministic findings.
+   After a reply passes these checks, a unit or member alias that leaked into
+   prose is replaced with its package name from the same snapshot, by the rules
+   in [progressive disclosure](SPEC-comment-disclosure.md), section 5, items 2
+   and 3. A leaked alias never rejects a reply, and reference fields don't
+   change.
 4. Reject a verdict more permissive than the unit's effective C3 ceiling.
    Retain default/effective policy and override provenance separately. Do not
    repair a rejected verdict by silently clamping it or dropping findings.

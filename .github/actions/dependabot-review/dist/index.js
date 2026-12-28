@@ -28537,6 +28537,10 @@ function unitId(packet, ecosystem, kind, anchorId, memberIds) {
 function roots$1(change) {
 	return [...new Set([change.from, change.to].flatMap((side) => side && "root" in side ? [side.root] : []))];
 }
+/** Where a change is made: its dependency root, or its workflow, job and step. */
+function changeLocation(side) {
+	return "root" in side ? `root ${side.root}` : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? "unknown"}`;
+}
 function canonical$2(value) {
 	if (Array.isArray(value)) return value.map(canonical$2);
 	if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a], [b]) => byCodeUnit(a, b)).map(([key, child]) => [key, canonical$2(child)]));
@@ -29341,6 +29345,39 @@ function unique(values) {
 	check(new Set(values.map((value) => JSON.stringify(value))).size === values.length, "reference");
 	return values;
 }
+/**
+* A unit or member alias as a whole token, not part of a longer name, path, version or range such
+* as `m0–m3`, whose two names would hide the updates between them. An alias without a digit, such
+* as `ms` or `up`, can be an ordinary word, so it never matches.
+*/
+const LEAKED_ALIAS = /(?<![\p{L}\p{M}\p{N}_@/.+~–—-])[um](?=[a-z]*\d)[\da-z]+(?![\p{L}\p{M}\p{N}_]|[@/.+~–—-][\p{L}\p{M}\p{N}_])/gu;
+/** The name that replaces each unit and member alias of the batch if one leaks into prose. */
+function aliasNames({ units, members }) {
+	const updates = units.flatMap((unit) => unit.value.members);
+	const packages = new Set(updates.map(({ name }) => name));
+	const names = new Map(members.map(({ id, value }) => {
+		const { name, ecosystem, proposedVersion, currentVersion } = updates.find((update) => update.id === id);
+		const shared = updates.some((update) => update.id !== id && update.name === name);
+		const location = changeLocation(value.to ?? value.from);
+		return [id, shared ? `${name} (${ecosystem}, ${location}, ${proposedVersion ?? currentVersion ?? "unknown"})` : name];
+	}));
+	return new Map([...members.map(({ alias, id }) => [alias, names.get(id)]), ...units.map(({ alias, value: { anchorId, memberIds } }) => {
+		const name = names.get(anchorId ?? memberIds[0]);
+		return [alias, anchorId ? `the group for ${name}` : name];
+	})].filter(([alias]) => !packages.has(alias)));
+}
+/**
+* A prose field with leaked aliases replaced by package names. When the names would pass the
+* field's limit, only a single-update unit's own aliases are replaced, with "it"; "it" could name
+* the wrong package anywhere else.
+*/
+function prose(value, bytes, { snapshot, unit, names }) {
+	const received = text$1(value, bytes);
+	const named = received.replace(LEAKED_ALIAS, (alias) => names.get(alias) ?? alias);
+	if (Buffer.byteLength(named) <= bytes) return named;
+	const own = [...snapshot.units, ...snapshot.members].filter(({ id }) => id === unit.id || unit.memberIds.includes(id)).map(({ alias }) => alias);
+	return received.replace(LEAKED_ALIAS, (alias) => unit.memberIds.length === 1 && names.has(alias) && own.includes(alias) ? "it" : alias);
+}
 function member(scope, alias) {
 	const entry = scope.snapshot.members.find((item) => item.alias === alias);
 	check(entry && scope.unit.memberIds.includes(entry.id), "reference");
@@ -29413,14 +29450,14 @@ function references(value, scope) {
 function claim(value, scope) {
 	const entry = object$1(value, ["text", "references"]);
 	return {
-		text: text$1(entry.text, scope.snapshot.limits.textBytes),
+		text: prose(entry.text, scope.snapshot.limits.textBytes, scope),
 		references: references(entry.references, scope)
 	};
 }
 function steps(value, scope) {
 	const entries = list(value, scope.snapshot.limits.steps);
 	check(entries.length > 0);
-	return entries.map((entry) => text$1(entry, scope.snapshot.limits.textBytes));
+	return entries.map((entry) => prose(entry, scope.snapshot.limits.textBytes, scope));
 }
 function blocker(value, scope) {
 	const entry = object$1(value, [
@@ -29441,8 +29478,8 @@ function blocker(value, scope) {
 	} else check(hold.value.trace.rule === "incompleteEvidence" && hold.value.trace.sourceId, "policy");
 	return {
 		holdId: hold.id,
-		reason: text$1(entry.reason, scope.snapshot.limits.textBytes),
-		impact: text$1(entry.impact, scope.snapshot.limits.textBytes),
+		reason: prose(entry.reason, scope.snapshot.limits.textBytes, scope),
+		impact: prose(entry.impact, scope.snapshot.limits.textBytes, scope),
 		evidence,
 		remediation: steps(entry.remediation, scope),
 		validation: steps(entry.validation, scope)
@@ -29456,7 +29493,7 @@ function followup(value, scope) {
 	]);
 	check(entry.blocking === false);
 	return {
-		description: text$1(entry.description, scope.snapshot.limits.followupBytes),
+		description: prose(entry.description, scope.snapshot.limits.followupBytes, scope),
 		blocking: false,
 		references: references(entry.references, scope)
 	};
@@ -29484,7 +29521,7 @@ function capability(value, scope) {
 		category: "upstream"
 	}, scope);
 	check(source.url !== null, "reference");
-	const action = entry.action === null ? null : text$1(entry.action, scope.snapshot.limits.textBytes);
+	const action = entry.action === null ? null : prose(entry.action, scope.snapshot.limits.textBytes, scope);
 	const fact = entry.contextId === null ? null : contextFact({
 		kind: "context",
 		contextId: entry.contextId,
@@ -29496,7 +29533,7 @@ function capability(value, scope) {
 	return {
 		kind: "new_capability",
 		memberId: change.id,
-		feature: text$1(entry.feature, scope.snapshot.limits.featureBytes),
+		feature: prose(entry.feature, scope.snapshot.limits.featureBytes, scope),
 		sourceId: source.sourceId,
 		sourceUrl: source.url,
 		usefulness: entry.usefulness,
@@ -29506,7 +29543,7 @@ function capability(value, scope) {
 		contextStatus: dependency?.status ?? (contextState.status === "disabled" ? "disabled" : "unavailable"),
 		contextReasons: dependency?.reasons ?? contextState.reasons,
 		contextExcerptTruncated: fact?.value.excerptTruncated ?? null,
-		rationale: text$1(entry.rationale, scope.snapshot.limits.textBytes)
+		rationale: prose(entry.rationale, scope.snapshot.limits.textBytes, scope)
 	};
 }
 /**
@@ -29516,7 +29553,7 @@ function capability(value, scope) {
 function gapOnly({ effectiveCeiling, rules }) {
 	return effectiveCeiling === "merge_with_followups" && rules.filter((trace) => trace.effectiveVerdict === effectiveCeiling).every((trace) => trace.rule === "incompleteEvidence");
 }
-function assessment(value, snapshot) {
+function assessment(value, snapshot, names) {
 	const entry = object$1(value, [
 		"unitId",
 		"verdict",
@@ -29530,7 +29567,8 @@ function assessment(value, snapshot) {
 	check(unit, "reference");
 	const scope = {
 		snapshot,
-		unit
+		unit,
+		names
 	};
 	check(typeof entry.verdict === "string" && VERDICTS.some((listed) => listed === entry.verdict));
 	const verdict = entry.verdict;
@@ -29561,7 +29599,8 @@ function parseAssessments(value, snapshot) {
 	try {
 		const rows = list(object$1(value, ["assessments"]).assessments, snapshot.selected.length);
 		check(rows.length === snapshot.selected.length, "reference");
-		const assessments = rows.map((row) => assessment(row, snapshot));
+		const names = aliasNames(snapshot);
+		const assessments = rows.map((row) => assessment(row, snapshot, names));
 		unique(assessments.map((row) => row.unitId));
 		return freeze$3({
 			kind: "validated",
@@ -32355,8 +32394,7 @@ function uncheckedQualifier({ input, units }, member) {
 	const change = input.coverage.inventory.packet.changes.find((item) => item.id === member.id);
 	const side = change?.to ?? change?.from;
 	if (!side) throw new RenderFailure("reference");
-	const location = "root" in side ? `root ${side.root}` : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? "unknown"}`;
-	return `${member.ecosystem}, ${text(location)}, ${text(member.proposedVersion ?? member.currentVersion ?? "unknown")}`;
+	return `${member.ecosystem}, ${text(changeLocation(side))}, ${text(member.proposedVersion ?? member.currentVersion ?? "unknown")}`;
 }
 function uncheckedSections(r) {
 	const { input, units, summary } = r;

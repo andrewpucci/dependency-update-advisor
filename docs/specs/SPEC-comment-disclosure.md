@@ -243,17 +243,19 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    the verdict it applies to.
 
 2. **Alias resolution.** After a reply passes validation, a whole-token unit or
-   member alias from that batch's snapshot is replaced in prose with its package
-   name. Aliases count in base 36, so some are words: `me`, `ms`, `my`, `up`,
-   and `us`. Only an alias with a digit after its letter is replaced; an
+   member alias from that batch's snapshot is replaced in prose with its
+   package name. Aliases count in base 36, so some are words: `me`, `ms`, `my`,
+   `up`, and `us`. Only an alias with a digit after its letter is replaced; an
    all-letter one stays as written. Each field is scanned once, so an inserted
    name is never scanned again. A name shared by several updates in the batch
-   gets its root or workflow location and version. A direct-update group becomes
-   "the group for" its direct package. This uses only the snapshot the reply
-   belongs to, as [ADR 0005](../adr/0005-batch-local-analysis-aliases.md)
-   requires. Source, finding, hold, and context aliases are not replaced,
-   because tokens such as `s3` are ordinary words. A leaked alias never rejects
-   a reply.
+   gets its ecosystem, root or workflow location, and version. A token that is
+   also a package's name in the batch stays as written, as does a dash range
+   such as `m0–m3`, since two names would hide the updates between them. A
+   direct-update group becomes "the group for" its direct package. This uses
+   only the snapshot the reply belongs to, as [ADR
+   0005](../adr/0005-batch-local-analysis-aliases.md) requires. Source,
+   finding, hold, and context aliases are not replaced, because tokens such as
+   `s3` are ordinary words. A leaked alias never rejects a reply.
 3. Byte limits apply to the reply as received and to the replaced text, so
    replacement never makes a field exceed its limit. When names would, a
    single-update unit's own aliases become "it", which is no longer than any

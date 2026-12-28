@@ -122,6 +122,12 @@ function roots(change: Change): readonly string[] {
     ),
   ];
 }
+/** Where a change is made: its dependency root, or its workflow, job and step. */
+export function changeLocation(side: NonNullable<Change['from'] | Change['to']>): string {
+  return 'root' in side
+    ? `root ${side.root}`
+    : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? 'unknown'}`;
+}
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object')

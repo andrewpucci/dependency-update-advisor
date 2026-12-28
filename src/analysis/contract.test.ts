@@ -3,6 +3,8 @@ import { expect, test, vi } from 'vite-plus/test';
 import {
   analysisDocument,
   analysisScenario,
+  analysisWithContext,
+  capabilityDocument,
   preparedAnalysis,
 } from '../../tests/parity/analysis.js';
 import { parseReviewConfig } from '../config.js';
@@ -375,6 +377,183 @@ test('a recent release alone can be answered with its window end and a re-run', 
   );
   if (result.kind !== 'validated') throw new Error(`rejected: ${JSON.stringify(result)}`);
   expect(result.assessments[index].followups[0].description).toBe(description);
+});
+
+type AnalysisDocument = ReturnType<typeof analysisDocument>;
+async function assessed(batch: PreparedAnalysisBatch, document: AnalysisDocument) {
+  const result = validateAnalysisReply(
+    batch,
+    await receiveAnalysisReply(batch, async () => document),
+  );
+  if (result.kind !== 'validated') throw new Error(`rejected: ${JSON.stringify(result)}`);
+  return result.assessments;
+}
+/** The reason of the unit at `index` after validation, for a reply that gives it as `text`. */
+async function resolvedReason(batch: PreparedAnalysisBatch, text: string, index = 0) {
+  const document = analysisDocument(batch);
+  document.assessments[index].reason.text = text;
+  return (await assessed(batch, document))[index].reason.text;
+}
+/** A batch of the synthetic inventory after `edit` changes its packet. */
+async function editedBatch(edit: (sides: Record<string, unknown>[], index: number) => void) {
+  const { input } = await analysisScenario();
+  const packet = structuredClone(input.inventory.packet);
+  const order = input.inventory.units.flatMap((unit) => unit.memberIds);
+  for (const [index, id] of order.entries()) {
+    const { from, to } = packet.changes.find((change) => change.id === id)!;
+    edit([from, to] as unknown as Record<string, unknown>[], index);
+  }
+  const ready = prepareAnalysisBatch({
+    ...input,
+    inventory: formDecisionUnits(packet),
+    limits: analysisLimits(),
+  });
+  if (ready.kind !== 'prepared') throw new Error(`preparation: ${ready.category}`);
+  return ready.batch;
+}
+
+const NPM_ORBIT = 'orbit (npm, root ., 2.0.0)';
+const UV_ORBIT = 'orbit (uv, root ., 2.0.0)';
+
+test.each([
+  ['a member', 'm0 is supplied', 'fixture/action is supplied'],
+  ['a single-update unit', '(`u0`), **u0**.', '(`fixture/action`), **fixture/action**.'],
+  ['a direct-update group', 'Merge u1.', `Merge the group for ${NPM_ORBIT}.`],
+  ['names shared in the batch', 'm2, m3', `${NPM_ORBIT}, ${UV_ORBIT}`],
+  ['a possessive', "m1's notes", "child-0's notes"],
+])('replaces a leaked alias of %s with its package name', async (_label, text, expected) => {
+  const { batch } = await preparedAnalysis();
+  expect(await resolvedReason(batch, text)).toBe(expected);
+});
+
+test('replaces aliases in every prose field and leaves references unchanged', async () => {
+  const { batch } = await preparedAnalysis({ mode: 'malware' });
+  const plain = analysisDocument(batch);
+  const before = await assessed(batch, plain);
+  const document = structuredClone(plain);
+  const blocked = document.assessments.findIndex((entry) => entry.blockers.length > 0);
+  expect(blocked).toBeGreaterThanOrEqual(0);
+  const [hold] = document.assessments[blocked].blockers as {
+    reason: string;
+    impact: string;
+    evidence: { text: string }[];
+    remediation: string[];
+    validation: string[];
+  }[];
+  hold.reason = hold.impact = hold.evidence[0].text = 'see m0';
+  hold.remediation = ['fix m0'];
+  hold.validation = ['check m0'];
+  const after = await assessed(batch, document);
+  const [result] = after[blocked].blockers;
+  expect([result.reason, result.impact, result.evidence[0].text]).toEqual(
+    Array.from({ length: 3 }, () => 'see fixture/action'),
+  );
+  expect(result.remediation).toEqual(['fix fixture/action']);
+  expect(result.validation).toEqual(['check fixture/action']);
+  expect(result.holdId).toBe(before[blocked].blockers[0].holdId);
+  expect(result.evidence[0].references).toEqual(before[blocked].blockers[0].evidence[0].references);
+
+  const recent = await preparedAnalysis({ mode: 'recent' });
+  const asking = analysisDocument(recent.batch);
+  const followed = asking.assessments.findIndex((entry) => entry.followups.length > 0);
+  expect(followed).toBeGreaterThanOrEqual(0);
+  asking.assessments[followed].followups[0].description = 'ask m0';
+  const asked = await assessed(recent.batch, asking);
+  expect(asked[followed].followups[0].description).toBe('ask fixture/action');
+
+  const context = await analysisWithContext();
+  const capable = capabilityDocument(context.batch);
+  Object.assign(capable.feature, { feature: 'new m0', action: 'use m0', rationale: 'since m0' });
+  const [capability] = (await assessed(context.batch, capable.document)).flatMap(
+    (entry) => entry.newFunctionality,
+  );
+  expect(capability).toMatchObject({
+    feature: 'new fixture/action',
+    action: 'use fixture/action',
+    rationale: 'since fixture/action',
+    memberId: capable.member.id,
+    sourceId: capable.source.id,
+  });
+});
+
+test('leaves ordinary tokens, longer names and versions, and unknown aliases as written', async () => {
+  // Without lookups and their sources, one request holds enough members for a real `ms`.
+  const { input } = await analysisScenario({ inventory: { uvChildren: 30, uvOnly: true } });
+  const { packet } = input.inventory;
+  const lookups = packet.changes.flatMap((change) =>
+    Object.values(change.evidence).flatMap((entry) => entry.sourceIds),
+  );
+  const inventory = formDecisionUnits({
+    ...packet,
+    changes: packet.changes.map((change) => ({ ...change, evidence: {} })),
+    findings: [],
+    sources: packet.sources.filter(
+      ({ id, provenance }) => provenance.kind === 'file' || !lookups.includes(id),
+    ),
+  });
+  const unitIds = inventory.units.map((unit) => unit.id);
+  const ready = prepareAnalysisBatch({ ...input, inventory, unitIds, limits: analysisLimits() });
+  if (ready.kind !== 'prepared') throw new Error(`preparation: ${ready.category}`);
+  const { batch } = ready;
+  const aliases = preparedSnapshot(batch)!.members.map(({ alias }) => alias);
+  expect(aliases).toEqual(expect.arrayContaining(['m0', 'm1', 'ms']));
+  expect(aliases).not.toContain('m9z');
+  const text =
+    'Store in s3 for 20 ms, sign up, M0, m9z, f0, h0, c0, xm0, m0x, m0_a, lib-m0, m0-lib, @m0/x, x/m0, m0/x, m0.1.0, 1.0.0-m1, 1.0.0+m1, m0@2.0.0, x.m0, x@m0, m0–m3, m0—m3, m0-m3, ém0.';
+  expect(await resolvedReason(batch, text)).toBe(text);
+});
+
+test('an alias resolves only through its own batch', async () => {
+  const { input } = await analysisScenario();
+  const last = prepareAnalysisBatch({
+    ...input,
+    unitIds: input.unitIds.slice(-1),
+    limits: analysisLimits(),
+  });
+  if (last.kind !== 'prepared') throw new Error('preparation');
+  // The other orbit is outside this batch, so the name alone is enough.
+  expect(await resolvedReason(last.batch, 'u0 and m0, not m1')).toBe('orbit and orbit, not m1');
+});
+
+test('an inserted name is not scanned again', async () => {
+  const batch = await editedBatch((sides, index) => {
+    if (index === 0)
+      for (const side of sides) Object.assign(side, { action: 'orbit', jobId: 'u1' });
+  });
+  const resolved = await resolvedReason(batch, 'm0');
+  expect(resolved).toMatch(/^orbit \(actions, \.github\/workflows\/ci\.yml, u1, step 0, 2{40}\)$/u);
+});
+
+test('a package named like an alias keeps its name', async () => {
+  const batch = await editedBatch((sides, index) => {
+    if (index === 1) for (const side of sides) side.name = 'm3';
+  });
+  expect(await resolvedReason(batch, 'm1, m3')).toBe('m3, m3');
+
+  const own = await editedBatch((sides, index) => {
+    if (index === 0) for (const side of sides) side.action = 'm0';
+  });
+  const full = 'm0, m1 '.padEnd(analysisLimits().textBytes, 'x');
+  expect(await resolvedReason(own, full)).toBe(full);
+});
+
+test('a name that would pass the field limit becomes "it" only for a single update of its own', async () => {
+  const { batch } = await preparedAnalysis();
+  const { textBytes } = analysisLimits();
+  const fill = (prefix: string, bytes: number) => prefix + 'x'.repeat(bytes - prefix.length);
+  const grown = 'fixture/action'.length - 'm0'.length;
+  const exact = fill('m0 ', textBytes - grown);
+  expect(await resolvedReason(batch, exact)).toBe(exact.replace('m0', 'fixture/action'));
+  expect(await resolvedReason(batch, `${exact}x`)).toBe(`${exact}x`.replace('m0', 'it'));
+
+  // The limit is in bytes, and an alias the batch doesn't have stays as written.
+  const wide = `m0 m9 ${'é'.repeat((textBytes - 'm0 m9 '.length) / 2)}`;
+  expect(await resolvedReason(batch, wide)).toBe(wide.replace('m0', 'it'));
+
+  const own = fill('u0, m0, u1, m1 ', textBytes);
+  expect(await resolvedReason(batch, own)).toBe(own.replace('u0, m0', 'it, it'));
+  const group = fill('u1, m1, m2, m0 ', textBytes);
+  expect(await resolvedReason(batch, group, 1)).toBe(group);
 });
 
 test('captures detached reply data and refuses nested accessors without executing them', async () => {
