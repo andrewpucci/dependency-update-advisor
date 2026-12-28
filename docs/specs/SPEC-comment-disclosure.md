@@ -1,7 +1,13 @@
 # Spec Delta: Progressive Disclosure in the Review Comment
 
-Status: **approved, with its plan, for implementation, 2026-12-27.** In progress
-in [#660](https://github.com/andrewpucci/dependency-update-advisor/issues/660).
+Status: **implemented, 2026-12-28**, for
+[#660](https://github.com/andrewpucci/dependency-update-advisor/issues/660).
+Approved, with its plan, for implementation, 2026-12-27. The live check is
+[#672](https://github.com/andrewpucci/dependency-update-advisor/issues/672); it
+could not report aliases replaced, because the no-write runner doesn't count
+them. This repository's own comments change when
+[#673](https://github.com/andrewpucci/dependency-update-advisor/issues/673)
+re-pins its caller.
 Module: `shared-review`, with companion changes in `review-config` and
 `analysis-providers`, in the [capability map](README.md). Effort tier: L.
 

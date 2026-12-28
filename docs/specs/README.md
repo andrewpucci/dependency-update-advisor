@@ -366,10 +366,11 @@ By convention, specs are value-free: they cite a register entry as
   that replaces the half-limit closure condition is approved, 2026-12-14.
 - [Progressive disclosure in the review comment](SPEC-comment-disclosure.md)
   ([#660](https://github.com/andrewpucci/dependency-update-advisor/issues/660))
-  — approved for implementation, 2026-12-27; in progress. A delta to the comment
-  experience, decision brief, evidence coverage, advisory policy, and Mistral
-  transport specs: collapse long package lists under visible summaries, show
-  direct version changes, and keep internal aliases out of model text.
+  — approved for implementation, 2026-12-27; implemented, 2026-12-28. A delta to
+  the comment experience, decision brief, evidence coverage, advisory policy,
+  and Mistral transport specs: collapse long package lists under visible
+  summaries, show direct version changes, and keep internal aliases out of model
+  text.
 - [Evidence coverage and scaled read budgets](SPEC-evidence-coverage.md)
   ([#350](https://github.com/andrewpucci/dependency-update-advisor/issues/350))
   — approved for planning, 2026-11-16. Per-item instead of stage-wide
