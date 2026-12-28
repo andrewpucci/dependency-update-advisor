@@ -32037,7 +32037,7 @@ function nextAction(r, opening, firstUnresolved) {
 	const [firstAnswered] = evidence.answeredGaps;
 	if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
 	const [firstFollowups] = unitFollowups(r);
-	if (firstFollowups) return mergeLead(r, followupAction(r, firstFollowups, opening));
+	if (firstFollowups) return followupAction(r, firstFollowups, opening);
 	return "Review the evidence, then merge.";
 }
 /**
@@ -32086,10 +32086,10 @@ function seeFollowups(opening) {
 function followupAction(r, entry, opening) {
 	const { members } = entry.unit;
 	const action = text(entry.followups[0].description);
-	if (opening === "digest") return `follow up on ${plural(members.length, "update")} listed in the step summary: ${action}`;
-	if (isHidden(r, entry)) return `follow up on ${allNames(r, members)}: ${action}`;
+	if (opening === "digest") return `Follow up on ${plural(members.length, "update")} listed in the step summary: ${action}`;
+	if (isHidden(r, entry)) return `Follow up on ${allNames(r, members)}: ${action}`;
 	const { names } = packageList(r, members);
-	return members.some((member) => isTransitive(r, member)) ? `follow up on ${names}: ${endSentence(action)} ${seeFollowups(opening)}` : `follow up on ${names}: ${action}`;
+	return members.some((member) => isTransitive(r, member)) ? `Follow up on ${names}: ${endSentence(action)} ${seeFollowups(opening)}` : `Follow up on ${names}: ${action}`;
 }
 /**
 * The action for every package that shares the selected gap, which is always its group's first. The

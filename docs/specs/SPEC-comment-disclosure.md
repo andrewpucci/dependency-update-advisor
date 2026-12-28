@@ -176,9 +176,11 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    the other reasons; the digest gives only the number of reasons (maintainer,
    2026-12-28). When only answered lookups or follow-ups remain, the action puts
    the instruction first and leaves the gap's status and reasons to the
-   follow-ups section. It opens with "You can merge" when the required evidence
-   is complete and no finding's policy rule asks for follow-ups. Otherwise it
-   opens with the instruction alone (maintainer, 2026-12-28).
+   follow-ups section. An answered lookup's action opens with "You can merge"
+   when the required evidence is complete and no finding's policy rule asks for
+   follow-ups. Otherwise it opens with the instruction alone. A model
+   follow-up's action always opens with "Follow up on", because the model may
+   ask for something before merging (maintainer, 2026-12-28).
 2. Fixed renderer text uses plain words. "Update" replaces "decision unit"
    where each unit is one update; a direct-update group says it was assessed
    together. Each evidence reason has a fixed phrase, such as "hit a review

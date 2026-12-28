@@ -4038,7 +4038,7 @@ test('a next action from a follow-up names its package, or counts it in the dige
   const { visible, collapsed } = followupLayers(followupSectionOf(result.body));
   expect(visible.join('\n')).not.toContain('Look at ');
   expect(headerOf(result.body, '**Next action:** ')).toBe(
-    `**Next action:** You can merge. Then follow up on ${collapsed[0].slice('- '.length).trimEnd()}`,
+    `**Next action:** Follow up on ${collapsed[0].slice('- '.length).trimEnd()}`,
   );
   expect(collapsed[0]).toMatch(/^- `child-\d`.*: Look at child-\d/u);
   // The first in record order is chosen, even when a later one is on a direct update.
@@ -4062,13 +4062,13 @@ test('a next action from a follow-up names its package, or counts it in the dige
     .find((item) => item.includes(': Read the notes. '))!;
   const names = line.slice('- '.length, line.indexOf(': Read'));
   expect(headerOf(direct.body, '**Next action:** ')).toBe(
-    `**Next action:** You can merge. Then follow up on ${names}: Read the notes. See Non-blocking follow-ups.`,
+    `**Next action:** Follow up on ${names}: Read the notes. See Non-blocking follow-ups.`,
   );
   // Nothing is counted for one direct update, so nothing needs pointing to.
   const alone = renderDecisionBrief(only(({ members }) => members[0].name === 'pydirect-0'));
   if (!alone.ok) throw new Error(alone.category);
   expect(headerOf(alone.body, '**Next action:** ')).toMatch(
-    /^\*\*Next action:\*\* You can merge\. Then follow up on `pydirect-0`: Look at pydirect-0 [^ ]*\.$/u,
+    /^\*\*Next action:\*\* Follow up on `pydirect-0`: Look at pydirect-0 [^ ]*\.$/u,
   );
   const digest = withFollowups(group, [
     'Read the notes.',
@@ -4077,7 +4077,7 @@ test('a next action from a follow-up names its package, or counts it in the dige
   expect(digest.body).toContain('## Decision digest');
   expect(names).toBe('`carrier` and 2 transitive updates');
   expect(headerOf(digest.body, '**Next action:** ')).toBe(
-    '**Next action:** You can merge. Then follow up on 3 updates listed in the step summary: Read the notes.',
+    '**Next action:** Follow up on 3 updates listed in the step summary: Read the notes.',
   );
 });
 
@@ -5544,7 +5544,8 @@ test('a finding that asks for follow-ups keeps "You can merge" out of the next a
   const { render: followup } = await followupShape();
   for (const [render, start] of [
     [gap, ['You can merge. Then read the', 'Read the']],
-    [followup, ['You can merge. Then follow up on ', 'Follow up on ']],
+    // The model can ask for something before merging, so its text never follows "You can merge".
+    [followup, ['Follow up on ', 'Follow up on ']],
   ] as const) {
     expect(next(render)).toContain(`**Next action:** ${start[0]}`);
     // The finding's unit is the last one, so it is not the one the action names.
