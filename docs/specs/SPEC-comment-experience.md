@@ -110,6 +110,8 @@ reviewed head SHA in machine-readable metadata.
    to infer the meaning of an uncaptioned count or status.
 5. Show only concrete **Use now** actions with their supporting context and
    upstream source. Put **Consider later** after decision-relevant material.
+   It and Package assessments are collapsed ([progressive
+   disclosure](SPEC-comment-disclosure.md), section 1).
    Preserve **Not relevant** rationale and source in a collapsed `<details>`
    section. Avoid duplicate feature descriptions and release-note summaries.
 6. Give a copyable remediation prompt or external-research handoff only where
@@ -130,7 +132,8 @@ reviewed head SHA in machine-readable metadata.
    Prefer a short sentence to a dense table in the PR timeline.
 4. If the comment approaches GitHub's size limit, keep the opening,
    blockers, every unresolved decision-queue item, coverage limits, and
-   concrete next actions. Omit lower-priority detail with an explicit note.
+   concrete next actions. Omit lower-priority detail with an explicit note
+   that names the omitted sections.
    If required decision content cannot fit, fail comment generation rather
    than publish a misleading partial recommendation.
 5. Escape Markdown structure, HTML, code fences, and links supplied by
@@ -393,7 +396,9 @@ still holds.
   because the line already names it.
 - **Follow-ups:** a unit with more than one model follow-up names its members
   once, with each follow-up as its own nested line in record order. Model text
-  is unchanged.
+  is unchanged. Amended (progressive disclosure, section 1): a direct-update
+  group names its direct package and lists its members below, and follow-ups
+  on transitive updates share one collapsed list.
 
 ### Compaction acceptance revision (#412)
 

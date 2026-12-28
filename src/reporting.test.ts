@@ -947,6 +947,40 @@ test('renders a validated actionable capability with local context and upstream 
   expect(capabilitySection).toContain(
     `[${renderedTitle(cited.provenance.title)}](<${capability.sourceUrl}>)`,
   );
+  // Only the capabilities to adopt now are visible.
+  for (const [usefulness, name, summary] of [
+    ['consider_later', 'Consider later', '1 new feature to consider later'],
+    ['not_relevant', 'Not relevant', '1 new feature judged not relevant'],
+  ] as const) {
+    const later = renderDecisionBrief({
+      binding: snapshot.inventory.packet.binding,
+      generatedAt: '2026-11-08T00:00:00.000Z',
+      coverage: result.coverage,
+      records: result.records.map((record) =>
+        record.assessment
+          ? {
+              ...record,
+              assessment: {
+                ...record.assessment,
+                newFunctionality: record.assessment.newFunctionality.map((item) => ({
+                  ...item,
+                  usefulness,
+                })),
+              },
+            }
+          : record,
+      ),
+      analysisUnavailable: result.analysisUnavailable,
+      signalAttempts: [],
+      unavailableStages: [],
+      signalBinding: snapshot.inventory.packet.binding,
+    });
+    if (!later.ok) throw new Error(later.category);
+    expectOwnDetails(later.body);
+    expect(later.body).not.toContain('New capabilities to adopt now');
+    expect(later.body).toContain(`\n## ${name}\n\n<details>\n<summary>${summary}</summary>\n\n- `);
+  }
+  expect(rendered.body).toContain('\n## New capabilities to adopt now\n\n- ');
   const otherSource = snapshot.inventory.packet.sources.find(
     (source) =>
       source.provenance.kind === 'upstream' &&
@@ -2692,7 +2726,10 @@ test.each([undefined, 'malware', 'security-fix'] as const)(
     expectOwnDetails(rendered.body);
     const coverage = unfolded(coverageSectionOf(rendered.body)).join('\n');
     expect(coverage).toContain('@\u200balice');
-    const assessments = rendered.body.split('## Package assessments')[1].split('\n## ')[0];
+    // Without the renderer's own list tags, which expectOwnDetails checked.
+    const assessments = rendered.body
+      .split('## Package assessments\n\n<details>\n')[1]
+      .split('\n</details>\n')[0];
     // GitHub writes no reference inside a code span, so the name is exact there and absent elsewhere.
     const name = nameSpan('fixture/#123');
     for (const section of [coverage, assessments]) expect(section).toContain(name);
@@ -2895,7 +2932,7 @@ function expectOwnDetails(body: string) {
   let start = -1;
   for (const [index, line] of lines.entries()) {
     if (/<\/?(?:details|summary)/iu.test(line))
-      expect(line).toMatch(/^(?:<details>|<\/details>|<summary>[A-Za-z0-9 ,]+<\/summary>)$/u);
+      expect(line).toMatch(/^(?:<details>|<\/details>|<summary>[A-Za-z0-9 ,-]+<\/summary>)$/u);
     if (line === '<details>') {
       expect(start, 'no list inside a list').toBe(-1);
       expect(lines[index - 1]).toBe('');
@@ -2937,6 +2974,23 @@ function unfolded(section: string): string[] {
     const [open, summary, before] = lines.slice(i, i + 3);
     expect([open, before, lines[end - 1], lines[end + 1]]).toEqual(['<details>', '', '', '']);
     const entries = lines.slice(i + 3, end - 1);
+    const shared = /^<summary>All (\d+) follow-ups on transitive packages<\/summary>$/u.exec(
+      summary,
+    );
+    if (shared || summary === '<summary>The follow-up on a transitive package</summary>') {
+      const [, followups, packages] =
+        /^- (\d+) follow-ups? on (\d+) transitive packages?\. This review lists its own evidence gaps separately\.$/u.exec(
+          out.pop()!,
+        )!;
+      expect(followups).toBe(shared?.[1] ?? '1');
+      expect(entries.filter((entry) => !entry.endsWith(':'))).toHaveLength(Number(followups));
+      expect(entries.filter((entry) => entry.startsWith('- '))).toHaveLength(Number(packages));
+      out.push(...entries);
+      i = end;
+      continue;
+    }
+    // A group's nested follow-ups stand between its line and its list.
+    const nested = out.splice(out.findLastIndex((item) => item.startsWith('- ')) + 1);
     const line = out.pop()!;
     const [, count, noun] = / ?(\d+) transitive (packages?)\b/u.exec(line)!;
     expect(noun).toBe(count === '1' ? 'package' : 'packages');
@@ -2966,7 +3020,7 @@ function unfolded(section: string): string[] {
         : new RegExp(`^<summary>All ${listed.length} packages `, 'u'),
     );
     const names = [...groups].map(([citations, own]) => `${own.join(', ')} ${citations}`.trimEnd());
-    out.push(line.slice(0, start) + names.join('; ') + line.slice(stop));
+    out.push(line.slice(0, start) + names.join('; ') + line.slice(stop), ...nested);
     i = end;
   }
   return out;
@@ -3559,6 +3613,245 @@ test('keeps each model follow-up as its own line in record order', async () => {
       expectedUnits[index].members.map((member) => nameSpan(member.name)).join(', '),
     );
   }
+});
+
+/** A small PR #579-shaped review: a direct group, other direct updates, and transitive children. */
+async function followupShape(options: LargeInventoryOptions = {}) {
+  const { PR_579_SHAPE } = await shapes();
+  return renderLargeInventory({
+    ...PR_579_SHAPE,
+    members: 3,
+    evidence: () => null,
+    evidenceAlso: [],
+    stricterModel: true,
+    followupText: (index, name) => `Look at ${name} (${index}).`,
+    ...options,
+  });
+}
+
+/** `render` again, with the carrier group's follow-ups replaced by `descriptions`. */
+function withFollowups(render: LargeRender, descriptions: readonly string[]) {
+  const units = render.coverage.inventory.units;
+  const records = render.records.map((record, index) =>
+    record.assessment && units[index].members.some(({ name }) => name === 'carrier')
+      ? {
+          ...record,
+          assessment: {
+            ...record.assessment,
+            followups: descriptions.map((description) => ({
+              ...record.assessment!.followups[0],
+              description,
+            })),
+          },
+        }
+      : record,
+  );
+  const result = renderDecisionBrief({ ...render, records });
+  if (!result.ok) throw new Error(result.category);
+  return result;
+}
+
+/** The lines of a section outside, and inside, its follow-up list. */
+function followupLayers(section: string) {
+  const lines = section.split('\n');
+  const summary = lines.findIndex((line) => /^<summary>.*follow-up/u.test(line));
+  const end = lines.indexOf('</details>', summary);
+  return {
+    visible: summary < 0 ? lines : [...lines.slice(0, summary - 1), ...lines.slice(end + 1)],
+    collapsed: summary < 0 ? [] : lines.slice(summary + 2, end - 1),
+  };
+}
+
+test('follow-ups on direct updates are visible and those on transitive updates share one list', async () => {
+  const { body, render } = await followupShape({ followupsPerUnit: (index) => (index ? 1 : 2) });
+  expectOwnDetails(body);
+  const { visible, collapsed } = followupLayers(followupSectionOf(body));
+  const roles = new Map(render.coverage.inventory.packet.changes.map(({ id, role }) => [id, role]));
+  const units = render.coverage.inventory.units;
+  const split = { visible: [] as string[], collapsed: [] as string[] };
+  for (const [index, record] of render.records.entries())
+    for (const { description } of record.assessment?.followups ?? []) {
+      const transitive = units[index].members.every(({ id }) => roles.get(id) === 'transitive');
+      split[transitive ? 'collapsed' : 'visible'].push(`${renderedText(description)} `);
+    }
+  expect(split.visible.length).toBeGreaterThan(2);
+  expect(split.collapsed.length).toBeGreaterThan(2);
+  const texts = (lines: string[]) => lines.flatMap((line) => /Look at .*$/u.exec(line)?.[0] ?? []);
+  // Every follow-up appears once, in record order, on its own side.
+  expect(texts(visible)).toEqual(split.visible);
+  expect(texts(collapsed)).toEqual(split.collapsed);
+  const packages = collapsed.filter((line) => line.startsWith('- ')).length;
+  expect(visible).toContain(
+    `- ${split.collapsed.length} follow-ups on ${packages} transitive packages. This review lists its own evidence gaps separately.`,
+  );
+  expect(packages).toBe(split.collapsed.length - 1);
+  expect(body).toContain(
+    `<summary>All ${split.collapsed.length} follow-ups on transitive packages</summary>`,
+  );
+});
+
+test('a follow-up on an update of unknown role is visible', async () => {
+  const body = await renderEdited({ members: 3, duplicateNames: 0, followups: 3 }, (packet) => {
+    for (const change of packet.changes)
+      if (changeName(change) === 'child-0') Object.assign(change, { role: 'unknown' });
+  });
+  const { visible, collapsed } = followupLayers(followupSectionOf(body));
+  const named = (lines: string[], name: string) =>
+    lines.some((line) => line.startsWith(`- ${nameSpan(name)}: `));
+  expect(named(visible, 'child-0')).toBe(true);
+  expect(['child-0', 'child-1', 'child-2'].filter((name) => named(collapsed, name))).toEqual([
+    'child-1',
+    'child-2',
+  ]);
+});
+
+test('a blocker and an unresolved update on transitive packages come before anything collapsed', async () => {
+  const { body, render } = await renderLargeInventory({
+    members: 3,
+    mode: 'malware',
+    unresolved: 1,
+  });
+  const units = render.coverage.inventory.units;
+  const roles = new Map(render.coverage.inventory.packet.changes.map(({ id, role }) => [id, role]));
+  const start = body.split('<details>')[0];
+  const holds = start.split('\n## Reasons not to merge\n')[1].split('\n## ')[0];
+  expect(start).toContain(queueSectionOf(body));
+  const unresolved = units.filter((_, index) => render.records[index].state.state !== 'assessed');
+  expect(unresolved).toHaveLength(1);
+  for (const unit of unresolved)
+    expect(unitQueued(queueItemsOf(body).flatMap(queueEntriesOf), unit)).toBe(true);
+  const held = render.coverage.policyProvenance.assessments.units.flatMap((unit, index) =>
+    unit.rules.some((rule) => rule.effectiveVerdict === 'do_not_merge') ? [units[index]] : [],
+  );
+  expect(held.length).toBeGreaterThan(0);
+  for (const unit of [...held, ...unresolved])
+    for (const { id } of unit.members) expect(roles.get(id)).toBe('transitive');
+  for (const unit of held)
+    expect(holds).toContain(exactName(render.coverage.inventory, unit.members[0]));
+});
+
+test("a group's follow-ups are visible under its direct package, with its members listed below", async () => {
+  const list = [
+    '',
+    '<details>',
+    '<summary>All 3 packages in this group</summary>',
+    '',
+    '- `added`',
+    '- `carrier`',
+    '- `removed`',
+    '',
+    '</details>',
+    '',
+  ];
+  const one = followupSectionOf((await followupShape()).body).split('\n');
+  const start = one.findIndex((line) =>
+    line.startsWith('- `carrier` and 2 transitive packages: L'),
+  );
+  expect(start).toBeGreaterThan(0);
+  expect(one.slice(start + 1, start + 11)).toEqual(list);
+  const { body } = withFollowups((await followupShape()).render, ['First step.', 'Second step.']);
+  const two = followupSectionOf(body).split('\n');
+  const group = two.indexOf('- `carrier` and 2 transitive packages:');
+  expect(group).toBeGreaterThan(0);
+  expect(two.slice(group + 1, group + 13)).toEqual([
+    '  - First step. ',
+    '  - Second step. ',
+    ...list,
+  ]);
+});
+
+test('a visible line names the updates where the model is stricter than policy', async () => {
+  const line = (section: string) =>
+    section.split('\n').filter((item) => item.includes('policy allows a merge'));
+  const { body, render } = await followupShape();
+  const [stricter, ...rest] = line(followupSectionOf(body));
+  expect(rest).toEqual([]);
+  expect(stricter).toMatch(
+    /^- `fixture\/action`, `carrier`, `steady`, `pydirect-1`, `orbit`, `pydirect-0`, and \d+ transitive packages: policy allows a merge, but this review recommends merging with follow-ups\. The follow-ups in this section are the reason\.$/u,
+  );
+  expect(followupLayers(followupSectionOf(body)).visible).toContain(stricter);
+  // The list directly below names every such update, and the line counts its transitive ones.
+  const { packet, units } = render.coverage.inventory;
+  const members = units.flatMap((unit, index) =>
+    render.records[index].assessment?.verdict === 'merge_with_followups' &&
+    render.coverage.policyProvenance.assessments.units[index].effectiveCeiling === 'merge'
+      ? unit.members
+      : [],
+  );
+  const transitive = members.filter(
+    ({ id }) => packet.changes.find((change) => change.id === id)!.role === 'transitive',
+  );
+  expect(transitive.length).toBeGreaterThan(1);
+  expect(stricter).toContain(`, and ${transitive.length} transitive packages: `);
+  expect(followupSectionOf(body)).toContain(
+    [
+      stricter,
+      '',
+      '<details>',
+      `<summary>All ${members.length} packages where this review is stricter than policy</summary>`,
+      '',
+      ...members.map((member) => `- ${exactName(render.coverage.inventory, member)}`),
+      '',
+      '</details>',
+      '',
+    ].join('\n'),
+  );
+  expect(body).toContain('): merge; this review: merge with followups; evidence: complete.');
+  // It stays when Package assessments is omitted.
+  const pressured = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits') - 9_000)]);
+  expect(pressured.summary).toBeUndefined();
+  expect(pressured.body).not.toContain('## Package assessments');
+  expect(line(followupSectionOf(pressured.body))).toEqual([stricter]);
+  // A follow-up that policy itself asks for is not stricter.
+  const asked = await followupShape({
+    stricterModel: false,
+    evidence: (_index, category) =>
+      category === 'upstream'
+        ? { status: 'unavailable', reasons: ['budget'], sourceIds: [] }
+        : null,
+  });
+  expect(followupLayers(followupSectionOf(asked.body)).collapsed.length).toBeGreaterThan(0);
+  expect(line(followupSectionOf(asked.body))).toEqual([]);
+  expect(asked.body).not.toContain('; this review: ');
+});
+
+test('lower-priority sections are collapsed under a heading, and the notice names those omitted', async () => {
+  const { body, render } = await followupShape();
+  for (const [name, summary] of [
+    ['Package assessments', /\d+ assessments, with reasons, policy results, and sources/u],
+    ['Unchecked signals', /Optional signals not checked for \d+ packages/u],
+  ] as const) {
+    const lines = body.split(`\n## ${name}\n`)[1].split('\n## ')[0].trimEnd().split('\n');
+    expect(lines.slice(0, 2)).toEqual(['', '<details>']);
+    expect(lines[2]).toMatch(new RegExp(`^<summary>${summary.source}</summary>$`, 'u'));
+    expect(lines.at(-1)).toBe('</details>');
+  }
+  // One code unit over the limit drops the last section only; the notice says which are gone.
+  const length = (padding: number) => withFollowups(render, ['x'.repeat(padding)]).body.length;
+  const room = limit('comment.maxBodyCodeUnits') - length(1) + 1;
+  expect(length(room)).toBe(limit('comment.maxBodyCodeUnits'));
+  const omittedAt = (padding: number) => {
+    const { body: found } = withFollowups(render, ['x'.repeat(padding)]);
+    return {
+      notice: found.split('\nSome lower-priority detail was omitted to fit the comment: ')[1],
+      kept: ['Package assessments', 'Unchecked signals'].filter((name) =>
+        found.includes(`\n## ${name}\n`),
+      ),
+    };
+  };
+  expect(omittedAt(room)).toEqual({
+    notice: undefined,
+    kept: ['Package assessments', 'Unchecked signals'],
+  });
+  expect(omittedAt(room + 1)).toEqual({
+    notice: 'Unchecked signals.',
+    kept: ['Package assessments'],
+  });
+  const unchecked = body.split('\n## Unchecked signals\n')[1].length;
+  expect(omittedAt(room + unchecked + 100)).toEqual({
+    notice: 'Package assessments and Unchecked signals.',
+    kept: [],
+  });
 });
 
 test("groups a unit's follow-ups under one name prefix with the model text unchanged", async () => {
@@ -4221,7 +4514,7 @@ test('collapsed lists stay whole in the normal, shortened, digest, and step-summ
     if (summary !== undefined) expectOwnDetails(summary);
     return { body, summary };
   };
-  const omitted = 'Some lower-priority detail was omitted to fit the comment.';
+  const omitted = 'Some lower-priority detail was omitted to fit the comment: ';
   const normal = await at(0, {});
   expect(normal.summary).toBeUndefined();
   expect(normal.body).toContain('<details>');
@@ -4461,8 +4754,8 @@ test('keeps checked-none-found lines when optional detail is omitted', async () 
     followupsPerUnit: 2,
     followupText,
   });
-  expect(plain.body).not.toContain('Some lower-priority detail was omitted to fit the comment.');
-  expect(pressured.body).toContain('Some lower-priority detail was omitted to fit the comment.');
+  expect(plain.body).not.toContain('Some lower-priority detail was omitted to fit the comment: ');
+  expect(pressured.body).toContain('Some lower-priority detail was omitted to fit the comment: ');
   expect(checkedLinesOf(plain.body).length).toBeGreaterThan(0);
   expect(checkedLinesOf(pressured.body)).toEqual(checkedLinesOf(plain.body));
 });

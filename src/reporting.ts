@@ -626,30 +626,40 @@ function digestLines(entries: readonly DigestEntry[]): string[] {
   ];
 }
 
+/** A lower-priority section, which goes when the comment is too long; `name` is its heading. */
+type Section = Readonly<{ name: string; lines: readonly string[] }>;
+
+/**
+ * The longest comment that fits. Sections go last-first: `optional`, then `assessments`, which the
+ * comment shows above the required follow-ups.
+ */
 function fitComment(
-  head: string[],
-  assessments: string[],
-  requiredFollowups: string[],
-  optional: string[][],
+  head: readonly string[],
+  assessments: readonly Section[],
+  requiredFollowups: readonly string[],
+  optional: readonly Section[],
   digest: Readonly<{ head: string[]; entries: readonly DigestEntry[] }>,
 ): DecisionBriefResult {
-  const full = [...head, ...assessments, ...requiredFollowups, ...optional.flat()].join('\n');
-  const sections = [assessments, ...optional];
-  let omitted = false;
-  for (;;) {
-    const body = [
+  const sections = [...assessments, ...optional];
+  const layout = (count: number) => {
+    const linesOf = (from: readonly Section[]) =>
+      sections.slice(0, count).flatMap((section) => (from.includes(section) ? section.lines : []));
+    const omitted = sections.slice(count).map(({ name }) => name);
+    return [
       ...head,
-      ...sections[0],
+      ...linesOf(assessments),
       ...requiredFollowups,
-      ...sections.slice(1).flat(),
-      ...(omitted ? ['', 'Some lower-priority detail was omitted to fit the comment.'] : []),
+      ...linesOf(optional),
+      ...(omitted.length
+        ? ['', `Some lower-priority detail was omitted to fit the comment: ${listOf(omitted)}.`]
+        : []),
     ].join('\n');
+  };
+  for (let count = sections.length; count >= 0; count--) {
+    const body = layout(count);
     if (body.length <= limit('comment.maxBodyCodeUnits')) return { ok: true, body };
-    const last = sections.findLastIndex((section) => section.length > 0);
-    if (last < 0) break;
-    sections[last] = [];
-    omitted = true;
   }
+  const full = layout(sections.length);
   // Required content never fits by dropping it: the comment keeps the decision and one digest line
   // per unit, and the full review goes to the step summary, whose own cap it must fit.
   const body = [...digest.head, ...digestLines(digest.entries)].join('\n');
@@ -1070,6 +1080,11 @@ function collapsed(summary: string, lines: readonly string[]): string[] {
   return ['', '<details>', `<summary>${summary}</summary>`, '', ...lines, '', '</details>'];
 }
 
+/** A whole collapsed section. The heading keeps it apart from the section above. */
+function collapsedSection(name: string, summary: string, lines: readonly string[]): Section {
+  return { name, lines: ['', `## ${name}`, ...collapsed(summary, lines)] };
+}
+
 /** Joins lines that may each have a list below; Markdown restarts only after a blank line. */
 function stacked(items: readonly (readonly string[])[]): string[] {
   return items.flatMap((item, index) =>
@@ -1436,9 +1451,10 @@ function findingLines(r: Review): string[][] {
   );
 }
 
-function assessmentLines({ input, units, summary }: Review): string[] {
-  if (!input.coverage.counts.assessedUnits) return [];
-  const lines = ['', '## Package assessments', ''];
+function assessmentSections({ input, units, summary }: Review): Section[] {
+  const { assessedUnits } = input.coverage.counts;
+  if (!assessedUnits) return [];
+  const lines: string[] = [];
   for (const [index, unit] of units.entries()) {
     const assessment = input.records[index].assessment;
     if (!assessment) continue;
@@ -1465,10 +1481,21 @@ function assessmentLines({ input, units, summary }: Review): string[] {
     if (upstream && !citations.includes(upstream)) citations.push(upstream);
     lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
     lines.push(
-      `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,
+      `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; this review: ${readableLabel(assessment.verdict)}` : ''}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,
     );
   }
-  return lines;
+  const summaryText = `${plural(assessedUnits, 'assessment')}, with reasons, policy results, and sources`;
+  return [collapsedSection('Package assessments', summaryText, lines)];
+}
+
+type Assessment = NonNullable<UnitRecord['assessment']>;
+
+/**
+ * Whether the model asks for follow-ups on a unit that policy would merge. Validation lets it go no
+ * further than that: a hold needs a policy hold to cite.
+ */
+function isStricter({ verdict }: Assessment, unit: Summary['units'][number]): boolean {
+  return verdict === 'merge_with_followups' && unit.effectiveCeiling === 'merge';
 }
 
 /** Gaps with the same category, status, reasons, and answered case share one line that names each member. */
@@ -1504,24 +1531,63 @@ function gapLines(
   });
 }
 
-/** Each unit's model follow-ups under one name prefix; the model text is unchanged. */
-function followupsByUnit(
-  r: Review,
-  followups: readonly {
-    unit: DecisionUnit;
-    followup: NonNullable<UnitRecord['assessment']>['followups'][number];
-  }[],
-): string[][] {
-  const byUnit = new Map<DecisionUnit, (typeof followups)[number]['followup'][]>();
-  for (const { unit, followup } of followups)
-    byUnit.set(unit, [...(byUnit.get(unit) ?? []), followup]);
-  return [...byUnit].flatMap(([unit, entries]) => {
-    const names = unit.members.map((member) => displayName(r, member)).join(', ');
-    const line = (followup: (typeof entries)[number]) =>
-      `${text(followup.description)} ${followup.references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`;
-    if (entries.length === 1) return [[`- ${names}: ${line(entries[0])}`]];
-    return [[`- ${names}:`, ...entries.map((followup) => `  - ${lineStart(line(followup))}`)]];
+type UnitFollowups = Readonly<{ unit: DecisionUnit; followups: Assessment['followups'] }>;
+
+/** One update's follow-ups after `names`; the model text is unchanged. */
+function followupItem(r: Review, names: string, { unit, followups }: UnitFollowups): string[] {
+  const lines = followups.map(
+    ({ description, references }) =>
+      `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`,
+  );
+  if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
+  return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];
+}
+
+/** Follow-ups on direct updates, each visible, with a group's packages listed below. */
+function directFollowups(r: Review, entries: readonly UnitFollowups[]): string[][] {
+  return entries.map((entry) => {
+    const packages = packageList(r, entry.unit.members);
+    return [...followupItem(r, packages.names, entry), ...packages.details('in this group')];
   });
+}
+
+/** Follow-ups on transitive updates: both counts, over one list grouped by package. */
+function transitiveFollowups(r: Review, entries: readonly UnitFollowups[]): string[][] {
+  if (!entries.length) return [];
+  const total = entries.reduce((sum, { followups }) => sum + followups.length, 0);
+  return [
+    [
+      `- ${plural(total, 'follow-up')} on ${plural(entries.length, 'transitive package')}. This review lists its own evidence gaps separately.`,
+      ...collapsed(
+        total === 1
+          ? 'The follow-up on a transitive package'
+          : `All ${total} follow-ups on transitive packages`,
+        entries.flatMap((entry) =>
+          followupItem(
+            r,
+            entry.unit.members.map((member) => displayName(r, member)).join(', '),
+            entry,
+          ),
+        ),
+      ),
+    ],
+  ];
+}
+
+/** Says where the model is stricter than policy; Package assessments does too, but can be omitted. */
+function stricterLines(r: Review): string[][] {
+  const members = r.units.flatMap((unit, index) => {
+    const { assessment } = r.input.records[index];
+    return assessment && isStricter(assessment, r.summary.units[index]) ? unit.members : [];
+  });
+  if (!members.length) return [];
+  const packages = packageList(r, members);
+  return [
+    [
+      `- ${packages.names}: policy allows a merge, but this review recommends merging with follow-ups. The follow-ups in this section are the reason.`,
+      ...packages.details('where this review is stricter than policy'),
+    ],
+  ];
 }
 
 function followupLines(r: Review): string[] {
@@ -1529,16 +1595,26 @@ function followupLines(r: Review): string[] {
   const assessedGaps = summary.units.flatMap((unit, index) =>
     input.records[index].assessment ? unit.gaps.map((gap) => ({ unit: units[index], gap })) : [],
   );
-  const followups = input.records.flatMap(
-    (record, index) =>
-      record.assessment?.followups.map((followup) => ({ followup, unit: units[index] })) ?? [],
-  );
-  if (!assessedGaps.length && !followups.length) return [];
+  const entries = units.flatMap((unit, index) => {
+    const followups = input.records[index].assessment?.followups ?? [];
+    return followups.length ? [{ unit, followups }] : [];
+  });
+  if (!assessedGaps.length && !entries.length) return [];
+  const isHidden = ({ unit }: UnitFollowups) =>
+    unit.members.every((member) => isTransitive(r, member));
   return [
     '',
     '## Non-blocking follow-ups',
     '',
-    ...stacked([...gapLines(r, assessedGaps), ...followupsByUnit(r, followups)]),
+    ...stacked([
+      ...gapLines(r, assessedGaps),
+      ...stricterLines(r),
+      ...directFollowups(
+        r,
+        entries.filter((entry) => !isHidden(entry)),
+      ),
+      ...transitiveFollowups(r, entries.filter(isHidden)),
+    ]),
   ];
 }
 
@@ -1579,7 +1655,7 @@ function capabilityLine(
   return `- ${lineStart(text(capability.feature))} ${capability.action ? text(capability.action) : ''} ${text(capability.rationale)} ${context} ${source}`;
 }
 
-function capabilitySections(r: Review): string[][] {
+function capabilitySections(r: Review): Section[] {
   const { input, units } = r;
   const capabilities = input.records.flatMap(
     (record, index) =>
@@ -1588,17 +1664,19 @@ function capabilitySections(r: Review): string[][] {
         unit: units[index],
       })) ?? [],
   );
-  const sections: string[][] = [];
-  for (const [kind, heading] of [
-    ['use_now', 'New capabilities to adopt now'],
-    ['consider_later', 'Consider later'],
-    ['not_relevant', 'Not relevant'],
+  const sections: Section[] = [];
+  for (const [kind, name, purpose] of [
+    ['use_now', 'New capabilities to adopt now', null],
+    ['consider_later', 'Consider later', 'to consider later'],
+    ['not_relevant', 'Not relevant', 'judged not relevant'],
   ] as const) {
     const entries = capabilities.filter(({ capability }) => capability.usefulness === kind);
     if (!entries.length) continue;
     const lines = entries.map(({ capability, unit }) => capabilityLine(r, capability, unit));
     sections.push(
-      kind === 'not_relevant' ? collapsed(heading, lines) : ['', `## ${heading}`, '', ...lines],
+      purpose
+        ? collapsedSection(name, `${plural(entries.length, 'new feature')} ${purpose}`, lines)
+        : { name, lines: ['', `## ${name}`, '', ...lines] },
     );
   }
   return sections;
@@ -1622,7 +1700,7 @@ function uncheckedQualifier({ input, units }: Review, member: Member): string {
   return [member.ecosystem, text(place), ...(detail ? [text(detail)] : [])].join(', ');
 }
 
-function uncheckedSections(r: Review): string[][] {
+function uncheckedSections(r: Review): Section[] {
   const { input, units, summary } = r;
   const licenseFailures = input.signalAttempts.filter(
     (attempt) => attempt.category === 'license' && attempt.outcome !== 'available',
@@ -1657,12 +1735,13 @@ function uncheckedSections(r: Review): string[][] {
     const reasons = attempt.reasons.map(readableLabel).join(', ') || 'not checked';
     add(member, `license (${side})`, `${reasons}; ${readableLabel(attempt.outcome)}`);
   }
-  const lines = ['', '## Unchecked signals', ''];
+  const lines: string[] = [];
   for (const { member, details } of groups.values()) {
     lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
     for (const [detail, labels] of details) lines.push(`  - ${labels.join(', ')}: ${detail}.`);
   }
-  return [lines];
+  const summaryText = `Optional signals not checked for ${plural(groups.size, 'package')}`;
+  return [collapsedSection('Unchecked signals', summaryText, lines)];
 }
 
 function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): DecisionBriefResult {
@@ -1688,7 +1767,7 @@ function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): Deci
   ];
   return fitComment(
     head,
-    assessmentLines(r),
+    assessmentSections(r),
     followupLines(r),
     [...capabilitySections(r), ...uncheckedSections(r)],
     { head: headerLines(r), entries: digestEntries(r) },

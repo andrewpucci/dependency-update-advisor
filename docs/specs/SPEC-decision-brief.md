@@ -139,9 +139,20 @@ is a planning choice.
      approved by the maintainer on 2026-12-27): an assessed unit's gap line
      may count transitive packages when a collapsed list directly below names
      every package on the line. Unresolved units are still always named.
+   - Amended (the same sections; approved the same day): in Non-blocking
+     follow-ups, a model follow-up on a direct or unknown-role update is
+     visible. A direct-update group's follow-up names its direct package and
+     lists its members below. Follow-ups on transitive updates share one
+     collapsed list, grouped by package, under a line that gives both counts
+     and says evidence gaps are listed separately. When the model is stricter
+     than policy, a visible line there names the updates, counting transitive
+     ones, and says the follow-ups are the reason.
 5. Only show actionable, supported Use now items; place Consider later after
    decision-relevant material and Not relevant rationale in controlled
-   `<details>`. Keep long remediation prompts and research handoffs below the
+   `<details>`. Amended (progressive disclosure, section 1): Package
+   assessments, Consider later, Not relevant, and Unchecked signals are each
+   one collapsed list under a heading. Use now stays visible. Keep long
+   remediation prompts and research handoffs below the
    decision brief, collapsed when appropriate. Render only vetted links.
 6. Treat package names, evidence, and model-produced text as untrusted even
    after structural validation. Escape Markdown, HTML, code fences and link
@@ -157,9 +168,10 @@ is a planning choice.
    excerpts.
 7. When the full body is too large, deterministically omit lower-priority
    material, such as Use now, Consider later, and Not relevant detail, and
-   disclose the omission. Preserve the opening, coverage limits, every blocker
-   and its required content, every unresolved unit and its action, and every
-   assessed unit's required evidence gap with its package and next action.
+   disclose the omission, naming each omitted section. Preserve the opening,
+   coverage limits, every blocker and its required content, every unresolved
+   unit and its action, and every assessed unit's required evidence gap with
+   its package and next action.
    Measure the final escaped body, including metadata and omission note. If
    those required contents cannot fit, return failure; never truncate a
    required item or publish a body above the ceiling.
