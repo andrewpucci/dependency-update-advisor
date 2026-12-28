@@ -524,6 +524,35 @@ test('an inserted name is not scanned again', async () => {
   expect(resolved).toMatch(/^orbit \(actions, \.github\/workflows\/ci\.yml, u1, step 0, 2{40}\)$/u);
 });
 
+test('an alias of a declared range says so when its package also has an install', async () => {
+  const { largeInventoryScenario } = await import('../../tests/parity/large-inventory.js');
+  const { input } = await largeInventoryScenario({
+    members: 2,
+    duplicateNames: 0,
+    inventory: { declaration: true },
+  });
+  const packet = structuredClone(input.inventory.packet);
+  const declaration = packet.changes.find((change) => 'basis' in change)!;
+  for (const side of [declaration.from, declaration.to]) Object.assign(side!, { name: 'child-0' });
+  const inventory = formDecisionUnits(packet);
+  const ready = prepareAnalysisBatch({
+    ...input,
+    inventory,
+    unitIds: inventory.units.map(({ id }) => id),
+    limits: analysisLimits(),
+  });
+  if (ready.kind !== 'prepared') throw new Error(`preparation: ${ready.category}`);
+  const { members } = preparedSnapshot(ready.batch)!;
+  const aliasOf = (id: string) => members.find((member) => member.id === id)!.alias;
+  const install = packet.changes.find(
+    (change) =>
+      !('basis' in change) && change.to && 'name' in change.to && change.to.name === 'child-0',
+  )!;
+  expect(
+    await resolvedReason(ready.batch, `${aliasOf(declaration.id)}, ${aliasOf(install.id)}`),
+  ).toBe('child-0 (npm, root ., declared range), child-0 (npm, root ., 2.0.0)');
+});
+
 test('a package named like an alias keeps its name', async () => {
   const batch = await editedBatch((sides, index) => {
     if (index === 1) for (const side of sides) side.name = 'm3';

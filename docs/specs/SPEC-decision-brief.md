@@ -144,9 +144,10 @@ is a planning choice.
      visible. A direct-update group's follow-up names its direct package and
      lists its members below. Follow-ups on transitive updates share one
      collapsed list, grouped by package, under a line that gives both counts
-     and says evidence gaps are listed separately. When the model is stricter
-     than policy, a visible line there names the updates, counting transitive
-     ones, and says the follow-ups are the reason.
+     and, when the section also has gap lines, says that evidence gaps are
+     listed separately. When the model is stricter than policy, a visible line
+     there names the updates, counting transitive ones, and says the follow-ups
+     are the reason.
 5. Only show actionable, supported Use now items; place Consider later after
    decision-relevant material and Not relevant rationale in controlled
    `<details>`. Amended (progressive disclosure, section 1): Package
@@ -183,11 +184,11 @@ is a planning choice.
      completeness and attribution), then one line per decision unit with its
      position, whether it is unresolved, its blocker count, its follow-up
      count, its changed-update count and its first changed update's packet
-     id. An evidence gap's next action there counts its updates and doesn't
-     name them. The lines sit in a fenced code block, so ids need no Markdown
-     escape; `<!--` is broken so an id cannot repeat a managed-comment
-     marker. The full body, with nothing omitted, is returned beside it as
-     the step summary, measured in UTF-8 bytes against
+     id. A next action there from an evidence gap or a model follow-up counts
+     its updates and doesn't name them. The lines sit in a fenced code block, so
+     ids need no Markdown escape; `<!--` is broken so an id cannot repeat a
+     managed-comment marker. The full body, with nothing omitted, is returned
+     beside it as the step summary, measured in UTF-8 bytes against
      `limit:github.stepSummary.maxBytes`. Return failure only when the digest
      does not fit the comment or the full body does not fit the step summary.
      The step summary is written when publication is wired (D4), under the

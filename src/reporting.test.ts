@@ -3057,7 +3057,7 @@ function unfolded(section: string): string[] {
     );
     if (shared || summary === '<summary>The follow-up on a transitive update</summary>') {
       const [, followups, packages] =
-        /^- (\d+) follow-ups? on (\d+) transitive updates?\. This review lists its own evidence gaps separately\.$/u.exec(
+        /^- (\d+) follow-ups? on (\d+) transitive updates?\.(?: This review lists its own evidence gaps separately\.)?$/u.exec(
           out.pop()!,
         )!;
       expect(followups).toBe(shared?.[1] ?? '1');
@@ -3783,7 +3783,7 @@ test('follow-ups on direct updates are visible and those on transitive updates s
   expect(texts(collapsed)).toEqual(split.collapsed);
   const packages = collapsed.filter((line) => line.startsWith('- ')).length;
   expect(visible).toContain(
-    `- ${split.collapsed.length} follow-ups on ${packages} transitive updates. This review lists its own evidence gaps separately.`,
+    `- ${split.collapsed.length} follow-ups on ${packages} transitive updates.`,
   );
   expect(packages).toBe(split.collapsed.length - 1);
   expect(body).toContain(
@@ -3932,6 +3932,119 @@ test('a visible line names the updates where the model is stricter than policy',
   const held = await followupShape({ mode: 'malware' });
   expect(held.body).toContain('**Recommendation:** Hold');
   expect(line(followupSectionOf(held.body))).toHaveLength(1);
+});
+
+test('the transitive follow-up line mentions separate evidence gaps only when the section has some', async () => {
+  const line = (body: string) =>
+    followupSectionOf(body)
+      .split('\n')
+      .find((item) => / follow-ups on \d+ transitive updates\./u.test(item));
+  expect(line((await followupShape()).body)).toMatch(/ transitive updates\.$/u);
+  // One gap, on a direct update, is enough.
+  const gapped = await followupShape({
+    evidenceAlso: ['carrier'],
+    evidence: (index, category) =>
+      index < 0 && category === 'upstream' ? upstreamGap('none') : null,
+  });
+  expect(followupSectionOf(gapped.body)).toContain('`carrier`: upstream evidence is ');
+  expect(line(gapped.body)).toMatch(
+    / transitive updates\. This review lists its own evidence gaps separately\.$/u,
+  );
+  // An unresolved update's gap is in the Decision queue, not in this section.
+  const queued = await followupShape({
+    unresolved: 1,
+    evidence: (index, category) =>
+      index === 0 && category === 'upstream' ? upstreamGap('none') : null,
+  });
+  expect(queued.body.split('## Decision queue')[1].split('\n## ')[0]).toContain(
+    'upstream evidence is ',
+  );
+  expect(line(queued.body)).toMatch(/ transitive updates\.$/u);
+});
+
+test('a next action from a follow-up names its package, or counts it in the digest', async () => {
+  const { render } = await followupShape();
+  const { units, packet } = render.coverage.inventory;
+  const roles = new Map(packet.changes.map(({ id, role }) => [id, role]));
+  const only = (keep: (unit: (typeof units)[number]) => boolean) => ({
+    ...render,
+    records: render.records.map((record, index) =>
+      record.assessment && !keep(units[index])
+        ? { ...record, assessment: { ...record.assessment, followups: [] } }
+        : record,
+    ),
+  });
+  // Only transitive updates have follow-ups, so each is only in a collapsed list.
+  const result = renderDecisionBrief(
+    only(({ members }) => members.every(({ id }) => roles.get(id) === 'transitive')),
+  );
+  if (!result.ok) throw new Error(result.category);
+  const { visible, collapsed } = followupLayers(followupSectionOf(result.body));
+  expect(visible.join('\n')).not.toContain('Look at ');
+  expect(headerOf(result.body, '**Next action:** ')).toBe(
+    `**Next action:** ${collapsed[0].slice('- '.length).trimEnd()}`,
+  );
+  expect(collapsed[0]).toMatch(/^- `child-\d`.*: Look at child-\d/u);
+  // The first in record order is chosen, even when a later one is on a direct update.
+  const mixed = only(({ members }) =>
+    members.some(({ name }) => name.startsWith('child-') || name.startsWith('pydirect-')),
+  );
+  const ordered = mixed.records.flatMap((record, index) =>
+    record.assessment?.followups.length ? [roles.get(units[index].members[0].id)] : [],
+  );
+  expect([ordered[0], ordered.at(-1)]).toEqual(['transitive', 'direct']);
+  const chosen = renderDecisionBrief(mixed);
+  if (!chosen.ok) throw new Error(chosen.category);
+  expect(headerOf(chosen.body, '**Next action:** ')).toBe(
+    headerOf(result.body, '**Next action:** '),
+  );
+  // A direct-update group is named as on its own follow-up line.
+  const group = only(({ members }) => members.some(({ name }) => name === 'carrier'));
+  const direct = withFollowups(group, ['Read the notes.']);
+  const line = followupSectionOf(direct.body)
+    .split('\n')
+    .find((item) => item.includes(': Read the notes. '))!;
+  const names = line.slice('- '.length, line.indexOf(': Read'));
+  expect(headerOf(direct.body, '**Next action:** ')).toBe(
+    `**Next action:** ${names}: Read the notes.`,
+  );
+  const digest = withFollowups(group, [
+    'Read the notes.',
+    'x'.repeat(limit('comment.maxBodyCodeUnits')),
+  ]);
+  expect(digest.body).toContain('## Decision digest');
+  expect(names).toBe('`carrier` and 2 transitive updates');
+  expect(headerOf(digest.body, '**Next action:** ')).toBe(
+    '**Next action:** 3 updates listed in the step summary: Read the notes.',
+  );
+});
+
+test.each([
+  ['changed', {}, 'declared ^1 → ^1.0'],
+  ['new', { from: null }, 'newly declared ^1.0'],
+  ['removed', { to: null }, 'no longer declared, was ^1'],
+])('a %s declared range is never shown as an unknown version', async (_case, sides, declared) => {
+  const { PR_579_SHAPE } = await shapes();
+  const options = {
+    ...PR_579_SHAPE,
+    members: 2,
+    evidence: () => null,
+    evidenceAlso: [],
+    stricterModel: true,
+  };
+  const body = await renderEdited(options, (packet) => {
+    const declaration = packet.changes.find((change) => 'basis' in change)!;
+    for (const side of [declaration.from, declaration.to])
+      Object.assign(side!, { name: 'carrier' });
+    Object.assign(declaration, sides);
+  });
+  const section = (name: string) => body.split(`## ${name}`)[1].split('\n## ')[0];
+  expect(whatChanges(body).visible).toContain(`- \`carrier\`: 1.0.0 → 2.0.0 (${declared})`);
+  expect(section('Non-blocking follow-ups')).toContain('`carrier` (npm, root ., declared range)');
+  expect(section('Package assessments')).toContain(`- **\`carrier\`** (npm, direct): ${declared}`);
+  expect(section('Non-blocking follow-ups')).not.toContain('unknown');
+  const own = section('Package assessments').match(/^- \*\*`(?:carrier|steady)`.*$/gmu)!;
+  expect(own.join('\n')).not.toContain('unknown →');
 });
 
 const HOLD = '**Recommendation:** Hold; verified blockers require action.';

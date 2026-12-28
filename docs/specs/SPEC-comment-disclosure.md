@@ -130,8 +130,9 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    transitive package has no `<details>`. A follow-up on a direct-update group
    is on a direct update, so it is visible and follows this rule.
 4. Model follow-ups on transitive updates share one `<details>`, grouped by
-   package. The visible line above it gives the follow-up and package counts and
-   says that the review's own evidence gaps are listed separately.
+   package. The visible line above it gives the follow-up and package counts.
+   When the section also lists evidence gaps, the line says that they are listed
+   separately (condition added by the maintainer, 2026-12-28).
 5. A verified advisory, and a finding whose policy rule sets its unit's ceiling
    below `merge`, names its package on the visible line whatever its role. The
    one exception is `recentRelease`, which section 3 item 5 counts, because a
@@ -157,7 +158,8 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    entry, as in "1.11.0 → 1.12.0 (declared ^1.11.0 → ^1.12.0)", and the two
    count once. An install under an npm alias never matches (maintainer,
    2026-12-27). Otherwise the entry shows the old and new declared ranges and
-   says they are declared. It never shows "unknown".
+   says they are declared. It never shows "unknown". Other sections also call
+   it a declared range (maintainer, 2026-12-28).
 
 ### 3. Next action and evidence wording
 
@@ -166,7 +168,9 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    reasons, and answered case. It names the group's direct packages, counts its
    transitive ones, and points to the section that lists them. In the digest it
    always gives the count and points to the step summary, so a long list of
-   names can't push the digest over its limit.
+   names can't push the digest over its limit. When a model follow-up is
+   selected, the action starts with its package's name, or its group's names and
+   count, and the digest again gives the count (maintainer, 2026-12-28).
 2. Fixed renderer text uses plain words. "Update" replaces "decision unit"
    where each unit is one update; a direct-update group says it was assessed
    together. Each evidence reason has a fixed phrase, such as "hit a review
@@ -250,7 +254,8 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    `up`, and `us`. Only an alias with a digit after its letter is replaced; an
    all-letter one stays as written. Each field is scanned once, so an inserted
    name is never scanned again. A name shared by several updates in the batch
-   gets its ecosystem, root or workflow location, and version. A token that is
+   gets its ecosystem, root or workflow location, and version, or "declared
+   range" when it has none (maintainer, 2026-12-28). A token that is
    also a package's name in the batch stays as written, as does a dash range
    such as `m0–m3`, since two names would hide the updates between them. A
    direct-update group becomes "the group for" its direct package. This uses

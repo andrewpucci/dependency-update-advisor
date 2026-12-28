@@ -29362,7 +29362,8 @@ function aliasNames({ units, members }) {
 		const { name, ecosystem, proposedVersion, currentVersion } = updates.find((update) => update.id === id);
 		const shared = updates.some((update) => update.id !== id && update.name === name);
 		const location = changeLocation(value.to ?? value.from);
-		return [id, shared ? `${name} (${ecosystem}, ${location}, ${proposedVersion ?? currentVersion ?? "unknown"})` : name];
+		const version = "basis" in value ? "declared range" : proposedVersion ?? currentVersion ?? "unknown";
+		return [id, shared ? `${name} (${ecosystem}, ${location}, ${version})` : name];
 	}));
 	return new Map([...members.map(({ alias, id }) => [alias, names.get(id)]), ...units.map(({ alias, value: { anchorId, memberIds } }) => {
 		const name = names.get(anchorId ?? memberIds[0]);
@@ -32000,9 +32001,14 @@ function nextAction(r, opening, firstUnresolved) {
 	if (firstStage) return stageAction(firstStage, retryAfter);
 	const [firstAnswered] = evidence.answeredGaps;
 	if (firstAnswered) return gapAction(r, firstAnswered, opening);
-	const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
-	if (firstFollowup) return text(firstFollowup.description);
+	const [firstFollowups] = unitFollowups(r);
+	if (firstFollowups) return followupAction(r, firstFollowups, opening);
 	return "Review the evidence, then merge.";
+}
+/** The first follow-up as the next action. The digest counts its packages, as it does for a gap. */
+function followupAction(r, entry, opening) {
+	const { members } = entry.unit;
+	return `${opening === "digest" ? `${plural(members.length, "update")} listed in the step summary` : isHidden(r, entry) ? allNames(r, members) : packageList(r, members).names}: ${text(entry.followups[0].description)}`;
 }
 /**
 * The action for every package that shares the selected gap, which is always its group's first. The
@@ -32174,7 +32180,7 @@ function queueLines(r) {
 		const tail = `${text(reason)} ${recovery(category)}`;
 		const entries = indexes.map((index) => {
 			const unit = units[index];
-			return `${unit.members.map((member) => displayName(r, member)).join(", ")} (${plural(unit.memberCount, "changed update")})`;
+			return `${allNames(r, unit.members)} (${plural(unit.memberCount, "changed update")})`;
 		});
 		const unit = units[first];
 		const named = indexes.length === 1 && unit.members.length > 1;
@@ -32556,10 +32562,14 @@ function findingLines(r) {
 }
 /** The lines that name an assessed update and its versions. */
 function assessedUpdate(input, unit) {
-	const versions = ({ currentVersion, proposedVersion }) => `${text(currentVersion ?? "unknown")} → ${text(proposedVersion ?? "unknown")}`;
+	const { changes } = input.coverage.inventory.packet;
+	const versions = ({ id, currentVersion, proposedVersion }) => {
+		const change = changes.find((entry) => entry.id === id);
+		return change && "basis" in change ? declaredText(change) : `${text(currentVersion ?? "unknown")} → ${text(proposedVersion ?? "unknown")}`;
+	};
 	if (unit.kind === "direct_group") return [`- **Direct-update group** (${unit.ecosystem}; ${plural(unit.memberCount, "changed update")})`, ...unit.members.map((member) => `  - ${packageName(member.name)}: ${versions(member)}`)];
 	const [member] = unit.members;
-	const change = input.coverage.inventory.packet.changes.find(({ id }) => id === member.id);
+	const change = changes.find(({ id }) => id === member.id);
 	return [`- **${packageName(member.name)}** (${unit.ecosystem}, ${text(change?.role ?? "unknown")}): ${versions(member)}`];
 }
 function assessmentSections({ input, units, summary }) {
@@ -32625,6 +32635,22 @@ function gapLines(r) {
 		return [`- ${packages.names}: ${sentence}`, ...packages.details(`with this ${readableLabel(link.category)} gap${reasons ? ` (${reasons})` : ""}`)];
 	});
 }
+function unitFollowups({ input, units }) {
+	return units.flatMap((unit, index) => {
+		const followups = input.records[index].assessment?.followups ?? [];
+		return followups.length ? [{
+			unit,
+			followups
+		}] : [];
+	});
+}
+/** Whether a unit's follow-ups are in the collapsed list, because all its updates are transitive. */
+function isHidden(r, { unit }) {
+	return unit.members.every((member) => isTransitive(r, member));
+}
+function allNames(r, members) {
+	return members.map((member) => displayName(r, member)).join(", ");
+}
 /** One update's follow-ups after `names`; the model text is unchanged. */
 function followupItem(r, names, { unit, followups }) {
 	const lines = followups.map(({ description, references }) => `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(" ")}`);
@@ -32638,11 +32664,14 @@ function directFollowups(r, entries) {
 		return [...followupItem(r, packages.names, entry), ...packages.details("in this group")];
 	});
 }
-/** Follow-ups on transitive updates: both counts, over one list grouped by package. */
-function transitiveFollowups(r, entries) {
+/**
+* Follow-ups on transitive updates: both counts, over one list grouped by package. With gaps in the
+* same section, the line says that they are listed apart.
+*/
+function transitiveFollowups(r, entries, hasGaps) {
 	if (!entries.length) return [];
 	const total = entries.reduce((sum, { followups }) => sum + followups.length, 0);
-	return [[`- ${plural(total, "follow-up")} on ${plural(entries.length, "transitive update")}. This review lists its own evidence gaps separately.`, ...collapsed(total === 1 ? "The follow-up on a transitive update" : `All ${total} follow-ups on transitive updates`, entries.flatMap((entry) => followupItem(r, entry.unit.members.map((member) => displayName(r, member)).join(", "), entry)))]];
+	return [[`- ${plural(total, "follow-up")} on ${plural(entries.length, "transitive update")}.${hasGaps ? " This review lists its own evidence gaps separately." : ""}`, ...collapsed(total === 1 ? "The follow-up on a transitive update" : `All ${total} follow-ups on transitive updates`, entries.flatMap((entry) => followupItem(r, allNames(r, entry.unit.members), entry)))]];
 }
 /** Says where the model is stricter than policy; Package assessments does too, but can be omitted. */
 function stricterLines(r) {
@@ -32655,17 +32684,9 @@ function stricterLines(r) {
 	return [[`- ${packages.names}: policy would merge ${members.length === 1 ? "this update" : "these updates"} without follow-ups, but the model asks for some. The follow-ups in this section are the reason.`, ...packages.details("where the model is stricter than policy")]];
 }
 function followupLines(r) {
-	const { input, units } = r;
 	const gaps = gapLines(r);
-	const entries = units.flatMap((unit, index) => {
-		const followups = input.records[index].assessment?.followups ?? [];
-		return followups.length ? [{
-			unit,
-			followups
-		}] : [];
-	});
+	const entries = unitFollowups(r);
 	if (!gaps.length && !entries.length) return [];
-	const isHidden = ({ unit }) => unit.members.every((member) => isTransitive(r, member));
 	return [
 		"",
 		"## Non-blocking follow-ups",
@@ -32673,8 +32694,8 @@ function followupLines(r) {
 		...stacked([
 			...gaps,
 			...stricterLines(r),
-			...directFollowups(r, entries.filter((entry) => !isHidden(entry))),
-			...transitiveFollowups(r, entries.filter(isHidden))
+			...directFollowups(r, entries.filter((entry) => !isHidden(r, entry))),
+			...transitiveFollowups(r, entries.filter((entry) => isHidden(r, entry)), gaps.length > 0)
 		])
 	];
 }
@@ -32742,8 +32763,8 @@ function uncheckedQualifier({ input, units }, member) {
 	const describe = ({ id, proposedVersion, currentVersion }) => {
 		const change = input.coverage.inventory.packet.changes.find((item) => item.id === id);
 		const side = change?.to ?? change?.from;
-		if (!side) throw new RenderFailure("reference");
-		const version = proposedVersion ?? currentVersion ?? "unknown";
+		if (!change || !side) throw new RenderFailure("reference");
+		const version = "basis" in change ? "declared range" : proposedVersion ?? currentVersion ?? "unknown";
 		return {
 			side,
 			place: `${changeLocation(side)}, ${version}`
