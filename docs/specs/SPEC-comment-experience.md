@@ -110,7 +110,7 @@ reviewed head SHA in machine-readable metadata.
    to infer the meaning of an uncaptioned count or status.
 5. Show only concrete **Use now** actions with their supporting context and
    upstream source. Put **Consider later** after decision-relevant material.
-   It and Package assessments are collapsed ([progressive
+   It, Package assessments, and Unchecked signals are collapsed ([progressive
    disclosure](SPEC-comment-disclosure.md), section 1).
    Preserve **Not relevant** rationale and source in a collapsed `<details>`
    section. Avoid duplicate feature descriptions and release-note summaries.

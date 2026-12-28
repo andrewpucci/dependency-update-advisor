@@ -642,14 +642,12 @@ function fitComment(
 ): DecisionBriefResult {
   const sections = [...assessments, ...optional];
   const layout = (count: number) => {
-    const linesOf = (from: readonly Section[]) =>
-      sections.slice(0, count).flatMap((section) => (from.includes(section) ? section.lines : []));
     const omitted = sections.slice(count).map(({ name }) => name);
     return [
       ...head,
-      ...linesOf(assessments),
+      ...assessments.slice(0, count).flatMap(({ lines }) => lines),
       ...requiredFollowups,
-      ...linesOf(optional),
+      ...sections.slice(assessments.length, count).flatMap(({ lines }) => lines),
       ...(omitted.length
         ? ['', `Some lower-priority detail was omitted to fit the comment: ${listOf(omitted)}.`]
         : []),
@@ -1481,7 +1479,7 @@ function assessmentSections({ input, units, summary }: Review): Section[] {
     if (upstream && !citations.includes(upstream)) citations.push(upstream);
     lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
     lines.push(
-      `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; this review: ${readableLabel(assessment.verdict)}` : ''}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,
+      `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ''}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,
     );
   }
   const summaryText = `${plural(assessedUnits, 'assessment')}, with reasons, policy results, and sources`;
@@ -1584,8 +1582,8 @@ function stricterLines(r: Review): string[][] {
   const packages = packageList(r, members);
   return [
     [
-      `- ${packages.names}: policy allows a merge, but this review recommends merging with follow-ups. The follow-ups in this section are the reason.`,
-      ...packages.details('where this review is stricter than policy'),
+      `- ${packages.names}: policy would merge ${members.length === 1 ? 'this update' : 'these updates'} without follow-ups, but the model asks for some. The follow-ups in this section are the reason.`,
+      ...packages.details('where the model is stricter than policy'),
     ],
   ];
 }
