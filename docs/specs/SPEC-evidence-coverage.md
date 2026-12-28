@@ -230,6 +230,9 @@ have findings:
 | Found               | `available` or `partial`, with an attributable finding. |
 | Not checked         | `partial` or `unavailable`.                             |
 
+For upstream evidence, the comment writes the first state as "release evidence
+read" ([progressive disclosure](SPEC-comment-disclosure.md), section 3).
+
 A `partial` category with a finding is both found and not checked; the
 finding never hides the coverage limit. Not checked keeps today's fail-secure
 effect: it withholds a merge recommendation as policy requires. Absence from
@@ -246,6 +249,26 @@ allows it:
 | `budget`                                        | No          | The review could not check these packages within its limits; check them manually. |
 | `missing`, `unsupported`                        | No          | No supported source was found; check them manually.                               |
 | `malformed`, `truncated`, `conflict`, `unknown` | No          | The source could not be trusted; check them manually.                             |
+
+The comment writes each reason as a fixed plain phrase. Unchecked signals keep
+the raw reason, and so does the title of a gap's collapsed list ([progressive
+disclosure](SPEC-comment-disclosure.md), section 3):
+
+| Reason        | Phrase                   |
+| ------------- | ------------------------ |
+| `rate_limit`  | hit a rate limit         |
+| `timeout`     | timed out                |
+| `permission`  | access was denied        |
+| `budget`      | hit a review limit       |
+| `missing`     | not found                |
+| `unsupported` | no supported source      |
+| `malformed`   | not in the expected form |
+| `truncated`   | cut short                |
+| `conflict`    | details don't match      |
+| `unknown`     | cause unknown            |
+
+An inventory gap reads `unsupported` as "not supported", because the gap can be
+a file, layout, or change that the inventory doesn't support.
 
 "Check them manually" names the category's concrete step: the GitHub Advisory
 Database for vulnerability and malware, the package's install scripts for

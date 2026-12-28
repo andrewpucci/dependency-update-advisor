@@ -53,6 +53,9 @@ export const GIT_SHA_HEX_LENGTH = 40;
  */
 export const AUTOLINK_SAFE_HEX_PREFIX = 6;
 
+/** Git's usual short form of a commit SHA, as GitHub shows it. */
+export const SHORT_SHA_LENGTH = 7;
+
 /** Digest sizes in bytes for the Subresource Integrity algorithms npm lockfiles use. */
 export const DIGEST_BYTES = Object.freeze({ sha1: 20, sha256: 32, sha384: 48, sha512: 64 });
 

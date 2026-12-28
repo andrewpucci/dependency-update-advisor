@@ -130,8 +130,9 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    transitive package has no `<details>`. A follow-up on a direct-update group
    is on a direct update, so it is visible and follows this rule.
 4. Model follow-ups on transitive updates share one `<details>`, grouped by
-   package. The visible line above it gives the follow-up and package counts and
-   says that the review's own evidence gaps are listed separately.
+   package. The visible line above it gives the follow-up and package counts.
+   When the section also lists evidence gaps, the line says that they are listed
+   separately (condition added by the maintainer, 2026-12-28).
 5. A verified advisory, and a finding whose policy rule sets its unit's ceiling
    below `merge`, names its package on the visible line whatever its role. The
    one exception is `recentRelease`, which section 3 item 5 counts, because a
@@ -150,12 +151,16 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    is never used. Without that proof, a commit SHA is shown short, and any other
    ref, such as `v4`, as written. The renderer never infers a tag.
 4. Transitive changes appear in a `<details>` directly below, in the same
-   form. The visible text gives the total and the transitive count.
+   form. The visible text gives the total and the count for each role; an
+   unknown role is never counted as direct (maintainer, 2026-12-28).
 5. An npm change to a declared range is its own packet record with no resolved
-   version. When exactly one direct resolved change has the same name and root,
-   the range joins that entry, as in "1.11.0 → 1.12.0 (declared ^1.11.0 →
-   ^1.12.0)", and the two count once. Otherwise the entry shows the old and new
-   declared ranges and says they are declared. It never shows "unknown".
+   version. When a direct resolved change has the same name and root and is the
+   package's own top-level install, `node_modules/<name>`, the range joins that
+   entry, as in "1.11.0 → 1.12.0 (declared ^1.11.0 → ^1.12.0)", and the two
+   count once. An install under an npm alias never matches (maintainer,
+   2026-12-27). Otherwise the entry shows the old and new declared ranges and
+   says they are declared. It never shows "unknown". Other sections also call
+   it a declared range (maintainer, 2026-12-28).
 
 ### 3. Next action and evidence wording
 
@@ -164,11 +169,24 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    reasons, and answered case. It names the group's direct packages, counts its
    transitive ones, and points to the section that lists them. In the digest it
    always gives the count and points to the step summary, so a long list of
-   names can't push the digest over its limit.
+   names can't push the digest over its limit. When a model follow-up is
+   selected, the action starts with its package's name, or its group's names and
+   count, and the digest again gives the count (maintainer, 2026-12-28). A
+   hold's action starts with the package of the first listed reason and counts
+   the other reasons; the digest gives only the number of reasons (maintainer,
+   2026-12-28). When only answered lookups or follow-ups remain, the action puts
+   the instruction first and leaves the gap's status and reasons to the
+   follow-ups section. An answered lookup's action opens with "You can merge"
+   when the required evidence is complete and no finding's policy rule asks for
+   follow-ups. Otherwise it opens with the instruction alone. A model
+   follow-up's action always opens with "Follow up on", because the model may
+   ask for something before merging (maintainer, 2026-12-28).
 2. Fixed renderer text uses plain words. "Update" replaces "decision unit"
    where each unit is one update; a direct-update group says it was assessed
    together. Each evidence reason has a fixed phrase, such as "hit a review
-   limit" for `budget`. The raw reason stays in the collapsed list.
+   limit" for `budget`. The raw reason stays in the collapsed list. An
+   informational finding also uses plain words: it says what the review can't
+   see or couldn't establish, not how it works (maintainer, 2026-12-28).
 3. `available` upstream evidence with no finding reads "release evidence read",
    not "none found", which suggests that no release exists.
 4. Policy records one release-age result for each proposed version with a
@@ -178,7 +196,9 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    remediation and validation steps reach the model only for a version inside
    the window, or when the finding also reports a deprecation.
 5. The comment groups release ages by result, one line each, under the rules in
-   section 1. A direct package's line gives its publication date.
+   section 1. A direct package's line gives its publication date. A passed
+   release reads "older than the 1-day minimum", because "past the window"
+   sounds like a failure (maintainer, 2026-12-28).
 6. When the model's verdict is stricter than the policy ceiling, a visible line
    in Non-blocking follow-ups says so and that the follow-ups are the reason. It
    names direct packages and counts transitive ones. Package assessments repeats
@@ -248,7 +268,8 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    `up`, and `us`. Only an alias with a digit after its letter is replaced; an
    all-letter one stays as written. Each field is scanned once, so an inserted
    name is never scanned again. A name shared by several updates in the batch
-   gets its ecosystem, root or workflow location, and version. A token that is
+   gets its ecosystem, root or workflow location, and version, or "declared
+   range" when it has none (maintainer, 2026-12-28). A token that is
    also a package's name in the batch stays as written, as does a dash range
    such as `m0–m3`, since two names would hide the updates between them. A
    direct-update group becomes "the group for" its direct package. This uses
@@ -276,7 +297,9 @@ effect, and nothing deterministic depends on the model complying.
 ### 6. Size and fallback
 
 The omission order, digest, step summary, and `size` failure are unchanged. The
-omission notice names the omitted sections. Collapsed required content is still
+omission notice names the omitted sections. Unchecked signals names the kinds
+of signal, such as license or publisher, in its summary and in that notice
+(maintainer, 2026-12-28). Collapsed required content is still
 required, so it is never omitted to fit.
 
 What changes and the added tags make the required body larger. The R1-shaped and
@@ -291,8 +314,9 @@ Synthetic, for a PR with two direct updates. Metadata lines are omitted.
 # Dependabot review: example/repo PR 12
 
 **Recommendation:** Merge with follow-ups.
-**Next action:** Read the release notes for `build-tool`. This review found none
-for it or for 40 transitive packages, listed under Non-blocking follow-ups.
+**Next action:** You can merge. Then read the release notes for `build-tool`:
+this review found none for the version it checked, or for those of 40 transitive
+updates. See Non-blocking follow-ups.
 Required evidence: Lookups finished, but 41 packages have no reviewed notes.
 
 Reviewed head: [1a2b3c4](https://github.com/example/repo/commit/…)
@@ -300,7 +324,7 @@ Generated: 2026-12-27 18:48 UTC
 
 ## What changes
 
-2 direct updates and 40 transitive updates. All were assessed.
+42 updates: 2 direct, 40 transitive.
 
 - `build-tool`: 1.11.0 → 1.12.0
 - `@example/types`: 26.6.11 → 26.6.12
@@ -327,8 +351,9 @@ Generated: 2026-12-27 18:48 UTC
 
 ## Non-blocking follow-ups
 
-- `build-tool` and 40 transitive packages: no release notes were found under
-  the tag names this review checks. Read each project's own notes.
+- `build-tool` and 40 transitive packages: This review checked the source
+  repository under the usual version tags and found no release notes for the
+  version it checked. Read each project's own notes.
 ```
 
 The example leaves out the last `<details>` for length. The plan settles the

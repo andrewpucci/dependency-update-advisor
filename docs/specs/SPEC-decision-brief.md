@@ -115,11 +115,14 @@ is a planning choice.
      no reviewed notes. A stop of the upstream reader that left every change
      decided doesn't count either, and Decision coverage reports it.
 3. Show applicable sections in the approved order: Reasons not to merge,
-   Decision queue, Decision coverage, Package assessments, Non-blocking
-   follow-ups, New capabilities to adopt now, and lower-priority detail.
-   Use one heading level for peer sections. Include changed-update,
-   assessed-unit, and unresolved-unit counts with their meanings; explain
-   grouped assessment without implying separate research for each member.
+   Decision queue, What changes, Decision coverage, Package assessments,
+   Non-blocking follow-ups, New capabilities to adopt now, and lower-priority
+   detail. What changes is required content: it lists every change with its
+   versions, as [progressive disclosure](SPEC-comment-disclosure.md), section
+   2 says. The normal comment never omits it; with the digest it is in the
+   step summary. Use one heading level for peer sections. Include the changed-update
+   count, and how many of those are assessed and unresolved; explain grouped
+   assessment without implying separate research for each member.
    Preserve packet-wide and ecosystem coverage gaps.
 4. Each unresolved unit names its package or direct-update group, changed
    update count, evidence gap, and concrete next action. Never replace units
@@ -132,23 +135,44 @@ is a planning choice.
    [policy guide](../policy-guide.md) through a renderer-owned constant URL;
    the guide describes defaults, and the displayed result stays specific to
    the review and its overrides.
+   - Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 1;
+     approved by the maintainer on 2026-12-27): an assessed unit's gap line
+     may count transitive packages when a collapsed list directly below names
+     every package on the line. Unresolved units are still always named.
+   - Amended (the same sections; approved the same day): in Non-blocking
+     follow-ups, a model follow-up on a direct or unknown-role update is
+     visible. A direct-update group's follow-up names its direct package and
+     lists its members below. Follow-ups on transitive updates share one
+     collapsed list, grouped by package, under a line that gives both counts
+     and, when the section also has gap lines, says that evidence gaps are
+     listed separately. When the model is stricter than policy, a visible line
+     there names the updates, counting transitive ones, and says the follow-ups
+     are the reason.
 5. Only show actionable, supported Use now items; place Consider later after
    decision-relevant material and Not relevant rationale in controlled
-   `<details>`. Keep long remediation prompts and research handoffs below the
+   `<details>`. Amended (progressive disclosure, section 1): Package
+   assessments, Consider later, Not relevant, and Unchecked signals are each
+   one collapsed list under a heading. Use now stays visible. Keep long
+   remediation prompts and research handoffs below the
    decision brief, collapsed when appropriate. Render only vetted links.
 6. Treat package names, evidence, and model-produced text as untrusted even
    after structural validation. Escape Markdown, HTML, code fences and link
    syntax in context. Also neutralize GitHub's autolinks: user and team
    mentions, `#123` and `owner/repo#123` references, bare URLs, commit SHAs,
-   and emoji shortcodes. Do not allow text or URLs to create headings, hidden
-   content, metadata, mentions, references, or unvetted destinations. Only
-   renderer-owned controlled HTML and vetted links are allowed. Do not expose
-   raw provider responses, secrets, or private source excerpts.
+   and emoji shortcodes. A package name in a code span needs none of this,
+   since GitHub writes no link or mention there;
+   [progressive disclosure](SPEC-comment-disclosure.md), section 4, item 5
+   lists the names that are escaped instead. Do not allow text or URLs to
+   create headings, hidden content, metadata, mentions, references, or unvetted
+   destinations. Only renderer-owned controlled HTML and vetted links are
+   allowed. Do not expose raw provider responses, secrets, or private source
+   excerpts.
 7. When the full body is too large, deterministically omit lower-priority
    material, such as Use now, Consider later, and Not relevant detail, and
-   disclose the omission. Preserve the opening, coverage limits, every blocker
-   and its required content, every unresolved unit and its action, and every
-   assessed unit's required evidence gap with its package and next action.
+   disclose the omission, naming each omitted section. Preserve the opening,
+   coverage limits, every blocker and its required content, every unresolved
+   unit and its action, and every assessed unit's required evidence gap with
+   its package and next action.
    Measure the final escaped body, including metadata and omission note. If
    those required contents cannot fit, return failure; never truncate a
    required item or publish a body above the ceiling.
@@ -160,10 +184,12 @@ is a planning choice.
      completeness and attribution), then one line per decision unit with its
      position, whether it is unresolved, its blocker count, its follow-up
      count, its changed-update count and its first changed update's packet
-     id. The lines sit in a fenced code block, so ids need no Markdown
-     escape; `<!--` is broken so an id cannot repeat a managed-comment
-     marker. The full body, with nothing omitted, is returned beside it as
-     the step summary, measured in UTF-8 bytes against
+     id. A next action there from an evidence gap or a model follow-up counts
+     its updates and doesn't name them, and one from a hold counts its reasons
+     and doesn't name a package. The lines sit in a fenced code block, so
+     ids need no Markdown escape; `<!--` is broken so an id cannot repeat a
+     managed-comment marker. The full body, with nothing omitted, is returned
+     beside it as the step summary, measured in UTF-8 bytes against
      `limit:github.stepSummary.maxBytes`. Return failure only when the digest
      does not fit the comment or the full body does not fit the step summary.
      The step summary is written when publication is wired (D4), under the
@@ -186,7 +212,8 @@ requirement 4 to let identical unresolved units share one item that
 names each unit, and requirements 3 and 7, to place a required "checked, none
 found" line per evidence category in Decision coverage and preserve it when
 the body is too large. Repeated deterministic findings and evidence gaps
-render once, naming every affected package; no required text is shortened.
+render once, naming every affected package, on the line or in the list
+directly below it; no required text is shortened.
 Until it is implemented, the renderer follows requirements 3, 4, and 7 as
 written.
 

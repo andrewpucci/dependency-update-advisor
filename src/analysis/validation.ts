@@ -133,7 +133,8 @@ function aliasNames({ units, members }: BatchSnapshot): ReadonlyMap<string, stri
       )!;
       const shared = updates.some((update) => update.id !== id && update.name === name);
       const location = changeLocation((value.to ?? value.from)!);
-      const version = proposedVersion ?? currentVersion ?? 'unknown';
+      const version =
+        'basis' in value ? 'declared range' : (proposedVersion ?? currentVersion ?? 'unknown');
       return [id, shared ? `${name} (${ecosystem}, ${location}, ${version})` : name];
     }),
   );

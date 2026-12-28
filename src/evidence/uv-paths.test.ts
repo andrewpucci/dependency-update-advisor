@@ -321,6 +321,10 @@ test('unchanged direct sharers are explained without preventing the supported gr
   expect(
     r.findings.some((f) => f.kind === 'informational' && f.detail.includes('exclusive ownership')),
   ).toBe(true);
+  // The npm collector writes the same sentence, so the comment lists both ecosystems together.
+  expect(new Set(r.findings.map((f) => f.rationale))).toEqual(
+    new Set(['Not shown to come from only one direct dependency.']),
+  );
 });
 test('a dependency optional-table path is preserved as reachability without a grouping proof', async () => {
   const manifest = uvManifest.replace('orbit>=1', 'orbit[fast]>=1');

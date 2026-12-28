@@ -122,11 +122,14 @@ function roots(change: Change): readonly string[] {
     ),
   ];
 }
-/** Where a change is made: its dependency root, or its workflow, job and step. */
+/**
+ * Where a change is made: its dependency root, or its workflow, job and step. A job that calls a
+ * reusable workflow has no step.
+ */
 export function changeLocation(side: NonNullable<Change['from'] | Change['to']>): string {
   return 'root' in side
     ? `root ${side.root}`
-    : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? 'unknown'}`;
+    : `${side.workflow}, ${side.jobId}${side.stepIndex === null ? '' : `, step ${side.stepIndex}`}`;
 }
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);

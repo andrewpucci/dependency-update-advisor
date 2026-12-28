@@ -1178,6 +1178,7 @@ async function reviewWith(answers: Readonly<Record<string, Answer>>) {
     evidence: line('Required evidence: '),
     recommendation: line('**Recommendation:** '),
     next: line('**Next action:** '),
+    gap: line('- `orbit` (npm): upstream evidence is '),
   };
 }
 const TAG = 'git/ref/tags/v2.0.0';
@@ -1240,25 +1241,25 @@ test.each<[string, Record<string, Answer>, string, string]>([
     'clipped',
     { [RELEASE]: longNotes },
     '1 package has notes kept or read only in part.',
-    'only a shortened excerpt was kept.',
+    'kept only a shortened excerpt of the notes or comparison for it.',
   ],
   [
     'limited',
     { [RELEASE]: respond(404), [COMPARE]: comparison([{ filename: 'image.png' }]) },
     '1 package has notes kept or read only in part.',
-    'could be read only in part.',
+    'could read only part of the comparison with the old version for it.',
   ],
   [
     'unlinked',
     { [MANIFEST]: manifest({ name: 'another-package', version: '2.0.0' }) },
     '1 package has no reviewed notes.',
-    "doesn't prove it is this package and version.",
+    "couldn't confirm that the matching tag is the right one for it.",
   ],
   [
     'none',
     { [TAG]: respond(404) },
     '1 package has no reviewed notes.',
-    'in the repository the package names.',
+    'found none for the version it checked.',
   ],
 ])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
   const review = await reviewWith(answers);
@@ -1269,9 +1270,10 @@ test.each<[string, Record<string, Answer>, string, string]>([
     // The gap still limits the verdict.
     recommendation: '**Recommendation:** Merge with follow-ups.',
   });
-  expect(review.next).toMatch(/^\*\*Next action:\*\* orbit: upstream evidence is /u);
-  expect(review.next).toContain(said);
-  expect(review.next?.endsWith(" Read the project's own notes.")).toBe(true);
+  expect(review.next).toBe(
+    `**Next action:** You can merge. Then read the release notes for \`orbit\` (npm): this review ${said} See Non-blocking follow-ups.`,
+  );
+  expect(review.gap).toMatch(/ Read the project's own notes\.$/u);
 });
 
 // A stated limit: this recheck may use the run's own answer (answered release lookups, rule 2).
@@ -1291,8 +1293,8 @@ test('shortened notes still decide when the comparison shows that their tag move
     [COMPARE]: comparison([{ filename: 'image.png' }]),
   });
   expect(review).toMatchObject({ outcome: 'complete', status: 'success' });
-  expect(review.next).toContain('conflict');
-  expect(review.next).toContain('only a shortened excerpt was kept.');
+  expect(review.gap).toContain("details don't match");
+  expect(review.gap).toContain('only a shortened excerpt was kept.');
 });
 
 test.each<[string, Record<string, Answer>]>([
@@ -1918,7 +1920,7 @@ test('wires the clock, model key, signal attempts, and npm inventory into resear
     }),
   );
   if (result.kind === 'handed-off')
-    expect(result.body).toEqual(expect.stringContaining('Generated: 2026-11-07T00:00:00.000Z'));
+    expect(result.body).toEqual(expect.stringContaining('Generated: 2026-11-07 00:00 UTC'));
 });
 
 test('renders a verified vulnerability as a reason not to merge instead of failing', async () => {

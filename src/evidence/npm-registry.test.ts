@@ -502,6 +502,8 @@ test.each([null, false])(
       expect.objectContaining({
         kind: 'informational',
         detail: expect.stringContaining('implicit'),
+        rationale:
+          'This review sees only the install scripts a package declares, not those npm runs on its own.',
       }),
     );
     expect(result.findings.some((f) => f.kind === 'supplyChainChange')).toBe(false);
@@ -532,6 +534,7 @@ test('changed commands under an unchanged true flag produce a finding bound to b
   expect(result.findings).toContainEqual(
     expect.objectContaining({
       kind: 'supplyChainChange',
+      rationale: 'The proposed version adds or changes an install script.',
       change: 'install_script',
       memberId: change.id,
       references: result.change.evidence.installScript.sourceIds,
@@ -572,6 +575,7 @@ test('removed commands and removed packages are observations, not proposed-risk 
       expect.objectContaining({
         kind: 'informational',
         detail: expect.stringContaining('removed'),
+        rationale: 'Removes a package or some of its declared install scripts.',
       }),
     );
   }

@@ -73,6 +73,11 @@ reviewed head SHA in machine-readable metadata.
    recommendation**. State `do_not_merge` as a hold with its concrete blocker.
    A completed review may recommend `merge` or `merge_with_followups`, subject
    to policy. Avoid approval language for an incomplete review.
+   Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 4,
+   item 7; [#670](https://github.com/andrewpucci/dependency-update-advisor/issues/670)):
+   a hold puts its recommendation and next action in one GitHub caution alert,
+   in the full comment and the digest. No other outcome has an alert. A blank
+   line after it keeps evidence completeness outside.
 3. Place a verified blocker immediately after the opening. If both a blocker
    and unresolved evidence exist, show the blocker first, then the decision
    queue. The verdict must not hide either condition.
@@ -83,24 +88,27 @@ reviewed head SHA in machine-readable metadata.
 ### 2. Give the reader a route through the evidence
 
 1. Follow the opening with only the sections that apply, in this order:
-   **Reasons not to merge**, **Decision queue**, **Decision coverage**,
-   **Package assessments**, **Non-blocking follow-ups**, **New capabilities to
-   adopt now**, and lower-priority detail. This is priority order, not package
-   or collection order.
+   **Reasons not to merge**, **Decision queue**, **What changes**, **Decision
+   coverage**, **Package assessments**, **Non-blocking follow-ups**, **New
+   capabilities to adopt now**, and lower-priority detail. This is priority
+   order, not package or collection order.
 2. Each decision-queue item names the affected package or direct-update
    group, the changed-update count, the evidence gap, and one concrete action.
    Never substitute a generic "manual review required" or "and N others" for
    unresolved decision units.
    When evidence is partial but the decision unit is assessed, name the
    affected package and its exact next action in **Non-blocking follow-ups**.
+   There a line may count transitive packages, with the full list directly
+   below ([Proposed contract](#proposed-contract), item 1).
    Amended ([Answered Release Lookup
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
    rule 7): an upstream gap that got an answer says which case it is, here and
    in the decision queue. Packages share a line only when their case is the
    same too.
-3. Summarize coverage near the top: changed updates, completed decision units,
-   and unresolved decision units. Explain when a group was assessed as one unit
-   rather than claiming each transitive member was separately researched.
+3. Summarize coverage near the top: changed updates, and how many of them were
+   assessed and are unresolved. A direct-update group counts each of its
+   updates; say that they are assessed together rather than claiming each
+   transitive member was separately researched.
 4. Keep each package or grouped decision-unit assessment compact: package and
    version change, direct or transitive role when known, evidence status,
    policy result, and a short reason with a vetted source link. Label
@@ -108,6 +116,8 @@ reviewed head SHA in machine-readable metadata.
    to infer the meaning of an uncaptioned count or status.
 5. Show only concrete **Use now** actions with their supporting context and
    upstream source. Put **Consider later** after decision-relevant material.
+   It, Package assessments, and Unchecked signals are collapsed ([progressive
+   disclosure](SPEC-comment-disclosure.md), section 1).
    Preserve **Not relevant** rationale and source in a collapsed `<details>`
    section. Avoid duplicate feature descriptions and release-note summaries.
 6. Give a copyable remediation prompt or external-research handoff only where
@@ -121,26 +131,32 @@ reviewed head SHA in machine-readable metadata.
    distinct actions or findings. Use bold only for the verdict, next action,
    and short labels within lists. Do not combine bold, italics, and decorative
    symbols on the same point; never underline non-links or use decorative
-   color, emoji, borders, or filler images.
+   color, emoji, borders, or filler images. A hold's caution alert is allowed,
+   because its icon and the word "Caution" carry the meaning without color.
 2. Make links say what they lead to, such as a package release or advisory,
    rather than repeating "source" for every link. Render only vetted URLs.
 3. Every table or count, if one is ever used, must state what it measures.
    Prefer a short sentence to a dense table in the PR timeline.
 4. If the comment approaches GitHub's size limit, keep the opening,
    blockers, every unresolved decision-queue item, coverage limits, and
-   concrete next actions. Omit lower-priority detail with an explicit note.
+   concrete next actions. Omit lower-priority detail with an explicit note
+   that names the omitted sections.
    If required decision content cannot fit, fail comment generation rather
    than publish a misleading partial recommendation.
 5. Escape Markdown structure, HTML, code fences, and links supplied by
    external evidence so a package name or model string cannot alter headings,
-   hide a warning, or add an unvetted destination.
+   hide a warning, or add an unvetted destination. A package name is written as
+   a code span, or escaped where
+   [progressive disclosure](SPEC-comment-disclosure.md), section 4, item 5 says
+   so.
 
 ### 4. Make the review's scope and age visible
 
 1. The title must identify the document as a Dependabot review and include
-   the repository and PR context. Show the generated date in UTC and a visible
-   link to the reviewed head near the opening. Retain the full SHA in the
-   managed marker or adjacent metadata for exact matching.
+   the repository and PR context. Show the generated date in UTC, to the
+   minute, and a visible link to the reviewed head near the opening. The link
+   shows a short SHA. Retain the full SHA in the managed marker for exact
+   matching.
 2. A rerun updates the same managed comment. The displayed head and date must
    change with the reviewed result. If a later run fails before it can safely
    update the comment, the older comment remains unchanged and the current
@@ -235,6 +251,36 @@ below must confirm the implemented result before any re-pin.
    member; it never substitutes a count or "and N others". Members that share
    a name are distinguished with the qualifier that Unchecked signals already
    uses (ecosystem, location, and version).
+   - Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 1;
+     approved by the maintainer on 2026-12-27,
+     [#667](https://github.com/andrewpucci/dependency-update-advisor/issues/667)):
+     a merged line names its direct and unknown-role packages and counts the
+     transitive ones. A count needs a collapsed list directly below it that
+     names every package on the line, each with its own citations. The line
+     still names a transitive package with an advisory, or with a finding whose
+     rule keeps the update below `merge`. A release inside its age window is
+     only counted. Unresolved units are never counted or collapsed.
+   - Amended (progressive disclosure, section 3,
+     [#669](https://github.com/andrewpucci/dependency-update-advisor/issues/669)):
+     when the next action is an evidence gap, it covers the same packages as
+     that gap's line and says where they are listed. A blocking gap repeats the
+     line's words; an answered one gives the instruction first and leaves its
+     status and reasons to the line. The
+     digest counts them instead and points to the step summary. These lines
+     and lists count updates, so two versions of a package count twice; the
+     evidence line counts packages by name.
+   - Amended (same section and issue): a finding that is only a publication
+     time renders in a release-age line instead. There is one line for each
+     result policy recorded: inside the window, exempt, or older than the
+     minimum. Each
+     package shows its publication date and, inside the window, when that
+     ends. An Action's date says it is the first release of that version at the
+     Action's commit. The line for releases inside says when to rerun CI, unless
+     `recentRelease` is set to `merge`. The renderer never works out a result.
+     A finding that also reports a deprecation keeps its finding line.
+   - Amended ([#667](https://github.com/andrewpucci/dependency-update-advisor/issues/667),
+     maintainer 2026-12-27): copies of one package at the same place and version
+     also get their lock file path or, for uv, their marker.
 2. **Group unresolved units only when identical.** Decision-queue units whose
    reason, recovery action, changed-update count, and complete gap set
    (each gap's category, status, and reasons) are identical, apart from
@@ -255,7 +301,10 @@ below must confirm the implemented result before any re-pin.
      survives size pressure like a coverage limit. This amends §2.1 of this
      contract and O1 requirement 3, which place it, and §3.4 of this contract
      and O1 requirement 7, which add it to the content preserved when the
-     body is too large.
+     body is too large. Amended (progressive disclosure, sections 1 and 3):
+     the line follows item 1's rule for transitive packages, and upstream
+     evidence reads "release evidence read", because "none found" suggests
+     that no release exists.
    - **Not checked:** the merged gap lines of item 1 and the queue items of
      item 2. Each states the action that the evidence coverage spec assigns
      to its reasons. A gap says to rerun CI only when that spec's action for
@@ -311,12 +360,13 @@ must satisfy the verification below.
   `timeout` does.
 - **Named mutations fail those checks:** merging records that differ in any
   rendered field or citation; dropping one member from a merged line;
-  collapsing same-named members; replacing names with a count; grouping
-  unresolved units with different actions or gaps; moving an unresolved unit's
-  gaps into Non-blocking follow-ups; merging, shortening, or dropping model
-  text; rendering a `partial` category with a finding as found only; listing
-  an unchecked package as checked; omitting a checked line under size
-  pressure; and saying to rerun CI for a `budget` gap.
+  collapsing same-named members; replacing names with a count that has no
+  full list below it; grouping unresolved units with different actions or
+  gaps; moving an unresolved unit's gaps into Non-blocking follow-ups;
+  merging, shortening, or dropping model text; rendering a `partial` category
+  with a finding as found only; listing an unchecked package as checked;
+  omitting a checked line under size pressure; and saying to rerun CI for a
+  `budget` gap.
 - **Irreducible boundary:** a fixture whose distinct required records cannot
   fit after merging still returns `size`, and W2 still reports
   `internal-failure` with reason `render-size` and the `brief`/`budget` gap.
@@ -351,15 +401,18 @@ still holds.
   `- upstream, vulnerability, and malware: checked, none found for a, b.`
   A package never appears on a line for a category it was not checked for.
   The checked-state fixture asserts this form in place of "one line per
-  category".
+  category". Amended (progressive disclosure, section 3): with upstream in the
+  set, the line reads `- upstream: release evidence read; vulnerability and
+  malware: checked, none found for a, b.`
 - **Queue gaps:** in a decision-queue item, gaps that share a status and
   reasons are one sentence that lists their categories once and states each
   distinct manual step once, for example
-  `upstream and vulnerability evidence is unavailable (budget). Not checked
-  within the review's limits; check manually: read its release notes; search
-  the GitHub Advisory Database for it.` Gaps that differ in status or reasons
-  stay separate sentences. A one-unit item names its unit only in the entry;
-  a one-unit item with several members keeps each gap's member name.
+  `upstream and vulnerability evidence is unavailable (hit a review limit).
+  Not checked within the review's limits; check manually: read its release
+  notes; search the GitHub Advisory Database for it.` Gaps that differ in
+  status or reasons stay separate sentences. A one-unit item names its unit
+  only in the entry; a one-unit item with several members keeps each gap's
+  member name.
 - **Action text:** the fixed manual-check text is reworded without dropping a
   step. Each manual reason group has a short cause: `Not checked within the
   review's limits`, `No supported source found`, or `Source could not be
@@ -370,7 +423,9 @@ still holds.
   because the line already names it.
 - **Follow-ups:** a unit with more than one model follow-up names its members
   once, with each follow-up as its own nested line in record order. Model text
-  is unchanged.
+  is unchanged. Amended (progressive disclosure, section 1): a direct-update
+  group names its direct package and lists its members below, and follow-ups
+  on transitive updates share one collapsed list.
 
 ### Compaction acceptance revision (#412)
 
@@ -759,10 +814,10 @@ Verification for this revision: `npm run lint:md`, `npm run format:check`,
 - **Ask first:** change which records are required, merge or shorten
   model-authored text, change the size limit, the managed-comment identity,
   status semantics, workflow permissions, or M1 validation.
-- **Never:** replace named members or units with a count, omit or shorten a
-  blocker, gap, or action, show an unchecked category as checked, expose a raw
-  model response or other sensitive input, or treat a comment as completed
-  publication.
+- **Never:** replace named units with a count, or named members with a count
+  that has no full list directly below it, omit or shorten a blocker, gap, or
+  action, show an unchecked category as checked, expose a raw model response
+  or other sensitive input, or treat a comment as completed publication.
 
 ### Out of scope
 

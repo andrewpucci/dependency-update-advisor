@@ -167,3 +167,7 @@ export function validPacketBytes(value: unknown): boolean {
 export function packetBytesOf(input: { packetBytes?: number }): number {
   return input.packetBytes ?? packetLimits().bytes;
 }
+
+/** True of every relationship note, including a package traced to one changed dependency that an
+ * unchanged one also brings in, or may. */
+export const RELATIONSHIP_RATIONALE = 'Not shown to come from only one direct dependency.';
