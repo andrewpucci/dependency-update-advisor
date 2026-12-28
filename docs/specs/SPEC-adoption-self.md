@@ -118,8 +118,14 @@ GitHub App token.
    ([#627](https://github.com/andrewpucci/dependency-update-advisor/pull/627)).
    The live review of #579 on the earlier pin had left one batch unassessed. A
    local no-write run on the new revision retried one rejected reply and ended
-   `complete`. No re-pin changes the caller's permissions, secrets, or trigger,
-   and only the comment permission re-pin adds to the App token's permissions.
+   `complete`. It was then re-pinned to
+   `dc0a4683a06508e287bdbd0fe61200d925729032`, the passing `main` revision that
+   merges the shorter comment
+   ([progressive disclosure](SPEC-comment-disclosure.md), PRs #674, #675, and
+   #676) and the upstream lookup order (PR #659), after local no-write runs of
+   #579 and #590 on that revision each ended `complete`. No re-pin changes the
+   caller's permissions, secrets, or trigger, and only the comment permission
+   re-pin adds to the App token's permissions.
 
 ## Commands
 
