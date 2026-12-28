@@ -1449,6 +1449,22 @@ function findingLines(r: Review): string[][] {
   );
 }
 
+/** The lines that name an assessed update and its versions. */
+function assessedUpdate(input: DecisionBriefInput, unit: DecisionUnit): string[] {
+  const versions = ({ currentVersion, proposedVersion }: Member) =>
+    `${text(currentVersion ?? 'unknown')} → ${text(proposedVersion ?? 'unknown')}`;
+  if (unit.kind === 'direct_group')
+    return [
+      `- **Direct-update group** (${unit.ecosystem}; ${plural(unit.memberCount, 'changed update')})`,
+      ...unit.members.map((member) => `  - ${packageName(member.name)}: ${versions(member)}`),
+    ];
+  const [member] = unit.members;
+  const change = input.coverage.inventory.packet.changes.find(({ id }) => id === member.id);
+  return [
+    `- **${packageName(member.name)}** (${unit.ecosystem}, ${text(change?.role ?? 'unknown')}): ${versions(member)}`,
+  ];
+}
+
 function assessmentSections({ input, units, summary }: Review): Section[] {
   const { assessedUnits } = input.coverage.counts;
   if (!assessedUnits) return [];
@@ -1457,23 +1473,7 @@ function assessmentSections({ input, units, summary }: Review): Section[] {
     const assessment = input.records[index].assessment;
     if (!assessment) continue;
     const evaluation = summary.units[index];
-    if (unit.kind === 'direct_group') {
-      lines.push(
-        `- **Direct-update group** (${unit.ecosystem}; ${plural(unit.memberCount, 'changed update')})`,
-      );
-      for (const member of unit.members)
-        lines.push(
-          `  - ${packageName(member.name)}: ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
-        );
-    } else {
-      const member = unit.members[0];
-      const role =
-        input.coverage.inventory.packet.changes.find((change) => unit.memberIds.includes(change.id))
-          ?.role ?? 'unknown';
-      lines.push(
-        `- **${packageName(member.name)}** (${unit.ecosystem}, ${text(role)}): ${text(member.currentVersion ?? 'unknown')} → ${text(member.proposedVersion ?? 'unknown')}`,
-      );
-    }
+    lines.push(...assessedUpdate(input, unit));
     const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
     const upstream = assessmentSource(unit, input);
     if (upstream && !citations.includes(upstream)) citations.push(upstream);
