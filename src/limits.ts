@@ -672,7 +672,7 @@ export const UPSTREAM_TAG_CANDIDATES = 2;
  * src/analysis/projection.test.ts pins it against the request the projection builds, so a prompt
  * or field change fails that test until this changes with it.
  */
-export const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 4_396 });
+export const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 4_456 });
 
 /**
  * Structural maxima of the fixed strings T5 writes into decision units (src/units.ts) and of
@@ -3144,7 +3144,7 @@ export const DEFINITIONS = [
     'code units',
     ['packet.textBytes'],
     (bytes) => Math.floor(bytes / 3),
-    `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,769 ÷ 3⌋ = 1,256. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,256 − 69) ÷ 2⌋ = 593 and the cut reason's finding rationale at most 658 code units and about 1,844 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,749, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`,
+    `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,768 ÷ 3⌋ = 1,256. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,256 − 69) ÷ 2⌋ = 593 and the cut reason's finding rationale at most 658 code units and about 1,844 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,744, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`,
     {
       protects:
         'Keeps the excerpt setting within the text byte cap T4 applies to every excerpt, so a configured excerpt is never refused for its bytes.',
@@ -3165,7 +3165,7 @@ export const DEFINITIONS = [
             Buffer.byteLength(JSON.stringify(FACT_SKELETON)) +
             1),
       ),
-    "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊120,615 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).",
+    "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊120,585 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).",
     {
       protects:
         'Facts per dependency come from repository scanning; an unbounded count multiplies the context bytes and the excerpt checks.',
@@ -6142,7 +6142,7 @@ export const DEFINITIONS = [
       checked: '2026-11-27',
       platformValue: 262_144,
       margin:
-        "none: Mistral Large 3 (mistral-large-2512) documents a 256K context, read as 262,144 tokens (256 × 1,024). If 256K means 256,000, limit:analysis.requestBytes drops by 6,144 to 239,611, limit:analysis.unitBytes, limit:packet.contextBytes and limit:context.maxSourceContextBytes to 117,543, and limit:packet.textBytes and limit:analysis.sourceBytes to 3,673; a request between those caps could then be refused by Mistral with a 400. This is the smaller window `mistral-large-latest` can resolve to until its retirement on 2027-04-30 (Mistral Large 4 documents 1M). Mistral does not document what the alias names, so the smaller window is the one that holds for both. The template tokens beside it, limit:analysis.model.templateTokens, are read from the Hugging Face chat template of the open weights, not from Mistral's API; whether response_format json_object adds prompt tokens on Mistral's side is not covered. A consumer that configures a model with a smaller window gets a 400 at a request near the cap; a run-time read of the model's max_context_length is not implemented (L11, Q13(a), #383).",
+        "none: Mistral Large 3 (mistral-large-2512) documents a 256K context, read as 262,144 tokens (256 × 1,024). If 256K means 256,000, limit:analysis.requestBytes drops by 6,144 to 239,611, limit:analysis.unitBytes, limit:packet.contextBytes and limit:context.maxSourceContextBytes to 117,513, and limit:packet.textBytes and limit:analysis.sourceBytes to 3,672; a request between those caps could then be refused by Mistral with a 400. This is the smaller window `mistral-large-latest` can resolve to until its retirement on 2027-04-30 (Mistral Large 4 documents 1M). Mistral does not document what the alias names, so the smaller window is the one that holds for both. The template tokens beside it, limit:analysis.model.templateTokens, are read from the Hugging Face chat template of the open weights, not from Mistral's API; whether response_format json_object adds prompt tokens on Mistral's side is not covered. A consumer that configures a model with a smaller window gets a 400 at a request near the cap; a run-time read of the model's max_context_length is not implemented (L11, Q13(a), #383).",
     },
     effect: 'Not enforced: limit:analysis.requestBytes derives from it.',
     test: 'src/limits.test.ts > the analysis request and unit caps derive from the context window',

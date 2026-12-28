@@ -450,33 +450,33 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   const pinned = [
     [
       [a, b, c],
-      'e869e7a6dd996dfb5840bf4dd3f178eda5a3c14d6134f658e47968f3d8761ee5',
-      55_506,
-      '2fffdb9cada446f8017b9d9221a95778960cd23f16afa4f60745c81a2fe1f13b',
+      '64be4e41ad32652b5c6984f9e8d883bf3c0a0ac8cba4913ea13e23b3d0b0c7b0',
+      55_566,
+      '3e8a32f7711bccf02906cd2c5dbd9f51acfe95e25a3900b08300b91f1e35ce5e',
     ],
     [
       [a],
-      '6703e9d57308b7018798b33e6e23d5b41b2c1c0901dada85274bd3118c24fa60',
-      16_619,
-      '5c7dc695225f4614c9fc36d200321350367233ddb11ac41ca0b97953faa924ad',
+      'cc27cd0c84abbc19a37cd83f437e00db5f13e75fbb931c3dede0d649e82cdffe',
+      16_679,
+      '32097d6b32ce85731b8999d2da09144c207c0adeab55baa464fb2c37c05c60ce',
     ],
     [
       [b],
-      '953a0c1548316bba95bfd909c4b98d4c52909704914f040049d6b76964524004',
-      35_471,
-      '484cdcc56e3a4a6115af7eed19e736a8ba4c56572a10b55848cb1a931b43a2f7',
+      '23e3d009078ba1074225d7b26c4dad50df9074e8be79b86104d7ede810110107',
+      35_531,
+      'b94f182dc5bb8a5a2839c3de852b0d61ad871d1e0e4ae2f14579afce2748e5b2',
     ],
     [
       [c],
-      'b747c11c2bbb4e1972ebfa0f45b50a1782312ac3bbc65ece05c91faa25af4276',
-      16_324,
-      '51a07f5ff590a6bec3f32eee1b08dec44e040cb2a88470e30a3375a95978b4c6',
+      'bb3f9a9c2afa9b67bf49b23be55b348753f47151c79b63e82747fd15f992996d',
+      16_384,
+      '710045eea875ea2265bf0039d1d8cecb6530ba78a5d50bf7a63782946f87520b',
     ],
     [
       [a, c],
-      '88027daec66915f9d3020046a69408e97c1aa23fc2dacd79092a2d14a32be8e1',
-      26_442,
-      '233e5163d501e9fa84bbecad018b24821849130a901b3f541516192148e1f535',
+      '103005a7baeac3e8d6ac92a1f896c1b98a238fbee19f5d1df7ca99710e9cce95',
+      26_502,
+      'e9d3c1be7b0150d19e3961e02124a7c7f3c40a444bcaae35c8acacbf461a2edf',
     ],
   ] as const;
   expect(input.unitIds).toHaveLength(3);

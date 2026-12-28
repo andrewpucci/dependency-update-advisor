@@ -321,15 +321,16 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
     > Only merge_with_followups has followups. It requires at least one, unless
     > incompleteEvidence is the only rule setting the unit's
     > merge_with_followups ceiling; then followups may be empty. In prose, name
-    > packages, never aliases. Do not restate a supplied evidence gap or ask for
-    > it to be completed; the comment reports it. Do not ask for a check whose
-    > result is supplied. A releaseAges result of passed or exempt needs no
-    > followup; for inside, give the time the window ends and ask for a re-run
+    > packages, never aliases. Do not use a followup to restate a supplied
+    > evidence gap or ask for it to be completed; the comment reports it. Do
+    > not ask for a check whose result is supplied. A releaseAges result of
+    > passed or exempt needs no followup; for inside, when the verdict is
+    > merge_with_followups, give the time the window ends and ask for a re-run
     > then. Do not make a non-blocking followup a condition of merging. Give an
     > action the maintainer can take in the repository or upstream.
 
     A reply that breaks a prose rule is still valid; validation doesn't check
-    prose. The rules add 560 bytes to the fixed request, and the limits that
+    prose. The rules add 620 bytes to the fixed request, and the limits that
     derive from it follow their formulas.
 
 ## Provider-Neutral Assessment Contract

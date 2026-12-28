@@ -216,7 +216,7 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
 1. **Prompt.** The fixed system message gains this paragraph, word for word:
 
    ```text
-   In prose, name packages, never aliases. Do not restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream.
+   In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream.
    ```
 
    It replaces "Only merge_with_followups has followups and it requires at least
@@ -229,12 +229,18 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    A version inside the window still gets the follow-up that C3 rule 5 requires,
    so a unit held only by `recentRelease` has a follow-up it can give.
 
-   These edits add 560 bytes to the fixed request. By the register's formulas,
+   These edits add 620 bytes to the fixed request. By the register's formulas,
    `limit:packet.excerptCodeUnitsMax`, the most a consumer can set for
    `limits.coverage.excerptCodeUnits`, falls by three code units. A config
    within three of today's maximum would be refused. No default changes.
    Lowering that maximum is an Ask first change, which the maintainer approved
    on 2026-12-27.
+
+   The maintainer narrowed two sentences the same day, after the review of the
+   first wording. A hold that a coverage gap causes needs remediation steps, so
+   the gap sentence covers followups only. A relaxed `recentRelease` leaves a
+   `merge` verdict, which can't have a followup, so the re-run sentence names
+   the verdict it applies to.
 
 2. **Alias resolution.** After a reply passes validation, a whole-token unit or
    member alias from that batch's snapshot is replaced in prose with its package

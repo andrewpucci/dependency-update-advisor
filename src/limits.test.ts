@@ -518,7 +518,7 @@ test('moved limits that mirror a packet bound are derived from it', () => {
 
 test('the prompt rules move the fixed request and the limits derived from it', () => {
   // SPEC-mistral-transport, Reference Category Revision (#413), decision 3, added 262 bytes to the
-  // system prompt, and SPEC-comment-disclosure, section 5, item 1 (#663) added 560. These are every
+  // system prompt, and SPEC-comment-disclosure, section 5, item 1 (#663) added 620. These are every
   // register value that moves with it.
   expect({
     fixedRequestBytes: limit('analysis.fixedRequestBytes'),
@@ -529,12 +529,12 @@ test('the prompt rules move the fixed request and the limits derived from it', (
     sourceBytes: limit('analysis.sourceBytes'),
     excerptCodeUnitsMax: limit('packet.excerptCodeUnitsMax'),
   }).toEqual({
-    fixedRequestBytes: 4_524,
-    unitBytes: 120_615,
-    contextBytes: 120_615,
-    maxSourceContextBytes: 120_615,
-    textBytes: 3_769,
-    sourceBytes: 3_769,
+    fixedRequestBytes: 4_584,
+    unitBytes: 120_585,
+    contextBytes: 120_585,
+    maxSourceContextBytes: 120_585,
+    textBytes: 3_768,
+    sourceBytes: 3_768,
     excerptCodeUnitsMax: 1_256,
   });
 });
@@ -546,9 +546,9 @@ test('derived packet bounds keep their formulas and the values the analysis caps
       'packet.textBytes',
       ['analysis.unitBytes', 'packet.listEntries'],
       Math.floor(limit('analysis.unitBytes') / limit('packet.listEntries')),
-      3_769,
+      3_768,
     ],
-    ['packet.contextBytes', ['analysis.unitBytes'], limit('analysis.unitBytes'), 120_615],
+    ['packet.contextBytes', ['analysis.unitBytes'], limit('analysis.unitBytes'), 120_585],
   ];
   for (const [id, inputs, expected, previous] of cases) {
     const { basis } = limitEntry(id);
