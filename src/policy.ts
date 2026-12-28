@@ -104,6 +104,17 @@ export type RuleTrace = Readonly<{
   /** UTC epoch milliseconds at which the release-age window ends. */
   recheckAt?: number;
 }>;
+/** How one proposed version's publication time compares with the release-age window. */
+export type ReleaseAge = Readonly<{
+  memberId: string;
+  findingId: string;
+  /** UTC epoch milliseconds. */
+  publishedAt: number;
+  /** UTC epoch milliseconds. The window excludes this instant. */
+  windowEndsAt: number;
+  /** `exempt`: inside the window, but the version resolves a verified advisory. */
+  result: 'passed' | 'inside' | 'exempt';
+}>;
 export type EvaluatedUnit = PolicyUnit &
   Readonly<{
     rules: readonly RuleTrace[];
@@ -115,6 +126,8 @@ export type EvaluatedUnit = PolicyUnit &
       findingId: string;
       advisoryIds: readonly string[];
     }>[];
+    /** One entry per release finding with a verified publication time, whether or not a rule applied. */
+    releaseAges: readonly ReleaseAge[];
     defaultCeiling: Verdict;
     effectiveCeiling: Verdict;
   }>;
@@ -206,6 +219,7 @@ function evaluateUnit(
   const rules: RuleTrace[] = [];
   const { gaps, uncheckedSignals } = evidenceGaps(unit);
   const releaseExemptions: EvaluatedUnit['releaseExemptions'][number][] = [];
+  const releaseAges: ReleaseAge[] = [];
   function apply(
     rule: RuleTrace['rule'],
     identity: Pick<RuleTrace, 'findingId' | 'sourceId' | 'recheckAt'>,
@@ -234,20 +248,26 @@ function evaluateUnit(
         advisory.memberId === finding.memberId &&
         advisory.applicability === 'resolved_by_proposed',
     );
-    const recheckAt =
-      finding.publishedAt === undefined
-        ? undefined
-        : finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
-    // Only a release inside the window can be exempted from recentRelease.
-    if (recheckAt !== undefined && evaluatedAt < recheckAt) {
-      if (fixes.length)
+    if (finding.publishedAt !== undefined) {
+      const windowEndsAt = finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
+      // Only a release inside the window can be exempted from recentRelease.
+      const inside = fixes.length ? 'exempt' : 'inside';
+      const result = evaluatedAt < windowEndsAt ? inside : 'passed';
+      releaseAges.push({
+        memberId: finding.memberId,
+        findingId: finding.id,
+        publishedAt: finding.publishedAt,
+        windowEndsAt,
+        result,
+      });
+      if (result === 'exempt')
         releaseExemptions.push({
           unitId: unit.id,
           memberId: finding.memberId,
           findingId: finding.id,
           advisoryIds: fixes.map((advisory) => advisory.id),
         });
-      else apply('recentRelease', { ...identity, recheckAt });
+      if (result === 'inside') apply('recentRelease', { ...identity, recheckAt: windowEndsAt });
     }
     if (finding.deprecated) apply('deprecatedRelease', identity);
   }
@@ -294,6 +314,7 @@ function evaluateUnit(
     gaps,
     uncheckedSignals,
     releaseExemptions,
+    releaseAges,
     defaultCeiling: strictest(rules.map((trace) => trace.defaultVerdict)),
     effectiveCeiling: strictest(rules.map((trace) => trace.effectiveVerdict)),
   };

@@ -322,9 +322,33 @@ function wireChange(change: Packet['changes'][number], alias: string, maps: Alia
     to: wireSide(change.to, maps),
   };
 }
-function wireFinding(finding: Finding, alias: string, maps: Aliases) {
+/**
+ * The window's end as text, since the model repeats it to the maintainer. The longest configurable
+ * window can end past the last time a Date holds, and then there is no end to give.
+ */
+function windowEnd(milliseconds: number): { windowEndsAt?: string } {
+  const end = new Date(milliseconds);
+  return Number.isFinite(end.getTime()) ? { windowEndsAt: end.toISOString() } : {};
+}
+/** Findings whose steps only ask to check a release-age window that policy has already settled. */
+function settledReleases({ policy, selected }: ReturnType<typeof preparedInput>): Set<string> {
+  const deprecated = new Set(
+    selected
+      .flatMap((unit) => unit.findings)
+      .filter((finding) => finding.kind === 'releaseMetadata' && finding.deprecated)
+      .map((finding) => finding.id),
+  );
+  return new Set(
+    policy.units
+      .flatMap((unit) => unit.releaseAges)
+      .filter((age) => age.result !== 'inside' && !deprecated.has(age.findingId))
+      .map((age) => age.findingId),
+  );
+}
+function wireFinding(finding: Finding, alias: string, maps: Aliases, settled: Set<string>) {
   return {
     ...finding,
+    ...(settled.has(finding.id) ? { remediation: [], validation: [] } : {}),
     id: alias,
     memberId: aliasFor(maps.members, finding.memberId),
     references: ids(maps.sources, finding.references),
@@ -447,6 +471,12 @@ function wireUnit(
         findingId: aliasFor(maps.findings, entry.findingId),
         advisoryIds: entry.advisoryIds.map((id) => aliasFor(maps.findings, id)),
       })),
+      releaseAges: evaluated.releaseAges.map((entry) => ({
+        memberId: aliasFor(maps.members, entry.memberId),
+        findingId: aliasFor(maps.findings, entry.findingId),
+        result: entry.result,
+        ...(entry.result === 'inside' ? windowEnd(entry.windowEndsAt) : {}),
+      })),
     },
   };
 }
@@ -457,7 +487,10 @@ function wireProjection(input: ReturnType<typeof preparedInput>, maps: Aliases) 
     id: entry.alias,
     memberId: aliasFor(maps.members, entry.value.memberId),
   }));
-  const findings = maps.findings.map((entry) => wireFinding(entry.value, entry.alias, maps));
+  const settled = settledReleases(input);
+  const findings = maps.findings.map((entry) =>
+    wireFinding(entry.value, entry.alias, maps, settled),
+  );
   const dependencies = maps.members.map((member) => {
     const dependency = input.inventory.packet.context.dependencies.find(
       (entry) => entry.id === member.id,

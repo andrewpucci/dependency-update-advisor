@@ -28353,6 +28353,7 @@ function evaluateUnit(input, policy, evaluatedAt) {
 	const rules = [];
 	const { gaps, uncheckedSignals } = evidenceGaps(unit);
 	const releaseExemptions = [];
+	const releaseAges = [];
 	function apply(rule, identity) {
 		const fixed = rule === "maliciousPackage";
 		const defaultVerdict = fixed ? "do_not_merge" : DEFAULT_VERDICTS[rule];
@@ -28371,17 +28372,26 @@ function evaluateUnit(input, policy, evaluatedAt) {
 	function applyReleaseMetadata(finding) {
 		const identity = { findingId: finding.id };
 		const fixes = unit.findings.filter((advisory) => advisory.kind === "vulnerability" && advisory.memberId === finding.memberId && advisory.applicability === "resolved_by_proposed");
-		const recheckAt = finding.publishedAt === void 0 ? void 0 : finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
-		if (recheckAt !== void 0 && evaluatedAt < recheckAt) {
-			if (fixes.length) releaseExemptions.push({
+		if (finding.publishedAt !== void 0) {
+			const windowEndsAt = finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
+			const inside = fixes.length ? "exempt" : "inside";
+			const result = evaluatedAt < windowEndsAt ? inside : "passed";
+			releaseAges.push({
+				memberId: finding.memberId,
+				findingId: finding.id,
+				publishedAt: finding.publishedAt,
+				windowEndsAt,
+				result
+			});
+			if (result === "exempt") releaseExemptions.push({
 				unitId: unit.id,
 				memberId: finding.memberId,
 				findingId: finding.id,
 				advisoryIds: fixes.map((advisory) => advisory.id)
 			});
-			else apply("recentRelease", {
+			if (result === "inside") apply("recentRelease", {
 				...identity,
-				recheckAt
+				recheckAt: windowEndsAt
 			});
 		}
 		if (finding.deprecated) apply("deprecatedRelease", identity);
@@ -28419,6 +28429,7 @@ function evaluateUnit(input, policy, evaluatedAt) {
 		gaps,
 		uncheckedSignals,
 		releaseExemptions,
+		releaseAges,
 		defaultCeiling: strictest(rules.map((trace) => trace.defaultVerdict)),
 		effectiveCeiling: strictest(rules.map((trace) => trace.effectiveVerdict))
 	};
@@ -29044,9 +29055,26 @@ function wireChange(change, alias, maps) {
 		to: wireSide(change.to, maps)
 	};
 }
-function wireFinding(finding, alias, maps) {
+/**
+* The window's end as text, since the model repeats it to the maintainer. The longest configurable
+* window can end past the last time a Date holds, and then there is no end to give.
+*/
+function windowEnd(milliseconds) {
+	const end = new Date(milliseconds);
+	return Number.isFinite(end.getTime()) ? { windowEndsAt: end.toISOString() } : {};
+}
+/** Findings whose steps only ask to check a release-age window that policy has already settled. */
+function settledReleases({ policy, selected }) {
+	const deprecated = new Set(selected.flatMap((unit) => unit.findings).filter((finding) => finding.kind === "releaseMetadata" && finding.deprecated).map((finding) => finding.id));
+	return new Set(policy.units.flatMap((unit) => unit.releaseAges).filter((age) => age.result !== "inside" && !deprecated.has(age.findingId)).map((age) => age.findingId));
+}
+function wireFinding(finding, alias, maps, settled) {
 	return {
 		...finding,
+		...settled.has(finding.id) ? {
+			remediation: [],
+			validation: []
+		} : {},
 		id: alias,
 		memberId: aliasFor(maps.members, finding.memberId),
 		references: ids(maps.sources, finding.references)
@@ -29150,6 +29178,12 @@ function wireUnit(input, maps, unit, alias) {
 				memberId: aliasFor(maps.members, entry.memberId),
 				findingId: aliasFor(maps.findings, entry.findingId),
 				advisoryIds: entry.advisoryIds.map((id) => aliasFor(maps.findings, id))
+			})),
+			releaseAges: evaluated.releaseAges.map((entry) => ({
+				memberId: aliasFor(maps.members, entry.memberId),
+				findingId: aliasFor(maps.findings, entry.findingId),
+				result: entry.result,
+				...entry.result === "inside" ? windowEnd(entry.windowEndsAt) : {}
 			}))
 		}
 	};
@@ -29161,7 +29195,8 @@ function wireProjection(input, maps) {
 		id: entry.alias,
 		memberId: aliasFor(maps.members, entry.value.memberId)
 	}));
-	const findings = maps.findings.map((entry) => wireFinding(entry.value, entry.alias, maps));
+	const settled = settledReleases(input);
+	const findings = maps.findings.map((entry) => wireFinding(entry.value, entry.alias, maps, settled));
 	const dependencies = maps.members.map((member) => {
 		const dependency = input.inventory.packet.context.dependencies.find((entry) => entry.id === member.id);
 		return {

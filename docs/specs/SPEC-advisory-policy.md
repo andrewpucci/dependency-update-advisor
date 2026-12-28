@@ -229,6 +229,12 @@ first finding for a package or decision unit.
    is an unchecked signal. The follow-up names the earliest time the window
    ends and asks for a re-run then. This complements, and does not read,
    Dependabot `cooldown`, which uses the same day unit.
+   Every proposed version with a verified publish time also gets one recorded
+   release-age result, whether or not the rule applies: `passed` at or after the
+   window's end, `inside` before it, or `exempt` before it with the exemption
+   above. The result holds the publish time and the window's end, so no consumer
+   recalculates either. It changes no rule, verdict, or exemption
+   ([progressive disclosure](SPEC-comment-disclosure.md), section 3, item 4).
 6. `deprecatedRelease` covers an npm version with a `deprecated` message, a
    PyPI release marked yanked, and an equivalent verified registry marker in
    other supported ecosystems. Unavailable registry metadata is an unchecked

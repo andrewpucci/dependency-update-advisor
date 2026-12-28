@@ -209,7 +209,12 @@ active until adoption, parity, and cutover gates pass.
 - [C3](SPEC-advisory-policy.md) supplies `evaluateUnitPolicy`, which M1 calls
   itself with the same inventory, trusted config, and the caller's fixed
   evaluation time. Its findings, rule traces, coverage gaps, optional unchecked
-  signals, exemptions, default ceiling, and effective ceiling remain authoritative.
+  signals, exemptions, release-age results, default ceiling, and effective
+  ceiling remain authoritative. The projection sends each release-age result,
+  with the window's end as a UTC timestamp when the version is inside it and a
+  timestamp can hold that end. A
+  publication-time finding's remediation and validation steps are sent only when
+  its version is inside the window or it also reports a deprecation.
 - [C2](SPEC-source-context.md) and T4 supply trusted-context provenance and
   already eligible source facts. M1 must preserve disabled/unavailable/partial
   states and may not recover rejected lines from raw files or auxiliary data.
