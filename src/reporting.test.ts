@@ -2092,6 +2092,19 @@ test('a direct or unknown role is visible, and a section without transitive chan
   expect(whatChanges(unknown).visible).toContain('- `child-0`: 1.0.0 → 2.0.0');
   expect(whatChanges(unknown).collapsed).toEqual(['- `child-1`: 1.0.0 → 2.0.0']);
 
+  const { packet } = await followupShape({ members: 1 });
+  const countAs = (role: string) =>
+    whatChanges(
+      changeLines({
+        ...packet,
+        changes: packet.changes.map((change) => ({ ...change, role })),
+      } as typeof packet).join('\n'),
+    ).count;
+  const total = packet.changes.length;
+  expect(countAs('transitive')).toBe(`${total} transitive updates.`);
+  expect(countAs('direct')).toBe(`${total} direct updates.`);
+  expect(countAs('unknown')).toBe(`${total} updates: ${total} of unknown role.`);
+
   const { PR_590_SHAPE } = await shapes();
   const { body } = await renderLargeInventory(PR_590_SHAPE);
   expect(whatChanges(body)).toEqual({
@@ -3445,7 +3458,7 @@ const ANSWERED_TEXT = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes for the proposed version.',
 };
 type AnsweredName = keyof typeof ANSWERED_TEXT;
 const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
@@ -4044,7 +4057,13 @@ test('a next action from a follow-up names its package, or counts it in the dige
     .find((item) => item.includes(': Read the notes. '))!;
   const names = line.slice('- '.length, line.indexOf(': Read'));
   expect(headerOf(direct.body, '**Next action:** ')).toBe(
-    `**Next action:** ${names}: Read the notes.`,
+    `**Next action:** ${names}: Read the notes. Listed under Non-blocking follow-ups.`,
+  );
+  // Nothing is counted for one direct update, so nothing needs pointing to.
+  const alone = renderDecisionBrief(only(({ members }) => members[0].name === 'pydirect-0'));
+  if (!alone.ok) throw new Error(alone.category);
+  expect(headerOf(alone.body, '**Next action:** ')).toMatch(
+    /^\*\*Next action:\*\* `pydirect-0`: Look at pydirect-0 [^ ]*\.$/u,
   );
   const digest = withFollowups(group, [
     'Read the notes.',
@@ -4104,6 +4123,9 @@ test('a hold opens with one caution alert, and the evidence line stays outside i
   const { body, render } = await followupShape({ mode: 'malware' });
   const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
   expect(digest.body).toContain('## Decision digest');
+  // The model's blocker explains the finding's hold, so the two are one reason.
+  expect(render.records.flatMap((record) => record.assessment?.blockers ?? [])).toHaveLength(1);
+  expect(digest.body.match(/[1-9]\d* blockers?/gu)).toEqual(['1 blocker']);
   const unresolved = await followupShape({ mode: 'malware', unresolved: 1 });
   expect(unresolved.body).toContain('## Decision queue');
   for (const [held, subject] of [
@@ -4141,6 +4163,72 @@ test("a hold's next action says how many more reasons the section lists", async 
   const name = /^- (`child-\d`):/u.exec(reasons(held.body)[0])![1];
   expect(alertOf(held.body)[3]).toContain(
     `> **Next action:** ${name}: Select another version. 2 more reasons are under Reasons not to merge. `,
+  );
+});
+
+test('a hold counts reasons from findings and from the model, and names the package of the first', async () => {
+  const { render } = await followupShape({ mode: 'malware' });
+  const held = structuredClone(render);
+  const { units } = held.coverage.inventory;
+  const rules = held.coverage.policyProvenance.assessments.units;
+  const at = (name: string) =>
+    units.findIndex(({ members }) => members.some((member) => member.name === name));
+  const template = rules.flatMap((unit) => unit.rules).find(({ findingId }) => findingId)!;
+  const [blocker] = held.records.flatMap((record) => record.assessment?.blockers ?? []);
+  for (const unit of rules)
+    Object.assign(unit, {
+      rules: unit.rules.filter((rule) => rule.effectiveVerdict !== 'do_not_merge'),
+    });
+  for (const { assessment } of held.records)
+    if (assessment) Object.assign(assessment, { blockers: [] });
+  // A finding holds a group's second package, and only the model explains the other hold.
+  const group = units[at('carrier')];
+  const carrier = group.members.find(({ name }) => name === 'carrier')!;
+  expect(group.members[0]).not.toBe(carrier);
+  const finding = group.findings.find(({ memberId }) => memberId === carrier.id)!;
+  for (const { findings } of [group, held.coverage.inventory.packet, rules[at('carrier')]])
+    Object.assign(
+      findings.find(({ id }) => id === finding.id)!,
+      {
+        remediation: ['Wait for a fix'],
+      },
+    );
+  Object.assign(rules[at('carrier')], {
+    rules: [
+      ...rules[at('carrier')].rules,
+      { ...template, findingId: finding.id, effectiveVerdict: 'do_not_merge' },
+    ],
+  });
+  const other = at('child-1');
+  const sourceId = units[other].evidenceLinks[0].id;
+  Object.assign(rules[other], {
+    rules: [
+      ...rules[other].rules,
+      { rule: 'incompleteEvidence', sourceId, effectiveVerdict: 'do_not_merge' },
+    ],
+  });
+  Object.assign(held.records[other].assessment!, {
+    blockers: [
+      {
+        ...blocker,
+        evidence: [],
+        holdId: JSON.stringify([units[other].id, 'incompleteEvidence', null, sourceId]),
+      },
+    ],
+  });
+  const { body } = withFollowups(held, ['Look again.']);
+  const reasons = body
+    .split('## Reasons not to merge\n')[1]
+    .split('\n## ')[0]
+    .match(/^- .*$/gmu)!;
+  expect(reasons).toHaveLength(2);
+  // The added period keeps the action apart from the count.
+  expect(alertOf(body)[3]).toMatch(
+    /^> \*\*Next action:\*\* `carrier`(?: \([^)]*\))?: Wait for a fix\. 1 more reason is under Reasons not to merge\.$/u,
+  );
+  const digest = withFollowups(held, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
+  expect(alertOf(digest.body)[3]).toBe(
+    '> **Next action:** 2 reasons listed in the step summary: Wait for a fix',
   );
 });
 

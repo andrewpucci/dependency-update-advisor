@@ -340,7 +340,7 @@ test('sharing with an unchanged direct parent stays attributable without blockin
     expect.objectContaining({
       kind: 'informational',
       detail: expect.stringContaining('unchanged direct'),
-      rationale: 'Not traced to a single direct dependency.',
+      rationale: 'Not shown to come from only one direct dependency.',
     }),
   );
 });
@@ -1393,6 +1393,10 @@ test.each([
   const group = multiUnits(graph).find((u) => u.kind === 'direct_group')!;
   expect(group.memberIds).toContain(idOf(graph, 'child'));
   expect(detailsFor(graph, 'child')).toContain('unknown whether an unchanged direct dependency');
+  // The package was traced to a changed one, so the comment can't say it wasn't.
+  expect(new Set(graph.findings.map(({ rationale }) => rationale))).toEqual(
+    new Set(['Not shown to come from only one direct dependency.']),
+  );
   expect(detailsFor(graph, 'child')).not.toContain('also reachable');
 });
 

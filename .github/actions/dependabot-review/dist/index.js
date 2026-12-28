@@ -16283,8 +16283,9 @@ function validPacketBytes(value) {
 function packetBytesOf(input) {
 	return input.packetBytes ?? packetLimits().bytes;
 }
-/** True of every relationship note, whether the package was grouped (`shared`) or left alone. */
-const RELATIONSHIP_RATIONALE = "Not traced to a single direct dependency.";
+/** True of every relationship note, including a package traced to one changed dependency that an
+* unchanged one also brings in, or may. */
+const RELATIONSHIP_RATIONALE = "Not shown to come from only one direct dependency.";
 
 // src/evidence/bounded-request.ts
 function boundedLimits(value) {
@@ -31546,6 +31547,10 @@ function packageName(name) {
 function lineStart(value) {
 	return value.trimStart().replace(/^[-+]/u, "\\$&").replace(/^(\d+)\./u, "$1\\.");
 }
+/** Source and model text may have no final period, so add one before a sentence that follows. */
+function endSentence(value) {
+	return /[.!?]$/u.test(value) ? value : `${value}.`;
+}
 function plural(count, label) {
 	return `${count} ${label}${count === 1 ? "" : "s"}`;
 }
@@ -31696,7 +31701,7 @@ const ANSWERED_CASES = {
 	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
 	limited: "The comparison with the old version could be read only in part.",
 	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-	none: "This review checked the source repository under the usual version tags and found no release notes."
+	none: "This review checked the source repository under the usual version tags and found no release notes for the proposed version."
 };
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -31940,7 +31945,7 @@ function digestEntries(r) {
 		const record = r.input.records[index];
 		const evaluation = r.summary.units[index];
 		const findingHolds = r.holds.filter((hold) => hold.unit === evaluation).length;
-		const modelHolds = r.modelHolds.filter((hold) => hold.unit === unit && !hold.rule?.findingId).length;
+		const modelHolds = ownModelHolds(r).filter((hold) => hold.unit === unit).length;
 		const gaps = record.assessment ? evaluation.gaps.length : 0;
 		return {
 			unresolved: record.state.state !== "assessed",
@@ -32009,7 +32014,7 @@ function holdAction(r, opening) {
 	if (opening === "digest") return `${plural(reasons, "reason")} listed in the step summary: ${text(action)}`;
 	const more = reasons - 1;
 	const others = more ? ` ${plural(more, "more reason")} ${more === 1 ? "is" : "are"} under Reasons not to merge.` : "";
-	return `${displayName(r, member)}: ${text(action)}${others}`;
+	return `${displayName(r, member)}: ${more ? endSentence(text(action)) : text(action)}${others}`;
 }
 function nextAction(r, opening, firstUnresolved) {
 	const { input, evidence } = r;
@@ -32034,7 +32039,11 @@ function nextAction(r, opening, firstUnresolved) {
 /** The first follow-up as the next action. The digest counts its packages, as it does for a gap. */
 function followupAction(r, entry, opening) {
 	const { members } = entry.unit;
-	return `${opening === "digest" ? `${plural(members.length, "update")} listed in the step summary` : isHidden(r, entry) ? allNames(r, members) : packageList(r, members).names}: ${text(entry.followups[0].description)}`;
+	const action = text(entry.followups[0].description);
+	if (opening === "digest") return `${plural(members.length, "update")} listed in the step summary: ${action}`;
+	if (isHidden(r, entry)) return `${allNames(r, members)}: ${action}`;
+	const { names } = packageList(r, members);
+	return members.some((member) => isTransitive(r, member)) ? `${names}: ${endSentence(action)} Listed under Non-blocking follow-ups.` : `${names}: ${action}`;
 }
 /**
 * The action for every package that shares the selected gap, which is always its group's first. The

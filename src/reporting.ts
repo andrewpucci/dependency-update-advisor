@@ -96,6 +96,11 @@ function lineStart(value: string): string {
     .replace(/^(\d+)\./u, '$1\\.');
 }
 
+/** Source and model text may have no final period, so add one before a sentence that follows. */
+function endSentence(value: string): string {
+  return /[.!?]$/u.test(value) ? value : `${value}.`;
+}
+
 function plural(count: number, label: string): string {
   return `${count} ${label}${count === 1 ? '' : 's'}`;
 }
@@ -276,7 +281,7 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes for the proposed version.',
 };
 
 /**
@@ -638,8 +643,10 @@ function digestLines(entries: readonly DigestEntry[]): string[] {
   ];
 }
 
-/** A lower-priority section, which goes when the comment is too long; `name` is its heading. */
-/** `omitted` is what the omission notice calls the section, when its name says too little. */
+/**
+ * A lower-priority section, which goes when the comment is too long. `name` is its heading;
+ * `omitted` is what the omission notice calls it, when the name says too little.
+ */
 type Section = Readonly<{ name: string; lines: readonly string[]; omitted?: string }>;
 
 /**
@@ -688,9 +695,7 @@ function digestEntries(r: Review): DigestEntry[] {
     const record = r.input.records[index];
     const evaluation = r.summary.units[index];
     const findingHolds = r.holds.filter((hold) => hold.unit === evaluation).length;
-    const modelHolds = r.modelHolds.filter(
-      (hold) => hold.unit === unit && !hold.rule?.findingId,
-    ).length;
+    const modelHolds = ownModelHolds(r).filter((hold) => hold.unit === unit).length;
     const gaps = record.assessment ? evaluation.gaps.length : 0;
     return {
       unresolved: record.state.state !== 'assessed',
@@ -823,7 +828,7 @@ function holdAction(r: Review, opening: Opening): string {
   const others = more
     ? ` ${plural(more, 'more reason')} ${more === 1 ? 'is' : 'are'} under Reasons not to merge.`
     : '';
-  return `${displayName(r, member)}: ${text(action)}${others}`;
+  return `${displayName(r, member)}: ${more ? endSentence(text(action)) : text(action)}${others}`;
 }
 
 function nextAction(r: Review, opening: Opening, firstUnresolved?: UnitRecord): string {
@@ -853,13 +858,14 @@ function nextAction(r: Review, opening: Opening, firstUnresolved?: UnitRecord): 
 /** The first follow-up as the next action. The digest counts its packages, as it does for a gap. */
 function followupAction(r: Review, entry: UnitFollowups, opening: Opening): string {
   const { members } = entry.unit;
-  const names =
-    opening === 'digest'
-      ? `${plural(members.length, 'update')} listed in the step summary`
-      : isHidden(r, entry)
-        ? allNames(r, members)
-        : packageList(r, members).names;
-  return `${names}: ${text(entry.followups[0].description)}`;
+  const action = text(entry.followups[0].description);
+  if (opening === 'digest')
+    return `${plural(members.length, 'update')} listed in the step summary: ${action}`;
+  if (isHidden(r, entry)) return `${allNames(r, members)}: ${action}`;
+  const { names } = packageList(r, members);
+  return members.some((member) => isTransitive(r, member))
+    ? `${names}: ${endSentence(action)} Listed under Non-blocking follow-ups.`
+    : `${names}: ${action}`;
 }
 
 /**

@@ -323,7 +323,7 @@ test('unchanged direct sharers are explained without preventing the supported gr
   ).toBe(true);
   // The npm collector writes the same sentence, so the comment lists both ecosystems together.
   expect(new Set(r.findings.map((f) => f.rationale))).toEqual(
-    new Set(['Not traced to a single direct dependency.']),
+    new Set(['Not shown to come from only one direct dependency.']),
   );
 });
 test('a dependency optional-table path is preserved as reachability without a grouping proof', async () => {

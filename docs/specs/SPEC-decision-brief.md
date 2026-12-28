@@ -185,7 +185,8 @@ is a planning choice.
      position, whether it is unresolved, its blocker count, its follow-up
      count, its changed-update count and its first changed update's packet
      id. A next action there from an evidence gap or a model follow-up counts
-     its updates and doesn't name them. The lines sit in a fenced code block, so
+     its updates and doesn't name them, and one from a hold counts its reasons
+     and doesn't name a package. The lines sit in a fenced code block, so
      ids need no Markdown escape; `<!--` is broken so an id cannot repeat a
      managed-comment marker. The full body, with nothing omitted, is returned
      beside it as the step summary, measured in UTF-8 bytes against
