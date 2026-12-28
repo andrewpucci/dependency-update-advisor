@@ -1811,7 +1811,9 @@ fresh-context review whose findings are applied here, and approved the
 implementation plan the same day. A second fresh-context review, of the revised
 text, then led to changes in rules 1, 3, 5, 6, 8, and 9 and in the success
 criteria, which the maintainer approved before any code. The maintainer then
-approved execution the same day. It is implemented by
+approved execution the same day. After the implementation was compared with
+`main` on random reviews, the maintainer approved rule 3's second paragraph and
+the two losses it doesn't cure, also on 2026-12-27. It is implemented by
 [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
 through
 [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655).
@@ -1865,6 +1867,15 @@ although GitHub would have answered. Rerunning doesn't help.
    annotated tag object, and the branch of the same name). If fewer than that
    are left, it keeps none. Each is released when the lookup it is kept for
    starts. Without a comparison to make, it keeps none.
+
+   Notes that weren't read because of the kept requests are read after all when
+   the comparison doesn't give complete evidence, if a request is left. That
+   includes an old ref that can't be read. What this read shows replaces the
+   record of the skip. Usable notes also replace the comparison, so the evidence
+   is what it would be had they been read first, and the proposed ref and its
+   tag are rechecked again. If the proposed version no longer holds, its notes
+   aren't read.
+
 4. **A stop in the required pass.** Changes keep the evidence they would keep
    today, less any optional context. No optional lookup starts for any change.
    Whether every change was decided is worked out as today. A stop while
@@ -1937,6 +1948,16 @@ although GitHub would have answered. Rerunning doesn't help.
   rule 3 keeps are left after the proposed version is found, an Action gets its
   comparison and not its release notes. That happens today for commits; for some
   tags it is new.
+- **Neither, in a rarer case.** An Action whose old ref is a tag or a branch,
+  and that has no notes, needs up to four requests after its proposed version is
+  found, besides the read that shows there are no notes. With exactly three
+  left, none are kept, so that read can use the one the comparison needed.
+  Before this amendment the comparison could still fit. The reader can't know
+  that there are no notes without asking.
+- **An earlier change's evidence can take a later one's place in the packet.**
+  Required evidence that an earlier change used to lose now stays, so when
+  packet room is short a later change's may no longer fit. That follows from
+  taking changes in order.
 - **A transitive change's required lookups now come before a direct change's
   optional ones.** Today's priority puts everything for direct changes first.
 - **Required lookups can still run short.** Order adds no requests. A long
@@ -2059,6 +2080,9 @@ on.
   Marking it with the stop's reason fails it.
 - A recheck refused for a kept request keeps the proposed version. Treating it
   as a moved ref fails it.
+- An Action reached with exactly the kept requests, whose old ref is missing or
+  whose comparison is incomplete, gets its notes. The result has no comparison
+  source and no record of skipped notes. Never reading them again fails it.
 
 #591 also asks that an Action with a typical number of releases gets its version
 within one review's share. The [Actions Tag List

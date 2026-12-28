@@ -508,12 +508,17 @@ function actionReview(options: ReviewOptions = {}) {
       return Response.json({ sha: object(tag), object: { type: 'commit', sha: tags[tag] } });
     }
     const [, namespace, name] = /^\/git\/ref\/(heads|tags)\/(.+)$/u.exec(path) ?? [];
-    if (refs?.shas[name] && namespace === (refs.kind === 'tag' ? 'tags' : 'heads'))
+    const listedTag = namespace === 'tags' && tags[name];
+    if (
+      refs?.shas[name] &&
+      namespace === (refs.kind === 'tag' ? 'tags' : 'heads') &&
+      !(annotated && listedTag)
+    )
       return Response.json({
         ref: `refs/${namespace}/${name}`,
         object: { type: 'commit', sha: refs.shas[name] },
       });
-    if (namespace === 'tags' && tags[name])
+    if (listedTag)
       return Response.json({
         ref: 'refs/tags/' + name,
         object: annotated
@@ -1128,6 +1133,88 @@ test.each(oldRefs)(
     }
   },
 );
+
+/** What comes back when only the requests kept for the comparison are left after the version. */
+async function notesSkipped(options: ReviewOptions, extra = 0) {
+  const full = await reviewed(options);
+  const proved = full.calls.indexOf('/releases/tags/v2.0.0');
+  expect(proved).toBeGreaterThan(0);
+  const kept = 1 + (options.refs ? 3 : 1);
+  return reviewed({ ...options, maxRequests: proved + kept + extra });
+}
+const missingOldRef = {
+  refs: { kind: 'tag', shas: { gone: pinnedBase, v2: sha } },
+  answer: (path: string) =>
+    path.endsWith('/gone') ? Response.json({}, { status: 404 }) : undefined,
+} as const;
+const cutComparison = {
+  answer: (path: string) =>
+    path === comparePath
+      ? Response.json({
+          base_commit: { sha: pinnedBase },
+          merge_base_commit: { sha: pinnedBase },
+          status: 'ahead',
+          ahead_by: 1,
+          behind_by: 0,
+          total_commits: 1,
+          commits: [{ sha, commit: { message: 'Change' } }],
+          files: [{ filename: 'index.js' }],
+        })
+      : undefined,
+};
+test.each<[string, ReviewOptions]>([
+  ['the old ref is missing', missingOldRef],
+  ['the comparison is cut short', { refs: movingTags, ...cutComparison }],
+])('notes skipped for a comparison are read when %s', async (_, options) => {
+  const { versions, research, calls } = await notesSkipped(options);
+  expect(calls).toContain('/releases/tags/v2.0.0');
+  expect(versions).toEqual([['head', '2.0.0']]);
+  // The same evidence as when the notes are read at once: no comparison, no failed notes.
+  expect(research).toMatchObject({
+    status: 'available',
+    reasons: [],
+    sources: [{ kind: 'release' }],
+  });
+  expect(research.attempts.filter((a) => a.stage === 'release')).toEqual([]);
+});
+
+test('notes skipped for a comparison are found under the other tag of the version', async () => {
+  const tags = { ...only('2.0.0', 'v2.0.0'), 'v1.0.0': pinnedBase };
+  const options = { ...missingOldRef, tags, released: ['2.0.0'] };
+  const { mappings, research } = await notesSkipped(options, 1);
+  expect(mappings).toMatchObject([{ side: 'head', tag: '2.0.0', version: '2.0.0' }]);
+  expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
+});
+
+test('skipped notes that turn out not to exist say so', async () => {
+  const { versions, research } = await notesSkipped({ ...missingOldRef, released: [] });
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(research.status).toBe('unavailable');
+  expect(research.attempts.filter((a) => a.stage === 'release')).toMatchObject([
+    { side: 'head', outcome: 'unavailable', reasons: ['missing'] },
+  ]);
+  expect(research.reasons).not.toContain('budget');
+});
+
+test("skipped notes aren't read once the comparison gave enough", async () => {
+  const enough = await notesSkipped({ refs: movingTags });
+  expect(enough.research.sources.map((source) => source.kind)).toEqual(['compare']);
+  expect(enough.calls).not.toContain('/releases/tags/v2.0.0');
+});
+
+test("skipped notes with no request left don't stop the reader", async () => {
+  // An annotated tag object and the branch use every kept request.
+  const options = { refs: { kind: 'tag', shas: bothTags }, annotated: true } as const;
+  const full = await reviewed({ ...options, ...cutComparison });
+  const proved = full.calls.indexOf('/releases/tags/v2.0.0');
+  const review = actionReview({ ...options, ...cutComparison, maxRequests: proved + 4 });
+  const { research } = await collectActionResearch(review.change as ActionsChange, review.upstream);
+  expect(review.calls).toHaveLength(proved + 4);
+  expect(review.calls.at(-1)).toContain(comparePath);
+  expect(research).toMatchObject({ status: 'partial', sources: [{ kind: 'compare' }] });
+  expect(review.upstream.stopped?.()).toBeNull();
+  review.upstream.close();
+});
 
 test('a recheck refused for a kept request keeps the proposed version', async () => {
   const options = { refs: movingTags, released: [], cached: false };

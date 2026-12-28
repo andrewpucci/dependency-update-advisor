@@ -88,7 +88,8 @@ export type TagRelease =
       identity: Readonly<{ url: string; title: string }>;
     }>
   | Readonly<{ kind: 'none' }>
-  | Readonly<{ kind: 'failed'; reason: EvidenceReason }>;
+  /** `held` when the read would have used a request kept for a later one. */
+  | Readonly<{ kind: 'failed'; reason: EvidenceReason; held?: true }>;
 /**
  * The version tags the repository's whole tag list gives for `sha`, `v` tags first. They are
  * candidates only: `proveTag` must read the one that is used.
@@ -127,7 +128,9 @@ export async function readTagRelease(
     data = await githubData(reader, { repository, resource: 'release', ref: tag });
   } catch (error) {
     const reason = upstreamFailureReason(error);
-    return reason === 'missing' ? { kind: 'none' } : { kind: 'failed', reason };
+    if (reason === 'missing') return { kind: 'none' };
+    const held = error instanceof UpstreamFailure && error.limit === 'held';
+    return { kind: 'failed', reason, ...(held ? { held } : {}) };
   }
   try {
     return { kind: 'published', data, identity: releaseIdentity(data, repository, tag) };
@@ -161,7 +164,11 @@ async function releasedTags(
   requireUpstream(versions.size === 1, versions.size ? 'conflict' : 'missing');
   return released;
 }
-type ChosenTag = VersionTag & { release: TagRelease | null };
+type ChosenTag = VersionTag & {
+  release: TagRelease | null;
+  /** Reads the notes again, when a kept request was why they weren't read and one is now left. */
+  retry?: () => Promise<ChosenTag> | null;
+};
 /**
  * The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
  * between versions, and for the target side's notes, where a tag known to have one is preferred.
@@ -177,10 +184,25 @@ async function chooseTag(
   reader: UpstreamReader,
 ): Promise<ChosenTag> {
   const several = new Set(candidates.map((t) => t.version)).size > 1;
-  const [first, other] = several ? await releasedTags(repository, candidates, reader) : candidates;
+  const tags = several ? await releasedTags(repository, candidates, reader) : candidates;
+  const [first] = tags;
   await proveTag(repository, first.tag, sha, reader);
   if (keep === null && !several) return { ...first, release: null };
   if (keep !== null) reader.hold?.(keep);
+  const notes = () => versionNotes(repository, tags, sha, reader);
+  const chosen = await notes();
+  if (chosen.release?.kind !== 'failed' || !chosen.release.held) return chosen;
+  const left = ({ tag }: VersionTag) =>
+    reader.affords?.([{ kind: 'github', repository, resource: 'release', ref: tag }]) ?? true;
+  return { ...chosen, retry: () => (tags.every(left) ? notes() : null) };
+}
+/** A proved version's notes, from whichever of its tags has a published release. */
+async function versionNotes(
+  repository: string,
+  [first, other]: readonly VersionTag[],
+  sha: string,
+  reader: UpstreamReader,
+): Promise<ChosenTag> {
   const release = await readTagRelease(repository, first.tag, reader);
   if (release.kind === 'published') return { ...first, release };
   // One version has at most two tags, with and without the `v`.
@@ -191,7 +213,10 @@ async function chooseTag(
   const read = await resolveUpstreamRef(repository, 'tags/' + other.tag, reader);
   // The first tag already proves the version, so only the notes are lost.
   if (read.status === 'unavailable')
-    return { ...first, release: { kind: 'failed', reason: read.reason } };
+    return {
+      ...first,
+      release: { kind: 'failed', reason: read.reason, ...(read.held ? { held: true } : {}) },
+    };
   requireUpstream(read.sha === sha, 'conflict');
   return { ...other, release: found };
 }
@@ -213,22 +238,43 @@ function mappingProof(repository: string, chosen: ChosenTag) {
 function targetSide(change: ActionsChange) {
   return change.to ? 'head' : 'base';
 }
+type MappedVersion = {
+  draft: ActionMappingDraft;
+  /** The target's notes; null for a side whose notes aren't used. */
+  release: TagRelease | null;
+  retry?: () => Promise<MappedVersion> | null;
+};
 async function mapping(
   instance: ActionsSide,
   side: 'base' | 'head',
   observed: ObservedRef,
   keep: number | null,
   reader: UpstreamReader,
-) {
+): Promise<MappedVersion> {
   const repository = instance.action.split('/').slice(0, 2).join('/');
   requireUpstream(instance.action === repository, 'unsupported');
   const tags = await versionTags(repository, observed.sha, reader);
   requireUpstream(tags.length > 0, 'missing');
   const chosen = await chooseTag(repository, tags, observed.sha, keep, reader);
+  // The old side can hold a release too, read only to choose between versions.
+  const mapped = (from: ChosenTag): MappedVersion => ({
+    draft: mappingDraft(instance, side, observed.sha, from),
+    release: keep === null ? null : from.release,
+  });
+  const { retry } = chosen;
+  return { ...mapped(chosen), ...(retry ? { retry: () => retry()?.then(mapped) ?? null } : {}) };
+}
+function mappingDraft(
+  instance: ActionsSide,
+  side: ActionSide,
+  sha: string,
+  chosen: ChosenTag,
+): ActionMappingDraft {
+  const repository = repositoryOf(instance);
   const { url, title, matched, note } = mappingProof(repository, chosen);
-  const draft: ActionMappingDraft = {
+  return {
     tag: chosen.tag,
-    sha: observed.sha,
+    sha,
     side,
     action: instance.action,
     ref: instance.ref,
@@ -238,17 +284,15 @@ async function mapping(
       kind: 'metadata',
       url,
       title,
-      text: `Action ${instance.action}@${instance.ref} resolves to ${observed.sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
+      text: `Action ${instance.action}@${instance.ref} resolves to ${sha}, exactly matching ${matched} and concrete version ${chosen.version}.${note}`,
       range: side === 'base' ? { from: instance.ref, to: null } : { from: null, to: instance.ref },
     },
   };
-  // The old side can hold a release too, read only to choose between versions.
-  return { draft, release: keep === null ? null : chosen.release };
 }
 /** Keeps the target's release notes, or records and returns why there are none. */
 function retainTargetRelease(
   side: 'base' | 'head',
-  { draft, release }: Awaited<ReturnType<typeof mapping>>,
+  { draft, release }: MappedVersion,
   research: UpstreamResearch,
   attempts: ResearchAttempt[],
 ) {
@@ -344,6 +388,8 @@ type ActionState = {
   sideErrors: EvidenceReason[];
   /** The attempts in the order they are reported, which isn't the order they are made. */
   attempts: Record<ActionSide | 'rechecked' | 'compared' | 'recompared', ResearchAttempt[]>;
+  /** Set when the target's notes weren't read because requests were kept for the comparison. */
+  retryNotes?: MappedVersion['retry'];
 };
 async function finalMappingCheck(
   state: ActionState,
@@ -406,32 +452,20 @@ async function observeSide(state: ActionState, side: ActionSide) {
  * keep once the version is proved, or null for a side whose notes aren't used.
  */
 async function mapSide(state: ActionState, side: ActionSide, keep: number | null) {
-  const { change, observed, unobserved, mappings, research, sideErrors, reader } = state;
+  const { change, observed, unobserved, sideErrors, reader } = state;
   const instance = side === 'base' ? change.from : change.to;
   if (!instance) return;
-  const attempts = state.attempts[side];
   const target = instance.action + '@' + instance.ref;
   try {
     const ref = observed.get(side);
     if (!ref) throw unobserved.get(side);
     const mapped = await mapping(instance, side, ref, keep, reader);
-    const { url, range } = mapped.draft.document;
-    mappings.push(mapped.draft);
-    attempts.push({
-      side,
-      stage: 'mapping',
-      target,
-      url,
-      outcome: 'available',
-      reasons: [],
-      range,
-    });
-    const notesFailure = retainTargetRelease(side, mapped, research, attempts);
-    if (notesFailure) sideErrors.push(notesFailure);
+    recordVersion(state, side, mapped);
+    if (mapped.retry) state.retryNotes = mapped.retry;
   } catch (error) {
     const reason = upstreamFailureReason(error);
     sideErrors.push(reason);
-    attempts.push({
+    state.attempts[side].push({
       side,
       stage: 'mapping',
       target,
@@ -441,6 +475,43 @@ async function mapSide(state: ActionState, side: ActionSide, keep: number | null
       range: null,
     });
   }
+}
+/** Keeps a side's version, and the target's notes or why there are none. */
+function recordVersion(state: ActionState, side: ActionSide, mapped: MappedVersion) {
+  const { draft } = mapped;
+  const attempts = state.attempts[side];
+  state.mappings.push(draft);
+  attempts.push({
+    side,
+    stage: 'mapping',
+    target: draft.action + '@' + draft.ref,
+    url: draft.document.url,
+    outcome: 'available',
+    reasons: [],
+    range: draft.document.range,
+  });
+  const notesFailure = retainTargetRelease(side, mapped, state.research, attempts);
+  if (notesFailure) state.sideErrors.push(notesFailure);
+}
+/**
+ * Reads the notes skipped for a comparison that then didn't give enough. What they show replaces the
+ * record of the skip, and usable notes replace the comparison, as if they had been read at once.
+ */
+async function readSkippedNotes(state: ActionState, side: ActionSide) {
+  const { mappings, research, sideErrors, attempts } = state;
+  // A version that no longer holds has no notes to read.
+  if (!mappings.some((m) => m.side === side)) return;
+  // The version was proved before, so a failure here costs only the notes.
+  const mapped = await state.retryNotes?.()?.catch(() => null);
+  if (!mapped) return;
+  discardMapping(mappings, side);
+  attempts[side] = [];
+  const [, ...others] = sideErrors.splice(0);
+  recordVersion(state, side, mapped);
+  sideErrors.push(...others);
+  if (research.status !== 'available') return;
+  research.sources = research.sources.filter((doc) => doc.kind === 'release');
+  await finalRefCheck(state, side, attempts.recompared);
 }
 /**
  * How many requests the comparison and the old ref it needs can take. None when there is no
@@ -475,7 +546,8 @@ async function compareSides(state: ActionState) {
 /**
  * The proposed ref, its version and its notes, and without notes the comparison. The vulnerability
  * and malware lookups require the version, so nothing is kept from it; its notes could then use the
- * requests the comparison needs, so those are kept until the notes are found.
+ * requests the comparison needs, so those are kept until the notes are found. Notes skipped for that
+ * are read after all when the comparison doesn't give enough.
  */
 async function requiredLookups(state: ActionState) {
   const { change, research, attempts, reader } = state;
@@ -487,6 +559,7 @@ async function requiredLookups(state: ActionState) {
     if (research.status === 'available') reader.hold?.(0);
     await finalRefCheck(state, side, attempts.rechecked);
     if (keep && research.status !== 'available') await compareSides(state);
+    if (research.status !== 'available') await readSkippedNotes(state, side);
   } finally {
     reader.hold?.(0);
   }
