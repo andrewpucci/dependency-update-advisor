@@ -556,8 +556,8 @@ By convention, specs are value-free: they cite a register entry as
   comment on a pull request (#586), and then to the merge that completes the
   amendments the trial's success case waited on (#615), and then to the merge
   of two fixes the trial showed were needed (#618), and then to a revision with
-  the rejected reply retry (#627). Supporting contract
-  `review-publication` for
+  the rejected reply retry (#627), and then to one with the shorter review
+  comment (#675). Supporting contract `review-publication` for
   [G1 #282](https://github.com/andrewpucci/dependency-update-advisor/issues/282)
   in `shared-review`, the gate for the R1 live trial, which passed. It
   specifies the publisher and a production claim store built on a per-PR Actions
