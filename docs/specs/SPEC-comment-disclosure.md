@@ -312,8 +312,8 @@ Synthetic, for a PR with two direct updates. Metadata lines are omitted.
 # Dependabot review: example/repo PR 12
 
 **Recommendation:** Merge with follow-ups.
-**Next action:** You can merge. Then read the release notes for the proposed
-version of `build-tool`: this review found none for it or for 40 transitive
+**Next action:** You can merge. Then read the release notes for `build-tool`:
+this review found none for the version it checked, or for those of 40 transitive
 updates. See Non-blocking follow-ups.
 Required evidence: Lookups finished, but 41 packages have no reviewed notes.
 

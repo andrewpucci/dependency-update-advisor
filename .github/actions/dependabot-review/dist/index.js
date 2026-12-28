@@ -31547,9 +31547,13 @@ function packageName(name) {
 function lineStart(value) {
 	return value.trimStart().replace(/^[-+]/u, "\\$&").replace(/^(\d+)\./u, "$1\\.");
 }
-/** Source and model text may have no final period, so add one before a sentence that follows. */
+/**
+* Escaped source or model text as a sentence that another can follow. The text may lack a final
+* period, or have one inside a closing bracket or quote, which `text` can write with a backslash.
+*/
 function endSentence(value) {
-	return /[.!?]$/u.test(value) ? value : `${value}.`;
+	const sentence = value.trimEnd();
+	return /[.!?](?:\\?[)\]"'”’*_`])*$/u.test(sentence) ? sentence : `${sentence}.`;
 }
 function plural(count, label) {
 	return `${count} ${label}${count === 1 ? "" : "s"}`;
@@ -32044,13 +32048,24 @@ function mergeLead({ evidence, summary }, action) {
 	const isFindingLimited = summary.units.some(({ rules }) => rules.some((rule) => rule.findingId && rule.effectiveVerdict !== "merge"));
 	return evidence.complete && !isFindingLimited ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
 }
-/** What this review has for the packages an answered lookup covers, in the words after "review". */
+/**
+* What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
+* the words after "this review". A removal's lookup reads its old version, so none of these says
+* which version was checked.
+*/
 const ANSWERED_ACTIONS = {
-	clipped: (packages) => `kept only a shortened excerpt for ${packages.join(" and for ")}`,
-	limited: (packages) => `could read only part of the comparison with the old version for ${packages.join(" and for ")}`,
-	unlinked: (packages) => `couldn't confirm that the matching tag is the right one for ${packages.join(" and for ")}`,
-	none: (packages) => `found none for ${packages.join(" or for ")}`
+	clipped: (named, rest) => `kept only a shortened excerpt of the notes or comparison ${forEach(named, rest)}`,
+	limited: (named, rest) => `could read only part of the comparison with the old version ${forEach(named, rest)}`,
+	unlinked: (named, rest) => `couldn't confirm that the matching ${named + rest === 1 ? "tag is the right one" : "tags are the right ones"} ${forEach(named, rest)}`,
+	none: (named, rest) => {
+		const others = rest ? `, or for ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
+		return `found none for the ${named === 1 ? "version" : "versions"} it checked${others}`;
+	}
 };
+function forEach(named, rest) {
+	const others = rest ? ` and for ${plural(rest, "transitive update")}` : "";
+	return `for ${named === 1 ? "it" : "them"}${others}`;
+}
 /**
 * Asks for the notes of every direct package that shares the answered gap, and counts the transitive
 * ones; with no direct package, or in the digest, it counts them all.
@@ -32062,10 +32077,7 @@ function notesAction(r, { gap }, opening) {
 	const direct = members.filter((member) => !isTransitive(r, member));
 	const isCounted = opening === "digest" || !direct.length;
 	const named = isCounted ? members : direct;
-	const rest = members.length - named.length;
-	const subject = opening === "digest" ? plural(members.length, "update") : isCounted ? plural(members.length, "transitive update") : listOf(direct.map((member) => displayName(r, member)));
-	const said = ANSWERED_ACTIONS[answered]([named.length === 1 ? "it" : "them", ...rest ? [plural(rest, "transitive update")] : []]);
-	return `read the release notes for the ${named.length === 1 ? "proposed version" : "proposed versions"} of ${subject}: this review ${said}. ${seeFollowups(opening)}`;
+	return `read the release notes for ${opening === "digest" ? plural(members.length, "update") : isCounted ? plural(members.length, "transitive update") : listOf(direct.map((member) => displayName(r, member)))}: this review ${ANSWERED_ACTIONS[answered](named.length, members.length - named.length)}. ${seeFollowups(opening)}`;
 }
 function seeFollowups(opening) {
 	return opening === "digest" ? "See the step summary." : "See Non-blocking follow-ups.";

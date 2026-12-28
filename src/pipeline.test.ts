@@ -1241,7 +1241,7 @@ test.each<[string, Record<string, Answer>, string, string]>([
     'clipped',
     { [RELEASE]: longNotes },
     '1 package has notes kept or read only in part.',
-    'kept only a shortened excerpt for it.',
+    'kept only a shortened excerpt of the notes or comparison for it.',
   ],
   [
     'limited',
@@ -1255,7 +1255,12 @@ test.each<[string, Record<string, Answer>, string, string]>([
     '1 package has no reviewed notes.',
     "couldn't confirm that the matching tag is the right one for it.",
   ],
-  ['none', { [TAG]: respond(404) }, '1 package has no reviewed notes.', 'found none for it.'],
+  [
+    'none',
+    { [TAG]: respond(404) },
+    '1 package has no reviewed notes.',
+    'found none for the version it checked.',
+  ],
 ])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
   const review = await reviewWith(answers);
   expect(review).toMatchObject({
@@ -1266,7 +1271,7 @@ test.each<[string, Record<string, Answer>, string, string]>([
     recommendation: '**Recommendation:** Merge with follow-ups.',
   });
   expect(review.next).toBe(
-    `**Next action:** You can merge. Then read the release notes for the proposed version of \`orbit\` (npm): this review ${said} See Non-blocking follow-ups.`,
+    `**Next action:** You can merge. Then read the release notes for \`orbit\` (npm): this review ${said} See Non-blocking follow-ups.`,
   );
   expect(review.gap).toMatch(/ Read the project's own notes\.$/u);
 });

@@ -3618,7 +3618,7 @@ test('the next action is a blocking gap, then a blocking stage, then an answered
   expect(stopped.evidence).toBe(incomplete);
   const none = await next(answered, []);
   expect(none.next).toBe(
-    '**Next action:** You can merge. Then read the release notes for the proposed versions of 8 transitive updates: this review found none for them. See Non-blocking follow-ups.',
+    '**Next action:** You can merge. Then read the release notes for 8 transitive updates: this review found none for the versions it checked. See Non-blocking follow-ups.',
   );
   // What blocks the review is never called ready to merge.
   expect(stopped.next).not.toContain('You can merge');
@@ -5388,12 +5388,12 @@ test('the next action for a gap covers every package in its group and says where
   expect(line).toMatch(/^- `carrier` and 5 transitive updates: upstream evidence is partial/u);
   const next = headerOf(body, '**Next action:** ')!;
   expect(next).toBe(
-    '**Next action:** You can merge. Then read the release notes for the proposed version of `carrier`: this review found none for it or for 5 transitive updates. See Non-blocking follow-ups.',
+    '**Next action:** You can merge. Then read the release notes for `carrier`: this review found none for the version it checked, or for those of 5 transitive updates. See Non-blocking follow-ups.',
   );
   // The digest counts them all and points to the step summary, which keeps the full form.
   const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
   expect(headerOf(digest.body, '**Next action:** ')).toBe(
-    '**Next action:** You can merge. Then read the release notes for the proposed versions of 6 updates: this review found none for them. See the step summary.',
+    '**Next action:** You can merge. Then read the release notes for 6 updates: this review found none for the versions it checked. See the step summary.',
   );
   expect(headerOf(digest.summary!, '**Next action:** ')).toBe(next);
 
@@ -5411,19 +5411,22 @@ test('the next action for a gap covers every package in its group and says where
     },
   );
   expect(headerOf(direct, '**Next action:** ')).toMatch(
-    /^\*\*Next action:\*\* You can merge\. Then read the release notes for the proposed versions of `child-\d`, `child-\d`, and `child-\d`: this review found none for them\. See Non-blocking follow-ups\.$/u,
+    /^\*\*Next action:\*\* You can merge\. Then read the release notes for `child-\d`, `child-\d`, and `child-\d`: this review found none for the versions it checked\. See Non-blocking follow-ups\.$/u,
   );
 });
 
 test.each([
-  ['clipped', 'kept only a shortened excerpt for it and for 5 transitive updates'],
+  [
+    'clipped',
+    'kept only a shortened excerpt of the notes or comparison for it and for 5 transitive updates',
+  ],
   [
     'limited',
     'could read only part of the comparison with the old version for it and for 5 transitive updates',
   ],
   [
     'unlinked',
-    "couldn't confirm that the matching tag is the right one for it and for 5 transitive updates",
+    "couldn't confirm that the matching tags are the right ones for it and for 5 transitive updates",
   ],
 ] as const)(
   'the next action says what an answered lookup that ends as %s left out',
@@ -5438,8 +5441,95 @@ test.each([
           : null,
     });
     expect(headerOf(body, '**Next action:** ')).toBe(
-      `**Next action:** You can merge. Then read the release notes for the proposed version of \`carrier\`: this review ${said}. See Non-blocking follow-ups.`,
+      `**Next action:** You can merge. Then read the release notes for \`carrier\`: this review ${said}. See Non-blocking follow-ups.`,
     );
+  },
+);
+
+test.each([
+  [['removed'], '1 transitive update: this review found none for the version it checked.'],
+  [
+    ['carrier', 'removed'],
+    '`carrier`: this review found none for the version it checked, or for that of 1 transitive update.',
+  ],
+] as const)(
+  'the next action promises a removed package no proposed version: %j',
+  async (names, said) => {
+    const { PR_579_SHAPE } = await shapes();
+    const { body, render } = await renderLargeInventory({
+      ...PR_579_SHAPE,
+      members: 3,
+      evidenceAlso: names,
+      evidence: (index, category, current) =>
+        index < 0 ? PR_579_SHAPE.evidence!(index, category, current) : null,
+    });
+    const removed = render.coverage.inventory.packet.changes.find(
+      (change) => changeName(change) === 'removed',
+    )!;
+    expect(removed.to).toBeNull();
+    expect(headerOf(body, '**Next action:** ')).toBe(
+      `**Next action:** You can merge. Then read the release notes for ${said} See Non-blocking follow-ups.`,
+    );
+  },
+);
+
+test.each([
+  ['Wait for it. ', 'Wait for it.'],
+  ['Wait for it', 'Wait for it.'],
+  ['Is it ready?', 'Is it ready?'],
+  ['Wait!', 'Wait\\!'],
+  ['Read them (see the docs.)', 'Read them \\(see the docs.\\)'],
+  ['Read them (see the docs)', 'Read them \\(see the docs\\).'],
+  ['Read "the docs."', 'Read "the docs."'],
+])('the next action ends the follow-up %j once', async (description, shown) => {
+  const { render } = await followupShape();
+  const units = render.coverage.inventory.units;
+  const records = render.records.map((record, index) =>
+    record.assessment && !units[index].members.some(({ name }) => name === 'carrier')
+      ? { ...record, assessment: { ...record.assessment, followups: [] } }
+      : record,
+  );
+  const { body } = withFollowups({ ...render, records }, [description]);
+  const next = headerOf(body, '**Next action:** ')!;
+  expect(next.slice(next.indexOf(' transitive updates: ') + ' transitive updates: '.length)).toBe(
+    `${shown} See Non-blocking follow-ups.`,
+  );
+});
+
+test.each([
+  [
+    'a moderate advisory',
+    { kind: 'vulnerability', severity: 'moderate', applicability: 'affects_proposed' },
+  ],
+  ['a codemod', { kind: 'applicableCodemod' }],
+  [
+    'a compatibility question',
+    { kind: 'compatibilityUncertainty', change: 'raised_runtime_floor' },
+  ],
+  ['an install script', { kind: 'supplyChainChange', change: 'install_script' }],
+  ['a license change', { kind: 'licenseChange', currentLicense: 'MIT', proposedLicense: 'ISC' }],
+  ['a deprecated release', { kind: 'releaseMetadata', deprecated: { marker: 'deprecated' } }],
+  ['a release inside its window', { kind: 'releaseMetadata', publishedAt: null }],
+  ['a passed release', { kind: 'releaseMetadata', publishedAt: 0 }],
+] as const)(
+  'real policy output for %s decides whether the next action says to merge',
+  async (name, facts) => {
+    const { PR_579_SHAPE } = await shapes();
+    const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
+    const options = { ...PR_579_SHAPE, members: 3, duplicateNames: 0 };
+    const { evaluatedAt } = (await largeInventoryScenario(options)).input;
+    const body = await renderEdited(options, (packet) => {
+      const child = packet.changes.find((change) => changeName(change) === 'child-2')!;
+      const finding = packet.findings.find(({ memberId }) => memberId === child.id)!;
+      for (const key of ['publishedAt', 'deprecated', 'detail'])
+        Reflect.deleteProperty(finding, key);
+      Object.assign(finding, facts);
+      if ('publishedAt' in facts)
+        Object.assign(finding, { publishedAt: facts.publishedAt ?? evaluatedAt - 3_600_000 });
+    });
+    const next = headerOf(body, '**Next action:** ')!;
+    expect(next).toContain('ead the release notes for `carrier`');
+    expect(next.includes('You can merge')).toBe(name === 'a passed release');
   },
 );
 
@@ -6841,13 +6931,24 @@ test('the decision digest at the change cap fits the comment beside the largest 
   expect(next.length - prefix.length).toBeLessThanOrEqual(nextAction);
   expect(next).toMatch(/^\*\*Next action:\*\* \d+ updates: [^`]*Listed in the step summary\.$/u);
   // An answered gap's action, for every update at once, is no longer.
-  const answeredTexts = Object.values(ANSWERED_TEXT).map((value) => value.length);
-  expect(
-    `${changes} updates: upstream evidence is unavailable (). Read each project's own notes. Listed in the step summary. `
-      .length +
-      reasonsText(EVIDENCE_REASONS).length +
-      Math.max(...answeredTexts),
-  ).toBeLessThanOrEqual(nextAction);
+  const { PR_579_SHAPE } = await shapes();
+  for (const disposition of ['clipped', 'limited', 'unlinked', 'none'] as const) {
+    const answered = await renderLargeInventory({
+      ...PR_579_SHAPE,
+      members: 3,
+      evidence: (...args) => {
+        const evidence = PR_579_SHAPE.evidence!(...args);
+        return evidence && { ...evidence, disposition };
+      },
+    });
+    const digest = withFollowups(answered.render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
+    expect(digest.body).toContain('## Decision digest');
+    const action = headerOf(digest.body, prefix)!;
+    expect(action).toMatch(/ for 6 updates: .* See the step summary\.$/u);
+    expect(
+      action.replace('6 updates', `${changes} updates`).length - prefix.length,
+    ).toBeLessThanOrEqual(nextAction);
+  }
   // No evidence line is longer than one with every change counted in all three groups.
   const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
   const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes, ${changes} packages have a version with no reviewed notes, and ${changes} packages have notes kept or read only in part.`;
