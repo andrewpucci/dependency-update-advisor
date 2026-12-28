@@ -279,6 +279,14 @@ not rely on the exact-shape test (Requirement 5) to catch its defect.
    the expected workflow object gains the `job_timeout_minutes` input and
    reads it at the two timeouts; the job and step keys are unchanged.
 
+   Amended (approved by the user on 2026-12-28): the app-token step's `uses`
+   matches `actions/create-github-app-token@` and any full 40-hex SHA, not one
+   recorded SHA, so a routine update of the action needs no edit to the test.
+   Every other value is still compared exactly. Nothing then prompts a new
+   reading of the action's retry code, which the step's timeout is derived
+   from; if a later version retries for longer, the timeout stops the job
+   before the review starts.
+
 6. **Pinned third-party code.** The one third-party `uses` is a full 40-hex SHA
    followed by a `# v<version>` comment, checked on the line. A static test
    cannot show that the SHA belongs to the official
@@ -553,11 +561,11 @@ reads fit their bounds, are
    is deferred (below).
 3. **Consumer App setup.** A consumer's App needs **Pull requests: Read and
    write** in addition to Issues and Commit statuses, and its installation
-   must accept the new permission. The pinned
-   [`create-github-app-token` README](https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/README.md)
-   says a requested permission the installation does not have "will result
-   in an error", and that an account administrator must approve permissions
-   an App adds after installation. W1 has no always-run step, so a consumer
+   must accept the new permission. The
+   [`create-github-app-token` v3.5.0 README](https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/README.md),
+   read 2026-12-28, says a requested permission the installation does not have
+   "will result in an error", and that an account administrator must approve
+   permissions an App adds after installation. W1 has no always-run step, so a consumer
    that re-pins first gets no review and no status until the permission is
    accepted. [Adoption setup](../adoption-setup.md) lists Pull requests with
    its purpose (the managed comment on the pull request), removes it from
