@@ -31601,6 +31601,22 @@ const ACTION_ORDER = [
 	"noSource",
 	"untrusted"
 ];
+/** What each reason means, in plain words. Every phrase is different, so none hides its reason. */
+const REASON_PHRASES = {
+	rate_limit: "hit a rate limit",
+	timeout: "timed out",
+	permission: "access was denied",
+	budget: "hit a review limit",
+	missing: "not found",
+	unsupported: "no supported source",
+	malformed: "not in the expected form",
+	truncated: "cut short",
+	conflict: "details don't match",
+	unknown: "cause unknown"
+};
+function reasonText(reasons) {
+	return reasons.map((reason) => REASON_PHRASES[reason]).join(", ");
+}
 /** The manual check for a category, said of one package ("it") or of each listed package. */
 function manualStep(category, plural) {
 	const it = plural ? "each package" : "it";
@@ -31615,10 +31631,14 @@ function listOf(items) {
 	if (items.length <= 2) return items.join(" and ");
 	return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 }
-/** A whole-second UTC retry time as 24-hour `HH:MM`, rounded up so it is never before the reset. */
+/** A time to wait for, rounded up to the minute so that it is never too early. */
+function minuteAfter(epochMs) {
+	const { minute } = DURATION_MS;
+	return new Date(Math.ceil(epochMs / minute) * minute).toISOString();
+}
+/** A whole-second UTC retry time as 24-hour `HH:MM`. */
 function rerunClock(retryAfter) {
-	const minute = DURATION_MS.minute;
-	return new Date(Math.ceil(Date.parse(retryAfter) / minute) * minute).toISOString().slice(ISO_DATE_TIME.hour[0], ISO_DATE_TIME.minute[1]);
+	return minuteAfter(Date.parse(retryAfter)).slice(ISO_DATE_TIME.hour[0], ISO_DATE_TIME.minute[1]);
 }
 /** The actions for gaps that share reasons; each distinct manual step is stated once. */
 function evidenceActions(reasons, categories, plural = false, retryAfter = null) {
@@ -31661,7 +31681,7 @@ const STAGES = {
 };
 function stageAction({ stage, reason }, retryAfter) {
 	const { label, categories } = STAGES[stage];
-	return `${label} did not finish (${readableLabel(reason)}). ${evidenceActions([reason], categories, true, retryAfter)}`;
+	return `${label} did not finish (${reasonText([reason])}). ${evidenceActions([reason], categories, true, retryAfter)}`;
 }
 /** What an answered lookup found. None of these says the project published no notes. */
 const ANSWERED_CASES = {
@@ -31679,7 +31699,7 @@ function gapSentence(links, plural, retryAfter, answered) {
 	const [first] = links;
 	const categories = links.map((link) => link.category);
 	const action = answered ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.` : evidenceActions(first.reasons, categories, plural, retryAfter);
-	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${first.reasons.map(readableLabel).join(", ")}). ${action}`;
+	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${reasonText(first.reasons)}). ${action}`;
 }
 /** Links grouped by `key`, in first-seen order. */
 function groupLinks(links, key) {
@@ -31690,13 +31710,6 @@ function groupLinks(links, key) {
 		groups.set(key(link), entry);
 	}
 	return [...groups.values()];
-}
-function evidenceGap(unit, sourceId, retryAfter = null, packet = null) {
-	const link = unit.evidenceLinks.find((entry) => entry.id === sourceId);
-	const member = unit.members.find((entry) => entry.id === link?.memberId);
-	if (!link || !member) throw new RenderFailure("reference");
-	const answered = packet && answeredCase(packet, link);
-	return `${packageName(member.name)}: ${gapSentence([link], false, retryAfter, answered)}`;
 }
 function unsafeUrl(value) {
 	return /\s/u.test(value) || Array.from(value).some((char) => char.charCodeAt(0) < CHAR_CODE.firstPrintable || char.charCodeAt(0) === CHAR_CODE.delete);
@@ -31871,7 +31884,7 @@ function digestLines(entries) {
 		"",
 		"## Decision digest",
 		"",
-		"The full review is longer than one comment allows, so it is in this run's step summary. Every decision unit is listed here with its blockers and follow-ups, by its first changed update.",
+		"The full review is longer than one comment allows, so it is in this run's step summary. Each update, or group assessed together, is listed here with its blockers and follow-ups, by its first changed update.",
 		"",
 		"```text",
 		...entries.map((entry, index) => digestLine(index + 1, entry)),
@@ -31966,7 +31979,8 @@ function recommendationText(outcome) {
 	if (outcome.verdict === "merge_with_followups") return "Merge with follow-ups.";
 	return "Merge.";
 }
-function nextAction({ input, units, holds, modelHolds, evidence }, firstUnresolved) {
+function nextAction(r, opening, firstUnresolved) {
+	const { input, holds, modelHolds, evidence } = r;
 	const { inventoryGaps, outcome } = input.coverage;
 	if (outcome.kind === "advice" && outcome.verdict === "do_not_merge") return text(holds[0]?.finding?.remediation[0] ?? modelHolds[0]?.blocker.remediation[0] ?? "");
 	if (firstUnresolved) {
@@ -31975,16 +31989,25 @@ function nextAction({ input, units, holds, modelHolds, evidence }, firstUnresolv
 	}
 	if (inventoryGaps.length) return text(inventoryGaps[0].nextActions[0] ?? "");
 	const retryAfter = input.retryAfter ?? null;
-	const gapAction = ({ unitIndex, gap }) => evidenceGap(units[unitIndex], gap.sourceId, retryAfter, input.coverage.inventory.packet);
 	const [firstGap] = evidence.blockingGaps;
-	if (firstGap) return gapAction(firstGap);
+	if (firstGap) return gapAction(r, firstGap, opening);
 	const [firstStage] = evidence.blockingStages;
 	if (firstStage) return stageAction(firstStage, retryAfter);
 	const [firstAnswered] = evidence.answeredGaps;
-	if (firstAnswered) return gapAction(firstAnswered);
+	if (firstAnswered) return gapAction(r, firstAnswered, opening);
 	const firstFollowup = input.records.flatMap((record) => record.assessment?.followups ?? [])[0];
 	if (firstFollowup) return text(firstFollowup.description);
 	return "Review the evidence, then merge.";
+}
+/**
+* The action for every package that shares the selected gap. The digest only counts them, so a long
+* list of names can't push it over the comment limit.
+*/
+function gapAction(r, { gap }, opening) {
+	const group = gapGroups(r).find(({ sourceIds }) => sourceIds.has(gap.sourceId));
+	if (!group) throw new RenderFailure("reference");
+	const { members, sentence } = group;
+	return opening === "digest" ? `${plural(members.length, "update")}: ${sentence} Listed in the step summary.` : `${packageList(r, members).names}: ${sentence} Listed under Non-blocking follow-ups.`;
 }
 function metadataLines(input, binding) {
 	const { owner, name } = binding.repository;
@@ -32037,11 +32060,11 @@ function evidenceState({ evidence, units, input }) {
 		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []
 	])}.`;
 }
-function headerLines(r) {
+function headerLines(r, opening) {
 	const { input, binding } = r;
 	const { outcome } = input.coverage;
 	const firstUnresolved = input.records.find((record) => record.state.state !== "assessed");
-	const next = nextAction(r, firstUnresolved);
+	const next = nextAction(r, opening, firstUnresolved);
 	if (!next) throw new RenderFailure("content");
 	return [
 		...metadataLines(input, binding),
@@ -32225,19 +32248,20 @@ function stacked(items) {
 /**
 * The packages one line covers. `names` is what the line shows: each direct or unknown-role package,
 * each one `pinned` for its finding, and a count of the other transitive ones. When it counts any,
-* `details` lists every package; `about` finishes that list's title in renderer-owned words.
+* `details` lists every package; `about` finishes that list's title in renderer-owned words. `label`
+* writes a package in both places.
 */
-function packageList(r, members, pinned = /* @__PURE__ */ new Set()) {
+function packageList(r, members, pinned = /* @__PURE__ */ new Set(), label = (member) => displayName(r, member)) {
 	const all = members.map((member) => ({
-		name: displayName(r, member),
+		name: label(member),
 		member
 	}));
 	const shown = all.filter(({ member }) => pinned.has(member.id) || !isTransitive(r, member));
 	const hidden = all.length - shown.length;
 	const names = shown.map(({ name }) => name);
 	return {
-		names: hidden ? listOf([...names, plural(hidden, "transitive package")]) : names.join(", "),
-		details: (about, entries = all.map(({ name }) => name)) => hidden ? collapsed(`${all.length === 1 ? "The package" : `All ${all.length} packages`} ${about}`, entries.map((entry) => `- ${entry}`)) : []
+		names: hidden ? listOf([...names, plural(hidden, "transitive update")]) : names.join(", "),
+		details: (about, entries = all.map(({ name }) => name)) => hidden ? collapsed(`${all.length === 1 ? "The update" : `All ${all.length} updates`} ${about}`, entries.map((entry) => `- ${entry}`)) : []
 	};
 }
 function isTransitive({ input }, { id }) {
@@ -32369,17 +32393,19 @@ function changeLines(packet) {
 }
 function coverageLines(r) {
 	const { counts, inventoryGaps } = r.input.coverage;
+	const assessed = r.units.reduce((sum, unit, index) => sum + (r.input.records[index].assessment ? unit.memberCount : 0), 0);
 	const harmless = r.input.unavailableStages.filter((stage) => !r.evidence.blockingStages.includes(stage));
 	return [
 		"",
 		"## Decision coverage",
 		"",
-		`${plural(counts.changedMembers, "changed update")}; ${plural(counts.assessedUnits, "assessed decision unit")}; ${plural(counts.unresolvedUnits, "unresolved decision unit")}.`,
-		...counts.groupedUnits ? ["A direct-update group is assessed as one unit, not as separately researched members."] : [],
+		`${plural(counts.changedMembers, "changed update")}: ${assessed} assessed, ${counts.changedMembers - assessed} unresolved.`,
+		...counts.groupedUnits ? ["The updates in a direct-update group are assessed together, not one by one."] : [],
 		...stacked([
 			...checkedNoneFoundLines(r),
-			...harmless.map(({ stage, reason }) => [`- ${STAGES[stage].label} stopped early (${readableLabel(reason)}), but only after it had reached every package.`]),
-			...inventoryGaps.map((gap) => [`- ${text(gap.ecosystem)}: ${gap.reasons.map(text).join(", ")}. ${gap.nextActions.map(text).join(" ")}`]),
+			...harmless.map(({ stage, reason }) => [`- ${STAGES[stage].label} stopped early (${reasonText([reason])}), but only after it had reached every package.`]),
+			...inventoryGaps.map((gap) => [`- ${text(gap.ecosystem)}: ${reasonText(gap.reasons)}. ${gap.nextActions.map(text).join(" ")}`]),
+			...releaseAgeLines(r),
 			...findingLines(r)
 		])
 	];
@@ -32395,57 +32421,111 @@ function findingSentence(finding) {
 	return ` — ${readableLabel(finding.kind)}: ${text(finding.rationale)} ${"applicability" in finding ? readableLabel(finding.applicability) : ""} ${"severity" in finding && finding.severity ? text(finding.severity) : ""}`;
 }
 /**
-* One finding line and any list below it. The citations every member shares end the line once.
-* Each member keeps exactly its own citations beside its name, in the list when there is one;
-* without a list, members with the same citations are named together.
+* One finding line and any list below it; `about` finishes that list's title. The citations every
+* member shares end the line once. Each member keeps exactly its own citations beside its name, in
+* the list when there is one; without a list, members with the same citations are named together.
 */
-function findingLine(r, finding, members) {
+function findingLine(r, sentence, about, members) {
 	const shared = members[0].citations.filter((citation) => members.every((member) => member.citations.includes(citation)));
-	const own = members.map(({ member, citations }) => ({
-		name: displayName(r, member),
+	const own = members.map(({ name, citations }) => ({
+		name,
 		citations: citations.filter((citation) => !shared.includes(citation))
 	}));
-	const sentence = `${findingSentence(finding)} ${shared.join(" ")}`.trimEnd();
-	const packages = packageList(r, members.map(({ member }) => member), new Set(members.filter(({ pinned }) => pinned).map(({ member }) => member.id)));
-	const details = packages.details(`with this ${readableLabel(finding.kind)} finding`, own.map(({ name, citations }) => [name, ...citations].join(" ")));
-	if (details.length) return [`- ${packages.names}${sentence}`, ...details];
+	const names = new Map(members.map(({ member, name }) => [member.id, name]));
+	const packages = packageList(r, members.map(({ member }) => member), new Set(members.filter(({ pinned }) => pinned).map(({ member }) => member.id)), ({ id }) => names.get(id));
+	const end = `${sentence} ${shared.join(" ")}`.trimEnd();
+	const details = packages.details(about, own.map(({ name, citations }) => [name, ...citations].join(" ")));
+	if (details.length) return [`- ${packages.names}${end}`, ...details];
 	const groups = /* @__PURE__ */ new Map();
 	for (const { name, citations } of own) {
 		const key = citations.join(" ");
 		groups.set(key, [...groups.get(key) ?? [], name]);
 	}
-	return [`- ${[...groups].map(([citations, group]) => `${group.join(", ")} ${citations}`.trimEnd()).join("; ")}${sentence}`];
+	return [`- ${[...groups].map(([citations, group]) => `${group.join(", ")} ${citations}`.trimEnd()).join("; ")}${end}`];
 }
 /**
 * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
 * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
-* large update can hold a hundred of them. Packages on one line can differ: PyPI writes the same
-* sentence for a yanked release and a fresh one.
+* large update can hold a hundred of them. Packages on one line can differ: a
+* license finding limits only an update whose license changed.
 */
 function isPinned(unit, finding) {
 	return finding.kind === "vulnerability" || finding.kind === "malware" || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
 }
+function findingCitations(input, unit, finding) {
+	if (!finding.references.length) throw new RenderFailure("reference");
+	return finding.references.map((id) => {
+		const source = input.coverage.inventory.packet.sources.find((item) => item.id === id);
+		if (!source || !source.memberIds.includes(finding.memberId)) throw new RenderFailure("reference");
+		const sides = source.provenance.kind === "upstream" ? source.provenance.subjects.filter((subject) => subject.memberId === finding.memberId).map((subject) => subject.side) : [];
+		const side = source.provenance.kind === "file" ? source.provenance.revision : sides.includes("head") ? "head" : sides[0];
+		if (side !== "base" && side !== "head") throw new RenderFailure("reference");
+		return reference({
+			kind: "source",
+			sourceId: id,
+			memberId: finding.memberId,
+			side,
+			category: source.kind,
+			url: source.provenance.kind === "upstream" ? source.provenance.url : null
+		}, unit, input, true);
+	});
+}
+/** What the comment says of each release-age result policy can record; `days` is the window. */
+const RELEASE_AGES = {
+	inside: (days) => `still inside the ${days}-day window`,
+	exempt: (days) => `inside the ${days}-day window, but exempt for fixing a verified advisory`,
+	passed: (days) => `past the ${days}-day window`
+};
+/** One line for each release-age result policy recorded; the comment never works one out itself. */
+function releaseAgeLines(r) {
+	const { input, units, summary } = r;
+	const ages = summary.units.flatMap(({ releaseAges }, index) => releaseAges.map((age) => {
+		const finding = units[index].findings.find(({ id }) => id === age.findingId);
+		const member = units[index].members.find(({ id }) => id === age.memberId);
+		if (!finding || !member) throw new RenderFailure("reference");
+		return {
+			...age,
+			member,
+			citations: findingCitations(input, units[index], finding)
+		};
+	}));
+	return [
+		"inside",
+		"exempt",
+		"passed"
+	].flatMap((result) => {
+		const group = ages.filter((age) => age.result === result);
+		if (!group.length) return [];
+		const [{ windowEndsAt, publishedAt }] = group;
+		const state = RELEASE_AGES[result]((windowEndsAt - publishedAt) / MS_PER_DAY);
+		const inside = result === "inside";
+		const last = Math.max(...group.map((age) => age.windowEndsAt));
+		const action = inside && summary.policy.verdicts.recentRelease !== "merge" ? ` Rerun CI after ${utcMinute(minuteAfter(last))}.` : "";
+		const members = /* @__PURE__ */ new Map();
+		for (const { member } of group) {
+			const own = group.filter((age) => age.member === member);
+			const latest = own.reduce((a, b) => b.publishedAt > a.publishedAt ? b : a);
+			const published = new Date(latest.publishedAt).toISOString().slice(0, ISO_DATE_TIME.day[1]);
+			const ends = inside ? `, window ends ${utcMinute(minuteAfter(latest.windowEndsAt))}` : "";
+			members.set(member.id, {
+				member,
+				name: `${displayName(r, member)} (published ${published}${ends})`,
+				citations: [...new Set(own.flatMap(({ citations }) => citations))],
+				pinned: false
+			});
+		}
+		return [findingLine(r, ` — release age: ${state}.${action}`, `with a release ${state}`, [...members.values()])];
+	});
+}
 function findingLines(r) {
 	const { input, units, summary } = r;
+	const settled = new Set(summary.units.flatMap(({ releaseAges }) => releaseAges.map(({ findingId }) => findingId)));
 	const groups = /* @__PURE__ */ new Map();
 	for (const [index, unit] of units.entries()) for (const finding of unit.findings) {
 		const member = unit.members.find((item) => item.id === finding.memberId);
-		if (!member || !finding.references.length) throw new RenderFailure("reference");
-		const citations = finding.references.map((id) => {
-			const source = input.coverage.inventory.packet.sources.find((item) => item.id === id);
-			if (!source || !source.memberIds.includes(finding.memberId)) throw new RenderFailure("reference");
-			const sides = source.provenance.kind === "upstream" ? source.provenance.subjects.filter((subject) => subject.memberId === finding.memberId).map((subject) => subject.side) : [];
-			const side = source.provenance.kind === "file" ? source.provenance.revision : sides.includes("head") ? "head" : sides[0];
-			if (side !== "base" && side !== "head") throw new RenderFailure("reference");
-			return reference({
-				kind: "source",
-				sourceId: id,
-				memberId: member.id,
-				side,
-				category: source.kind,
-				url: source.provenance.kind === "upstream" ? source.provenance.url : null
-			}, unit, input, true);
-		});
+		if (!member) throw new RenderFailure("reference");
+		if (settled.has(finding.id) && !("deprecated" in finding && finding.deprecated)) continue;
+		const citations = findingCitations(input, unit, finding);
 		const sentence = findingSentence(finding);
 		const group = groups.get(sentence) ?? {
 			finding,
@@ -32456,12 +32536,13 @@ function findingLines(r) {
 		const pinned = entry?.pinned || isPinned(summary.units[index], finding);
 		group.members.set(member.id, {
 			member,
+			name: displayName(r, member),
 			citations: [...all],
 			pinned
 		});
 		groups.set(sentence, group);
 	}
-	return [...groups.values()].map(({ finding, members }) => findingLine(r, finding, [...members.values()]));
+	return [...groups].map(([sentence, { finding, members }]) => findingLine(r, sentence, `with this ${readableLabel(finding.kind)} finding`, [...members.values()]));
 }
 /** The lines that name an assessed update and its versions. */
 function assessedUpdate(input, unit) {
@@ -32495,32 +32576,46 @@ function assessmentSections({ input, units, summary }) {
 function isStricter({ verdict }, unit) {
 	return verdict === "merge_with_followups" && unit.effectiveCeiling === "merge";
 }
-/** Gaps with the same category, status, reasons, and answered case share one line that names each member. */
-function gapLines(r, assessedGaps) {
+/** Every assessed update's gaps, grouped by category, status, reasons, and answered case. */
+function gapGroups({ input, units, summary }) {
 	const groups = /* @__PURE__ */ new Map();
-	for (const { unit, gap } of assessedGaps) {
-		const link = unit.evidenceLinks.find((entry) => entry.id === gap.sourceId);
-		const member = unit.members.find((entry) => entry.id === link?.memberId);
-		if (!link || !member) throw new RenderFailure("reference");
-		const answered = answeredCase(r.input.coverage.inventory.packet, link);
-		const key = JSON.stringify([
-			link.category,
-			link.status,
-			link.reasons,
-			answered
-		]);
-		const group = groups.get(key) ?? {
-			link,
-			answered,
-			members: /* @__PURE__ */ new Map()
-		};
-		group.members.set(member.id, member);
-		groups.set(key, group);
+	for (const [index, unit] of units.entries()) {
+		if (!input.records[index].assessment) continue;
+		for (const gap of summary.units[index].gaps) {
+			const link = unit.evidenceLinks.find((entry) => entry.id === gap.sourceId);
+			const member = unit.members.find((entry) => entry.id === link?.memberId);
+			if (!link || !member) throw new RenderFailure("reference");
+			const answered = answeredCase(input.coverage.inventory.packet, link);
+			const key = JSON.stringify([
+				link.category,
+				link.status,
+				link.reasons,
+				answered
+			]);
+			const group = groups.get(key) ?? {
+				link,
+				answered,
+				members: /* @__PURE__ */ new Map(),
+				sourceIds: /* @__PURE__ */ new Set()
+			};
+			group.members.set(member.id, member);
+			group.sourceIds.add(link.id);
+			groups.set(key, group);
+		}
 	}
-	return [...groups.values()].map(({ link, answered, members }) => {
-		const packages = packageList(r, [...members.values()]);
-		const sentence = gapSentence([link], members.size > 1, r.input.retryAfter ?? null, answered);
-		return [`- ${packages.names}: ${sentence}`, ...packages.details(`with this ${readableLabel(link.category)} gap`)];
+	return [...groups.values()].map(({ link, answered, members, sourceIds }) => ({
+		link,
+		sourceIds,
+		members: [...members.values()],
+		sentence: gapSentence([link], members.size > 1, input.retryAfter ?? null, answered)
+	}));
+}
+/** One line for each group of gaps. The list's title keeps the raw reasons. */
+function gapLines(r) {
+	return gapGroups(r).map(({ link, members, sentence }) => {
+		const packages = packageList(r, members);
+		const reasons = link.reasons.map(readableLabel).join(", ");
+		return [`- ${packages.names}: ${sentence}`, ...packages.details(`with this ${readableLabel(link.category)} gap${reasons ? ` (${reasons})` : ""}`)];
 	});
 }
 /** One update's follow-ups after `names`; the model text is unchanged. */
@@ -32540,7 +32635,7 @@ function directFollowups(r, entries) {
 function transitiveFollowups(r, entries) {
 	if (!entries.length) return [];
 	const total = entries.reduce((sum, { followups }) => sum + followups.length, 0);
-	return [[`- ${plural(total, "follow-up")} on ${plural(entries.length, "transitive package")}. This review lists its own evidence gaps separately.`, ...collapsed(total === 1 ? "The follow-up on a transitive package" : `All ${total} follow-ups on transitive packages`, entries.flatMap((entry) => followupItem(r, entry.unit.members.map((member) => displayName(r, member)).join(", "), entry)))]];
+	return [[`- ${plural(total, "follow-up")} on ${plural(entries.length, "transitive update")}. This review lists its own evidence gaps separately.`, ...collapsed(total === 1 ? "The follow-up on a transitive update" : `All ${total} follow-ups on transitive updates`, entries.flatMap((entry) => followupItem(r, entry.unit.members.map((member) => displayName(r, member)).join(", "), entry)))]];
 }
 /** Says where the model is stricter than policy; Package assessments does too, but can be omitted. */
 function stricterLines(r) {
@@ -32553,11 +32648,8 @@ function stricterLines(r) {
 	return [[`- ${packages.names}: policy would merge ${members.length === 1 ? "this update" : "these updates"} without follow-ups, but the model asks for some. The follow-ups in this section are the reason.`, ...packages.details("where the model is stricter than policy")]];
 }
 function followupLines(r) {
-	const { input, units, summary } = r;
-	const assessedGaps = summary.units.flatMap((unit, index) => input.records[index].assessment ? unit.gaps.map((gap) => ({
-		unit: units[index],
-		gap
-	})) : []);
+	const { input, units } = r;
+	const gaps = gapLines(r);
 	const entries = units.flatMap((unit, index) => {
 		const followups = input.records[index].assessment?.followups ?? [];
 		return followups.length ? [{
@@ -32565,14 +32657,14 @@ function followupLines(r) {
 			followups
 		}] : [];
 	});
-	if (!assessedGaps.length && !entries.length) return [];
+	if (!gaps.length && !entries.length) return [];
 	const isHidden = ({ unit }) => unit.members.every((member) => isTransitive(r, member));
 	return [
 		"",
 		"## Non-blocking follow-ups",
 		"",
 		...stacked([
-			...gapLines(r, assessedGaps),
+			...gaps,
 			...stricterLines(r),
 			...directFollowups(r, entries.filter((entry) => !isHidden(entry))),
 			...transitiveFollowups(r, entries.filter(isHidden))
@@ -32699,7 +32791,7 @@ function uncheckedSections(r) {
 		lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
 		for (const [detail, labels] of details) lines.push(`  - ${labels.join(", ")}: ${detail}.`);
 	}
-	return [collapsedSection("Unchecked signals", `Optional signals not checked for ${plural(groups.size, "package")}`, lines)];
+	return [collapsedSection("Unchecked signals", `Optional signals not checked for ${plural(groups.size, "update")}`, lines)];
 }
 function renderNonempty(input, binding) {
 	if (!consistentReview(input)) throw new RenderFailure("content");
@@ -32716,13 +32808,13 @@ function renderNonempty(input, binding) {
 	};
 	validateHolds(r);
 	return fitComment([
-		...headerLines(r),
+		...headerLines(r, "review"),
 		...blockerLines(r),
 		...queueLines(r),
 		...changeLines(input.coverage.inventory.packet),
 		...coverageLines(r)
 	], assessmentSections(r), followupLines(r), [...capabilitySections(r), ...uncheckedSections(r)], {
-		head: headerLines(r),
+		head: headerLines(r, "digest"),
 		entries: digestEntries(r)
 	});
 }
@@ -32748,7 +32840,7 @@ function renderDecisionBrief(input) {
 			"",
 			`**Next action:** ${next}`,
 			"",
-			`Required evidence: ${complete ? "Complete" : "Incomplete"}; 0 changed updates, 0 assessed decision units, 0 unresolved decision units.`,
+			`Required evidence: ${complete ? "Complete" : "Incomplete"}; 0 changed updates.`,
 			"",
 			...attributionLines(input, binding)
 		].join("\n");

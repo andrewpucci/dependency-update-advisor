@@ -120,9 +120,9 @@ is a planning choice.
    detail. What changes is required content: it lists every change with its
    versions, as [progressive disclosure](SPEC-comment-disclosure.md), section
    2 says. The normal comment never omits it; with the digest it is in the
-   step summary. Use one heading level for peer sections. Include changed-update,
-   assessed-unit, and unresolved-unit counts with their meanings; explain
-   grouped assessment without implying separate research for each member.
+   step summary. Use one heading level for peer sections. Include the changed-update
+   count, and how many of those are assessed and unresolved; explain grouped
+   assessment without implying separate research for each member.
    Preserve packet-wide and ecosystem coverage gaps.
 4. Each unresolved unit names its package or direct-update group, changed
    update count, evidence gap, and concrete next action. Never replace units
@@ -183,7 +183,8 @@ is a planning choice.
      completeness and attribution), then one line per decision unit with its
      position, whether it is unresolved, its blocker count, its follow-up
      count, its changed-update count and its first changed update's packet
-     id. The lines sit in a fenced code block, so ids need no Markdown
+     id. An evidence gap's next action there counts its packages and doesn't
+     name them. The lines sit in a fenced code block, so ids need no Markdown
      escape; `<!--` is broken so an id cannot repeat a managed-comment
      marker. The full body, with nothing omitted, is returned beside it as
      the step summary, measured in UTF-8 bytes against

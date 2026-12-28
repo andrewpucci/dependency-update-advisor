@@ -169,7 +169,7 @@ test('the PR #579 shape has direct, transitive, added and removed updates that r
   expect(result.body).toContain('**Recommendation:** Merge with follow-ups.');
   expect(result.body).toMatch(/^Required evidence: Lookups finished, but \d+ packages /mu);
   expect(result.body).toMatch(
-    /^\*\*Next action:\*\* `[^`]+`: upstream evidence is partial \(missing, unsupported, conflict\)/mu,
+    /^\*\*Next action:\*\* `carrier` and \d{3} transitive updates: upstream evidence is partial \(not found, no supported source, details don't match\)/mu,
   );
 });
 

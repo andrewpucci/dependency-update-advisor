@@ -1269,9 +1269,11 @@ test.each<[string, Record<string, Answer>, string, string]>([
     // The gap still limits the verdict.
     recommendation: '**Recommendation:** Merge with follow-ups.',
   });
-  expect(review.next).toMatch(/^\*\*Next action:\*\* `orbit`: upstream evidence is /u);
+  expect(review.next).toMatch(/^\*\*Next action:\*\* `orbit` \(npm\): upstream evidence is /u);
   expect(review.next).toContain(said);
-  expect(review.next?.endsWith(" Read the project's own notes.")).toBe(true);
+  expect(review.next).toMatch(
+    / Read the project's own notes\. Listed under Non-blocking follow-ups\.$/u,
+  );
 });
 
 // A stated limit: this recheck may use the run's own answer (answered release lookups, rule 2).
@@ -1291,7 +1293,7 @@ test('shortened notes still decide when the comparison shows that their tag move
     [COMPARE]: comparison([{ filename: 'image.png' }]),
   });
   expect(review).toMatchObject({ outcome: 'complete', status: 'success' });
-  expect(review.next).toContain('conflict');
+  expect(review.next).toContain("details don't match");
   expect(review.next).toContain('only a shortened excerpt was kept.');
 });
 

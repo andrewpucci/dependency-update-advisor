@@ -100,9 +100,10 @@ reviewed head SHA in machine-readable metadata.
    rule 7): an upstream gap that got an answer says which case it is, here and
    in the decision queue. Packages share a line only when their case is the
    same too.
-3. Summarize coverage near the top: changed updates, completed decision units,
-   and unresolved decision units. Explain when a group was assessed as one unit
-   rather than claiming each transitive member was separately researched.
+3. Summarize coverage near the top: changed updates, and how many of them were
+   assessed and are unresolved. A direct-update group counts each of its
+   updates; say that they are assessed together rather than claiming each
+   transitive member was separately researched.
 4. Keep each package or grouped decision-unit assessment compact: package and
    version change, direct or transitive role when known, evidence status,
    policy result, and a short reason with a vetted source link. Label
@@ -253,8 +254,23 @@ below must confirm the implemented result before any re-pin.
      still names a transitive package with an advisory, or with a finding whose
      rule keeps the update below `merge`. A release inside its age window is
      only counted. Unresolved units are never counted or collapsed.
-   - Amended (same issue, maintainer 2026-12-27): copies of one package at the same
-     place and version also get their lock file path or, for uv, their marker.
+   - Amended (progressive disclosure, section 3,
+     [#669](https://github.com/andrewpucci/dependency-update-advisor/issues/669)):
+     when the next action is an evidence gap, it covers the same packages as
+     that gap's line, in the same words, and says where they are listed. The
+     digest counts them instead and points to the step summary. These lines
+     and lists count updates, so two versions of a package count twice; the
+     evidence line counts packages by name.
+   - Amended (same section and issue): a finding that is only a publication
+     time renders in a release-age line instead. There is one line for each
+     result policy recorded: inside the window, exempt, or past it. Each
+     package shows its publication date and, inside the window, when that
+     ends. The line for releases inside says when to rerun CI, unless
+     `recentRelease` is set to `merge`. The renderer never works out a result.
+     A finding that also reports a deprecation keeps its finding line.
+   - Amended ([#667](https://github.com/andrewpucci/dependency-update-advisor/issues/667),
+     maintainer 2026-12-27): copies of one package at the same place and version
+     also get their lock file path or, for uv, their marker.
 2. **Group unresolved units only when identical.** Decision-queue units whose
    reason, recovery action, changed-update count, and complete gap set
    (each gap's category, status, and reasons) are identical, apart from
@@ -381,11 +397,12 @@ still holds.
 - **Queue gaps:** in a decision-queue item, gaps that share a status and
   reasons are one sentence that lists their categories once and states each
   distinct manual step once, for example
-  `upstream and vulnerability evidence is unavailable (budget). Not checked
-  within the review's limits; check manually: read its release notes; search
-  the GitHub Advisory Database for it.` Gaps that differ in status or reasons
-  stay separate sentences. A one-unit item names its unit only in the entry;
-  a one-unit item with several members keeps each gap's member name.
+  `upstream and vulnerability evidence is unavailable (hit a review limit).
+  Not checked within the review's limits; check manually: read its release
+  notes; search the GitHub Advisory Database for it.` Gaps that differ in
+  status or reasons stay separate sentences. A one-unit item names its unit
+  only in the entry; a one-unit item with several members keeps each gap's
+  member name.
 - **Action text:** the fixed manual-check text is reworded without dropping a
   step. Each manual reason group has a short cause: `Not checked within the
   review's limits`, `No supported source found`, or `Source could not be

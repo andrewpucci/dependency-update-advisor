@@ -270,7 +270,7 @@ test('a stopped research stage makes the status and the comment incomplete, with
   expect(result.body).toContain('Required evidence: Incomplete.');
   // The stop is the next action, before any follow-up and never "merge".
   expect(result.body).toContain(
-    '**Next action:** Advisory research did not finish (timeout). Rerun CI later.\n',
+    '**Next action:** Advisory research did not finish (timed out). Rerun CI later.\n',
   );
 });
 
