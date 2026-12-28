@@ -174,7 +174,11 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    count, and the digest again gives the count (maintainer, 2026-12-28). A
    hold's action starts with the package of the first listed reason and counts
    the other reasons; the digest gives only the number of reasons (maintainer,
-   2026-12-28).
+   2026-12-28). When only answered lookups or follow-ups remain, the action puts
+   the instruction first and leaves the gap's status and reasons to the
+   follow-ups section. It opens with "You can merge" when the required evidence
+   is complete and no finding's policy rule asks for follow-ups. Otherwise it
+   opens with the instruction alone (maintainer, 2026-12-28).
 2. Fixed renderer text uses plain words. "Update" replaces "decision unit"
    where each unit is one update; a direct-update group says it was assessed
    together. Each evidence reason has a fixed phrase, such as "hit a review
@@ -308,8 +312,9 @@ Synthetic, for a PR with two direct updates. Metadata lines are omitted.
 # Dependabot review: example/repo PR 12
 
 **Recommendation:** Merge with follow-ups.
-**Next action:** Read the release notes for `build-tool`. This review found none
-for it or for 40 transitive packages, listed under Non-blocking follow-ups.
+**Next action:** You can merge. Then read the release notes for the proposed
+version of `build-tool`: this review found none for it or for 40 transitive
+updates. See Non-blocking follow-ups.
 Required evidence: Lookups finished, but 41 packages have no reviewed notes.
 
 Reviewed head: [1a2b3c4](https://github.com/example/repo/commit/…)

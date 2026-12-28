@@ -169,7 +169,10 @@ test('the PR #579 shape has direct, transitive, added and removed updates that r
   expect(result.body).toContain('**Recommendation:** Merge with follow-ups.');
   expect(result.body).toMatch(/^Required evidence: Lookups finished, but \d+ packages /mu);
   expect(result.body).toMatch(
-    /^\*\*Next action:\*\* `carrier` and \d{3} transitive updates: upstream evidence is partial \(not found, no supported source, details don't match\)/mu,
+    /^- `carrier` and \d{3} transitive updates: upstream evidence is partial \(not found, no supported source, details don't match\)/mu,
+  );
+  expect(result.body).toMatch(
+    /^\*\*Next action:\*\* You can merge\. Then read the release notes for the proposed version of `carrier`: this review found none for it or for \d{3} transitive updates\. See Non-blocking follow-ups\.$/mu,
   );
 });
 

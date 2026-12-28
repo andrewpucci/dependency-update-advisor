@@ -3610,13 +3610,18 @@ test('the next action is a blocking gap, then a blocking stage, then an answered
       stages,
     );
     expect(blocked.next).toContain('vulnerability evidence is unavailable (timed out). Rerun CI');
+    expect(blocked.next).not.toContain('You can merge');
     expect(blocked.evidence).toBe(incomplete);
   }
   const stopped = await next(answered, [stage]);
   expect(stopped.next).toContain('Package signal research did not finish (timed out). Rerun CI');
   expect(stopped.evidence).toBe(incomplete);
   const none = await next(answered, []);
-  expect(none.next).toContain(`${ANSWERED_TEXT.none} Read each project's own notes.`);
+  expect(none.next).toBe(
+    '**Next action:** You can merge. Then read the release notes for the proposed versions of 8 transitive updates: this review found none for them. See Non-blocking follow-ups.',
+  );
+  // What blocks the review is never called ready to merge.
+  expect(stopped.next).not.toContain('You can merge');
   expect(none.evidence).toBe(
     'Required evidence: Lookups finished, but 6 packages have no reviewed notes.',
   );
@@ -3915,12 +3920,12 @@ test("a group's follow-ups are visible under its direct package, with its member
 
 test('a visible line names the updates where the model is stricter than policy', async () => {
   const line = (section: string) =>
-    section.split('\n').filter((item) => item.includes('policy would merge'));
+    section.split('\n').filter((item) => item.includes('plain merge'));
   const { body, render } = await followupShape();
   const [stricter, ...rest] = line(followupSectionOf(body));
   expect(rest).toEqual([]);
   expect(stricter).toMatch(
-    /^- `fixture\/action`, `carrier`, `steady`, `pydirect-1`, `orbit`, `pydirect-0`, and \d+ transitive updates: policy would merge these updates without follow-ups, but the model asks for some\. The follow-ups in this section are the reason\.$/u,
+    /^- `fixture\/action`, `carrier`, `steady`, `pydirect-1`, `orbit`, `pydirect-0`, and \d+ transitive updates: the review policy allows a plain merge of these updates\. The AI model recommends merging with the follow-ups below instead\.$/u,
   );
   expect(followupLayers(followupSectionOf(body)).visible).toContain(stricter);
   // The list directly below names every such update, and the line counts its transitive ones.
@@ -3957,7 +3962,7 @@ test('a visible line names the updates where the model is stricter than policy',
   expect(line(followupSectionOf(pressured.body))).toEqual([stricter]);
   const { PR_590_SHAPE } = await shapes();
   expect(line((await renderLargeInventory(PR_590_SHAPE)).body)).toEqual([
-    '- `fixture/action`: policy would merge this update without follow-ups, but the model asks for some. The follow-ups in this section are the reason.',
+    '- `fixture/action`: the review policy allows a plain merge of this update. The AI model recommends merging with the follow-ups below instead.',
   ]);
   // A follow-up that policy itself asks for is not stricter.
   const asked = await followupShape({
@@ -4033,7 +4038,7 @@ test('a next action from a follow-up names its package, or counts it in the dige
   const { visible, collapsed } = followupLayers(followupSectionOf(result.body));
   expect(visible.join('\n')).not.toContain('Look at ');
   expect(headerOf(result.body, '**Next action:** ')).toBe(
-    `**Next action:** ${collapsed[0].slice('- '.length).trimEnd()}`,
+    `**Next action:** You can merge. Then follow up on ${collapsed[0].slice('- '.length).trimEnd()}`,
   );
   expect(collapsed[0]).toMatch(/^- `child-\d`.*: Look at child-\d/u);
   // The first in record order is chosen, even when a later one is on a direct update.
@@ -4057,13 +4062,13 @@ test('a next action from a follow-up names its package, or counts it in the dige
     .find((item) => item.includes(': Read the notes. '))!;
   const names = line.slice('- '.length, line.indexOf(': Read'));
   expect(headerOf(direct.body, '**Next action:** ')).toBe(
-    `**Next action:** ${names}: Read the notes. Listed under Non-blocking follow-ups.`,
+    `**Next action:** You can merge. Then follow up on ${names}: Read the notes. See Non-blocking follow-ups.`,
   );
   // Nothing is counted for one direct update, so nothing needs pointing to.
   const alone = renderDecisionBrief(only(({ members }) => members[0].name === 'pydirect-0'));
   if (!alone.ok) throw new Error(alone.category);
   expect(headerOf(alone.body, '**Next action:** ')).toMatch(
-    /^\*\*Next action:\*\* `pydirect-0`: Look at pydirect-0 [^ ]*\.$/u,
+    /^\*\*Next action:\*\* You can merge\. Then follow up on `pydirect-0`: Look at pydirect-0 [^ ]*\.$/u,
   );
   const digest = withFollowups(group, [
     'Read the notes.',
@@ -4072,7 +4077,7 @@ test('a next action from a follow-up names its package, or counts it in the dige
   expect(digest.body).toContain('## Decision digest');
   expect(names).toBe('`carrier` and 2 transitive updates');
   expect(headerOf(digest.body, '**Next action:** ')).toBe(
-    '**Next action:** 3 updates listed in the step summary: Read the notes.',
+    '**Next action:** You can merge. Then follow up on 3 updates listed in the step summary: Read the notes.',
   );
 });
 
@@ -5383,14 +5388,12 @@ test('the next action for a gap covers every package in its group and says where
   expect(line).toMatch(/^- `carrier` and 5 transitive updates: upstream evidence is partial/u);
   const next = headerOf(body, '**Next action:** ')!;
   expect(next).toBe(
-    `**Next action:** ${line.slice('- '.length)} Listed under Non-blocking follow-ups.`,
+    '**Next action:** You can merge. Then read the release notes for the proposed version of `carrier`: this review found none for it or for 5 transitive updates. See Non-blocking follow-ups.',
   );
   // The digest counts them all and points to the step summary, which keeps the full form.
   const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
   expect(headerOf(digest.body, '**Next action:** ')).toBe(
-    next
-      .replace('`carrier` and 5 transitive updates', '6 updates')
-      .replace('Listed under Non-blocking follow-ups.', 'Listed in the step summary.'),
+    '**Next action:** You can merge. Then read the release notes for the proposed versions of 6 updates: this review found none for them. See the step summary.',
   );
   expect(headerOf(digest.summary!, '**Next action:** ')).toBe(next);
 
@@ -5407,9 +5410,68 @@ test('the next action for a gap covers every package in its group and says where
         if (/^child-[0-3]$/u.test(changeName(change)!)) Object.assign(change, { role: 'direct' });
     },
   );
-  const named = headerOf(direct, '**Next action:** ')!.split(': upstream')[0];
-  expect(named.match(/`child-\d`/gu)).toHaveLength(3);
-  expect(named).not.toContain('transitive');
+  expect(headerOf(direct, '**Next action:** ')).toMatch(
+    /^\*\*Next action:\*\* You can merge\. Then read the release notes for the proposed versions of `child-\d`, `child-\d`, and `child-\d`: this review found none for them\. See Non-blocking follow-ups\.$/u,
+  );
+});
+
+test.each([
+  ['clipped', 'kept only a shortened excerpt for it and for 5 transitive updates'],
+  [
+    'limited',
+    'could read only part of the comparison with the old version for it and for 5 transitive updates',
+  ],
+  [
+    'unlinked',
+    "couldn't confirm that the matching tag is the right one for it and for 5 transitive updates",
+  ],
+] as const)(
+  'the next action says what an answered lookup that ends as %s left out',
+  async (disposition, said) => {
+    const { PR_579_SHAPE } = await shapes();
+    const { body } = await renderLargeInventory({
+      ...PR_579_SHAPE,
+      members: 3,
+      evidence: (_index, category, current) =>
+        category === 'upstream'
+          ? { ...PR_579_SHAPE.evidence!(_index, category, current)!, disposition }
+          : null,
+    });
+    expect(headerOf(body, '**Next action:** ')).toBe(
+      `**Next action:** You can merge. Then read the release notes for the proposed version of \`carrier\`: this review ${said}. See Non-blocking follow-ups.`,
+    );
+  },
+);
+
+test('a finding that asks for follow-ups keeps "You can merge" out of the next action', async () => {
+  const { PR_579_SHAPE } = await shapes();
+  const next = (render: LargeRender) => {
+    const result = renderDecisionBrief(render);
+    if (!result.ok) throw new Error(result.category);
+    return headerOf(result.body, '**Next action:** ')!;
+  };
+  const { render: gap } = await renderLargeInventory({ ...PR_579_SHAPE, members: 3 });
+  const { render: followup } = await followupShape();
+  for (const [render, start] of [
+    [gap, ['You can merge. Then read the', 'Read the']],
+    [followup, ['You can merge. Then follow up on ', 'Follow up on ']],
+  ] as const) {
+    expect(next(render)).toContain(`**Next action:** ${start[0]}`);
+    // The finding's unit is the last one, so it is not the one the action names.
+    const at = (effectiveVerdict: string) => {
+      const edited = structuredClone(render);
+      const unit = edited.coverage.policyProvenance.assessments.units.at(-1)!;
+      Object.assign(unit, {
+        rules: [
+          ...unit.rules,
+          { rule: 'supplyChainChange', findingId: unit.findings[0].id, effectiveVerdict },
+        ],
+      });
+      return next(edited);
+    };
+    expect(at('merge_with_followups')).toContain(`**Next action:** ${start[1]}`);
+    expect(at('merge')).toBe(next(render));
+  }
 });
 
 test('coverage counts updates, and says that a direct group is assessed together', async () => {

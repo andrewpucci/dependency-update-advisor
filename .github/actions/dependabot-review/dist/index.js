@@ -32031,19 +32031,53 @@ function nextAction(r, opening, firstUnresolved) {
 	const [firstStage] = evidence.blockingStages;
 	if (firstStage) return stageAction(firstStage, retryAfter);
 	const [firstAnswered] = evidence.answeredGaps;
-	if (firstAnswered) return gapAction(r, firstAnswered, opening);
+	if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
 	const [firstFollowups] = unitFollowups(r);
-	if (firstFollowups) return followupAction(r, firstFollowups, opening);
+	if (firstFollowups) return mergeLead(r, followupAction(r, firstFollowups, opening));
 	return "Review the evidence, then merge.";
+}
+/**
+* `action` after "You can merge", which needs complete evidence and no finding that asks for
+* follow-ups: a changed install script or a release inside its window should be looked at first.
+*/
+function mergeLead({ evidence, summary }, action) {
+	const isFindingLimited = summary.units.some(({ rules }) => rules.some((rule) => rule.findingId && rule.effectiveVerdict !== "merge"));
+	return evidence.complete && !isFindingLimited ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+}
+/** What this review has for the packages an answered lookup covers, in the words after "review". */
+const ANSWERED_ACTIONS = {
+	clipped: (packages) => `kept only a shortened excerpt for ${packages.join(" and for ")}`,
+	limited: (packages) => `could read only part of the comparison with the old version for ${packages.join(" and for ")}`,
+	unlinked: (packages) => `couldn't confirm that the matching tag is the right one for ${packages.join(" and for ")}`,
+	none: (packages) => `found none for ${packages.join(" or for ")}`
+};
+/**
+* Asks for the notes of every direct package that shares the answered gap, and counts the transitive
+* ones; with no direct package, or in the digest, it counts them all.
+*/
+function notesAction(r, { gap }, opening) {
+	const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
+	if (!group?.answered) throw new RenderFailure("reference");
+	const { members, answered } = group;
+	const direct = members.filter((member) => !isTransitive(r, member));
+	const isCounted = opening === "digest" || !direct.length;
+	const named = isCounted ? members : direct;
+	const rest = members.length - named.length;
+	const subject = opening === "digest" ? plural(members.length, "update") : isCounted ? plural(members.length, "transitive update") : listOf(direct.map((member) => displayName(r, member)));
+	const said = ANSWERED_ACTIONS[answered]([named.length === 1 ? "it" : "them", ...rest ? [plural(rest, "transitive update")] : []]);
+	return `read the release notes for the ${named.length === 1 ? "proposed version" : "proposed versions"} of ${subject}: this review ${said}. ${seeFollowups(opening)}`;
+}
+function seeFollowups(opening) {
+	return opening === "digest" ? "See the step summary." : "See Non-blocking follow-ups.";
 }
 /** The first follow-up as the next action. The digest counts its packages, as it does for a gap. */
 function followupAction(r, entry, opening) {
 	const { members } = entry.unit;
 	const action = text(entry.followups[0].description);
-	if (opening === "digest") return `${plural(members.length, "update")} listed in the step summary: ${action}`;
-	if (isHidden(r, entry)) return `${allNames(r, members)}: ${action}`;
+	if (opening === "digest") return `follow up on ${plural(members.length, "update")} listed in the step summary: ${action}`;
+	if (isHidden(r, entry)) return `follow up on ${allNames(r, members)}: ${action}`;
 	const { names } = packageList(r, members);
-	return members.some((member) => isTransitive(r, member)) ? `${names}: ${endSentence(action)} Listed under Non-blocking follow-ups.` : `${names}: ${action}`;
+	return members.some((member) => isTransitive(r, member)) ? `follow up on ${names}: ${endSentence(action)} ${seeFollowups(opening)}` : `follow up on ${names}: ${action}`;
 }
 /**
 * The action for every package that shares the selected gap, which is always its group's first. The
@@ -32670,6 +32704,7 @@ function gapGroups({ input, units, summary }) {
 	}
 	return [...groups.values()].map(({ link, answered, members }) => ({
 		link,
+		answered,
 		members: [...members.values()],
 		sentence: gapSentence([link], members.size > 1, input.retryAfter ?? null, answered)
 	}));
@@ -32728,7 +32763,7 @@ function stricterLines(r) {
 	});
 	if (!members.length) return [];
 	const packages = packageList(r, members);
-	return [[`- ${packages.names}: policy would merge ${members.length === 1 ? "this update" : "these updates"} without follow-ups, but the model asks for some. The follow-ups in this section are the reason.`, ...packages.details("where the model is stricter than policy")]];
+	return [[`- ${packages.names}: the review policy allows a plain merge of ${members.length === 1 ? "this update" : "these updates"}. The AI model recommends merging with the follow-ups below instead.`, ...packages.details("where the model is stricter than policy")]];
 }
 function followupLines(r) {
 	const gaps = gapLines(r);

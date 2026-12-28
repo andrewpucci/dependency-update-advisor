@@ -263,7 +263,9 @@ below must confirm the implemented result before any re-pin.
    - Amended (progressive disclosure, section 3,
      [#669](https://github.com/andrewpucci/dependency-update-advisor/issues/669)):
      when the next action is an evidence gap, it covers the same packages as
-     that gap's line, in the same words, and says where they are listed. The
+     that gap's line and says where they are listed. A blocking gap repeats the
+     line's words; an answered one gives the instruction first and leaves its
+     status and reasons to the line. The
      digest counts them instead and points to the step summary. These lines
      and lists count updates, so two versions of a package count twice; the
      evidence line counts packages by name.
