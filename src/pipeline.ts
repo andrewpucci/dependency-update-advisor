@@ -19,6 +19,13 @@ import {
   type RepositoryIdentity,
   type ReviewBinding,
 } from './event.js';
+import type {
+  Diagnostics,
+  DiagnosticsAt,
+  DiagnosticsOf,
+  EndedAt,
+  EndPoint,
+} from './diagnostics.js';
 import { createReviewHandoff, type RehearsalSink, type ReviewHandoff } from './handoff.js';
 import { guardedFetch, withTokenFlag, type TokenFetch } from './adapters.js';
 import { limit } from './limits.js';
@@ -27,12 +34,9 @@ import type { DroppedOptional } from './optional-evidence.js';
 import { runResearch } from './research.js';
 import {
   freshnessDetail,
-  type AssessmentFailureReason,
-  type AnalysisTiming,
   type ClaimStore,
   type FreshnessDetail,
   type InternalFailureStage,
-  type ModelUnavailableReason,
   type OwnedClaim,
   type ReviewerRun,
   type ReviewOutcomeKind,
@@ -128,30 +132,15 @@ export type PipelineResult =
   /** The no-write sink failed after a valid handoff was built; it is not publishable. */
   | Readonly<{ kind: 'failed'; outcome: 'internal-failure'; stage: 'handoff' }>
   | (HandedOff &
-      Readonly<{
-        outcome: Exclude<ReviewOutcomeKind, 'model-unavailable' | 'internal-failure' | 'stale'>;
-        cause?: never;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
+      {
+        [K in Exclude<ReviewOutcomeKind, 'stale'>]: Readonly<{ outcome: K; cause?: never }> &
+          DiagnosticsOf<K>;
+      }[Exclude<ReviewOutcomeKind, 'stale'>])
   /** Why the run stopped as obsolete (G1 requirement 14 maps it by cause). */
   | (HandedOff &
-      Readonly<{
-        outcome: 'stale';
-        cause: PublicationObsoleteCause;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
-  | (HandedOff &
-      Readonly<{
-        outcome: 'internal-failure';
-        modelUnavailableReason?: never;
-        /** Why the assessment stage failed; present only for that fixed stage. */
-        assessmentFailureReason?: AssessmentFailureReason;
-      }>)
-  /** Why no model verdict exists; every `model-unavailable` hand-off states one. */
-  | (HandedOff &
-      Readonly<{ outcome: 'model-unavailable'; modelUnavailableReason: ModelUnavailableReason }>);
+      Readonly<{ outcome: 'stale'; cause: PublicationObsoleteCause }> &
+      DiagnosticsOf<'stale'>);
+/** Its `diagnostics` say why the review ended as it did and how its model calls went. */
 type HandedOff = Readonly<{
   kind: 'handed-off';
   /** What the pre-config step found, present only when one ran. */
@@ -170,12 +159,6 @@ type HandedOff = Readonly<{
    */
   summary?: string;
   recorded: boolean;
-  /** Which freshness check failed and why; present only for a `freshness` internal failure. */
-  detail?: FreshnessDetail;
-  /** Why the assessment stage failed; present only for that fixed stage. */
-  assessmentFailureReason?: AssessmentFailureReason;
-  /** M2's fixed diagnostics, present only after it returned an `ok` result. */
-  analysisTiming?: AnalysisTiming;
 }>;
 
 type OutcomeDetail = Readonly<{
@@ -186,52 +169,18 @@ type OutcomeDetail = Readonly<{
   gaps?: readonly PacketGap[];
   /** Optional evidence that fit the packet only after a conservative budget drop. */
   droppedOptional?: readonly DroppedOptional[];
-  analysisTiming?: AnalysisTiming;
 }>;
 type NonFreshnessStage = Exclude<InternalFailureStage, 'freshness'>;
-type Outcome =
-  | (OutcomeDetail &
-      Readonly<{
-        kind: Exclude<ReviewOutcomeKind, 'internal-failure' | 'model-unavailable'>;
-        stage?: never;
-        freshness?: never;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
-  /** Why no model verdict exists; every `model-unavailable` outcome states one. */
-  | (OutcomeDetail &
-      Readonly<{
-        kind: 'model-unavailable';
-        modelUnavailableReason: ModelUnavailableReason;
-        stage?: never;
-        freshness?: never;
-        assessmentFailureReason?: never;
-      }>)
-  | (OutcomeDetail &
-      Readonly<{
-        kind: 'internal-failure';
-        stage: Exclude<NonFreshnessStage, 'assessment'>;
-        freshness?: never;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>)
-  | (OutcomeDetail &
-      Readonly<{
-        kind: 'internal-failure';
-        stage: 'assessment';
-        assessmentFailureReason: AssessmentFailureReason;
-        freshness?: never;
-        modelUnavailableReason?: never;
-      }>)
-  /** Which freshness check failed and why; only the `freshness` stage carries it. */
-  | (OutcomeDetail &
-      Readonly<{
-        kind: 'internal-failure';
-        stage: 'freshness';
-        freshness: FreshnessDetail;
-        modelUnavailableReason?: never;
-        assessmentFailureReason?: never;
-      }>);
+/** How the attempt ended, with the detail that end point always states. */
+export type Outcome = OutcomeDetail & { [P in EndPoint]: EndedAt<P> & DiagnosticsAt<P> }[EndPoint];
+
+/** A failure to verify freshness, naming which check failed and why. */
+const freshnessFailure = (detail: FreshnessDetail): Outcome => ({
+  kind: 'internal-failure',
+  stage: 'freshness',
+  diagnostics: { detail: { owner: 'freshness', ...detail } },
+  body: null,
+});
 
 /** A boundary failure whose stage is a literal chosen by this module, never derived from the error. */
 class StageFailure extends Error {
@@ -366,9 +315,7 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   };
   /** A check that did not return `current`: proof of a moved head, or a failure to verify. */
   const halted = (check: Halt): Outcome =>
-    check === 'stale'
-      ? { kind: 'stale', body: null }
-      : { kind: 'internal-failure', stage: 'freshness', freshness: check.detail, body: null };
+    check === 'stale' ? { kind: 'stale', body: null } : freshnessFailure(check.detail);
   const guard = (fetch: PipelineInput['githubFetch']) => guardedFetch(fetch, attempt, owns);
 
   const evaluate = async (): Promise<Outcome> => {
@@ -376,7 +323,11 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     if (entry !== 'current') return halted(entry);
     // With no model configured, no snapshot, collector, or model request is made.
     if (!input.llmApiKey)
-      return { kind: 'model-unavailable', modelUnavailableReason: 'no-key', body: null };
+      return {
+        kind: 'model-unavailable',
+        diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
+        body: null,
+      };
     return evaluateEvidence(
       {
         ...input,
@@ -454,15 +405,11 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
     if (named?.kind === 'obsolete') staleCause = named.cause;
     else {
       finalCheckError = true;
-      outcome = {
-        kind: 'internal-failure',
-        stage: 'freshness',
-        freshness:
-          named?.kind === 'error'
-            ? freshnessDetail(named)
-            : { field: 'binding', reason: named ? 'mismatch' : 'unknown' },
-        body: null,
-      };
+      outcome = freshnessFailure(
+        named?.kind === 'error'
+          ? freshnessDetail(named)
+          : { field: 'binding', reason: named ? 'mismatch' : 'unknown' },
+      );
     }
   }
   // A result is only publishable if the attempt is still the owner's, on the same PR head. A
@@ -498,82 +445,49 @@ export async function runReview(input: PipelineInput): Promise<PipelineResult> {
   }
 }
 
-/** Records the handoff in the no-write sink and reports it, with the detail only its kind keeps. */
+/** Records the handoff in the no-write sink and reports it, with the outcome's own diagnostics. */
 function handedOff(
   sink: PipelineInput['sink'],
   outcome: Outcome,
   handoff: ReviewHandoff,
   staleCause: PublicationObsoleteCause | undefined,
 ): PipelineResult {
-  const freshness = outcome.kind === 'internal-failure' ? outcome.freshness : undefined;
-  const recordDetail =
-    freshness ??
-    (outcome.kind === 'internal-failure' && outcome.stage === 'assessment'
-      ? { assessmentFailureReason: outcome.assessmentFailureReason }
-      : outcome.kind === 'model-unavailable'
-        ? { modelUnavailableReason: outcome.modelUnavailableReason }
-        : undefined);
   const handed = {
     kind: 'handed-off' as const,
     handoff,
     body: outcome.body,
     ...(outcome.summary === undefined ? {} : { summary: outcome.summary }),
-    recorded: sink.record(handoff, recordDetail, outcome.analysisTiming),
-    ...(freshness ? { detail: freshness } : {}),
-    ...(outcome.analysisTiming ? { analysisTiming: outcome.analysisTiming } : {}),
+    recorded: sink.record(handoff, outcome.diagnostics),
   };
+  // Narrowed by kind only so each result keeps the type of its own record.
   if (outcome.kind === 'model-unavailable')
-    return {
-      ...handed,
-      outcome: outcome.kind,
-      modelUnavailableReason: outcome.modelUnavailableReason,
-    };
+    return { ...handed, outcome: outcome.kind, diagnostics: outcome.diagnostics };
   if (outcome.kind === 'internal-failure')
-    return outcome.stage === 'assessment'
-      ? {
-          ...handed,
-          outcome: outcome.kind,
-          assessmentFailureReason: outcome.assessmentFailureReason,
-        }
-      : { ...handed, outcome: outcome.kind };
+    return { ...handed, outcome: outcome.kind, ...carried(outcome.diagnostics) };
   if (outcome.kind === 'stale')
     // A stale outcome has its cause by now: a check named it, or the final check did. Were it ever
     // missing, `lost` fails the job rather than passing it.
-    return { ...handed, outcome: outcome.kind, cause: staleCause ?? 'lost' };
-  return { ...handed, outcome: outcome.kind };
+    return {
+      ...handed,
+      outcome: outcome.kind,
+      cause: staleCause ?? 'lost',
+      ...carried(outcome.diagnostics),
+    };
+  return { ...handed, outcome: outcome.kind, ...carried(outcome.diagnostics) };
 }
+
+/** A record to spread onto a result, which omits one it does not have. */
+const carried = <D extends Diagnostics>(diagnostics: D | undefined) =>
+  diagnostics ? { diagnostics } : {};
 
 /** Turns the assessment result into the attempt's outcome, keeping the optional-evidence drops. */
 function assessedOutcome(
   reviewed: Awaited<ReturnType<typeof reviewPacket>>,
   droppedOptional: OutcomeDetail['droppedOptional'],
 ): Outcome {
-  if (reviewed.kind === 'internal-failure')
-    return {
-      kind: 'internal-failure',
-      stage: 'assessment',
-      assessmentFailureReason: reviewed.reason,
-      body: reviewed.body,
-      ...(reviewed.gaps ? { gaps: reviewed.gaps } : {}),
-      droppedOptional,
-      ...(reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}),
-    };
-  if (reviewed.kind === 'model-unavailable')
-    return {
-      kind: 'model-unavailable',
-      modelUnavailableReason: reviewed.reason,
-      body: null,
-      droppedOptional,
-      ...(reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}),
-    };
-  return {
-    kind: reviewed.kind,
-    body: reviewed.body,
-    ...(reviewed.summary === undefined ? {} : { summary: reviewed.summary }),
-    ...(reviewed.gaps ? { gaps: reviewed.gaps } : {}),
-    droppedOptional,
-    ...(reviewed.analysisTiming ? { analysisTiming: reviewed.analysisTiming } : {}),
-  };
+  return reviewed.kind === 'internal-failure'
+    ? { ...reviewed, stage: 'assessment', droppedOptional }
+    : { ...reviewed, droppedOptional };
 }
 
 async function evaluateEvidence(
@@ -721,7 +635,7 @@ async function evaluateEvidence(
         return {
           kind: 'internal-failure',
           stage: 'assessment',
-          assessmentFailureReason: 'assessment-exception',
+          diagnostics: { detail: { owner: 'assessment', reason: 'assessment-exception' } },
           body: null,
         };
       return { kind: 'internal-failure', stage: error.stage, body: null };

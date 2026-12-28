@@ -24,7 +24,13 @@ import {
 import { createEventReads, createWatchReads } from './adapters.js';
 import { createGithubTransport } from './runtime.js';
 import { createRehearsalSink } from './handoff.js';
-import { OWNERSHIP_WATCH_MS, runReview, type PipelineInput } from './pipeline.js';
+import {
+  OWNERSHIP_WATCH_MS,
+  runReview,
+  type Outcome,
+  type PipelineHandoff,
+  type PipelineInput,
+} from './pipeline.js';
 import {
   buildRegister,
   definitionsOf,
@@ -355,15 +361,19 @@ test('runs a current review to a complete, exact-bound handoff recorded without 
       body: 'present',
       gaps: [],
       droppedOptional: { reachability: 0, proof: 0 },
-      analysisTiming: {
-        callsDispatched: 0,
-        callDurationsMs: [],
-        callOutcomes: [],
-        retryCalls: 0,
-        maxSplitDepth: 0,
+      diagnostics: {
+        analysisTiming: {
+          callsDispatched: 0,
+          callDurationsMs: [],
+          callOutcomes: [],
+          retryCalls: 0,
+          maxSplitDepth: 0,
+        },
       },
     },
   ]);
+  // The result carries the same record as the trace, for the printed line.
+  expect(result.diagnostics).toEqual(sink.traces()[0]?.diagnostics);
   expect(githubCalls.length).toBeGreaterThan(0);
   expect(modelCalls.length).toBeGreaterThanOrEqual(0);
   expect(JSON.stringify(result)).not.toContain(sentinel);
@@ -389,7 +399,7 @@ test('makes no snapshot, collector, or model request without a model key', async
   expect(result).toMatchObject({
     kind: 'handed-off',
     outcome: 'model-unavailable',
-    modelUnavailableReason: 'no-key',
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'no-key' } },
     handoff: { status: 'failure', comment: 'none' },
   });
   expect(githubCalls).toEqual([]);
@@ -648,18 +658,18 @@ test('hands off a model failure as a status-only failure with no body', async ()
   expect(result).toMatchObject({
     kind: 'handed-off',
     outcome: 'model-unavailable',
-    modelUnavailableReason: 'transport',
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'transport' } },
     body: null,
     handoff: { status: 'failure', comment: 'none' },
   });
   expect(sink.traces()[0]).toMatchObject({
     kind: 'model-unavailable',
     status: 'failure',
-    modelUnavailableReason: 'transport',
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'transport' } },
   });
   // The reason stays off the exported handoff.
   if (result.kind !== 'handed-off') throw new Error('expected handoff');
-  expect(result.handoff).not.toHaveProperty('modelUnavailableReason');
+  expect(result.handoff).not.toHaveProperty('diagnostics');
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
 
@@ -676,10 +686,13 @@ test('a model-unavailable result that fails the final freshness check carries no
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
   });
-  expect(result).not.toHaveProperty('modelUnavailableReason');
-  expect(sink.traces()[0]).not.toHaveProperty('modelUnavailableReason');
-  expect(result).not.toHaveProperty('analysisTiming');
-  expect(sink.traces()[0]).not.toHaveProperty('analysisTiming');
+  // The whole record, on the result and the trace: the freshness check's own detail, no timing.
+  expect(result).toHaveProperty('diagnostics', {
+    detail: { owner: 'freshness', field: 'run', reason: 'unknown' },
+  });
+  expect(sink.traces()[0]?.diagnostics).toEqual({
+    detail: { owner: 'freshness', field: 'run', reason: 'unknown' },
+  });
 });
 
 const renderFailureTiming: AnalysisTiming = {
@@ -694,9 +707,11 @@ test('an assessment failure that fails the final freshness check carries no asse
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({ evidence: 'changes', runFailsAt: 4 });
   const result = await runReview(input);
@@ -705,19 +720,24 @@ test('an assessment failure that fails the final freshness check carries no asse
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
   });
-  expect(result).not.toHaveProperty('assessmentFailureReason');
-  expect(sink.traces()[0]).not.toHaveProperty('assessmentFailureReason');
-  expect(result).not.toHaveProperty('analysisTiming');
-  expect(sink.traces()[0]).not.toHaveProperty('analysisTiming');
+  // The whole record, on the result and the trace: the freshness check's own detail, no timing.
+  expect(result).toHaveProperty('diagnostics', {
+    detail: { owner: 'freshness', field: 'run', reason: 'unknown' },
+  });
+  expect(sink.traces()[0]?.diagnostics).toEqual({
+    detail: { owner: 'freshness', field: 'run', reason: 'unknown' },
+  });
 });
 
 test('drops completed assessment timing when the final freshness check finds a moved head', async () => {
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({
     evidence: 'changes',
@@ -725,9 +745,9 @@ test('drops completed assessment timing when the final freshness check finds a m
   });
   const result = await runReview(input);
   expect(result).toMatchObject({ kind: 'handed-off', outcome: 'stale', body: null });
-  expect(result).not.toHaveProperty('analysisTiming');
+  expect(result).not.toHaveProperty('diagnostics');
   expect(sink.traces()[0]).toMatchObject({ kind: 'stale' });
-  expect(sink.traces()[0]).not.toHaveProperty('analysisTiming');
+  expect(sink.traces()[0]).not.toHaveProperty('diagnostics');
 });
 
 test('drops completed assessment timing when snapshot active check loses ownership', async () => {
@@ -738,9 +758,11 @@ test('drops completed assessment timing when snapshot active check loses ownersh
     await new Promise((resolve) => setTimeout(resolve, 10));
     return {
       kind: 'internal-failure',
-      reason: 'render-rejected',
+      diagnostics: {
+        detail: { owner: 'assessment', reason: 'render-rejected' },
+        analysisTiming: timing,
+      },
       body: null,
-      analysisTiming: timing,
     };
   });
   const { input, sink } = await setup({ evidence: 'changes', claims, ownershipWatchMs: 1 });
@@ -749,32 +771,67 @@ test('drops completed assessment timing when snapshot active check loses ownersh
   expect(sink.traces()).toEqual([]);
 });
 
+test('drops the reason and timing of an assessment that finished after the run was aborted', async () => {
+  const caller = new AbortController();
+  vi.mocked(assessmentModule.reviewPacket).mockImplementationOnce(async () => {
+    caller.abort();
+    return {
+      kind: 'internal-failure',
+      diagnostics: {
+        detail: { owner: 'assessment', reason: 'render-rejected' },
+        analysisTiming: renderFailureTiming,
+      },
+      body: null,
+    };
+  });
+  const { input, sink } = await setup({ evidence: 'changes' });
+  const result = await runReview({ ...input, abort: caller.signal });
+  // The run still owns its claim, so it hands off the snapshot failure that replaced the assessment.
+  expect(result).toMatchObject({
+    kind: 'handed-off',
+    outcome: 'internal-failure',
+    handoff: { stage: 'snapshot' },
+  });
+  expect(sink.traces()).toHaveLength(1);
+  expect(sink.traces()[0]).toMatchObject({ kind: 'internal-failure', stage: 'snapshot' });
+  // Searched as text, so a reason or timing kept under any name fails.
+  expect(JSON.stringify({ result, traces: sink.traces() })).not.toMatch(
+    /render-rejected|callsDispatched|callDurationsMs/,
+  );
+});
+
 test('keeps render-failure timing in the current assessment result and trace', async () => {
   const timing = renderFailureTiming;
   vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
     kind: 'internal-failure',
-    reason: 'render-rejected',
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
     body: null,
-    analysisTiming: timing,
   });
   const { input, sink } = await setup({ evidence: 'changes' });
   const result = await runReview(input);
   expect(result).toMatchObject({
     kind: 'handed-off',
     outcome: 'internal-failure',
-    assessmentFailureReason: 'render-rejected',
-    analysisTiming: timing,
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
   });
   if (result.kind !== 'handed-off') throw new Error('expected handoff');
   // The handoff goes to publication; the timing and its categories stay beside it.
   expect(JSON.stringify(result.handoff)).not.toMatch(
-    /analysisTiming|callOutcomes|retryCalls|"reference"/,
+    /diagnostics|analysisTiming|callOutcomes|retryCalls|"reference"/,
   );
   expect(sink.traces()[0]).toMatchObject({
     kind: 'internal-failure',
     stage: 'assessment',
-    assessmentFailureReason: 'render-rejected',
-    analysisTiming: timing,
+    diagnostics: {
+      detail: { owner: 'assessment', reason: 'render-rejected' },
+      analysisTiming: timing,
+    },
   });
 });
 
@@ -785,11 +842,11 @@ test.each([...MODEL_FAILURE_CATEGORIES])(
     const result = await runReview(input);
     expect(result).toMatchObject({
       outcome: 'model-unavailable',
-      modelUnavailableReason: category,
+      diagnostics: { detail: { owner: 'model-unavailable', reason: category } },
     });
     expect(sink.traces()[0]).toMatchObject({
       kind: 'model-unavailable',
-      modelUnavailableReason: category,
+      diagnostics: { detail: { owner: 'model-unavailable', reason: category } },
     });
   },
 );
@@ -798,7 +855,9 @@ test('hands off a category outside the closed list as unknown, never as its text
   const raw = `https://example.invalid/${sentinel}`;
   const { input, sink } = await setup({ evidence: 'changes', model: failingModel(raw) });
   const result = await runReview(input);
-  expect(result).toMatchObject({ modelUnavailableReason: 'unknown' });
+  expect(result).toMatchObject({
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'unknown' } },
+  });
   expect(JSON.stringify({ result, traces: sink.traces() })).not.toContain(sentinel);
 });
 
@@ -811,22 +870,24 @@ test('a model that throws with a URL and key in its message is reported as trans
   };
   const { input, sink } = await setup({ evidence: 'changes', model: thrower });
   const result = await runReview(input);
-  expect(result).toMatchObject({ modelUnavailableReason: 'transport' });
+  expect(result).toMatchObject({
+    diagnostics: { detail: { owner: 'model-unavailable', reason: 'transport' } },
+  });
   expect(JSON.stringify({ result, traces: sink.traces() })).not.toContain(sentinel);
 });
 
 test('carries no model-unavailable reason on any other outcome', async () => {
   const done = await setup({ evidence: 'changes' });
   const result = await runReview(done.input);
-  expect(result).not.toHaveProperty('modelUnavailableReason');
-  expect(done.sink.traces()[0]).not.toHaveProperty('modelUnavailableReason');
+  expect(result).not.toHaveProperty('diagnostics.detail');
+  expect(done.sink.traces()[0]).not.toHaveProperty('diagnostics.detail');
   // A failed stage and a moved head are other outcomes; neither states a model reason.
   const failed = await setup({ evidence: 'changes' });
   vi.mocked(researchModule.runResearch).mockImplementationOnce(throwSentinel);
   const research = await runReview(failed.input);
   expect(research).toMatchObject({ outcome: 'internal-failure' });
-  expect(research).not.toHaveProperty('modelUnavailableReason');
-  expect(failed.sink.traces()[0]).not.toHaveProperty('modelUnavailableReason');
+  expect(research).not.toHaveProperty('diagnostics');
+  expect(failed.sink.traces()[0]).not.toHaveProperty('diagnostics');
 });
 
 test('renders accurately incomplete evidence as a failure with a comment-eligible body', async () => {
@@ -1340,7 +1401,7 @@ test.each([
       outcome: 'internal-failure',
       body: null,
       handoff: { status: 'failure', comment: 'none', stage: 'freshness' },
-      detail: { field: 'run', reason: 'unknown' },
+      diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'unknown' } },
     });
     expect(sink.traces()[0]).toMatchObject({
       kind: 'internal-failure',
@@ -1356,7 +1417,7 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
   async (reason) => {
     vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
       kind: 'internal-failure',
-      reason,
+      diagnostics: { detail: { owner: 'assessment', reason } },
       body: null,
     });
     const { input, sink } = await setup({ evidence: 'changes' });
@@ -1364,12 +1425,12 @@ test.each(ASSESSMENT_FAILURE_REASONS)(
     expect(result).toMatchObject({
       kind: 'handed-off',
       outcome: 'internal-failure',
-      assessmentFailureReason: reason,
+      diagnostics: { detail: { owner: 'assessment', reason } },
     });
     expect(sink.traces()[0]).toMatchObject({
       kind: 'internal-failure',
       stage: 'assessment',
-      assessmentFailureReason: reason,
+      diagnostics: { detail: { owner: 'assessment', reason } },
     });
   },
 );
@@ -1379,7 +1440,7 @@ const actualPacket = await vi.importActual<typeof import('./packet.js')>('./pack
 /** The detail rides on the result and the trace only; the exported handoff never carries it. */
 function expectDetailOffHandoff(result: Awaited<ReturnType<typeof runReview>>) {
   if (result.kind !== 'handed-off') throw new Error('expected a handed-off result');
-  for (const key of ['detail', 'field', 'reason', 'freshness'])
+  for (const key of ['diagnostics', 'detail', 'field', 'reason', 'freshness'])
     expect(result.handoff).not.toHaveProperty(key);
 }
 
@@ -1451,12 +1512,12 @@ test.each([
     kind: 'handed-off',
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'ownership', reason: 'unknown' },
+    diagnostics: { detail: { owner: 'freshness', field: 'ownership', reason: 'unknown' } },
   });
   expect(sink.traces()[0]).toMatchObject({
     kind: 'internal-failure',
     stage: 'freshness',
-    detail: { field: 'ownership', reason: 'unknown' },
+    diagnostics: { detail: { owner: 'freshness', field: 'ownership', reason: 'unknown' } },
   });
   expect(JSON.stringify({ result, traces: sink.traces() })).not.toContain(sentinel);
 });
@@ -1498,7 +1559,7 @@ test.each([
       kind: 'handed-off',
       outcome: 'internal-failure',
       handoff: { stage: 'freshness' },
-      detail: { field: 'run', reason },
+      diagnostics: { detail: { owner: 'freshness', field: 'run', reason } },
     });
   },
 );
@@ -1510,7 +1571,7 @@ test('reports the reason of a failing final re-verification when no earlier chec
   expect(result).toMatchObject({
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'run', reason: 'rate_limit' },
+    diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'rate_limit' } },
   });
 });
 
@@ -1529,7 +1590,7 @@ test('reports the first failing freshness check, not a later one that also fails
   expect(result).toMatchObject({
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'run', reason: 'budget' },
+    diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'budget' } },
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
@@ -1543,7 +1604,7 @@ test('reports a head that moved by the final check as stale, even after an earli
   });
   const result = await runReview(input);
   expect(result).toMatchObject({ kind: 'handed-off', outcome: 'stale', body: null });
-  expect(result).not.toHaveProperty('detail');
+  expect(result).not.toHaveProperty('diagnostics');
 });
 
 test('reports the first failing check even when it had no reason and a later one has one', async () => {
@@ -1561,7 +1622,7 @@ test('reports the first failing check even when it had no reason and a later one
   expect(result).toMatchObject({
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'run', reason: 'unknown' },
+    diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'unknown' } },
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
@@ -1574,7 +1635,7 @@ test('reports a failing final check as freshness after an earlier non-freshness 
   expect(result).toMatchObject({
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'run', reason: 'unknown' },
+    diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'unknown' } },
   });
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
@@ -1593,7 +1654,7 @@ test('reports a run that no longer matches its binding as a mismatch, not a read
   expect(result).toMatchObject({
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field: 'run', reason: 'mismatch' },
+    diagnostics: { detail: { owner: 'freshness', field: 'run', reason: 'mismatch' } },
   });
 });
 
@@ -1620,18 +1681,18 @@ test('hands off a head that moved only at the final read as stale, even after an
   });
   const result = await runReview(input);
   expect(result).toMatchObject({ kind: 'handed-off', outcome: 'stale', body: null });
-  expect(result).not.toHaveProperty('detail');
+  expect(result).not.toHaveProperty('diagnostics');
 });
 
 test('carries no freshness detail on any other outcome or stage', async () => {
   const { input } = await setup({ evidence: 'changes' });
   const result = await runReview(input);
-  expect(result).not.toHaveProperty('detail');
+  expect(result).not.toHaveProperty('diagnostics.detail');
   const failed = await setup({ evidence: 'changes' });
   vi.mocked(researchModule.runResearch).mockImplementationOnce(throwSentinel);
   const research = await runReview(failed.input);
   expect(research).toMatchObject({ handoff: { stage: 'research' } });
-  expect(research).not.toHaveProperty('detail');
+  expect(research).not.toHaveProperty('diagnostics');
 });
 
 test.each([
@@ -1648,7 +1709,7 @@ test.each([
     kind: 'handed-off',
     outcome: 'internal-failure',
     handoff: { stage: 'freshness' },
-    detail: { field, reason: 'unknown' },
+    diagnostics: { detail: { owner: 'freshness', field, reason: 'unknown' } },
   });
   expect(sink.traces()[0]).toMatchObject({ kind: 'internal-failure', stage: 'freshness' });
   expect(JSON.stringify({ result, traces: sink.traces() })).not.toContain(sentinel);
@@ -1979,9 +2040,11 @@ test.each([
   [
     'assessment',
     () =>
-      vi
-        .mocked(assessmentModule.reviewPacket)
-        .mockResolvedValueOnce({ kind: 'internal-failure', reason: 'render-rejected', body: null }),
+      vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce({
+        kind: 'internal-failure',
+        diagnostics: { detail: { owner: 'assessment', reason: 'render-rejected' } },
+        body: null,
+      }),
     'render-rejected',
   ],
 ] as const)(
@@ -1995,13 +2058,17 @@ test.each([
       outcome: 'internal-failure',
       body: null,
       handoff: { stage, body: 'absent' },
-      ...(assessmentFailureReason ? { assessmentFailureReason } : {}),
+      ...(assessmentFailureReason
+        ? { diagnostics: { detail: { owner: 'assessment', reason: assessmentFailureReason } } }
+        : {}),
     });
     expect(sink.traces()[0]).toMatchObject({
       kind: 'internal-failure',
       stage,
       body: 'absent',
-      ...(assessmentFailureReason ? { assessmentFailureReason } : {}),
+      ...(assessmentFailureReason
+        ? { diagnostics: { detail: { owner: 'assessment', reason: assessmentFailureReason } } }
+        : {}),
     });
     expect(JSON.stringify({ result, traces: sink.traces() })).not.toContain(sentinel);
   },
@@ -2058,7 +2125,7 @@ test("fails a moved head only the evidence session saw, when T1's final check fi
   await expect(runReview(input)).resolves.toMatchObject({
     kind: 'handed-off',
     outcome: 'internal-failure',
-    detail: { field: 'binding', reason: 'mismatch' },
+    diagnostics: { detail: { owner: 'freshness', field: 'binding', reason: 'mismatch' } },
     handoff: { stage: 'freshness' },
     finalCheckError: true,
   });
@@ -2087,7 +2154,7 @@ test("fails a moved head only the evidence session saw, when T1's final check er
   ).resolves.toMatchObject({
     kind: 'handed-off',
     outcome: 'internal-failure',
-    detail: { field: 'pullRequest', reason: 'timeout' },
+    diagnostics: { detail: { owner: 'freshness', field: 'pullRequest', reason: 'timeout' } },
     handoff: { stage: 'freshness' },
     finalCheckError: true,
   });
@@ -2264,6 +2331,43 @@ test('carries optional-evidence budget drops into the bounded handoff trace', as
     handoff: { droppedOptional: { reachability: 1, proof: 1 } },
   });
   expect(sink.traces()[0].droppedOptional).toEqual({ reachability: 1, proof: 1 });
+});
+
+test.each<[string, assessmentModule.ReviewResult]>([
+  [
+    'a brief too large to render',
+    {
+      kind: 'internal-failure',
+      diagnostics: { detail: { owner: 'assessment', reason: 'render-size' } },
+      body: null,
+      gaps: [{ source: 'brief', reason: 'budget' }],
+    },
+  ],
+  [
+    'an unavailable model',
+    {
+      kind: 'model-unavailable',
+      diagnostics: { detail: { owner: 'model-unavailable', reason: 'http-auth' } },
+      body: null,
+    },
+  ],
+])('keeps the evidence drops and gaps of %s', async (_name, reviewed) => {
+  const { input, sink } = await setup({ evidence: 'changes' });
+  vi.mocked(optionalEvidence.fitOptionalEvidence).mockReturnValueOnce({
+    dropMore: () => false,
+    current: () => ({
+      reachability: [],
+      relationships: [],
+      dropped: [{ kind: 'proof', ecosystem: 'uv', key: 'two' }],
+    }),
+  } as never);
+  vi.mocked(assessmentModule.reviewPacket).mockResolvedValueOnce(reviewed);
+  const kept = {
+    droppedOptional: { reachability: 0, proof: 1 },
+    gaps: reviewed.gaps ?? [],
+  };
+  expect(await runReview(input)).toMatchObject({ outcome: reviewed.kind, handoff: kept });
+  expect(sink.traces()[0]).toMatchObject(kept);
 });
 
 test('records a rendered incomplete review as having a body and no source gaps', async () => {
@@ -2488,6 +2592,9 @@ test('stops a run whose head moves during the model call, aborting it and handin
     handoff: { status: 'none', comment: 'none' },
   });
   expect(sink.traces().map((trace) => trace.kind)).toEqual(['stale']);
+  // The aborted assessment's reason and timing do not outlive it.
+  expect(result).not.toHaveProperty('diagnostics');
+  expect(sink.traces()[0]).not.toHaveProperty('diagnostics');
 });
 
 test('stops a run when a newer CI attempt queues behind it, and skips the older one that comes later', async () => {
@@ -2833,4 +2940,62 @@ test('leaves the run going while the abort signal stays unfired', async () => {
   });
   expect(seen).toBe(false);
   expect(result).toMatchObject({ kind: 'handed-off', outcome: 'complete' });
+});
+
+test('ties the detail on a pipeline result to its outcome, at compile time', () => {
+  type Ended<T = PipelineHandoff> = T extends unknown
+    ? Pick<T & PipelineHandoff, 'outcome' | 'cause' | 'diagnostics'>
+    : never;
+  const typed = (result: Ended) => result;
+  const model = { owner: 'model-unavailable', reason: 'json' } as const;
+  const freshness = { owner: 'freshness', field: 'run', reason: 'budget' } as const;
+  typed({ outcome: 'model-unavailable', diagnostics: { detail: model } });
+  // @ts-expect-error -- its reason is required
+  typed({ outcome: 'model-unavailable', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
+  typed({ outcome: 'model-unavailable' });
+  // @ts-expect-error -- another owner's detail
+  typed({ outcome: 'model-unavailable', diagnostics: { detail: freshness } });
+  // Optional, because the outcome does not name the stage.
+  typed({ outcome: 'internal-failure' });
+  typed({ outcome: 'internal-failure', diagnostics: { detail: freshness } });
+  // @ts-expect-error -- a model reason belongs to no stage
+  typed({ outcome: 'internal-failure', diagnostics: { detail: model } });
+  typed({ outcome: 'complete' });
+  // @ts-expect-error -- no detail belongs to this outcome
+  typed({ outcome: 'complete', diagnostics: { detail: freshness } });
+  typed({ outcome: 'stale', cause: 'head-moved' });
+  // @ts-expect-error -- no detail belongs to this outcome
+  typed({ outcome: 'stale', cause: 'head-moved', diagnostics: { detail: freshness } });
+});
+
+test('ties the detail on the internal outcome to its end point, at compile time', () => {
+  const typed = (outcome: Outcome) => outcome;
+  const model = { owner: 'model-unavailable', reason: 'json' } as const;
+  const failure = { owner: 'assessment', reason: 'config' } as const;
+  const freshness = { owner: 'freshness', field: 'run', reason: 'budget' } as const;
+  const failed = { kind: 'internal-failure', body: null } as const;
+  typed({ kind: 'model-unavailable', body: null, diagnostics: { detail: model } });
+  // @ts-expect-error -- its reason is required
+  typed({ kind: 'model-unavailable', body: null, diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
+  typed({ kind: 'model-unavailable', body: null });
+  typed({ ...failed, stage: 'assessment', diagnostics: { detail: failure } });
+  // @ts-expect-error -- its reason is required
+  typed({ ...failed, stage: 'assessment', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
+  typed({ ...failed, stage: 'assessment' });
+  typed({ ...failed, stage: 'freshness', diagnostics: { detail: freshness } });
+  // @ts-expect-error -- its detail is required, unlike on the trace
+  typed({ ...failed, stage: 'freshness', diagnostics: {} });
+  // @ts-expect-error -- so is the record that holds it
+  typed({ ...failed, stage: 'freshness' });
+  // @ts-expect-error -- another owner's detail
+  typed({ ...failed, stage: 'freshness', diagnostics: { detail: failure } });
+  typed({ ...failed, stage: 'snapshot' });
+  // @ts-expect-error -- no detail belongs to this stage
+  typed({ ...failed, stage: 'snapshot', diagnostics: { detail: failure } });
+  typed({ kind: 'complete', body: '' });
+  // @ts-expect-error -- no detail belongs to this outcome
+  typed({ kind: 'complete', body: '', diagnostics: { detail: model } });
 });

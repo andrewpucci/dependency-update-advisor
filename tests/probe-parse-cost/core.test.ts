@@ -547,14 +547,14 @@ test('the publish-time charge: a token and a byte at A and B over c, a read at t
     ratios: { tokenCost: { largest: 0.3 }, byteCost: { largest: 0.02 } },
     points: [
       { counter: 'publish-times', shape: 'empty packument', bytes: 10, units: 5, slowestMs: 0.5 },
-      { counter: 'publish-times', shape: 'packument 1', bytes: 100, units: 40, slowestMs: 1.23456 },
+      { counter: 'publish-times', shape: 'packument 1', bytes: 100, units: 40, slowestMs: 1.2341 },
       // The work unit's own points are not publish-time reads.
       { counter: 'research', shape: 'objects', bytes: 999, units: 400, slowestMs: 0.4 },
     ],
   } as unknown as Parameters<typeof publishTimeCharge>[0];
   expect(workUnitCost(results.workUnit)).toBe(0.001);
-  // ρ: the empty read leaves 500 − 1.5 − 0.2 = 498.3 units, the packument 1,234.56 − 12 − 2 =
-  // 1,220.56, rounded up to 4 figures: 1,221 units. Taking ρ from the empty read alone, or counting
+  // ρ: the empty read leaves 500 − 1.5 − 0.2 = 498.3 units, the packument 1,234.1 − 12 − 2 =
+  // 1,220.1, rounded up to 4 figures: 1,221 units (to nearest, 1,220). Taking ρ from the empty read alone, or counting
   // the work unit's points as reads, gives another value.
   const charge = publishTimeCharge(results, 1000);
   expect(charge).toEqual({ scale: 1000, token: 300, byte: 20, read: 1_221_000 });

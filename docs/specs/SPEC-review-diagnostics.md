@@ -1,11 +1,13 @@
 # Spec Delta: One Review Diagnostics Record
 
-Status: approved for planning, 2026-12-27. The user approved this spec after a
-fresh-context review whose findings are applied here. The approval covers the
-changes to approved W2 text under
-[Supersedes When Implemented](#supersedes-when-implemented). The user approved
-the plan the same day. Execution approval remains separate. Supporting contract
-for `shared-review`, scoped to
+Status: implemented 2026-12-27 in
+[#641](https://github.com/andrewpucci/dependency-update-advisor/issues/641) to
+[#647](https://github.com/andrewpucci/dependency-update-advisor/issues/647).
+The user approved this spec that day, after a fresh-context review whose
+findings are applied here, then the plan and its execution. The approval covers
+the changes to approved W2 text under
+[Supersedes When Implemented](#supersedes-when-implemented), which landed with
+the code. Supporting contract for `shared-review`, scoped to
 [#343](https://github.com/andrewpucci/dependency-update-advisor/issues/343).
 On 2026-12-27 the user chose this scope (one record, with the trace kept) over
 dropping the trace's copy and over closing the issue. Effort tier: L (crosses
@@ -22,10 +24,10 @@ through every layer between.
 This is a behavior-preserving refactor. No outcome, status, comment, exit code,
 printed line, or reported fact changes.
 
-## Current Behavior
+## Behavior Before This Change
 
 [W2 Diagnostic Amendments 1, 2, 4, and 5](SPEC-review-orchestration.md#diagnostic-amendment-fixed-internal-failure-stages)
-define what is reported. The code carries it as separate fields:
+define what is reported. The code carried it as separate fields:
 
 | Fact                     | On the assessment result | On the pipeline outcome   | On the pipeline result    | On the trace              |
 | ------------------------ | ------------------------ | ------------------------- | ------------------------- | ------------------------- |
@@ -34,20 +36,21 @@ define what is reported. The code carries it as separate fields:
 | Assessment reason        | `reason`                 | `assessmentFailureReason` | `assessmentFailureReason` | `assessmentFailureReason` |
 | Analysis timing          | `analysisTiming`         | `analysisTiming`          | `analysisTiming`          | `analysisTiming`          |
 
-The issue was filed on 2026-11-16. The code today shows:
+The issue was filed on 2026-11-16. Just before this change, the code
+showed:
 
-- **The printer moved.** The live line is built in `src/exit.ts` from the
+- **The printer had moved.** The live line is built in `src/exit.ts` from the
   pipeline result
   ([G1 requirement 14](SPEC-review-publication.md#requirements)), not in
   `src/startup.ts`. No production code reads the trace.
-- **Adding a new kind of reason is still expensive.** The assessment reason
+- **Adding a new kind of reason was still expensive.** The assessment reason
   ([#339](https://github.com/andrewpucci/dependency-update-advisor/issues/339))
   needed new fields and `never` markers in the pipeline's types, a branch in
   its hand-off, and a rule in the sink.
-- **Other additions are already cheap.** The call outcomes (#620) and retry
+- **Other additions were already cheap.** The call outcomes (#620) and retry
   count (#623) did not touch `src/pipeline.ts`, because `analysisTiming`
-  already travels as one object. A new literal in an existing reason list
-  touches only that list and its producer. This refactor claims no saving for
+  already traveled as one object. A new literal in an existing reason list
+  touched only that list and its producer. This refactor claims no saving for
   either.
 
 ## New Behavior

@@ -11,6 +11,7 @@ import {
   BYTE_HEAVY_SHAPES,
   CHUNK_BYTES,
   publishTimePoints,
+  publishTimeTop,
   SMALL_CHUNK,
   TOKEN_DENSE_SHAPES,
 } from '../../scripts/probe-parse-cost/publish-times.js';
@@ -56,8 +57,8 @@ test('the fixture is a full run: the register, every point, both chunk sizes, th
   expect(FIXTURE.header).toMatchObject({
     chunkBytes: [CHUNK_BYTES, SMALL_CHUNK.chunkBytes],
     clock: 'performance.now()',
-    // The probe's top size, which the register records: a smoke run's smaller top is not a result.
-    topBytes: limit('npm.publishTimeProbedBytes'),
+    // The probe's top size: a smoke run's smaller top is not a result.
+    topBytes: publishTimeTop(),
     invocations: 3,
   });
   expect(FIXTURE.header.node).toMatch(/^v24\./u);
