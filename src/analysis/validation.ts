@@ -1,6 +1,6 @@
 import { VERDICTS, type Verdict } from '../config.js';
 import { freeze, isPlainObject } from '../evidence/common.js';
-import type { DecisionUnit } from '../units.js';
+import { changeLocation, type DecisionUnit } from '../units.js';
 import type { BatchSnapshot } from './projection.js';
 import type { AnalysisCategory, AnalysisFailure } from './contract.js';
 
@@ -108,7 +108,63 @@ function unique<T>(values: T[]): T[] {
   check(new Set(values.map((value) => JSON.stringify(value))).size === values.length, 'reference');
   return values;
 }
-type Scope = Readonly<{ snapshot: BatchSnapshot; unit: DecisionUnit }>;
+type Scope = Readonly<{
+  snapshot: BatchSnapshot;
+  unit: DecisionUnit;
+  names: ReadonlyMap<string, string>;
+}>;
+
+/**
+ * A unit or member alias as a whole token, not part of a longer name, path, version or range such
+ * as `m0–m3`, whose two names would hide the updates between them. An alias without a digit, such
+ * as `ms` or `up`, can be an ordinary word, so it never matches.
+ */
+const LEAKED_ALIAS =
+  /(?<![\p{L}\p{M}\p{N}_@/.+~–—-])[um](?=[a-z]*\d)[\da-z]+(?![\p{L}\p{M}\p{N}_]|[@/.+~–—-][\p{L}\p{M}\p{N}_])/gu;
+
+/** The name that replaces each unit and member alias of the batch if one leaks into prose. */
+function aliasNames({ units, members }: BatchSnapshot): ReadonlyMap<string, string> {
+  const updates = units.flatMap((unit) => unit.value.members);
+  const packages = new Set(updates.map(({ name }) => name));
+  const names = new Map(
+    members.map(({ id, value }) => {
+      const { name, ecosystem, proposedVersion, currentVersion } = updates.find(
+        (update) => update.id === id,
+      )!;
+      const shared = updates.some((update) => update.id !== id && update.name === name);
+      const location = changeLocation((value.to ?? value.from)!);
+      const version = proposedVersion ?? currentVersion ?? 'unknown';
+      return [id, shared ? `${name} (${ecosystem}, ${location}, ${version})` : name];
+    }),
+  );
+  return new Map(
+    [
+      ...members.map(({ alias, id }) => [alias, names.get(id)!] as const),
+      ...units.map(({ alias, value: { anchorId, memberIds } }) => {
+        const name = names.get(anchorId ?? memberIds[0])!;
+        return [alias, anchorId ? `the group for ${name}` : name] as const;
+      }),
+      // A token that is also a package's name in this batch already names that package.
+    ].filter(([alias]) => !packages.has(alias)),
+  );
+}
+
+/**
+ * A prose field with leaked aliases replaced by package names. When the names would pass the
+ * field's limit, only a single-update unit's own aliases are replaced, with "it"; "it" could name
+ * the wrong package anywhere else.
+ */
+function prose(value: unknown, bytes: number, { snapshot, unit, names }: Scope): string {
+  const received = text(value, bytes);
+  const named = received.replace(LEAKED_ALIAS, (alias) => names.get(alias) ?? alias);
+  if (Buffer.byteLength(named) <= bytes) return named;
+  const own = [...snapshot.units, ...snapshot.members]
+    .filter(({ id }) => id === unit.id || unit.memberIds.includes(id))
+    .map(({ alias }) => alias);
+  return received.replace(LEAKED_ALIAS, (alias) =>
+    unit.memberIds.length === 1 && names.has(alias) && own.includes(alias) ? 'it' : alias,
+  );
+}
 
 function member(scope: Scope, alias: unknown) {
   const entry = scope.snapshot.members.find((item) => item.alias === alias);
@@ -204,14 +260,14 @@ function references(value: unknown, scope: Scope): ResolvedReference[] {
 function claim(value: unknown, scope: Scope): Claim {
   const entry = object(value, ['text', 'references']);
   return {
-    text: text(entry.text, scope.snapshot.limits.textBytes),
+    text: prose(entry.text, scope.snapshot.limits.textBytes, scope),
     references: references(entry.references, scope),
   };
 }
 function steps(value: unknown, scope: Scope): string[] {
   const entries = list(value, scope.snapshot.limits.steps);
   check(entries.length > 0);
-  return entries.map((entry) => text(entry, scope.snapshot.limits.textBytes));
+  return entries.map((entry) => prose(entry, scope.snapshot.limits.textBytes, scope));
 }
 function blocker(value: unknown, scope: Scope): ValidatedBlocker {
   const entry = object(value, [
@@ -246,8 +302,8 @@ function blocker(value: unknown, scope: Scope): ValidatedBlocker {
   }
   return {
     holdId: hold.id,
-    reason: text(entry.reason, scope.snapshot.limits.textBytes),
-    impact: text(entry.impact, scope.snapshot.limits.textBytes),
+    reason: prose(entry.reason, scope.snapshot.limits.textBytes, scope),
+    impact: prose(entry.impact, scope.snapshot.limits.textBytes, scope),
     evidence,
     remediation: steps(entry.remediation, scope),
     validation: steps(entry.validation, scope),
@@ -257,7 +313,7 @@ function followup(value: unknown, scope: Scope): ValidatedFollowup {
   const entry = object(value, ['description', 'blocking', 'references']);
   check(entry.blocking === false);
   return {
-    description: text(entry.description, scope.snapshot.limits.followupBytes),
+    description: prose(entry.description, scope.snapshot.limits.followupBytes, scope),
     blocking: false,
     references: references(entry.references, scope),
   };
@@ -293,7 +349,8 @@ function capability(value: unknown, scope: Scope): ValidatedCapability {
     scope,
   );
   check(source.url !== null, 'reference');
-  const action = entry.action === null ? null : text(entry.action, scope.snapshot.limits.textBytes);
+  const action =
+    entry.action === null ? null : prose(entry.action, scope.snapshot.limits.textBytes, scope);
   const fact =
     entry.contextId === null
       ? null
@@ -307,7 +364,7 @@ function capability(value: unknown, scope: Scope): ValidatedCapability {
   return {
     kind: 'new_capability',
     memberId: change.id,
-    feature: text(entry.feature, scope.snapshot.limits.featureBytes),
+    feature: prose(entry.feature, scope.snapshot.limits.featureBytes, scope),
     sourceId: source.sourceId,
     sourceUrl: source.url,
     usefulness: entry.usefulness,
@@ -318,11 +375,28 @@ function capability(value: unknown, scope: Scope): ValidatedCapability {
       dependency?.status ?? (contextState.status === 'disabled' ? 'disabled' : 'unavailable'),
     contextReasons: dependency?.reasons ?? contextState.reasons,
     contextExcerptTruncated: fact?.value.excerptTruncated ?? null,
-    rationale: text(entry.rationale, scope.snapshot.limits.textBytes),
+    rationale: prose(entry.rationale, scope.snapshot.limits.textBytes, scope),
   };
 }
 
-function assessment(value: unknown, snapshot: BatchSnapshot): ValidatedAssessment {
+/**
+ * Whether an evidence gap alone sets the unit's `merge_with_followups` ceiling. The comment already
+ * gives each gap's action, so the model has nothing to add.
+ */
+function gapOnly({ effectiveCeiling, rules }: BatchSnapshot['policy']['units'][number]): boolean {
+  return (
+    effectiveCeiling === 'merge_with_followups' &&
+    rules
+      .filter((trace) => trace.effectiveVerdict === effectiveCeiling)
+      .every((trace) => trace.rule === 'incompleteEvidence')
+  );
+}
+
+function assessment(
+  value: unknown,
+  snapshot: BatchSnapshot,
+  names: Scope['names'],
+): ValidatedAssessment {
   const entry = object(value, [
     'unitId',
     'verdict',
@@ -334,7 +408,7 @@ function assessment(value: unknown, snapshot: BatchSnapshot): ValidatedAssessmen
   ]);
   const unit = snapshot.units.find((item) => item.alias === entry.unitId)?.value;
   check(unit, 'reference');
-  const scope = { snapshot, unit };
+  const scope = { snapshot, unit, names };
   check(typeof entry.verdict === 'string' && VERDICTS.some((listed) => listed === entry.verdict));
   const verdict = entry.verdict as Verdict;
   const policy = snapshot.policy.units.find((item) => item.id === unit.id)!;
@@ -355,7 +429,9 @@ function assessment(value: unknown, snapshot: BatchSnapshot): ValidatedAssessmen
     followup(item, scope),
   );
   check(
-    verdict === 'merge_with_followups' ? followups.length > 0 : followups.length === 0,
+    verdict === 'merge_with_followups'
+      ? followups.length > 0 || gapOnly(policy)
+      : followups.length === 0,
     'policy',
   );
   const newFunctionality = list(entry.newFunctionality, 1).map((item) => capability(item, scope));
@@ -376,7 +452,8 @@ export function parseAssessments(value: unknown, snapshot: BatchSnapshot): Analy
     // The reply's rows are bounded by the units in this request, not by the unit setting.
     const rows = list(document.assessments, snapshot.selected.length);
     check(rows.length === snapshot.selected.length, 'reference');
-    const assessments = rows.map((row) => assessment(row, snapshot));
+    const names = aliasNames(snapshot);
+    const assessments = rows.map((row) => assessment(row, snapshot, names));
     unique(assessments.map((row) => row.unitId));
     return freeze({
       kind: 'validated',

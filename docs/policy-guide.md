@@ -7,11 +7,11 @@ that review and this page is not.
 
 ## The three outcomes
 
-| Outcome                | Meaning                                                                    |
-| ---------------------- | -------------------------------------------------------------------------- |
-| `merge`                | Policy found nothing that holds or qualifies this update.                  |
-| `merge with followups` | Policy allows merging, but a finding needs a follow-up the comment names.  |
-| `do not merge`         | Policy holds the update until the named blocker is resolved or overridden. |
+| Outcome                | Meaning                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `merge`                | Policy found nothing that holds or qualifies this update.                                  |
+| `merge with followups` | Policy allows merging, but a finding or an evidence gap needs an action the comment names. |
+| `do not merge`         | Policy holds the update until the named blocker is resolved or overridden.                 |
 
 The displayed outcome is the most permissive verdict policy allows for that
 package or group (its ceiling). An assessment can be stricter than its

@@ -3807,6 +3807,11 @@ above 162 and the J2 test above 172.
     the largest dependency count the cap admits, 149. That is the one test
     whose input this amendment shrinks. The worst case at the change
     default is pinned as refused with `budget`.
+  - The longer prompt of
+    [#663](https://github.com/andrewpucci/dependency-update-advisor/issues/663)
+    lowered the cap (2026-12-27), so the largest count is now 148. From 149
+    such dependencies to `limit:context.maxDependencies`, the context is
+    refused.
 - **Model cost.** A PR of 129 to 160 changes now spends model calls, up to
   the call cap, where today it spends none. Until the amendments in Change
   default resolved questions, item 2, are built, one like #579 spends them and

@@ -1,7 +1,12 @@
 import { AUTOLINK_SAFE_HEX_PREFIX, CHAR_CODE, DURATION_MS, ISO_DATE_TIME } from './format.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parseReviewBinding, type ReviewBinding } from './event.js';
-import { formDecisionUnits, type DecisionCoverage, type DecisionUnit } from './units.js';
+import {
+  changeLocation,
+  formDecisionUnits,
+  type DecisionCoverage,
+  type DecisionUnit,
+} from './units.js';
 import type { UnitRecord } from './analysis/batches.js';
 import type { SignalAttempt } from './evidence/policy-signals.js';
 import type { ResolvedReference } from './analysis/validation.js';
@@ -1323,11 +1328,7 @@ function uncheckedQualifier(
   const change = input.coverage.inventory.packet.changes.find((item) => item.id === member.id);
   const side = change?.to ?? change?.from;
   if (!side) throw new RenderFailure('reference');
-  const location =
-    'root' in side
-      ? `root ${side.root}`
-      : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? 'unknown'}`;
-  return `${member.ecosystem}, ${text(location)}, ${text(member.proposedVersion ?? member.currentVersion ?? 'unknown')}`;
+  return `${member.ecosystem}, ${text(changeLocation(side))}, ${text(member.proposedVersion ?? member.currentVersion ?? 'unknown')}`;
 }
 
 function uncheckedSections(r: Review): string[][] {

@@ -3,6 +3,8 @@ import { expect, test, vi } from 'vite-plus/test';
 import {
   analysisDocument,
   analysisScenario,
+  analysisWithContext,
+  capabilityDocument,
   preparedAnalysis,
 } from '../../tests/parity/analysis.js';
 import { parseReviewConfig } from '../config.js';
@@ -236,6 +238,324 @@ test('rejects invented findings, unsupported holds and invalid follow-up combina
   }
 });
 
+/**
+ * Validates the scenario's document with the follow-ups removed from one unit, chosen by the
+ * policy rules that apply to it. child-0's malware lookup fails, so its unit has an evidence gap.
+ */
+async function withoutFollowups(
+  policy: object,
+  rules: readonly string[],
+  { groupGaps = false, licenseChange = false } = {},
+) {
+  const { input } = await analysisScenario({
+    mode: groupGaps ? 'malware-failed-group' : 'malware-failed',
+  });
+  const packet = structuredClone(input.inventory.packet);
+  const gapMember = packet.changes.find(
+    ({ evidence }) => evidence.malware && evidence.malware.status !== 'available',
+  )!;
+  const license = {
+    id: 'license',
+    memberId: gapMember.id,
+    kind: 'licenseChange' as const,
+    currentLicense: 'MIT',
+    proposedLicense: 'Apache-2.0',
+    references: [],
+    rationale: 'Synthetic license change.',
+    remediation: [],
+    validation: [],
+  };
+  const inventory = formDecisionUnits({
+    ...packet,
+    findings: [...packet.findings, ...(licenseChange ? [license] : [])],
+  });
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      policy,
+    }),
+  );
+  const ready = prepareAnalysisBatch({
+    ...input,
+    inventory,
+    config,
+    limits: analysisLimits(),
+  });
+  if (ready.kind !== 'prepared') throw new Error('preparation');
+  const snapshot = preparedSnapshot(ready.batch)!;
+  const index = snapshot.units.findIndex(({ id }) => {
+    const unit = snapshot.policy.units.find((entry) => entry.id === id)!;
+    if (groupGaps && unit.gaps.length < 2) return false;
+    const applied = [...new Set(unit.rules.map(({ rule }) => rule))].sort();
+    return JSON.stringify(applied) === JSON.stringify([...rules].sort());
+  });
+  if (index < 0) throw new Error(`no unit has exactly the rules ${rules.join(', ')}`);
+  const document = analysisDocument(ready.batch);
+  document.assessments[index].verdict = 'merge_with_followups';
+  document.assessments[index].followups = [];
+  return validateAnalysisReply(
+    ready.batch,
+    await receiveAnalysisReply(ready.batch, async () => document),
+  );
+}
+
+test.each([
+  { name: 'an evidence gap is the only rule', policy: {}, rules: ['incompleteEvidence'] },
+  {
+    name: 'the other rule that applies is relaxed to merge',
+    policy: { minimumReleaseAgeDays: 3_650, verdicts: { recentRelease: 'merge' } },
+    rules: ['incompleteEvidence', 'recentRelease'],
+  },
+  {
+    name: 'one unit has several evidence gaps',
+    policy: {},
+    rules: ['incompleteEvidence'],
+    fixture: { groupGaps: true },
+  },
+])(
+  'accepts merge_with_followups without a follow-up when $name',
+  async ({ policy, rules, fixture }) => {
+    expect((await withoutFollowups(policy, rules, fixture)).kind).toBe('validated');
+  },
+);
+
+test.each([
+  {
+    name: 'a recent release also sets the ceiling',
+    policy: { minimumReleaseAgeDays: 3_650 },
+    rules: ['incompleteEvidence', 'recentRelease'],
+  },
+  {
+    name: 'a recent release is the only rule',
+    policy: { minimumReleaseAgeDays: 3_650 },
+    rules: ['recentRelease'],
+  },
+  {
+    name: 'a license change also sets the ceiling',
+    policy: {},
+    rules: ['incompleteEvidence', 'licenseChange'],
+    fixture: { licenseChange: true },
+  },
+  { name: 'no rule applies, so the verdict is stricter than its ceiling', policy: {}, rules: [] },
+  {
+    name: 'the gap rule is relaxed, so the verdict is stricter than its ceiling',
+    policy: { verdicts: { incompleteEvidence: 'merge' } },
+    rules: ['incompleteEvidence'],
+  },
+])(
+  'rejects merge_with_followups without a follow-up when $name',
+  async ({ policy, rules, fixture }) => {
+    expect(await withoutFollowups(policy, rules, fixture)).toMatchObject({
+      kind: 'failed',
+      category: 'policy',
+    });
+  },
+);
+
+test('a recent release alone can be answered with its window end and a re-run', async () => {
+  const { input } = await analysisScenario({ mode: 'recent' });
+  const ready = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  if (ready.kind !== 'prepared') throw new Error('preparation');
+  const snapshot = preparedSnapshot(ready.batch)!;
+  const index = snapshot.units.findIndex(({ id }) => {
+    const { rules } = snapshot.policy.units.find((entry) => entry.id === id)!;
+    return rules.length > 0 && rules.every(({ rule }) => rule === 'recentRelease');
+  });
+  expect(index).toBeGreaterThanOrEqual(0);
+  const projection = JSON.parse(ready.batch.request.messages[1].content);
+  const { windowEndsAt } = projection.units[index].policy.releaseAges.find(
+    ({ result }: { result: string }) => result === 'inside',
+  );
+  expect(windowEndsAt).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/u);
+  const document = analysisDocument(ready.batch);
+  const description = `Re-run this review after ${windowEndsAt}, when the release-age window ends.`;
+  document.assessments[index].followups = [{ description, blocking: false, references: [] }];
+  const result = validateAnalysisReply(
+    ready.batch,
+    await receiveAnalysisReply(ready.batch, async () => document),
+  );
+  if (result.kind !== 'validated') throw new Error(`rejected: ${JSON.stringify(result)}`);
+  expect(result.assessments[index].followups[0].description).toBe(description);
+});
+
+type AnalysisDocument = ReturnType<typeof analysisDocument>;
+async function assessed(batch: PreparedAnalysisBatch, document: AnalysisDocument) {
+  const result = validateAnalysisReply(
+    batch,
+    await receiveAnalysisReply(batch, async () => document),
+  );
+  if (result.kind !== 'validated') throw new Error(`rejected: ${JSON.stringify(result)}`);
+  return result.assessments;
+}
+/** The reason of the unit at `index` after validation, for a reply that gives it as `text`. */
+async function resolvedReason(batch: PreparedAnalysisBatch, text: string, index = 0) {
+  const document = analysisDocument(batch);
+  document.assessments[index].reason.text = text;
+  return (await assessed(batch, document))[index].reason.text;
+}
+/** A batch of the synthetic inventory after `edit` changes its packet. */
+async function editedBatch(edit: (sides: Record<string, unknown>[], index: number) => void) {
+  const { input } = await analysisScenario();
+  const packet = structuredClone(input.inventory.packet);
+  const order = input.inventory.units.flatMap((unit) => unit.memberIds);
+  for (const [index, id] of order.entries()) {
+    const { from, to } = packet.changes.find((change) => change.id === id)!;
+    edit([from, to] as unknown as Record<string, unknown>[], index);
+  }
+  const ready = prepareAnalysisBatch({
+    ...input,
+    inventory: formDecisionUnits(packet),
+    limits: analysisLimits(),
+  });
+  if (ready.kind !== 'prepared') throw new Error(`preparation: ${ready.category}`);
+  return ready.batch;
+}
+
+const NPM_ORBIT = 'orbit (npm, root ., 2.0.0)';
+const UV_ORBIT = 'orbit (uv, root ., 2.0.0)';
+
+test.each([
+  ['a member', 'm0 is supplied', 'fixture/action is supplied'],
+  ['a single-update unit', '(`u0`), **u0**.', '(`fixture/action`), **fixture/action**.'],
+  ['a direct-update group', 'Merge u1.', `Merge the group for ${NPM_ORBIT}.`],
+  ['names shared in the batch', 'm2, m3', `${NPM_ORBIT}, ${UV_ORBIT}`],
+  ['a possessive', "m1's notes", "child-0's notes"],
+])('replaces a leaked alias of %s with its package name', async (_label, text, expected) => {
+  const { batch } = await preparedAnalysis();
+  expect(await resolvedReason(batch, text)).toBe(expected);
+});
+
+test('replaces aliases in every prose field and leaves references unchanged', async () => {
+  const { batch } = await preparedAnalysis({ mode: 'malware' });
+  const plain = analysisDocument(batch);
+  const before = await assessed(batch, plain);
+  const document = structuredClone(plain);
+  const blocked = document.assessments.findIndex((entry) => entry.blockers.length > 0);
+  expect(blocked).toBeGreaterThanOrEqual(0);
+  const [hold] = document.assessments[blocked].blockers as {
+    reason: string;
+    impact: string;
+    evidence: { text: string }[];
+    remediation: string[];
+    validation: string[];
+  }[];
+  hold.reason = hold.impact = hold.evidence[0].text = 'see m0';
+  hold.remediation = ['fix m0'];
+  hold.validation = ['check m0'];
+  const after = await assessed(batch, document);
+  const [result] = after[blocked].blockers;
+  expect([result.reason, result.impact, result.evidence[0].text]).toEqual(
+    Array.from({ length: 3 }, () => 'see fixture/action'),
+  );
+  expect(result.remediation).toEqual(['fix fixture/action']);
+  expect(result.validation).toEqual(['check fixture/action']);
+  expect(result.holdId).toBe(before[blocked].blockers[0].holdId);
+  expect(result.evidence[0].references).toEqual(before[blocked].blockers[0].evidence[0].references);
+
+  const recent = await preparedAnalysis({ mode: 'recent' });
+  const asking = analysisDocument(recent.batch);
+  const followed = asking.assessments.findIndex((entry) => entry.followups.length > 0);
+  expect(followed).toBeGreaterThanOrEqual(0);
+  asking.assessments[followed].followups[0].description = 'ask m0';
+  const asked = await assessed(recent.batch, asking);
+  expect(asked[followed].followups[0].description).toBe('ask fixture/action');
+
+  const context = await analysisWithContext();
+  const capable = capabilityDocument(context.batch);
+  Object.assign(capable.feature, { feature: 'new m0', action: 'use m0', rationale: 'since m0' });
+  const [capability] = (await assessed(context.batch, capable.document)).flatMap(
+    (entry) => entry.newFunctionality,
+  );
+  expect(capability).toMatchObject({
+    feature: 'new fixture/action',
+    action: 'use fixture/action',
+    rationale: 'since fixture/action',
+    memberId: capable.member.id,
+    sourceId: capable.source.id,
+  });
+});
+
+test('leaves ordinary tokens, longer names and versions, and unknown aliases as written', async () => {
+  // Without lookups and their sources, one request holds enough members for a real `ms`.
+  const { input } = await analysisScenario({ inventory: { uvChildren: 30, uvOnly: true } });
+  const { packet } = input.inventory;
+  const lookups = packet.changes.flatMap((change) =>
+    Object.values(change.evidence).flatMap((entry) => entry.sourceIds),
+  );
+  const inventory = formDecisionUnits({
+    ...packet,
+    changes: packet.changes.map((change) => ({ ...change, evidence: {} })),
+    findings: [],
+    sources: packet.sources.filter(
+      ({ id, provenance }) => provenance.kind === 'file' || !lookups.includes(id),
+    ),
+  });
+  const unitIds = inventory.units.map((unit) => unit.id);
+  const ready = prepareAnalysisBatch({ ...input, inventory, unitIds, limits: analysisLimits() });
+  if (ready.kind !== 'prepared') throw new Error(`preparation: ${ready.category}`);
+  const { batch } = ready;
+  const aliases = preparedSnapshot(batch)!.members.map(({ alias }) => alias);
+  expect(aliases).toEqual(expect.arrayContaining(['m0', 'm1', 'ms']));
+  expect(aliases).not.toContain('m9z');
+  const text =
+    'Store in s3 for 20 ms, sign up, M0, m9z, f0, h0, c0, xm0, m0x, m0_a, lib-m0, m0-lib, @m0/x, x/m0, m0/x, m0.1.0, 1.0.0-m1, 1.0.0+m1, m0@2.0.0, x.m0, x@m0, m0–m3, m0—m3, m0-m3, ém0.';
+  expect(await resolvedReason(batch, text)).toBe(text);
+});
+
+test('an alias resolves only through its own batch', async () => {
+  const { input } = await analysisScenario();
+  const last = prepareAnalysisBatch({
+    ...input,
+    unitIds: input.unitIds.slice(-1),
+    limits: analysisLimits(),
+  });
+  if (last.kind !== 'prepared') throw new Error('preparation');
+  // The other orbit is outside this batch, so the name alone is enough.
+  expect(await resolvedReason(last.batch, 'u0 and m0, not m1')).toBe('orbit and orbit, not m1');
+});
+
+test('an inserted name is not scanned again', async () => {
+  const batch = await editedBatch((sides, index) => {
+    if (index === 0)
+      for (const side of sides) Object.assign(side, { action: 'orbit', jobId: 'u1' });
+  });
+  const resolved = await resolvedReason(batch, 'm0');
+  expect(resolved).toMatch(/^orbit \(actions, \.github\/workflows\/ci\.yml, u1, step 0, 2{40}\)$/u);
+});
+
+test('a package named like an alias keeps its name', async () => {
+  const batch = await editedBatch((sides, index) => {
+    if (index === 1) for (const side of sides) side.name = 'm3';
+  });
+  expect(await resolvedReason(batch, 'm1, m3')).toBe('m3, m3');
+
+  const own = await editedBatch((sides, index) => {
+    if (index === 0) for (const side of sides) side.action = 'm0';
+  });
+  const full = 'm0, m1 '.padEnd(analysisLimits().textBytes, 'x');
+  expect(await resolvedReason(own, full)).toBe(full);
+});
+
+test('a name that would pass the field limit becomes "it" only for a single update of its own', async () => {
+  const { batch } = await preparedAnalysis();
+  const { textBytes } = analysisLimits();
+  const fill = (prefix: string, bytes: number) => prefix + 'x'.repeat(bytes - prefix.length);
+  const grown = 'fixture/action'.length - 'm0'.length;
+  const exact = fill('m0 ', textBytes - grown);
+  expect(await resolvedReason(batch, exact)).toBe(exact.replace('m0', 'fixture/action'));
+  expect(await resolvedReason(batch, `${exact}x`)).toBe(`${exact}x`.replace('m0', 'it'));
+
+  // The limit is in bytes, and an alias the batch doesn't have stays as written.
+  const wide = `m0 m9 ${'é'.repeat((textBytes - 'm0 m9 '.length) / 2)}`;
+  expect(await resolvedReason(batch, wide)).toBe(wide.replace('m0', 'it'));
+
+  const own = fill('u0, m0, u1, m1 ', textBytes);
+  expect(await resolvedReason(batch, own)).toBe(own.replace('u0, m0', 'it, it'));
+  const group = fill('u1, m1, m2, m0 ', textBytes);
+  expect(await resolvedReason(batch, group, 1)).toBe(group);
+});
+
 test('captures detached reply data and refuses nested accessors without executing them', async () => {
   const { batch } = await preparedAnalysis();
   const document = analysisDocument(batch);
@@ -309,33 +629,33 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   const pinned = [
     [
       [a, b, c],
-      '872f31bbaefb402ab234e050eb95be830ed63a7511237fa4caec5569f83a3ca5',
-      55_086,
-      '04c3e73e8c1074faa9636d2fa9dfcb44f61139af15c33130ea3b48557260c902',
+      '64be4e41ad32652b5c6984f9e8d883bf3c0a0ac8cba4913ea13e23b3d0b0c7b0',
+      55_566,
+      '3e8a32f7711bccf02906cd2c5dbd9f51acfe95e25a3900b08300b91f1e35ce5e',
     ],
     [
       [a],
-      'cdd8a3790fa4c147032420adcf3c1a600e68108b4cd9b3b5c257f2f914cda8e8',
-      16_093,
-      'b13f2667d22892d170f691896c1ba05b0d837bd4ad13d53318fcbd4096ed943c',
+      'cc27cd0c84abbc19a37cd83f437e00db5f13e75fbb931c3dede0d649e82cdffe',
+      16_679,
+      '32097d6b32ce85731b8999d2da09144c207c0adeab55baa464fb2c37c05c60ce',
     ],
     [
       [b],
-      'ad8b8c7511e0999d9b5487dcf219aab2678480627e776164418c3847103ad584',
-      35_003,
-      '934f86e8711ab51f047e20a78a5798cf2ecc6303dca6cdd3bdcdcd1d1767fdf5',
+      '23e3d009078ba1074225d7b26c4dad50df9074e8be79b86104d7ede810110107',
+      35_531,
+      'b94f182dc5bb8a5a2839c3de852b0d61ad871d1e0e4ae2f14579afce2748e5b2',
     ],
     [
       [c],
-      '75d8d6590ab526b8a6b1a0ce1886f7e665b790f93856c68eaa20ceedcbe4cc17',
-      15_778,
-      'b936bbac1885a736541a08344b477b7fa4ddd355d00f23240fe6e8065dab9206',
+      'bb3f9a9c2afa9b67bf49b23be55b348753f47151c79b63e82747fd15f992996d',
+      16_384,
+      '710045eea875ea2265bf0039d1d8cecb6530ba78a5d50bf7a63782946f87520b',
     ],
     [
       [a, c],
-      'e3927e8f8841ea163e19d56577f05e7a72446a57a55f4c4c76467cad4bd414e2',
-      25_930,
-      'a5169e68f0e01c09db48cff9792a9c78ce1c72137bb47390ef1f8d775b052a7f',
+      '103005a7baeac3e8d6ac92a1f896c1b98a238fbee19f5d1df7ca99710e9cce95',
+      26_502,
+      'e9d3c1be7b0150d19e3961e02124a7c7f3c40a444bcaae35c8acacbf461a2edf',
     ],
   ] as const;
   expect(input.unitIds).toHaveLength(3);

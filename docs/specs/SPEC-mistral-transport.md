@@ -209,7 +209,12 @@ active until adoption, parity, and cutover gates pass.
 - [C3](SPEC-advisory-policy.md) supplies `evaluateUnitPolicy`, which M1 calls
   itself with the same inventory, trusted config, and the caller's fixed
   evaluation time. Its findings, rule traces, coverage gaps, optional unchecked
-  signals, exemptions, default ceiling, and effective ceiling remain authoritative.
+  signals, exemptions, release-age results, default ceiling, and effective
+  ceiling remain authoritative. The projection sends each release-age result,
+  with the window's end as a UTC timestamp when the version is inside it and a
+  timestamp can hold that end. A
+  publication-time finding's remediation and validation steps are sent only when
+  its version is inside the window or it also reports a deprecation.
 - [C2](SPEC-source-context.md) and T4 supply trusted-context provenance and
   already eligible source facts. M1 must preserve disabled/unavailable/partial
   states and may not recover rejected lines from raw files or auxiliary data.
@@ -310,6 +315,23 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
     in a separate user message. Explicitly request the common JSON shape and
     state that upstream, Dependabot, source, and model text are untrusted.
     Prompt instructions supplement local validation; they grant no authority.
+    The message also carries these rules, from
+    [progressive disclosure](SPEC-comment-disclosure.md), section 5, item 1:
+
+    > Only merge_with_followups has followups. It requires at least one, unless
+    > incompleteEvidence is the only rule setting the unit's
+    > merge_with_followups ceiling; then followups may be empty. In prose, name
+    > packages, never aliases. Do not use a followup to restate a supplied
+    > evidence gap or ask for it to be completed; the comment reports it. Do
+    > not ask for a check whose result is supplied. A releaseAges result of
+    > passed or exempt needs no followup; for inside, when the verdict is
+    > merge_with_followups, give the time the window ends and ask for a re-run
+    > then. Do not make a non-blocking followup a condition of merging. Give an
+    > action the maintainer can take in the repository or upstream.
+
+    A reply that breaks a prose rule is still valid; validation doesn't check
+    prose. The rules add 620 bytes to the fixed request, and the limits that
+    derive from it follow their formulas.
 
 ## Provider-Neutral Assessment Contract
 
@@ -354,6 +376,11 @@ TypeScript shape and named limits without weakening these semantics:
    untrusted text; O1 must escape it and render links only from vetted references.
    Reference validation establishes attribution, not semantic proof that a
    model's paraphrase is true. Model claims never become deterministic findings.
+   After a reply passes these checks, a unit or member alias that leaked into
+   prose is replaced with its package name from the same snapshot, by the rules
+   in [progressive disclosure](SPEC-comment-disclosure.md), section 5, items 2
+   and 3. A leaked alias never rejects a reply, and reference fields don't
+   change.
 4. Reject a verdict more permissive than the unit's effective C3 ceiling.
    Retain default/effective policy and override provenance separately. Do not
    repair a rejected verdict by silently clamping it or dropping findings.
@@ -369,7 +396,12 @@ TypeScript shape and named limits without weakening these semantics:
    the model does not explain remain visible; a missing explanation cannot
    erase a deterministic hold.
 6. A `merge_with_followups` assessment requires a nonempty bounded list of
-   specific non-blocking actions. Other verdicts have an empty follow-up list;
+   specific non-blocking actions, with one exception: the list may be empty when
+   `incompleteEvidence` is the only rule that sets the unit's
+   `merge_with_followups` ceiling, because the comment already gives each gap's
+   action. A rule relaxed below that ceiling doesn't set it. An assessment
+   stricter than its ceiling still needs a follow-up. Other verdicts have an
+   empty follow-up list;
    blockers retain their own remediation. Coverage gaps and incomplete units
    remain explicit even if a local policy override relaxes their ceiling.
 

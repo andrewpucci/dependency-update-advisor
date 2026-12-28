@@ -46,6 +46,133 @@ test('projects actual mixed collector units with short aliases and independent c
   expect(Object.isFrozen(batch.request.messages)).toBe(true);
 });
 
+test.each([
+  { name: 'just inside the window', offset: -1, fixed: false, result: 'inside' },
+  { name: 'at the window end', offset: 0, fixed: false, result: 'passed' },
+  { name: 'inside the window but fixing an advisory', offset: -1, fixed: true, result: 'exempt' },
+])('sends the release-age result for a version $name', async ({ offset, fixed, result }) => {
+  const { input } = await analysisScenario();
+  const packet = structuredClone(input.inventory.packet);
+  const release = packet.findings.find((finding) => finding.kind === 'releaseMetadata');
+  if (release?.kind !== 'releaseMetadata' || release.publishedAt === undefined)
+    throw new Error('fixture has no dated release finding');
+  // The fixture's own steps are what the model must not be asked to repeat once the window passed.
+  expect(release.remediation.length).toBeGreaterThan(0);
+  const windowEndsAt = release.publishedAt + 86_400_000;
+  const findings = [
+    release,
+    ...(fixed
+      ? [
+          {
+            id: 'fix',
+            memberId: release.memberId,
+            kind: 'vulnerability' as const,
+            applicability: 'resolved_by_proposed' as const,
+            references: release.references,
+            rationale: 'Synthetic fix.',
+            remediation: [],
+            validation: [],
+          },
+        ]
+      : []),
+  ];
+  const inventory = formDecisionUnits({ ...packet, findings });
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    inventory,
+    evaluatedAt: windowEndsAt + offset,
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error(`preparation: ${JSON.stringify(prepared)}`);
+  const snapshot = preparedSnapshot(prepared.batch)!;
+  const projection = JSON.parse(prepared.batch.request.messages[1].content);
+  const memberId = snapshot.members.find(({ id }) => id === release.memberId)!.alias;
+  const findingId = snapshot.findings.find(({ id }) => id === release.id)!.alias;
+  const wired = projection.units.flatMap(
+    (item: { policy: { releaseAges: unknown[] } }) => item.policy.releaseAges,
+  );
+  expect(wired).toEqual([
+    {
+      memberId,
+      findingId,
+      result,
+      ...(result === 'inside' ? { windowEndsAt: new Date(windowEndsAt).toISOString() } : {}),
+    },
+  ]);
+  const sent = projection.findings.find(({ id }: { id: string }) => id === findingId);
+  const steps = result === 'inside' ? release : { remediation: [], validation: [] };
+  expect(sent.remediation).toEqual(steps.remediation);
+  expect(sent.validation).toEqual(steps.validation);
+  // The packet the snapshot holds keeps every step.
+  expect(snapshot.findings.find(({ id }) => id === release.id)!.value).toEqual(release);
+});
+
+/** The fixture's packet cut to its first dated release finding, with `edit` applied to it. */
+async function releaseScenario(edit: object = {}) {
+  const { input } = await analysisScenario();
+  const packet = structuredClone(input.inventory.packet);
+  const found = packet.findings.find((finding) => finding.kind === 'releaseMetadata');
+  if (found?.kind !== 'releaseMetadata' || found.publishedAt === undefined)
+    throw new Error('fixture has no dated release finding');
+  const release = { ...found, publishedAt: found.publishedAt, ...edit };
+  return { input, release, inventory: formDecisionUnits({ ...packet, findings: [release] }) };
+}
+
+test('keeps the steps of a deprecated release whose window has passed', async () => {
+  const { input, release, inventory } = await releaseScenario({
+    deprecated: { marker: 'deprecated', reason: 'Synthetic registry reason' },
+  });
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    inventory,
+    evaluatedAt: release.publishedAt + 86_400_000,
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error(`preparation: ${JSON.stringify(prepared)}`);
+  const projection = JSON.parse(prepared.batch.request.messages[1].content);
+  expect(
+    projection.units.flatMap((unit: { policy: { releaseAges: { result: string }[] } }) =>
+      unit.policy.releaseAges.map(({ result }) => result),
+    ),
+  ).toEqual(['passed']);
+  expect(release.remediation.length).toBeGreaterThan(0);
+  expect(projection.findings[0].remediation).toEqual(release.remediation);
+  expect(projection.findings[0].validation).toEqual(release.validation);
+});
+
+test('prepares a batch whose release window ends past the last date a timestamp can hold', async () => {
+  const { input, release, inventory } = await releaseScenario();
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      policy: { minimumReleaseAgeDays: 100_000_000 },
+    }),
+  );
+  expect(config.ok).toBe(true);
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    config,
+    inventory,
+    evaluatedAt: release.publishedAt,
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error(`preparation: ${JSON.stringify(prepared)}`);
+  const snapshot = preparedSnapshot(prepared.batch)!;
+  const projection = JSON.parse(prepared.batch.request.messages[1].content);
+  expect(
+    projection.units.flatMap(
+      (unit: { policy: { releaseAges: unknown[] } }) => unit.policy.releaseAges,
+    ),
+  ).toEqual([
+    {
+      memberId: snapshot.members.find(({ id }) => id === release.memberId)!.alias,
+      findingId: 'f0',
+      result: 'inside',
+    },
+  ]);
+});
+
 test('the request is the same with and without an upstream disposition', async () => {
   const { input, scenario } = await analysisScenario();
   const request = (disposed: boolean) => {
@@ -385,6 +512,21 @@ test('the system prompt states the #413 reference category rule', async () => {
     "Category is the member's evidence key whose sourceIds list the source. Only if no key lists it, use the source's top-level kind, and only when a unit finding for that member cites it or it is the sourceId of the cited side (base is from, head is to). Never name a key that does not list the source. Do not cite a source no category fits.",
   );
   expect(system).not.toContain("the category may be the source's own kind");
+});
+
+test('the system prompt states the #663 prose and follow-up rules', async () => {
+  const { input } = await analysisScenario();
+  const result = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  if (result.kind !== 'prepared') throw new Error('preparation');
+  const system = result.batch.request.messages[0].content;
+  // SPEC-comment-disclosure, section 5, item 1, word for word.
+  expect(system).toContain(
+    'In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream.',
+  );
+  expect(system).toContain(
+    "Only merge_with_followups has followups. It requires at least one, unless incompleteEvidence is the only rule setting the unit's merge_with_followups ceiling; then followups may be empty.",
+  );
+  expect(system).not.toContain('has followups and it requires at least one');
 });
 
 test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoning effort', async () => {

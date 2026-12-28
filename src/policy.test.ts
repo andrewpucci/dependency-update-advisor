@@ -366,6 +366,54 @@ describe('default policy evaluation', () => {
     if (matches) expect(result.units[0].rules[0].recheckAt).toBe(now - age + day);
   });
 
+  test.each([
+    { age: day - 1, fixed: false, result: 'inside' },
+    { age: day, fixed: false, result: 'passed' },
+    { age: day + 1, fixed: false, result: 'passed' },
+    { age: day - 1, fixed: true, result: 'exempt' },
+    { age: day, fixed: true, result: 'passed' },
+  ])('records release age $age (advisory fix: $fixed) as $result', ({ age, fixed, result }) => {
+    const publishedAt = now - age;
+    const evaluated = evaluate([
+      unit([
+        { ...fact, kind: 'releaseMetadata', publishedAt },
+        ...(fixed
+          ? [
+              {
+                ...fact,
+                id: 'fix',
+                kind: 'vulnerability',
+                applicability: 'resolved_by_proposed',
+                severity: 'high',
+              } satisfies Finding,
+            ]
+          : []),
+      ]),
+    ]);
+    expect(evaluated.units[0].releaseAges).toEqual([
+      {
+        memberId: member.id,
+        findingId: fact.id,
+        publishedAt,
+        windowEndsAt: publishedAt + day,
+        result,
+      },
+    ]);
+  });
+
+  test('records no release age without a publication time', () => {
+    const evaluated = evaluate([
+      unit([
+        {
+          ...fact,
+          kind: 'releaseMetadata',
+          deprecated: { marker: 'deprecated', reason: 'Synthetic registry reason' },
+        },
+      ]),
+    ]);
+    expect(evaluated.units[0].releaseAges).toEqual([]);
+  });
+
   test('security-fix exemption is member-specific and does not remove other rules', () => {
     const findings: Finding[] = [
       { ...fact, kind: 'releaseMetadata', publishedAt: now },

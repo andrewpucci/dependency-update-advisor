@@ -1170,7 +1170,7 @@ test('the serialized context cap admits a context of exactly the cap and drops t
   const cap = limit('context.maxSourceContextBytes');
   const maxIdCodeUnits = limit('context.maxIdCodeUnits');
   // The most dependencies with ids and names at their cap whose empty reservation fits.
-  const count = 149;
+  const count = 148;
   const excerptCodeUnits = limit('context.maxSourceExcerptCodeUnits');
   const root = await fixture();
   // Every identity at its maximum: the widest empty context the collector reserves.
@@ -1223,11 +1223,10 @@ test('the serialized context cap admits a context of exactly the cap and drops t
   };
   const empty = await probe([]);
   expect(empty.result).toMatchObject({ ok: true });
-  expect(empty.largest).toBe(120_685);
+  expect(empty.largest).toBe(119_877);
   expect(empty.largest).toBeLessThan(cap);
-  // That leaves less room than one fact naming a widest dependency, so the dependencies the files
-  // name get short names, and their facts then fill the room to the byte.
-  const files = 4;
+  // The dependencies the files name get short names, so their facts can fill the room to the byte.
+  const files = 10;
   dependencies = dependencies.map((d, i) => (i < files ? { ...d, name: `p${i}` } : d));
   const short = await probe(Array.from({ length: files }, () => 0));
   let missing = cap - short.largest;

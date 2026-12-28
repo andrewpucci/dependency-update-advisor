@@ -488,7 +488,7 @@ const UPSTREAM_TAG_CANDIDATES = 2;
 * src/analysis/projection.test.ts pins it against the request the projection builds, so a prompt
 * or field change fails that test until this changes with it.
 */
-const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 3836 });
+const ANALYSIS_REQUEST_TEXT = Object.freeze({ fixedBytes: 4456 });
 /**
 * Structural maxima of the fixed strings T5 writes into decision units (src/units.ts) and of
 * the defaults a parsed config adds (src/config.ts). src/units.test.ts pins each one against the
@@ -2438,7 +2438,7 @@ const DEFINITIONS = [
 		effect: "An over-long excerpt rejects the context with budget on context. Policy signals mark an over-long known value as truncated and drop it.",
 		test: "src/schema.test.ts > enforces C2 excerpt code-unit bounds without losing immutable facts"
 	}, L11_EXIT_APPROVAL),
-	derived("packet.excerptCodeUnitsMax", "code units", ["packet.textBytes"], (bytes) => Math.floor(bytes / 3), `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,777 ÷ 3⌋ = 1,259. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,259 − 69) ÷ 2⌋ = 595 and the cut reason's finding rationale at most 660 code units and about 1,850 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,795, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`, {
+	derived("packet.excerptCodeUnitsMax", "code units", ["packet.textBytes"], (bytes) => Math.floor(bytes / 3), `The hard maximum of the excerpt setting: the most code units an excerpt can hold and still fit limit:packet.textBytes, which T4 also applies to it (src/schema.ts context), when every code unit is a three-byte character: ⌊3,768 ÷ 3⌋ = 1,256. A longer setting would let the collector cut excerpts T4 then refuses. At it, limit:signals.reasonCodeUnits is ⌊(1,256 − 69) ÷ 2⌋ = 593 and the cut reason's finding rationale at most 658 code units and about 1,844 bytes, inside limit:packet.textBytes. The approved formula, (limit:packet.contextBytes − the per-fact overhead) ÷ 6 = 19,744, exceeded limit:packet.textBytes. ${L11_EXIT_APPROVAL}: D2(a).`, {
 		protects: "Keeps the excerpt setting within the text byte cap T4 applies to every excerpt, so a configured excerpt is never refused for its bytes.",
 		effect: "Not enforced by the reviewer yet: L12 makes the config parser reject a larger setting. check:limits checks the default against it.",
 		test: "src/schema.test.ts > the excerpt hard maximum fits the text byte cap at three bytes a code unit"
@@ -2447,7 +2447,7 @@ const DEFINITIONS = [
 		"packet.contextBytes",
 		"packet.excerptCodeUnits",
 		"packet.identityBytes"
-	], (context, excerpt, identity) => Math.floor(context / (6 * excerpt + 2 * identity + Buffer.byteLength(JSON.stringify(FACT_SKELETON)) + 1)), "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊120,895 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
+	], (context, excerpt, identity) => Math.floor(context / (6 * excerpt + 2 * identity + Buffer.byteLength(JSON.stringify(FACT_SKELETON)) + 1)), "As many of the largest facts as limit:packet.contextBytes can hold, so one dependency's full facts always fit the context cap: the cap over the largest serialized fact, rounded down. A fact is FACT_SKELETON in src/limits.ts (72 bytes with its path and excerpt empty) plus the comma after it, an excerpt of limit:packet.excerptCodeUnits code units at JSON_ESCAPE_BYTES (6, the \\uXXXX escape, the most JSON can write for a code unit), and a path of at most limit:packet.identityBytes bytes, each at most 2 escaped (a quote). So ⌊120,585 ÷ (6 × 500 + 2 × 1,024 + 73)⌋ = 23. It follows the excerpt cap and the context cap (L11, Q1(a)). Approved by the maintainer on 2026-11-27 (L11, area 12, #383).", {
 		protects: "Facts per dependency come from repository scanning; an unbounded count multiplies the context bytes and the excerpt checks.",
 		effect: "More than limit:packet.facts facts for one dependency rejects the context with budget on context.",
 		test: "src/schema.test.ts > enforces the context fact count independently of excerpt and packet bounds"
@@ -3808,7 +3808,7 @@ const DEFINITIONS = [
 	}),
 	derived("context.maxSourceContextBytes", "bytes", ["packet.contextBytes"], copy, "The serialized source-context cap mirrors the packet's context byte cap.", {
 		protects: "The packet rejects a context whose serialized JSON exceeds limit:packet.contextBytes (budget), so the collector must stop before that point.",
-		effect: "The empty-context check (src/context.ts:319) fails a context with category budget, before any content is read, when its widest reservation is over the cap. With every id and name at limit:context.maxIdCodeUnits that reservation is 120,685 bytes at 149 dependencies, under the cap, and 121,493 at 150, over it, so 150 to limit:context.maxDependencies such dependencies are refused (accepted with the change default of 160, SPEC-limit-register K4, #583); the test pins both sides. Real ids are much shorter. During collection the fact that would overflow is dropped with reason context-byte-limit and collection stops, keeping facts already added (partial).",
+		effect: "The empty-context check (src/context.ts:319) fails a context with category budget, before any content is read, when its widest reservation is over the cap. With every id and name at limit:context.maxIdCodeUnits that reservation is 119,877 bytes at 148 dependencies, under the cap, and 120,685 at 149, over it, so 149 to limit:context.maxDependencies such dependencies are refused (accepted with the change default of 160, SPEC-limit-register K4, #583); the test pins both sides. Real ids are much shorter. During collection the fact that would overflow is dropped with reason context-byte-limit and collection stops, keeping facts already added (partial).",
 		test: "src/context.test.ts > the serialized context cap admits a context of exactly the cap and drops the fact one byte past it"
 	}),
 	derived("context.maxSourceExcerptCodeUnits", "code units", ["packet.excerptCodeUnits"], copy, "The excerpt cap mirrors the packet's excerpt code-unit cap.", {
@@ -4041,7 +4041,7 @@ const DEFINITIONS = [
 			url: "https://docs.mistral.ai/models/mistral-large-3-25-12",
 			checked: "2026-11-27",
 			platformValue: 262144,
-			margin: "none: Mistral Large 3 (mistral-large-2512) documents a 256K context, read as 262,144 tokens (256 × 1,024). If 256K means 256,000, limit:analysis.requestBytes drops by 6,144 to 239,611, limit:analysis.unitBytes, limit:packet.contextBytes and limit:context.maxSourceContextBytes to 117,823, and limit:packet.textBytes and limit:analysis.sourceBytes to 3,681; a request between those caps could then be refused by Mistral with a 400. This is the smaller window `mistral-large-latest` can resolve to until its retirement on 2027-04-30 (Mistral Large 4 documents 1M). Mistral does not document what the alias names, so the smaller window is the one that holds for both. The template tokens beside it, limit:analysis.model.templateTokens, are read from the Hugging Face chat template of the open weights, not from Mistral's API; whether response_format json_object adds prompt tokens on Mistral's side is not covered. A consumer that configures a model with a smaller window gets a 400 at a request near the cap; a run-time read of the model's max_context_length is not implemented (L11, Q13(a), #383)."
+			margin: "none: Mistral Large 3 (mistral-large-2512) documents a 256K context, read as 262,144 tokens (256 × 1,024). If 256K means 256,000, limit:analysis.requestBytes drops by 6,144 to 239,611, limit:analysis.unitBytes, limit:packet.contextBytes and limit:context.maxSourceContextBytes to 117,513, and limit:packet.textBytes and limit:analysis.sourceBytes to 3,672; a request between those caps could then be refused by Mistral with a 400. This is the smaller window `mistral-large-latest` can resolve to until its retirement on 2027-04-30 (Mistral Large 4 documents 1M). Mistral does not document what the alias names, so the smaller window is the one that holds for both. The template tokens beside it, limit:analysis.model.templateTokens, are read from the Hugging Face chat template of the open weights, not from Mistral's API; whether response_format json_object adds prompt tokens on Mistral's side is not covered. A consumer that configures a model with a smaller window gets a 400 at a request near the cap; a run-time read of the model's max_context_length is not implemented (L11, Q13(a), #383)."
 		},
 		effect: "Not enforced: limit:analysis.requestBytes derives from it.",
 		test: "src/limits.test.ts > the analysis request and unit caps derive from the context window"
@@ -28353,6 +28353,7 @@ function evaluateUnit(input, policy, evaluatedAt) {
 	const rules = [];
 	const { gaps, uncheckedSignals } = evidenceGaps(unit);
 	const releaseExemptions = [];
+	const releaseAges = [];
 	function apply(rule, identity) {
 		const fixed = rule === "maliciousPackage";
 		const defaultVerdict = fixed ? "do_not_merge" : DEFAULT_VERDICTS[rule];
@@ -28371,17 +28372,26 @@ function evaluateUnit(input, policy, evaluatedAt) {
 	function applyReleaseMetadata(finding) {
 		const identity = { findingId: finding.id };
 		const fixes = unit.findings.filter((advisory) => advisory.kind === "vulnerability" && advisory.memberId === finding.memberId && advisory.applicability === "resolved_by_proposed");
-		const recheckAt = finding.publishedAt === void 0 ? void 0 : finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
-		if (recheckAt !== void 0 && evaluatedAt < recheckAt) {
-			if (fixes.length) releaseExemptions.push({
+		if (finding.publishedAt !== void 0) {
+			const windowEndsAt = finding.publishedAt + policy.minimumReleaseAgeDays * MS_PER_DAY;
+			const inside = fixes.length ? "exempt" : "inside";
+			const result = evaluatedAt < windowEndsAt ? inside : "passed";
+			releaseAges.push({
+				memberId: finding.memberId,
+				findingId: finding.id,
+				publishedAt: finding.publishedAt,
+				windowEndsAt,
+				result
+			});
+			if (result === "exempt") releaseExemptions.push({
 				unitId: unit.id,
 				memberId: finding.memberId,
 				findingId: finding.id,
 				advisoryIds: fixes.map((advisory) => advisory.id)
 			});
-			else apply("recentRelease", {
+			if (result === "inside") apply("recentRelease", {
 				...identity,
-				recheckAt
+				recheckAt: windowEndsAt
 			});
 		}
 		if (finding.deprecated) apply("deprecatedRelease", identity);
@@ -28419,6 +28429,7 @@ function evaluateUnit(input, policy, evaluatedAt) {
 		gaps,
 		uncheckedSignals,
 		releaseExemptions,
+		releaseAges,
 		defaultCeiling: strictest(rules.map((trace) => trace.defaultVerdict)),
 		effectiveCeiling: strictest(rules.map((trace) => trace.effectiveVerdict))
 	};
@@ -28525,6 +28536,10 @@ function unitId(packet, ecosystem, kind, anchorId, memberIds) {
 }
 function roots$1(change) {
 	return [...new Set([change.from, change.to].flatMap((side) => side && "root" in side ? [side.root] : []))];
+}
+/** Where a change is made: its dependency root, or its workflow, job and step. */
+function changeLocation(side) {
+	return "root" in side ? `root ${side.root}` : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? "unknown"}`;
 }
 function canonical$2(value) {
 	if (Array.isArray(value)) return value.map(canonical$2);
@@ -28914,7 +28929,7 @@ The document is {"assessments":[{"unitId":"unit alias","verdict":"merge","reason
 Return exactly one assessment per supplied unit. Verdict is merge, merge_with_followups or do_not_merge, never more permissive than its effective policy ceiling. Explain evidence limits without inferring safety or repository non-use from missing evidence. Use aliases only, never URLs or paths as reference fields.
 A claim is {"text":"short explanation","references":[]}. A source reference is {"kind":"source","sourceId":"source alias","memberId":"member alias","side":"head","category":"projected evidence category"}. Side is base or head. Category is the member's evidence key whose sourceIds list the source. Only if no key lists it, use the source's top-level kind, and only when a unit finding for that member cites it or it is the sourceId of the cited side (base is from, head is to). Never name a key that does not list the source. Do not cite a source no category fits. A context reference is {"kind":"context","contextId":"fact alias","memberId":"member alias"}. Sources must match the member, category and version/ref side. Context must match the member's actual supplied fact.
 A blocker is {"holdId":"effective hold alias","reason":"reason","impact":"impact","evidence":[],"remediation":["concrete step"],"validation":["concrete check"]}. Evidence is a list of claims. A finding-backed hold must cite that finding's supplied evidence. A coverage hold may explain its actual gap; do not invent an available source. do_not_merge requires at least one distinct supplied effective hold, and no other verdict may have blockers. Never invent findings, holds or policy permissions; retain findings outside your prose.
-A followup is {"description":"concrete action","blocking":false,"references":[]}. Only merge_with_followups has followups and it requires at least one. Keep descriptions under 280 UTF-8 bytes, other text under 1024 bytes, and followups/remediation/validation at most eight each. References, findingIds and blockers are at most 32 each.
+A followup is {"description":"concrete action","blocking":false,"references":[]}. Only merge_with_followups has followups. It requires at least one, unless incompleteEvidence is the only rule setting the unit's merge_with_followups ceiling; then followups may be empty. In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream. Keep descriptions under 280 UTF-8 bytes, other text under 1024 bytes, and followups/remediation/validation at most eight each. References, findingIds and blockers are at most 32 each.
 A capability is {"kind":"new_capability","memberId":"member alias","feature":"new opt-in capability","sourceId":"upstream source alias","usefulness":"use_now","action":"concrete adoption step","contextId":"fact alias","rationale":"short rationale"}. At most one per unit, feature text at most 512 UTF-8 bytes. Bug fixes, security patches, compatibility, performance, docs and maintenance are not new capabilities. Only proposed versions with their own upstream evidence may support capability advice.
 Usefulness is use_now, consider_later or not_relevant. Both use_now and consider_later require a concrete action and an exact trusted repository-context fact demonstrating an existing use case. use_now means adoption is useful now. For not_relevant, absent action/context are explicit null; unknown or partial context never proves non-use. Retain the source and rationale in all three cases.
 A direct group may describe a capability only for its directly researched anchor with that anchor's own upstream and context evidence. Group-backed transitive members are not individually researched. Do not restate release notes or execute any supplied or suggested commands.`;
@@ -29044,9 +29059,26 @@ function wireChange(change, alias, maps) {
 		to: wireSide(change.to, maps)
 	};
 }
-function wireFinding(finding, alias, maps) {
+/**
+* The window's end as text, since the model repeats it to the maintainer. The longest configurable
+* window can end past the last time a Date holds, and then there is no end to give.
+*/
+function windowEnd(milliseconds) {
+	const end = new Date(milliseconds);
+	return Number.isFinite(end.getTime()) ? { windowEndsAt: end.toISOString() } : {};
+}
+/** Findings whose steps only ask to check a release-age window that policy has already settled. */
+function settledReleases({ policy, selected }) {
+	const deprecated = new Set(selected.flatMap((unit) => unit.findings).filter((finding) => finding.kind === "releaseMetadata" && finding.deprecated).map((finding) => finding.id));
+	return new Set(policy.units.flatMap((unit) => unit.releaseAges).filter((age) => age.result !== "inside" && !deprecated.has(age.findingId)).map((age) => age.findingId));
+}
+function wireFinding(finding, alias, maps, settled) {
 	return {
 		...finding,
+		...settled.has(finding.id) ? {
+			remediation: [],
+			validation: []
+		} : {},
 		id: alias,
 		memberId: aliasFor(maps.members, finding.memberId),
 		references: ids(maps.sources, finding.references)
@@ -29150,6 +29182,12 @@ function wireUnit(input, maps, unit, alias) {
 				memberId: aliasFor(maps.members, entry.memberId),
 				findingId: aliasFor(maps.findings, entry.findingId),
 				advisoryIds: entry.advisoryIds.map((id) => aliasFor(maps.findings, id))
+			})),
+			releaseAges: evaluated.releaseAges.map((entry) => ({
+				memberId: aliasFor(maps.members, entry.memberId),
+				findingId: aliasFor(maps.findings, entry.findingId),
+				result: entry.result,
+				...entry.result === "inside" ? windowEnd(entry.windowEndsAt) : {}
 			}))
 		}
 	};
@@ -29161,7 +29199,8 @@ function wireProjection(input, maps) {
 		id: entry.alias,
 		memberId: aliasFor(maps.members, entry.value.memberId)
 	}));
-	const findings = maps.findings.map((entry) => wireFinding(entry.value, entry.alias, maps));
+	const settled = settledReleases(input);
+	const findings = maps.findings.map((entry) => wireFinding(entry.value, entry.alias, maps, settled));
 	const dependencies = maps.members.map((member) => {
 		const dependency = input.inventory.packet.context.dependencies.find((entry) => entry.id === member.id);
 		return {
@@ -29306,6 +29345,39 @@ function unique(values) {
 	check(new Set(values.map((value) => JSON.stringify(value))).size === values.length, "reference");
 	return values;
 }
+/**
+* A unit or member alias as a whole token, not part of a longer name, path, version or range such
+* as `m0–m3`, whose two names would hide the updates between them. An alias without a digit, such
+* as `ms` or `up`, can be an ordinary word, so it never matches.
+*/
+const LEAKED_ALIAS = /(?<![\p{L}\p{M}\p{N}_@/.+~–—-])[um](?=[a-z]*\d)[\da-z]+(?![\p{L}\p{M}\p{N}_]|[@/.+~–—-][\p{L}\p{M}\p{N}_])/gu;
+/** The name that replaces each unit and member alias of the batch if one leaks into prose. */
+function aliasNames({ units, members }) {
+	const updates = units.flatMap((unit) => unit.value.members);
+	const packages = new Set(updates.map(({ name }) => name));
+	const names = new Map(members.map(({ id, value }) => {
+		const { name, ecosystem, proposedVersion, currentVersion } = updates.find((update) => update.id === id);
+		const shared = updates.some((update) => update.id !== id && update.name === name);
+		const location = changeLocation(value.to ?? value.from);
+		return [id, shared ? `${name} (${ecosystem}, ${location}, ${proposedVersion ?? currentVersion ?? "unknown"})` : name];
+	}));
+	return new Map([...members.map(({ alias, id }) => [alias, names.get(id)]), ...units.map(({ alias, value: { anchorId, memberIds } }) => {
+		const name = names.get(anchorId ?? memberIds[0]);
+		return [alias, anchorId ? `the group for ${name}` : name];
+	})].filter(([alias]) => !packages.has(alias)));
+}
+/**
+* A prose field with leaked aliases replaced by package names. When the names would pass the
+* field's limit, only a single-update unit's own aliases are replaced, with "it"; "it" could name
+* the wrong package anywhere else.
+*/
+function prose(value, bytes, { snapshot, unit, names }) {
+	const received = text$1(value, bytes);
+	const named = received.replace(LEAKED_ALIAS, (alias) => names.get(alias) ?? alias);
+	if (Buffer.byteLength(named) <= bytes) return named;
+	const own = [...snapshot.units, ...snapshot.members].filter(({ id }) => id === unit.id || unit.memberIds.includes(id)).map(({ alias }) => alias);
+	return received.replace(LEAKED_ALIAS, (alias) => unit.memberIds.length === 1 && names.has(alias) && own.includes(alias) ? "it" : alias);
+}
 function member(scope, alias) {
 	const entry = scope.snapshot.members.find((item) => item.alias === alias);
 	check(entry && scope.unit.memberIds.includes(entry.id), "reference");
@@ -29378,14 +29450,14 @@ function references(value, scope) {
 function claim(value, scope) {
 	const entry = object$1(value, ["text", "references"]);
 	return {
-		text: text$1(entry.text, scope.snapshot.limits.textBytes),
+		text: prose(entry.text, scope.snapshot.limits.textBytes, scope),
 		references: references(entry.references, scope)
 	};
 }
 function steps(value, scope) {
 	const entries = list(value, scope.snapshot.limits.steps);
 	check(entries.length > 0);
-	return entries.map((entry) => text$1(entry, scope.snapshot.limits.textBytes));
+	return entries.map((entry) => prose(entry, scope.snapshot.limits.textBytes, scope));
 }
 function blocker(value, scope) {
 	const entry = object$1(value, [
@@ -29406,8 +29478,8 @@ function blocker(value, scope) {
 	} else check(hold.value.trace.rule === "incompleteEvidence" && hold.value.trace.sourceId, "policy");
 	return {
 		holdId: hold.id,
-		reason: text$1(entry.reason, scope.snapshot.limits.textBytes),
-		impact: text$1(entry.impact, scope.snapshot.limits.textBytes),
+		reason: prose(entry.reason, scope.snapshot.limits.textBytes, scope),
+		impact: prose(entry.impact, scope.snapshot.limits.textBytes, scope),
 		evidence,
 		remediation: steps(entry.remediation, scope),
 		validation: steps(entry.validation, scope)
@@ -29421,7 +29493,7 @@ function followup(value, scope) {
 	]);
 	check(entry.blocking === false);
 	return {
-		description: text$1(entry.description, scope.snapshot.limits.followupBytes),
+		description: prose(entry.description, scope.snapshot.limits.followupBytes, scope),
 		blocking: false,
 		references: references(entry.references, scope)
 	};
@@ -29449,7 +29521,7 @@ function capability(value, scope) {
 		category: "upstream"
 	}, scope);
 	check(source.url !== null, "reference");
-	const action = entry.action === null ? null : text$1(entry.action, scope.snapshot.limits.textBytes);
+	const action = entry.action === null ? null : prose(entry.action, scope.snapshot.limits.textBytes, scope);
 	const fact = entry.contextId === null ? null : contextFact({
 		kind: "context",
 		contextId: entry.contextId,
@@ -29461,7 +29533,7 @@ function capability(value, scope) {
 	return {
 		kind: "new_capability",
 		memberId: change.id,
-		feature: text$1(entry.feature, scope.snapshot.limits.featureBytes),
+		feature: prose(entry.feature, scope.snapshot.limits.featureBytes, scope),
 		sourceId: source.sourceId,
 		sourceUrl: source.url,
 		usefulness: entry.usefulness,
@@ -29471,10 +29543,17 @@ function capability(value, scope) {
 		contextStatus: dependency?.status ?? (contextState.status === "disabled" ? "disabled" : "unavailable"),
 		contextReasons: dependency?.reasons ?? contextState.reasons,
 		contextExcerptTruncated: fact?.value.excerptTruncated ?? null,
-		rationale: text$1(entry.rationale, scope.snapshot.limits.textBytes)
+		rationale: prose(entry.rationale, scope.snapshot.limits.textBytes, scope)
 	};
 }
-function assessment(value, snapshot) {
+/**
+* Whether an evidence gap alone sets the unit's `merge_with_followups` ceiling. The comment already
+* gives each gap's action, so the model has nothing to add.
+*/
+function gapOnly({ effectiveCeiling, rules }) {
+	return effectiveCeiling === "merge_with_followups" && rules.filter((trace) => trace.effectiveVerdict === effectiveCeiling).every((trace) => trace.rule === "incompleteEvidence");
+}
+function assessment(value, snapshot, names) {
 	const entry = object$1(value, [
 		"unitId",
 		"verdict",
@@ -29488,7 +29567,8 @@ function assessment(value, snapshot) {
 	check(unit, "reference");
 	const scope = {
 		snapshot,
-		unit
+		unit,
+		names
 	};
 	check(typeof entry.verdict === "string" && VERDICTS.some((listed) => listed === entry.verdict));
 	const verdict = entry.verdict;
@@ -29503,7 +29583,7 @@ function assessment(value, snapshot) {
 	unique(blockers.map((item) => item.holdId));
 	check(verdict === "do_not_merge" ? blockers.length > 0 : blockers.length === 0, "policy");
 	const followups = list(entry.followups, snapshot.limits.steps).map((item) => followup(item, scope));
-	check(verdict === "merge_with_followups" ? followups.length > 0 : followups.length === 0, "policy");
+	check(verdict === "merge_with_followups" ? followups.length > 0 || gapOnly(policy) : followups.length === 0, "policy");
 	const newFunctionality = list(entry.newFunctionality, 1).map((item) => capability(item, scope));
 	return {
 		unitId: unit.id,
@@ -29519,7 +29599,8 @@ function parseAssessments(value, snapshot) {
 	try {
 		const rows = list(object$1(value, ["assessments"]).assessments, snapshot.selected.length);
 		check(rows.length === snapshot.selected.length, "reference");
-		const assessments = rows.map((row) => assessment(row, snapshot));
+		const names = aliasNames(snapshot);
+		const assessments = rows.map((row) => assessment(row, snapshot, names));
 		unique(assessments.map((row) => row.unitId));
 		return freeze$3({
 			kind: "validated",
@@ -32313,8 +32394,7 @@ function uncheckedQualifier({ input, units }, member) {
 	const change = input.coverage.inventory.packet.changes.find((item) => item.id === member.id);
 	const side = change?.to ?? change?.from;
 	if (!side) throw new RenderFailure("reference");
-	const location = "root" in side ? `root ${side.root}` : `${side.workflow}, ${side.jobId}, step ${side.stepIndex ?? "unknown"}`;
-	return `${member.ecosystem}, ${text(location)}, ${text(member.proposedVersion ?? member.currentVersion ?? "unknown")}`;
+	return `${member.ecosystem}, ${text(changeLocation(side))}, ${text(member.proposedVersion ?? member.currentVersion ?? "unknown")}`;
 }
 function uncheckedSections(r) {
 	const { input, units, summary } = r;

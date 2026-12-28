@@ -1434,6 +1434,54 @@ test('retains the exact next action for assessed evidence gaps and relaxed advic
   expect(followupSection(boundary.body)).toContain(gapAction);
 });
 
+test('shows the gap and its action for a gap-only update without a follow-up', async () => {
+  const { analysisScenario, analysisDocument } = await import('../tests/parity/analysis.js');
+  const { analyzeDecisionUnits } = await import('./analysis/batches.js');
+  const { analyzeMistralBatch } = await import('./analysis/mistral.js');
+  const { input, scenario } = await analysisScenario({ mode: 'malware-failed' });
+  const analysis = await analyzeDecisionUnits(
+    input,
+    { apiKey: 'test', deadlineMs: 700_000 },
+    {
+      now: () => 0,
+      analyze: (batch, options) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async () => {
+            const document = analysisDocument(batch);
+            for (const entry of document.assessments) entry.followups = [];
+            const message = { role: 'assistant', content: JSON.stringify(document) };
+            return Response.json({ choices: [{ index: 0, finish_reason: 'stop', message }] });
+          },
+        }),
+    },
+  );
+  if (!analysis.ok) throw new Error('analysis fixture failed');
+  expect(analysis.records.map(({ state }) => state.state)).toEqual(
+    analysis.records.map(() => 'assessed'),
+  );
+  expect(analysis.records.flatMap(({ assessment }) => assessment?.followups ?? [])).toEqual([]);
+  const result = renderDecisionBrief({
+    binding: input.inventory.packet.binding,
+    generatedAt: '2026-11-08T00:00:00.000Z',
+    coverage: analysis.coverage,
+    records: analysis.records,
+    analysisUnavailable: false,
+    signalAttempts: scenario.result.attempts,
+    unavailableStages: [],
+    signalBinding: scenario.result.binding,
+  });
+  if (!result.ok) throw new Error('render failed');
+  const action = 'check manually: search the GitHub Advisory Database for it.';
+  const next = result.body.split('\n').find((line) => line.startsWith('**Next action:**'));
+  expect(result.body).toContain('**Recommendation:** Merge with follow-ups.');
+  expect(next).toContain('child-0');
+  expect(next).toContain(action);
+  const section = result.body.split('## Non-blocking follow-ups')[1].split('\n## ')[0];
+  expect(section).toContain('child-0: malware evidence is');
+  expect(section).toContain(action);
+});
+
 test('rejects an inventory gap whose reasons disagree with the packet', () => {
   const input = emptyBrief();
   const original = input.coverage.inventory.packet;
