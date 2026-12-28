@@ -150,7 +150,8 @@ test('R5 uses the exact privileged review job shape', () => {
         steps: [
           {
             id: 'app-token',
-            uses: 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e',
+            // Any full commit SHA, so a routine update needs no edit here (requirement 5).
+            uses: expect.stringMatching(/^actions\/create-github-app-token@[0-9a-f]{40}$/),
             'timeout-minutes': 3,
             with: {
               'client-id': '${{ secrets.review_app_client_id }}',
