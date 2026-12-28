@@ -1169,7 +1169,7 @@ test.each<[string, ReviewOptions]>([
   const { versions, research, calls } = await notesSkipped(options);
   expect(calls).toContain('/releases/tags/v2.0.0');
   expect(versions).toEqual([['head', '2.0.0']]);
-  // The same evidence as when the notes are read at once: no comparison, no failed notes.
+  // The sources are the same as when the notes are read at once; the comparison's attempt stays.
   expect(research).toMatchObject({
     status: 'available',
     reasons: [],
@@ -1178,10 +1178,22 @@ test.each<[string, ReviewOptions]>([
   expect(research.attempts.filter((a) => a.stage === 'release')).toEqual([]);
 });
 
-test('notes skipped for a comparison are found under the other tag of the version', async () => {
-  const tags = { ...only('2.0.0', 'v2.0.0'), 'v1.0.0': pinnedBase };
-  const options = { ...missingOldRef, tags, released: ['2.0.0'] };
-  const { mappings, research } = await notesSkipped(options, 1);
+const twoTags = { ...only('2.0.0', 'v2.0.0'), 'v1.0.0': pinnedBase };
+const failing = (path: string, status: number, options: ReviewOptions): ReviewOptions => ({
+  ...options,
+  answer: (asked) => (asked === path ? Response.json({}, { status }) : options.answer?.(asked)),
+});
+test.each<[string, ReviewOptions, number]>([
+  ['its release is refused', {}, 1],
+  ['its ref is refused', {}, 2],
+  [
+    "the first tag's release can't be read",
+    failing('/releases/tags/v2.0.0', 500, missingOldRef),
+    1,
+  ],
+])('skipped notes are found under the other tag of the version when %s', async (_, more, extra) => {
+  const options = { ...missingOldRef, ...more, tags: twoTags, released: ['2.0.0'] };
+  const { mappings, research } = await notesSkipped(options, extra);
   expect(mappings).toMatchObject([{ side: 'head', tag: '2.0.0', version: '2.0.0' }]);
   expect(research).toMatchObject({ status: 'available', sources: [{ kind: 'release' }] });
 });
@@ -1196,6 +1208,76 @@ test('skipped notes that turn out not to exist say so', async () => {
   expect(research.reasons).not.toContain('budget');
 });
 
+test('skipped notes whose tag leads elsewhere say so, and cost only the notes', async () => {
+  const options: ReviewOptions = {
+    ...missingOldRef,
+    tags: { ...twoTags, '2.0.0': other },
+    listed: { '2.0.0': sha },
+    released: ['2.0.0'],
+  };
+  const { versions, research } = await notesSkipped(options, 1);
+  expect(versions).toEqual([['head', '2.0.0']]);
+  expect(research.attempts.filter((a) => a.stage === 'release')).toMatchObject([
+    { side: 'head', outcome: 'unavailable', reasons: ['conflict'] },
+  ]);
+});
+
+test('skipped notes keep the reason the old ref was unreadable', async () => {
+  const options: ReviewOptions = {
+    ...missingOldRef,
+    released: [],
+    answer: (path) => (path.endsWith('/gone') ? Response.json({}, { status: 500 }) : undefined),
+  };
+  const { research } = await notesSkipped(options);
+  expect(research.reasons).toEqual(['unsupported', 'missing', 'unknown']);
+});
+
+/** The proposed ref leads to another commit once `path` has been read. */
+const movesAfter = (path: string, answer?: ReviewOptions['answer']): ReviewOptions => {
+  let moved = false;
+  return {
+    cached: false,
+    answer: (asked) => {
+      const given = moved && asked === '/git/ref/tags/v2';
+      if (asked === path) moved = true;
+      return given
+        ? Response.json({ ref: 'refs/tags/v2', object: { type: 'commit', sha: other } })
+        : answer?.(asked);
+    },
+  };
+};
+test.each<[string, () => ReviewOptions]>([
+  [
+    'during the comparison',
+    () => ({ refs: movingTags, ...movesAfter(comparePath, cutComparison.answer) }),
+  ],
+  [
+    'while they are read',
+    () => ({ ...missingOldRef, ...movesAfter('/releases/tags/v2.0.0', missingOldRef.answer) }),
+  ],
+])("skipped notes don't bring back a proposed ref that moved %s", async (_, options) => {
+  const full = await reviewed({ ...options(), answer: options().answer });
+  const proved = full.calls.indexOf('/releases/tags/v2.0.0');
+  const { versions, research } = await reviewed({ ...options(), maxRequests: proved + 4 });
+  expect(versions).toEqual([]);
+  expect(research.sources.map((source) => source.kind)).not.toContain('release');
+});
+
+test.each<[string, string[], number]>([
+  ["the other tag's release", [], 0],
+  ["the other tag's ref", ['2.0.0'], 1],
+])("skipped notes don't stop the reader at %s", async (_, released, extra) => {
+  const options = { refs: movingTags, tags: twoTags, released, ...cutComparison };
+  const full = await reviewed(options);
+  const maxRequests = full.calls.indexOf('/releases/tags/v2.0.0') + 4 + extra;
+  const review = actionReview({ ...options, maxRequests });
+  await requiredResearch(review.change as ActionsChange, review.upstream);
+  // The last request was used, but nothing asked for one more.
+  expect(review.calls).toHaveLength(maxRequests);
+  expect(review.upstream.stopped?.()).toBeNull();
+  review.upstream.close();
+});
+
 test("skipped notes aren't read once the comparison gave enough", async () => {
   const enough = await notesSkipped({ refs: movingTags });
   expect(enough.research.sources.map((source) => source.kind)).toEqual(['compare']);
@@ -1208,7 +1290,7 @@ test("skipped notes with no request left don't stop the reader", async () => {
   const full = await reviewed({ ...options, ...cutComparison });
   const proved = full.calls.indexOf('/releases/tags/v2.0.0');
   const review = actionReview({ ...options, ...cutComparison, maxRequests: proved + 4 });
-  const { research } = await collectActionResearch(review.change as ActionsChange, review.upstream);
+  const { research } = await requiredResearch(review.change as ActionsChange, review.upstream);
   expect(review.calls).toHaveLength(proved + 4);
   expect(review.calls.at(-1)).toContain(comparePath);
   expect(research).toMatchObject({ status: 'partial', sources: [{ kind: 'compare' }] });

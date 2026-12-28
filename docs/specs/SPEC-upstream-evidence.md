@@ -2081,8 +2081,10 @@ on.
 - A recheck refused for a kept request keeps the proposed version. Treating it
   as a moved ref fails it.
 - An Action reached with exactly the kept requests, whose old ref is missing or
-  whose comparison is incomplete, gets its notes. The result has no comparison
-  source and no record of skipped notes. Never reading them again fails it.
+  whose comparison is incomplete, gets its notes if a request is left. The
+  result has no comparison source and no record of skipped notes. Never reading
+  them again fails it. With none left, they aren't read, and the reader isn't
+  stopped.
 
 #591 also asks that an Action with a typical number of releases gets its version
 within one review's share. The [Actions Tag List

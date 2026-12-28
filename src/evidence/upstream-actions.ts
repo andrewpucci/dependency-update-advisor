@@ -166,8 +166,8 @@ async function releasedTags(
 }
 type ChosenTag = VersionTag & {
   release: TagRelease | null;
-  /** Reads the notes again, when a kept request was why they weren't read and one is now left. */
-  retry?: () => Promise<ChosenTag> | null;
+  /** Reads the notes again, when a kept request was why they weren't read. */
+  retry?: () => Promise<ChosenTag>;
 };
 /**
  * The tag that stands for the commit's version, proved by its exact ref. Releases are read to choose
@@ -189,27 +189,55 @@ async function chooseTag(
   await proveTag(repository, first.tag, sha, reader);
   if (keep === null && !several) return { ...first, release: null };
   if (keep !== null) reader.hold?.(keep);
-  const notes = () => versionNotes(repository, tags, sha, reader);
-  const chosen = await notes();
+  const chosen = await versionNotes(repository, tags, sha, reader);
   if (chosen.release?.kind !== 'failed' || !chosen.release.held) return chosen;
-  const left = ({ tag }: VersionTag) =>
-    reader.affords?.([{ kind: 'github', repository, resource: 'release', ref: tag }]) ?? true;
-  return { ...chosen, retry: () => (tags.every(left) ? notes() : null) };
+  return { ...chosen, retry: () => retriedNotes(repository, tags, sha, reader) };
 }
-/** A proved version's notes, from whichever of its tags has a published release. */
+/**
+ * Reads skipped notes again. Asking for one request too many would stop the reader for every later
+ * change, so a read that none is left for isn't made. The version was proved before, so a failure
+ * costs only the notes.
+ */
+async function retriedNotes(
+  repository: string,
+  tags: readonly VersionTag[],
+  sha: string,
+  reader: UpstreamReader,
+): Promise<ChosenTag> {
+  const affords = (resource: 'release' | 'ref', ref: string) =>
+    reader.affords?.([{ kind: 'github', repository, resource, ref }]) ?? true;
+  try {
+    return await versionNotes(repository, tags, sha, reader, affords);
+  } catch (error) {
+    return { ...tags[0], release: { kind: 'failed', reason: upstreamFailureReason(error) } };
+  }
+}
+/**
+ * A proved version's notes, from whichever of its tags has a published release. A read that `affords`
+ * refuses fails with `budget`.
+ */
 async function versionNotes(
   repository: string,
   [first, other]: readonly VersionTag[],
   sha: string,
   reader: UpstreamReader,
+  affords: (resource: 'release' | 'ref', ref: string) => boolean = () => true,
 ): Promise<ChosenTag> {
-  const release = await readTagRelease(repository, first.tag, reader);
+  const releaseOf = async ({ tag }: VersionTag): Promise<TagRelease> =>
+    affords('release', tag)
+      ? readTagRelease(repository, tag, reader)
+      : { kind: 'failed', reason: 'budget' };
+  const release = await releaseOf(first);
   if (release.kind === 'published') return { ...first, release };
   // One version has at most two tags, with and without the `v`.
-  const found = other && (await readTagRelease(repository, other.tag, reader));
-  // An unread release could exist, so it is the reason there are no notes.
-  if (found?.kind === 'failed' && release.kind === 'none') return { ...first, release: found };
+  const found = other && (await releaseOf(other));
+  // An unread release could exist, so it is the reason there are no notes. One a kept request
+  // refused can still be read, so it comes before another failure.
+  if (found?.kind === 'failed' && (release.kind === 'none' || found.held))
+    return { ...first, release: found };
   if (found?.kind !== 'published') return { ...first, release };
+  if (!affords('ref', 'tags/' + other.tag))
+    return { ...first, release: { kind: 'failed', reason: 'budget' } };
   const read = await resolveUpstreamRef(repository, 'tags/' + other.tag, reader);
   // The first tag already proves the version, so only the notes are lost.
   if (read.status === 'unavailable')
@@ -242,7 +270,7 @@ type MappedVersion = {
   draft: ActionMappingDraft;
   /** The target's notes; null for a side whose notes aren't used. */
   release: TagRelease | null;
-  retry?: () => Promise<MappedVersion> | null;
+  retry?: () => Promise<MappedVersion>;
 };
 async function mapping(
   instance: ActionsSide,
@@ -262,7 +290,7 @@ async function mapping(
     release: keep === null ? null : from.release,
   });
   const { retry } = chosen;
-  return { ...mapped(chosen), ...(retry ? { retry: () => retry()?.then(mapped) ?? null } : {}) };
+  return { ...mapped(chosen), ...(retry ? { retry: () => retry().then(mapped) } : {}) };
 }
 function mappingDraft(
   instance: ActionsSide,
@@ -495,17 +523,17 @@ function recordVersion(state: ActionState, side: ActionSide, mapped: MappedVersi
 }
 /**
  * Reads the notes skipped for a comparison that then didn't give enough. What they show replaces the
- * record of the skip, and usable notes replace the comparison, as if they had been read at once.
+ * record of the skip, and usable notes replace the comparison's source; its attempt was made, so it
+ * stays.
  */
 async function readSkippedNotes(state: ActionState, side: ActionSide) {
   const { mappings, research, sideErrors, attempts } = state;
   // A version that no longer holds has no notes to read.
-  if (!mappings.some((m) => m.side === side)) return;
-  // The version was proved before, so a failure here costs only the notes.
-  const mapped = await state.retryNotes?.()?.catch(() => null);
-  if (!mapped) return;
+  if (!state.retryNotes || !mappings.some((m) => m.side === side)) return;
+  const mapped = await state.retryNotes();
   discardMapping(mappings, side);
   attempts[side] = [];
+  // The target is looked up first, so the skip is the first reason; the rest are the old side's.
   const [, ...others] = sideErrors.splice(0);
   recordVersion(state, side, mapped);
   sideErrors.push(...others);

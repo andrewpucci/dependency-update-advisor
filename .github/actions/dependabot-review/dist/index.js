@@ -24539,35 +24539,66 @@ async function chooseTag(repository, candidates, sha, keep, reader) {
 		release: null
 	};
 	if (keep !== null) reader.hold?.(keep);
-	const notes = () => versionNotes(repository, tags, sha, reader);
-	const chosen = await notes();
+	const chosen = await versionNotes(repository, tags, sha, reader);
 	if (chosen.release?.kind !== "failed" || !chosen.release.held) return chosen;
-	const left = ({ tag }) => reader.affords?.([{
-		kind: "github",
-		repository,
-		resource: "release",
-		ref: tag
-	}]) ?? true;
 	return {
 		...chosen,
-		retry: () => tags.every(left) ? notes() : null
+		retry: () => retriedNotes(repository, tags, sha, reader)
 	};
 }
-/** A proved version's notes, from whichever of its tags has a published release. */
-async function versionNotes(repository, [first, other], sha, reader) {
-	const release = await readTagRelease(repository, first.tag, reader);
+/**
+* Reads skipped notes again. Asking for one request too many would stop the reader for every later
+* change, so a read that none is left for isn't made. The version was proved before, so a failure
+* costs only the notes.
+*/
+async function retriedNotes(repository, tags, sha, reader) {
+	const affords = (resource, ref) => reader.affords?.([{
+		kind: "github",
+		repository,
+		resource,
+		ref
+	}]) ?? true;
+	try {
+		return await versionNotes(repository, tags, sha, reader, affords);
+	} catch (error) {
+		return {
+			...tags[0],
+			release: {
+				kind: "failed",
+				reason: upstreamFailureReason(error)
+			}
+		};
+	}
+}
+/**
+* A proved version's notes, from whichever of its tags has a published release. A read that `affords`
+* refuses fails with `budget`.
+*/
+async function versionNotes(repository, [first, other], sha, reader, affords = () => true) {
+	const releaseOf = async ({ tag }) => affords("release", tag) ? readTagRelease(repository, tag, reader) : {
+		kind: "failed",
+		reason: "budget"
+	};
+	const release = await releaseOf(first);
 	if (release.kind === "published") return {
 		...first,
 		release
 	};
-	const found = other && await readTagRelease(repository, other.tag, reader);
-	if (found?.kind === "failed" && release.kind === "none") return {
+	const found = other && await releaseOf(other);
+	if (found?.kind === "failed" && (release.kind === "none" || found.held)) return {
 		...first,
 		release: found
 	};
 	if (found?.kind !== "published") return {
 		...first,
 		release
+	};
+	if (!affords("ref", "tags/" + other.tag)) return {
+		...first,
+		release: {
+			kind: "failed",
+			reason: "budget"
+		}
 	};
 	const read = await resolveUpstreamRef(repository, "tags/" + other.tag, reader);
 	if (read.status === "unavailable") return {
@@ -24618,7 +24649,7 @@ async function mapping(instance, side, observed, keep, reader) {
 	const { retry } = chosen;
 	return {
 		...mapped(chosen),
-		...retry ? { retry: () => retry()?.then(mapped) ?? null } : {}
+		...retry ? { retry: () => retry().then(mapped) } : {}
 	};
 }
 function mappingDraft(instance, side, sha, chosen) {
@@ -24811,13 +24842,13 @@ function recordVersion(state, side, mapped) {
 }
 /**
 * Reads the notes skipped for a comparison that then didn't give enough. What they show replaces the
-* record of the skip, and usable notes replace the comparison, as if they had been read at once.
+* record of the skip, and usable notes replace the comparison's source; its attempt was made, so it
+* stays.
 */
 async function readSkippedNotes(state, side) {
 	const { mappings, research, sideErrors, attempts } = state;
-	if (!mappings.some((m) => m.side === side)) return;
-	const mapped = await state.retryNotes?.()?.catch(() => null);
-	if (!mapped) return;
+	if (!state.retryNotes || !mappings.some((m) => m.side === side)) return;
+	const mapped = await state.retryNotes();
 	discardMapping(mappings, side);
 	attempts[side] = [];
 	const [, ...others] = sideErrors.splice(0);
