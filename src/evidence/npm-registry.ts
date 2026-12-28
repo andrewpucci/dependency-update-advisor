@@ -167,9 +167,7 @@ const CONSUMED_LIMIT = {
 class RegistryReader {
   private readonly cache = new Map<string, NpmMetadataDocument | EvidenceReason>();
   private requests = 0;
-  private bytes = 0;
-  private entries = 0;
-  private retained = 0;
+  private readonly consumed = { bytes: 0, entries: 0, retained: 0 };
   private busy = false;
   private stopped: EvidenceReason | null = null;
   private stoppedBy: string | null = null;
@@ -191,9 +189,9 @@ class RegistryReader {
       throw new RegistryFailure(reason);
     }
   }
-  private consume(amount: number, field: 'bytes' | 'entries' | 'retained', maximum: number) {
-    this[field] += amount;
-    if (this[field] > maximum) {
+  private consume(amount: number, field: keyof typeof CONSUMED_LIMIT, maximum: number) {
+    this.consumed[field] += amount;
+    if (this.consumed[field] > maximum) {
       this.stopped = 'budget';
       this.stoppedBy = CONSUMED_LIMIT[field];
       throw new RegistryFailure('budget');

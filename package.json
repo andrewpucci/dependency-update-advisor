@@ -41,14 +41,14 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
     "@types/spdx-expression-parse": "4.0.0",
     "ajv": "8.20.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "rumdl": "0.4.4",
-    "typescript": "7.0.2",
-    "vite-plus": "1.8.0"
+    "typescript": "7.1.2",
+    "vite-plus": "1.12.0"
   },
   "engines": {
     "node": ">=24.11.0 <25"

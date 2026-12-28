@@ -18,27 +18,27 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
-var __exportAll = (all, no_symbols) => {
-	let target = {};
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
 	for (var name in all) {
 		__defProp(target, name, {
 			get: all[name],
 			enumerable: true
 		});
 	}
-	if (!no_symbols) {
+	if (!(flags & 1)) {
 		__defProp(target, Symbol.toStringTag, { value: "Module" });
 	}
-	return target;
+	return flags & 2 ? target : Object.preventExtensions(target);
 };
 var __copyProps = (to, from, except, desc) => {
 	if (from && typeof from === "object" || typeof from === "function") {
-		for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-			key = keys[i];
+		for (let key of __getOwnPropNames(from)) {
 			if (!__hasOwnProp.call(to, key) && key !== except) {
+				desc = __getOwnPropDesc(from, key);
 				__defProp(to, key, {
-					get: ((k) => from[k]).bind(null, key),
-					enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+					get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+					enumerable: !desc || desc.enumerable
 				});
 			}
 		}
@@ -1652,12 +1652,12 @@ const EXPANSION_HEAP_SERIES = Object.freeze([
 	{
 		changes: 128,
 		limits: 7564,
-		heapBytes: 105722762
+		heapBytes: 0x64d338a
 	},
 	{
 		changes: 192,
 		limits: 16020,
-		heapBytes: 177423497
+		heapBytes: 0xa934489
 	},
 	{
 		changes: 256,
@@ -1677,7 +1677,7 @@ const EXPANSION_HEAP_SERIES = Object.freeze([
 	{
 		changes: 576,
 		limits: 145260,
-		heapBytes: 1197450692
+		heapBytes: 0x475fa5c4
 	},
 	{
 		changes: 256,
@@ -1692,7 +1692,7 @@ const EXPANSION_HEAP_SERIES = Object.freeze([
 	{
 		changes: 576,
 		limits: 165312,
-		heapBytes: 1412008718
+		heapBytes: 0x54298b0e
 	}
 ]);
 /**
@@ -2156,14 +2156,14 @@ const DEFINITIONS = [
 	},
 	{
 		id: "runner.youngGenerationBytes",
-		value: 201326592,
+		value: 0xc000000,
 		unit: "bytes",
 		protects: "Records the young generation V8 reserves beside the old generation, which the runner's memory must also hold.",
 		basis: {
 			kind: "external",
 			url: "https://github.com/nodejs/node/blob/v24.22.3/deps/v8/src/heap/heap.cc#L317-L320",
 			checked: "2026-11-28",
-			platformValue: 201326592,
+			platformValue: 0xc000000,
 			margin: "none. The young generation is (2 semispaces + 1 new large-object space) × the semispace (heap.cc#L314-L320, kNewLargeObjectSpaceToSemiSpaceRatio = 1 at heap.h#L317). With only --max-old-space-size given, the semispace is DefaultMaxSemiSpaceSize (heap.cc#L4949-L4951): scavenger_max_new_space_capacity_mb (32, flag-definitions.h#L923) × MB × kPointerMultiplier, which is kTaggedSize / 4 = 2 without pointer compression (heap.h#L303), so 64 MiB, and 3 × 64 MiB = 201,326,592 bytes"
 		},
 		effect: "Not enforced: limit:runner.heapBytes subtracts it.",
@@ -2195,7 +2195,7 @@ const DEFINITIONS = [
 	},
 	{
 		id: "runner.baselineBytes",
-		value: 196509696,
+		value: 0xbb68000,
 		unit: "bytes",
 		protects: "Records the memory the reviewer's two Node processes take beyond their heaps: the relaunching parent and the action's code, isolate and native runtime.",
 		basis: {
@@ -2211,7 +2211,7 @@ const DEFINITIONS = [
 	},
 	{
 		id: "runner.systemReservedBytes",
-		value: 1072902144,
+		value: 0x3ff33000,
 		unit: "bytes",
 		protects: "Reserves the runner memory the runner's OS, services and runner agent keep, which the reviewer cannot use.",
 		basis: {
@@ -5548,7 +5548,7 @@ const finishStop = async (fns, stop, push, finished) => {
 	if (error !== void 0) throw error;
 };
 const genBridge = (fns, once) => {
-	fns = fns.filter((fn) => fn).flat(Infinity).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(Infinity);
+	fns = fns.filter((fn) => fn).flat(1e400).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(1e400);
 	if (!fns.length) fns = [(x) => x];
 	const canAbort = hasAborters(fns), finished = /* @__PURE__ */ new Set();
 	let flushed = false, stopAt = 0;
@@ -6097,8 +6097,8 @@ const read$2 = (output) => {
 };
 const chain$2 = (fns, options) => {
 	if (!Array.isArray(fns) || !fns.length) throw TypeError("Chain's first argument should be a non-empty array.");
-	fns = fns.flat(Infinity).filter((fn) => fn);
-	const streams = (options?.noGrouping ? fns.map(wrapFunctions) : fns.map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(Infinity).reduce(groupFunctions$1, []).map(produceStreams)).filter((s) => s), input = streams[0], output = streams.reduce((output, item) => output && output.pipe(item) || item);
+	fns = fns.flat(1e400).filter((fn) => fn);
+	const streams = (options?.noGrouping ? fns.map(wrapFunctions) : fns.map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(1e400).reduce(groupFunctions$1, []).map(produceStreams)).filter((s) => s), input = streams[0], output = streams.reduce((output, item) => output && output.pipe(item) || item);
 	let stream = null;
 	let writeMethod = (chunk, encoding, callback) => write(input, chunk, encoding, callback), finalMethod = (callback) => final(input, callback), readMethod = () => read$2(output);
 	if (!isWritableNodeStream(input)) {
@@ -6170,7 +6170,7 @@ chain$2.dataSource = dataSource;
 
 // node_modules/stream-chain/src/fun.js
 const asArray = (...fns) => {
-	fns = fns.filter((fn) => fn).flat(Infinity).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(Infinity);
+	fns = fns.filter((fn) => fn).flat(1e400).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(1e400);
 	if (!fns.length) fns = [(x) => x];
 	let flushed = false, stopAt = 0;
 	const noteStop = (error) => {
@@ -6249,7 +6249,7 @@ const makeProduceStages = (options) => (item) => {
 };
 const chain$1 = (fns, options) => {
 	if (!Array.isArray(fns) || !fns.length) throw new TypeError("Chain's first argument should be a non-empty array.");
-	fns = fns.flat(Infinity).filter(Boolean).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(Infinity);
+	fns = fns.flat(1e400).filter(Boolean).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(1e400);
 	if (!fns.length) throw new TypeError("Chain's first argument is empty after flattening.");
 	const stages = fns.reduce(groupFunctions, []).map(makeProduceStages(options)).filter((s) => s);
 	for (let i = 0; i < stages.length - 1; ++i) {
@@ -6303,7 +6303,7 @@ chain$1.dataSource = dataSource;
 
 // node_modules/stream-chain/src/core/index.js
 const chain = (fns, _options) => {
-	const flat = (Array.isArray(fns) ? fns : []).flat(Infinity).filter(Boolean).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(Infinity);
+	const flat = (Array.isArray(fns) ? fns : []).flat(1e400).filter(Boolean).map((fn) => isFunctionList(fn) ? getFunctionList(fn) : fn).flat(1e400);
 	const g = gen(...flat);
 	const c = async function* (input) {
 		if (input == null) return;
@@ -19012,9 +19012,11 @@ var RegistryReader = class {
 	deps;
 	cache = /* @__PURE__ */ new Map();
 	requests = 0;
-	bytes = 0;
-	entries = 0;
-	retained = 0;
+	consumed = {
+		bytes: 0,
+		entries: 0,
+		retained: 0
+	};
 	busy = false;
 	stopped = null;
 	stoppedBy = null;
@@ -19036,8 +19038,8 @@ var RegistryReader = class {
 		}
 	}
 	consume(amount, field, maximum) {
-		this[field] += amount;
-		if (this[field] > maximum) {
+		this.consumed[field] += amount;
+		if (this.consumed[field] > maximum) {
 			this.stopped = "budget";
 			this.stoppedBy = CONSUMED_LIMIT[field];
 			throw new RegistryFailure("budget");
@@ -22442,7 +22444,7 @@ var require_constants = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const SEMVER_SPEC_VERSION = "2.0.0";
 	const MAX_LENGTH = 256;
 	const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER || 
-	/* istanbul ignore next */ 9007199254740991;
+	/* istanbul ignore next */ 0x1fffffffffffff;
 	const MAX_SAFE_COMPONENT_LENGTH = 16;
 	const MAX_SAFE_BUILD_LENGTH = 250;
 	const WHITESPACE_CHARACTERS = [
@@ -24348,8 +24350,8 @@ function pyCompare(elemIn, otherIn) {
 		}
 		return elem.length - other.length;
 	}
-	if (elem === -Infinity || other === Infinity) return -1;
-	if (elem === Infinity || other === -Infinity) return 1;
+	if (elem === -1e400 || other === 1e400) return -1;
+	if (elem === 1e400 || other === -1e400) return 1;
 	return elem < other ? -1 : 1;
 }
 function calculateKey(input) {
@@ -24359,12 +24361,12 @@ function calculateKey(input) {
 	release.reverse();
 	while (release.length && release[0] === 0) release.shift();
 	release.reverse();
-	if (!pre && !post && dev) pre = -Infinity;
-	else if (!pre) pre = Infinity;
-	if (!post) post = -Infinity;
-	if (!dev) dev = Infinity;
-	if (!local) local = -Infinity;
-	else local = local.map((i) => Number.isNaN(Number(i)) ? [-Infinity, i] : [Number(i), ""]);
+	if (!pre && !post && dev) pre = -1e400;
+	else if (!pre) pre = 1e400;
+	if (!post) post = -1e400;
+	if (!dev) dev = 1e400;
+	if (!local) local = -1e400;
+	else local = local.map((i) => Number.isNaN(Number(i)) ? [-1e400, i] : [Number(i), ""]);
 	return [
 		epoch,
 		release,
@@ -27119,7 +27121,7 @@ function pypiReleaseFacts(value, evaluationTime) {
 				advisoryCheck(t !== null, "malformed");
 				advisoryCheck(t <= evaluationTime, "conflict");
 				return t;
-			}).reduce((earliest, time) => Math.min(earliest, time), Infinity);
+			}).reduce((earliest, time) => Math.min(earliest, time), 1e400);
 		}),
 		deprecated: observe(() => {
 			advisoryCheck(files.kind === "known", files.kind === "unchecked" ? files.reason : "missing");
@@ -40478,7 +40480,7 @@ function reconcilePacket(input) {
 	if (withoutBad.ok) return partial(withoutBad.packet, malformed, NONE, badReasons);
 	if (withoutBad.error.category !== "budget") return whole(["malformed"]);
 	const rank = new Map(input.priority.map((id, index) => [id, index]));
-	const ordered = [...kept].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity));
+	const ordered = [...kept].sort((a, b) => (rank.get(a) ?? 1e400) - (rank.get(b) ?? 1e400));
 	const keptSet = new Set(kept);
 	const reasons = [...malformed, "budget"];
 	const strip = (count) => {
@@ -41622,7 +41624,7 @@ var Materializer = class {
 		return target;
 	}
 	async bytes(entry) {
-		if ((entry.size ?? Infinity) > MAX_BLOB_BYTES) throw new Unavailable("budget");
+		if ((entry.size ?? 1e400) > MAX_BLOB_BYTES) throw new Unavailable("budget");
 		this.active();
 		const result = await this.reads.readBlob(this.repository, entry.sha, this.signal);
 		this.active();
@@ -41635,7 +41637,7 @@ var Materializer = class {
 	* that limit. C1/C2 stop reading there and report their own limit; the bytes are never decoded.
 	*/
 	async payload(entry, limit) {
-		if ((entry.size ?? Infinity) > limit) return new Uint8Array(limit + 1);
+		if ((entry.size ?? 1e400) > limit) return new Uint8Array(limit + 1);
 		return this.bytes(entry);
 	}
 	async linkTarget(entry) {
@@ -41764,7 +41766,7 @@ async function readDependabotRoots(tree, materializer, revision, active) {
 		});
 		const [file] = found;
 		if (found.length > 1 || file.kind !== "file") return unusable("unsupported");
-		if ((file.size ?? Infinity) > dependabotRootLimits().maxFileBytes) return unusable("budget");
+		if ((file.size ?? 1e400) > dependabotRootLimits().maxFileBytes) return unusable("budget");
 		const parsed = parseDependabotRoots(await materializer.bytes(file));
 		return Object.freeze(parsed.kind === "roots" ? {
 			...parsed,
