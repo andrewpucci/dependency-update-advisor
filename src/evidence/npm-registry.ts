@@ -500,14 +500,14 @@ function lifecycleFinding(
   key: string,
   references: string[],
   detail: string,
+  rationale: string,
   supplyChain = false,
 ): Finding {
   const common = {
     id: 'npm:lifecycle-finding:' + digest([change.id, key]),
     memberId: change.id,
     references,
-    rationale:
-      'Immutable lock signals and integrity-bound exact-version metadata determine explicit install-lifecycle evidence.',
+    rationale,
     remediation: [
       'Review the exact-version install lifecycle and package source before accepting this change.',
     ],
@@ -533,6 +533,7 @@ function lifecycleObservations(change: PacketChange, rows: ReturnType<typeof sid
       'scope',
       references,
       'Install lifecycle evidence covers explicit commands only; implicit installation behavior is outside this evidence.',
+      'This review sees only the install scripts a package declares, not those npm runs on its own.',
     ),
   );
   const head = rows.find((r) => r.side === 'head'),
@@ -550,6 +551,7 @@ function lifecycleObservations(change: PacketChange, rows: ReturnType<typeof sid
         'changed',
         sources.map((s) => s.id),
         '',
+        'The proposed version adds or changes an install script.',
         true,
       ),
     );
@@ -572,6 +574,7 @@ function lifecycleObservations(change: PacketChange, rows: ReturnType<typeof sid
         'removed',
         observations.map((s) => s.id),
         'An installed package or explicit lifecycle commands were removed; no proposed install-script risk is inferred.',
+        'Removes a package or some of its declared install scripts.',
       ),
     );
   }

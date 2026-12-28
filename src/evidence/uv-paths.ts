@@ -10,7 +10,7 @@ import type { UvInventory, UvChange, UvObservation } from './uv-graph.js';
 import type { UvRootSnapshot } from './uv.js';
 import { resolveUvSelector, uvSideKey as key, type UvRoles, type UvRoleNode } from './uv-roles.js';
 import { uvInstance, uvSemantic } from './uv-inventory.js';
-import { byCodeUnit } from './common.js';
+import { byCodeUnit, RELATIONSHIP_RATIONALE } from './common.js';
 import { checkGraphData, UvGraphFailure, type GraphWork } from './uv-input.js';
 import { uvClosureFrom, uvClosurePath, type UvClosure } from './uv-reach.js';
 import { resolveMultiAnchor } from './multi-anchor.js';
@@ -311,7 +311,7 @@ function finding(member: UvChange, note: UvObservation, work: GraphWork): Findin
     memberId: member.id,
     detail,
     references: note.sourceIds,
-    rationale: 'Each changed instance retains its own evidence requirements.',
+    rationale: RELATIONSHIP_RATIONALE,
     remediation: [note.nextAction],
     validation: ['Inspect the exact cited immutable lockfile instance and selectors.'],
   };

@@ -16283,6 +16283,8 @@ function validPacketBytes(value) {
 function packetBytesOf(input) {
 	return input.packetBytes ?? packetLimits().bytes;
 }
+/** True of every relationship note, whether the package was grouped (`shared`) or left alone. */
+const RELATIONSHIP_RATIONALE = "Not traced to a single direct dependency.";
 
 // src/evidence/bounded-request.ts
 function boundedLimits(value) {
@@ -19285,12 +19287,12 @@ function sideEvidence(change, side, instance, input) {
 		};
 	}
 }
-function lifecycleFinding(change, key, references, detail, supplyChain = false) {
+function lifecycleFinding(change, key, references, detail, rationale, supplyChain = false) {
 	const common = {
 		id: "npm:lifecycle-finding:" + digest$1([change.id, key]),
 		memberId: change.id,
 		references,
-		rationale: "Immutable lock signals and integrity-bound exact-version metadata determine explicit install-lifecycle evidence.",
+		rationale,
 		remediation: ["Review the exact-version install lifecycle and package source before accepting this change."],
 		validation: ["Inspect the attributed base and proposed metadata without executing package scripts."]
 	};
@@ -19307,17 +19309,17 @@ function lifecycleFinding(change, key, references, detail, supplyChain = false) 
 function lifecycleObservations(change, rows) {
 	const sources = rows.map((r) => r.source), findings = [];
 	const references = [...new Set([change.from?.sourceId, change.to?.sourceId].filter((id) => Boolean(id)))];
-	findings.push(lifecycleFinding(change, "scope", references, "Install lifecycle evidence covers explicit commands only; implicit installation behavior is outside this evidence."));
+	findings.push(lifecycleFinding(change, "scope", references, "Install lifecycle evidence covers explicit commands only; implicit installation behavior is outside this evidence.", "This review sees only the install scripts a package declares, not those npm runs on its own."));
 	const head = rows.find((r) => r.side === "head"), base = rows.find((r) => r.side === "base");
 	if (rows.some((r) => r.commands === null)) return {
 		sources,
 		findings
 	};
-	if (head && Object.entries(head.commands).some(([key, command]) => base?.commands?.[key] !== command)) findings.push(lifecycleFinding(change, "changed", sources.map((s) => s.id), "", true));
+	if (head && Object.entries(head.commands).some(([key, command]) => base?.commands?.[key] !== command)) findings.push(lifecycleFinding(change, "changed", sources.map((s) => s.id), "", "The proposed version adds or changes an install script.", true));
 	else if (!head || base && digest$1(base.commands) !== digest$1(head.commands)) {
 		const observations = rows.map((r) => lifecycleSource(change, r.side, r.instance, "available", null, "Explicit install lifecycle metadata retained for a removed package or removed commands.", true));
 		sources.push(...observations);
-		findings.push(lifecycleFinding(change, "removed", observations.map((s) => s.id), "An installed package or explicit lifecycle commands were removed; no proposed install-script risk is inferred."));
+		findings.push(lifecycleFinding(change, "removed", observations.map((s) => s.id), "An installed package or explicit lifecycle commands were removed; no proposed install-script risk is inferred.", "Removes a package or some of its declared install scripts."));
 	}
 	return {
 		sources,
@@ -31694,7 +31696,7 @@ const ANSWERED_CASES = {
 	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
 	limited: "The comparison with the old version could be read only in part.",
 	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-	none: "No release with notes under the tag names this review checks, in the repository the package names."
+	none: "This review checked the source repository under the usual version tags and found no release notes."
 };
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -31904,7 +31906,7 @@ function digestLines(entries) {
 function fitComment(head, assessments, requiredFollowups, optional, digest) {
 	const sections = [...assessments, ...optional];
 	const layout = (count) => {
-		const omitted = sections.slice(count).map(({ name }) => name);
+		const omitted = sections.slice(count).map(({ name, omitted: label }) => label ?? name);
 		return [
 			...head,
 			...assessments.slice(0, count).flatMap(({ lines }) => lines),
@@ -31985,10 +31987,34 @@ function recommendationText(outcome) {
 	if (outcome.verdict === "merge_with_followups") return "Merge with follow-ups.";
 	return "Merge.";
 }
+/** The model holds the blocker section lists; a finding's own hold already covers the others. */
+function ownModelHolds({ modelHolds }) {
+	return modelHolds.filter(({ rule }) => !rule?.findingId);
+}
+/** The package a model hold is about. */
+function modelHoldMember({ unit, rule }) {
+	const memberId = unit.evidenceLinks.find((link) => link.id === rule?.sourceId)?.memberId;
+	const member = unit.members.find((entry) => entry.id === memberId);
+	if (!member) throw new RenderFailure("reference");
+	return member;
+}
+/** The first reason's action, with its package and how many other reasons there are. */
+function holdAction(r, opening) {
+	const [hold] = r.holds;
+	const own = ownModelHolds(r);
+	const action = hold?.finding?.remediation[0] ?? own[0]?.blocker.remediation[0];
+	const member = hold ? hold.unit.members.find((entry) => entry.id === hold.finding?.memberId) : own.length ? modelHoldMember(own[0]) : void 0;
+	if (!action || !member) throw new RenderFailure("content");
+	const reasons = r.holds.length + own.length;
+	if (opening === "digest") return `${plural(reasons, "reason")} listed in the step summary: ${text(action)}`;
+	const more = reasons - 1;
+	const others = more ? ` ${plural(more, "more reason")} ${more === 1 ? "is" : "are"} under Reasons not to merge.` : "";
+	return `${displayName(r, member)}: ${text(action)}${others}`;
+}
 function nextAction(r, opening, firstUnresolved) {
-	const { input, holds, modelHolds, evidence } = r;
+	const { input, evidence } = r;
 	const { inventoryGaps, outcome } = input.coverage;
-	if (outcome.kind === "advice" && outcome.verdict === "do_not_merge") return text(holds[0]?.finding?.remediation[0] ?? modelHolds[0]?.blocker.remediation[0] ?? "");
+	if (outcome.kind === "advice" && outcome.verdict === "do_not_merge") return holdAction(r, opening);
 	if (firstUnresolved) {
 		const action = recovery(firstUnresolved.category);
 		return input.analysisUnavailable && inventoryGaps.length ? `${text(inventoryGaps[0].nextActions[0] ?? "")} ${action}` : action;
@@ -32114,21 +32140,19 @@ function findingHoldLine(r, { unit, finding, blockers }) {
 	return `- ${displayName(r, member)}: ${text(finding.rationale)} Impact: ${impact}${evidence.length ? ` Evidence: ${evidence.join(" ")}` : ""} Remediation: ${distinctText([...finding.remediation, ...blockers.flatMap(({ blocker }) => blocker.remediation)])} Validation: ${distinctText([...finding.validation, ...blockers.flatMap(({ blocker }) => blocker.validation)])} ${links.join(" ")}`;
 }
 function blockerLines(r) {
-	const { holds, modelHolds } = r;
-	if (!holds.length && !modelHolds.length) return [];
+	const { holds } = r;
+	const own = ownModelHolds(r);
+	if (!holds.length && !own.length) return [];
 	const lines = [
 		"",
 		"## Reasons not to merge",
 		"",
 		...holds.map((hold) => findingHoldLine(r, hold))
 	];
-	for (const hold of modelHolds) {
-		if (hold.rule?.findingId) continue;
-		const { unit, blocker, rule } = hold;
+	for (const hold of own) {
+		const { blocker } = hold;
 		const evidence = blockerEvidence(r, hold);
-		const memberId = unit.evidenceLinks.find((link) => link.id === rule?.sourceId)?.memberId;
-		const member = unit.members.find((entry) => entry.id === memberId);
-		if (!member) throw new RenderFailure("reference");
+		const member = modelHoldMember(hold);
 		lines.push(`- ${displayName(r, member)}: ${text(blocker.reason)} Impact: ${text(blocker.impact)} Evidence: ${evidence || "The policy requires action on the identified evidence gap."} Remediation: ${blocker.remediation.map(text).join(" ")} Validation: ${blocker.validation.map(text).join(" ")}`);
 	}
 	return lines;
@@ -32359,6 +32383,20 @@ function joinedChanges(packet) {
 }
 /** Reads digits as numbers, so step 2 comes before step 10. */
 const inOrder = new Intl.Collator("en", { numeric: true });
+/** How many updates there are, by role. An unknown role is never counted as direct. */
+function roleCounts(roles) {
+	const counts = [
+		"direct",
+		"unknown",
+		"transitive"
+	].map((role) => ({
+		label: role === "unknown" ? "of unknown role" : role,
+		count: roles.filter((entry) => entry === role).length
+	})).filter(({ count }) => count);
+	const [only] = counts;
+	if (counts.length === 1 && only.label !== "of unknown role") return plural(only.count, `${only.label} update`);
+	return `${plural(roles.length, "update")}: ${counts.map(({ count, label }) => `${count} ${label}`).join(", ")}`;
+}
 /** Every change's versions (SPEC-comment-disclosure, What changes): required, so never omitted. */
 function changeLines(packet) {
 	const entries = joinedChanges(packet).map(({ change, declaration }) => {
@@ -32397,7 +32435,7 @@ function changeLines(packet) {
 	const visible = lines.filter(({ role }) => role !== "transitive").map((entry) => entry.line);
 	const transitive = lines.filter(({ role }) => role === "transitive").map((entry) => entry.line);
 	const joined = entries.filter(({ declaration }) => declaration).length;
-	const total = `${plural(entries.length, "update")}, ${transitive.length || "none"} transitive.`;
+	const total = `${roleCounts(entries.map((entry) => entry.change.role))}.`;
 	return [
 		"",
 		"## What changes",
@@ -32490,7 +32528,7 @@ function findingCitations(input, unit, finding) {
 const RELEASE_AGES = {
 	inside: (days) => `still inside the ${days}-day window`,
 	exempt: (days) => `inside the ${days}-day window, but exempt for fixing a verified advisory`,
-	passed: (days) => `past the ${days}-day window`
+	passed: (days) => `older than the ${days}-day minimum`
 };
 /** One line for each release-age result policy recorded; the comment never works one out itself. */
 function releaseAgeLines(r) {
@@ -32787,7 +32825,9 @@ function uncheckedSections(r) {
 	})));
 	if (!licenseFailures.length && !unchecked.length) return [];
 	const groups = /* @__PURE__ */ new Map();
-	function add(member, label, detail) {
+	const kinds = /* @__PURE__ */ new Set();
+	function add(member, kind, detail, side = "") {
+		kinds.add(kind);
 		let group = groups.get(member.id);
 		if (!group) {
 			group = {
@@ -32797,7 +32837,7 @@ function uncheckedSections(r) {
 			groups.set(member.id, group);
 		}
 		const labels = group.details.get(detail) ?? [];
-		labels.push(label);
+		labels.push(`${kind}${side}`);
 		group.details.set(detail, labels);
 	}
 	for (const { unit, signal } of unchecked) {
@@ -32811,15 +32851,18 @@ function uncheckedSections(r) {
 		const member = units.find((candidate) => candidate.memberIds.includes(attempt.memberId))?.members.find((candidate) => candidate.id === attempt.memberId);
 		if (!member) throw new RenderFailure("reference");
 		const side = attempt.side === "head" ? "proposed" : "base";
-		const reasons = attempt.reasons.map(readableLabel).join(", ") || "not checked";
-		add(member, `license (${side})`, `${reasons}; ${readableLabel(attempt.outcome)}`);
+		add(member, "license", `${attempt.reasons.map(readableLabel).join(", ") || "not checked"}; ${readableLabel(attempt.outcome)}`, ` (${side})`);
 	}
 	const lines = [];
 	for (const { member, details } of groups.values()) {
 		lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
 		for (const [detail, labels] of details) lines.push(`  - ${labels.join(", ")}: ${detail}.`);
 	}
-	return [collapsedSection("Unchecked signals", `Optional signals not checked for ${plural(groups.size, "update")}`, lines)];
+	const names = listOf([...kinds].sort(byCodeUnit$1));
+	return [{
+		...collapsedSection("Unchecked signals", `Optional signals not checked for ${plural(groups.size, "update")} (${names})`, lines),
+		omitted: `Unchecked signals (${names})`
+	}];
 }
 function renderNonempty(input, binding) {
 	if (!consistentReview(input)) throw new RenderFailure("content");
@@ -35310,7 +35353,7 @@ function note$1(member, reason) {
 		memberId: member.id,
 		kind: "informational",
 		detail: explanations[reason],
-		rationale: "Grouping preserves each installed instance and its own research requirements.",
+		rationale: RELATIONSHIP_RATIONALE,
 		references: [side.sourceId],
 		remediation: ["Assess this member and any concrete unanswered evidence questions."],
 		validation: ["Inspect the cited immutable lockfile and the exact member instance."]
@@ -38260,7 +38303,7 @@ function finding(member, note, work) {
 		memberId: member.id,
 		detail,
 		references: note.sourceIds,
-		rationale: "Each changed instance retains its own evidence requirements.",
+		rationale: RELATIONSHIP_RATIONALE,
 		remediation: [note.nextAction],
 		validation: ["Inspect the exact cited immutable lockfile instance and selectors."]
 	};

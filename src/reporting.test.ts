@@ -614,7 +614,7 @@ test('renders assessed decision units without treating required evidence gaps as
   if (!result.ok) throw new Error('render failed');
   expect(result.body).toContain('Package assessments');
   expect(result.body).toContain('Decision coverage');
-  expect(result.body).toContain(' — release age: past the 1-day window.');
+  expect(result.body).toContain(' — release age: older than the 1-day minimum.');
   // Finding lines label a citation by its source kind (#412 link and finding compaction revision).
   expect(result.body).toContain('[publication time](<');
   expect(result.body).toContain(' base file');
@@ -1613,7 +1613,7 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
     },
   );
   if (!analysis.ok) throw new Error('analysis fixture failed');
-  const result = renderDecisionBrief({
+  const render = {
     binding: input.inventory.packet.binding,
     generatedAt: '2026-11-08T00:00:00.000Z',
     coverage: analysis.coverage,
@@ -1622,7 +1622,8 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
     signalAttempts: scenario.result.attempts,
     unavailableStages: [],
     signalBinding: scenario.result.binding,
-  });
+  };
+  const result = renderDecisionBrief(render);
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error('render failed');
   expect(result.body).toContain('Reasons not to merge');
@@ -1644,6 +1645,36 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
   expect(alertOf(result.body)[2]).toBe(`> ${HOLD}`);
   expect(quotedLines(result.body)).toHaveLength(3);
   const blockers = result.body.split('## Reasons not to merge')[1].split('\n## ')[0];
+  // The next action names the package of the first reason, and counts the others.
+  const reasons = blockers.match(/^- .*$/gmu)!;
+  const subject = /^- (`[^`]*`(?: \([^)]*\))?): /u.exec(reasons[0])![1];
+  expect(alertOf(result.body)[3]).toContain(`> **Next action:** ${subject}: `);
+  // A second reason from the model, with no finding behind either, is counted too.
+  const [{ assessment }] = analysis.records.filter((record) => record.assessment?.blockers.length);
+  const twice = renderDecisionBrief({
+    ...render,
+    records: analysis.records.map((record) =>
+      record.assessment === assessment && assessment
+        ? {
+            ...record,
+            assessment: {
+              ...assessment,
+              blockers: [...assessment.blockers, assessment.blockers[0]],
+            },
+          }
+        : record,
+    ),
+  });
+  if (!twice.ok) throw new Error(twice.category);
+  for (const [body, others] of [
+    [result.body, reasons.length - 1],
+    [twice.body, reasons.length],
+  ] as const) {
+    const more = / (\d+) more reasons? (?:is|are) under Reasons not to merge\.$/u.exec(
+      alertOf(body)[3],
+    );
+    expect(Number(more?.[1] ?? 0)).toBe(others);
+  }
   expect(blockers).toContain('\n- ');
   expect(blockers).not.toContain('<details>');
   expectOwnDetails(result.body);
@@ -2000,7 +2031,9 @@ test('What changes shows every direct change and collapses the transitive ones',
   const found = whatChanges(body);
   const transitive = packet.changes.filter((change) => change.role === 'transitive');
   expect(transitive.length).toBeGreaterThan(100);
-  expect(found.count).toBe(`${packet.changes.length} updates, ${transitive.length} transitive.`);
+  expect(found.count).toBe(
+    `${packet.changes.length} updates: ${found.visible.length} direct, ${transitive.length} transitive.`,
+  );
   expect(found.visible).toEqual([
     '- `carrier`: 1.0.0 → 2.0.0',
     '- `fixture/action`: v1.0.0 → v2.0.0',
@@ -2053,14 +2086,16 @@ test('a direct or unknown role is visible, and a section without transitive chan
     for (const change of packet.changes)
       if (changeName(change) === 'child-0') Object.assign(change, { role: 'unknown' });
   });
-  expect(whatChanges(unknown)).toMatchObject({ count: '4 updates, 1 transitive.' });
+  expect(whatChanges(unknown)).toMatchObject({
+    count: '4 updates: 2 direct, 1 of unknown role, 1 transitive.',
+  });
   expect(whatChanges(unknown).visible).toContain('- `child-0`: 1.0.0 → 2.0.0');
   expect(whatChanges(unknown).collapsed).toEqual(['- `child-1`: 1.0.0 → 2.0.0']);
 
   const { PR_590_SHAPE } = await shapes();
   const { body } = await renderLargeInventory(PR_590_SHAPE);
   expect(whatChanges(body)).toEqual({
-    count: '1 update, none transitive.',
+    count: '1 direct update.',
     visible: ['- `fixture/action`: v1.0.0 → v2.0.0'],
     summary: undefined,
     collapsed: [],
@@ -2357,7 +2392,7 @@ test('a declared range joins its one direct resolved change and otherwise stands
   const both = await renderEdited(options, (packet) => rename(packet, {}));
   const total = Number(/^(\d+) changed updates:/mu.exec(both)![1]);
   expect(whatChanges(both).count).toBe(
-    `${total - 1} updates, 4 transitive. Decision coverage also counts 1 declared range listed here with an update.`,
+    `${total - 1} updates: ${total - 5} direct, 4 transitive. Decision coverage also counts 1 declared range listed here with an update.`,
   );
   expect(await lines((packet) => rename(packet, {}))).toEqual([
     '- `carrier`: 1.0.0 → 2.0.0 (declared ^1 → ^1.0)',
@@ -2459,7 +2494,9 @@ test('escapes a hostile package name at every place the comment writes one', asy
   expect(section(assessed, 'Package assessments')).toContain(`\n  - ${escaped}: 1.0.0 → 2.0.0`);
   expect(section(assessed, 'Unchecked signals')).toContain(`- **${escaped}** (uv)`);
   expect(section(queued, 'Decision queue')).toContain(` ${escaped}: malware evidence is `);
-  for (const body of [assessed, queued]) expect(body).not.toContain(name);
+  const held = await renderRenamed(name, 'child-0', { ...options(0), mode: 'malware' });
+  expect(alertOf(held)[3]).toContain(`**Next action:** ${escaped}`);
+  for (const body of [assessed, queued, held]) expect(body).not.toContain(name);
 });
 
 test('a name with a reviewed-head marker leaves the comment recognized as its own', async () => {
@@ -3144,7 +3181,7 @@ function isReleaseAge(finding: ReviewPacket['findings'][number]) {
 /** Whether a line states this finding. Every fixture that uses this is past the default window. */
 function statesFinding(line: string, finding: ReviewPacket['findings'][number]) {
   return isReleaseAge(finding)
-    ? tailOf(line).startsWith(' — release age: past the 1-day window.')
+    ? tailOf(line).startsWith(' — release age: older than the 1-day minimum.')
     : line.includes(`: ${renderedText(finding.rationale)}`);
 }
 
@@ -3408,7 +3445,7 @@ const ANSWERED_TEXT = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes.',
 };
 type AnsweredName = keyof typeof ANSWERED_TEXT;
 const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
@@ -4069,12 +4106,18 @@ test('a hold opens with one caution alert, and the evidence line stays outside i
   expect(digest.body).toContain('## Decision digest');
   const unresolved = await followupShape({ mode: 'malware', unresolved: 1 });
   expect(unresolved.body).toContain('## Decision queue');
-  for (const held of [body, digest.body, digest.summary!, unresolved.body]) {
+  for (const [held, subject] of [
+    [body, '`child-0` (npm, root ., 2.0.0)'],
+    // The digest never names a package, so a long name can't push it over its limit.
+    [digest.body, '1 reason listed in the step summary'],
+    [digest.summary!, '`child-0` (npm, root ., 2.0.0)'],
+    [unresolved.body, '`child-0` (npm, root ., 2.0.0)'],
+  ] as const) {
     expect(alertOf(held)).toEqual([
       '',
       '> [!CAUTION]',
       `> ${HOLD}`,
-      `> **Next action:** ${REMEDIATION}`,
+      `> **Next action:** ${subject}: ${REMEDIATION}`,
       '',
       expect.stringMatching(/^Required evidence: /u),
     ]);
@@ -4084,13 +4127,32 @@ test('a hold opens with one caution alert, and the evidence line stays outside i
   }
 });
 
+test("a hold's next action says how many more reasons the section lists", async () => {
+  const held = await reviewFindings((findingsOf) => {
+    for (const name of ['child-0', 'child-1', 'child-2'])
+      Object.assign(findingsOf(name)[0], ACTIVE_MALWARE);
+  });
+  const reasons = (body: string) =>
+    body
+      .split('## Reasons not to merge\n')[1]
+      .split('\n## ')[0]
+      .match(/^- .*$/gmu)!;
+  expect(reasons(held.body)).toHaveLength(3);
+  const name = /^- (`child-\d`):/u.exec(reasons(held.body)[0])![1];
+  expect(alertOf(held.body)[3]).toContain(
+    `> **Next action:** ${name}: Select another version. 2 more reasons are under Reasons not to merge. `,
+  );
+});
+
 test('a hold with no analysis keeps both recovery steps inside the alert', async () => {
   const { body } = await reviewFindings((findingsOf) =>
     Object.assign(findingsOf('child-0')[0], ACTIVE_MALWARE),
   );
   const [, , recommendation, next, blank] = alertOf(body);
   expect(recommendation).toBe(`> ${HOLD} Analysis is unavailable.`);
-  expect(next).toMatch(/^> \*\*Next action:\*\* Select another version\. Correct the provider /u);
+  expect(next).toMatch(
+    /^> \*\*Next action:\*\* `child-0`: Select another version\. Correct the provider /u,
+  );
   expect(blank).toBe('');
 });
 
@@ -4149,7 +4211,7 @@ test("external text can't leave the alert or start another one", async () => {
   const result = withFollowups(held, [hostile]);
   expect(alertOf(result.body).slice(2, 5)).toEqual([
     `> ${HOLD}`,
-    `> **Next action:** ${escaped}`,
+    `> **Next action:** \`child-0\` (npm, root ., 2.0.0): ${escaped}`,
     '',
   ]);
   expect(quotedLines(result.body)).toHaveLength(3);
@@ -4159,6 +4221,9 @@ test("external text can't leave the alert or start another one", async () => {
   expect(body).toContain(escaped);
   expect(quotedLines(body)).toEqual([]);
 });
+
+/** Every kind of optional signal the fixtures leave unchecked; both license sides are one kind. */
+const UNCHECKED_KINDS = 'deprecation, license, publisher, and trust';
 
 test('lower-priority sections are collapsed under a heading, and the notice names those omitted', async () => {
   const { body, render } = await followupShape();
@@ -4186,7 +4251,7 @@ test('lower-priority sections are collapsed under a heading, and the notice name
     [
       'Unchecked signals',
       unchecked.size,
-      `Optional signals not checked for ${unchecked.size} updates`,
+      `Optional signals not checked for ${unchecked.size} updates (${UNCHECKED_KINDS})`,
     ],
   ] as const) {
     const lines = counted.body.split(`\n## ${name}\n`)[1].split('\n## ')[0].trimEnd().split('\n');
@@ -4212,12 +4277,12 @@ test('lower-priority sections are collapsed under a heading, and the notice name
     kept: ['Package assessments', 'Unchecked signals'],
   });
   expect(omittedAt(room + 1)).toEqual({
-    notice: 'Unchecked signals.',
+    notice: `Unchecked signals (${UNCHECKED_KINDS}).`,
     kept: ['Package assessments'],
   });
   const last = body.split('\n## Unchecked signals\n')[1].length;
   expect(omittedAt(room + last + 100)).toEqual({
-    notice: 'Package assessments and Unchecked signals.',
+    notice: `Package assessments and Unchecked signals (${UNCHECKED_KINDS}).`,
     kept: [],
   });
 });
@@ -5072,7 +5137,7 @@ test('release ages have one line per result, with dates, the window, and when to
     '<summary>The update with a release inside the 3-day window, but exempt for fixing a verified advisory</summary>',
   );
   expect(exempt.entries).toEqual(['- `child-2` (published 2026-11-09)']);
-  expect(passed.line).toMatch(/ — release age: past the 3-day window\.$/u);
+  expect(passed.line).toMatch(/ — release age: older than the 3-day minimum\.$/u);
   expect(passed.entries.join('\n')).toContain('- `child-0` (published 2026-11-07) [');
   // The same sentence is not repeated as a finding.
   expect(coverageSectionOf(body)).not.toContain('release metadata: The public registry');
@@ -5085,7 +5150,7 @@ test('release ages have one line per result, with dates, the window, and when to
   if (!again.ok) throw new Error(again.category);
   const ages = releaseAgesOf(again.body);
   expect(ages).toHaveLength(1);
-  expect(ages[0].line).toContain(' — release age: past the 3-day window.');
+  expect(ages[0].line).toContain(' — release age: older than the 3-day minimum.');
   expect(ages[0].line).toContain('`child-1` (published 2026-11-07)');
 });
 
@@ -6207,7 +6272,7 @@ function findingSentence(finding: ReplayRender['packet']['findings'][number]) {
         )
         .replaceAll('_', ' '),
     );
-  if (isReleaseAge(finding)) return ' — release age: past the 1-day window.';
+  if (isReleaseAge(finding)) return ' — release age: older than the 1-day minimum.';
   const applicability = 'applicability' in finding ? readable(finding.applicability) : '';
   const severity = 'severity' in finding && finding.severity ? renderedText(finding.severity) : '';
   return ` — ${readable(finding.kind)}: ${renderedText(finding.rationale)} ${applicability} ${severity}`.trimEnd();
@@ -6619,6 +6684,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
   const nextAction =
     5 * Math.max(limit('packet.textBytes'), limit('analysis.textBytes')) +
     2 * (1 + longestRecovery.length);
+  // A hold's action starts with a count and has at most one recovery sentence.
+  const holdPrefix = `${limit('packet.findings') + limit('analysis.references') * changes} reasons listed in the step summary: `;
+  expect(holdPrefix.length).toBeLessThanOrEqual(1 + longestRecovery.length);
   expect(next.length - prefix.length).toBeGreaterThan(0);
   expect(next.length - prefix.length).toBeLessThanOrEqual(nextAction);
   expect(next).toMatch(/^\*\*Next action:\*\* \d+ updates: [^`]*Listed in the step summary\.$/u);

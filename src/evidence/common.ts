@@ -167,3 +167,6 @@ export function validPacketBytes(value: unknown): boolean {
 export function packetBytesOf(input: { packetBytes?: number }): number {
   return input.packetBytes ?? packetLimits().bytes;
 }
+
+/** True of every relationship note, whether the package was grouped (`shared`) or left alone. */
+export const RELATIONSHIP_RATIONALE = 'Not traced to a single direct dependency.';

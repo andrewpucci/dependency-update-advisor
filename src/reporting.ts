@@ -276,7 +276,7 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'No release with notes under the tag names this review checks, in the repository the package names.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes.',
 };
 
 /**
@@ -639,7 +639,8 @@ function digestLines(entries: readonly DigestEntry[]): string[] {
 }
 
 /** A lower-priority section, which goes when the comment is too long; `name` is its heading. */
-type Section = Readonly<{ name: string; lines: readonly string[] }>;
+/** `omitted` is what the omission notice calls the section, when its name says too little. */
+type Section = Readonly<{ name: string; lines: readonly string[]; omitted?: string }>;
 
 /**
  * The longest comment that fits. Sections go last-first: `optional`, then `assessments`, which the
@@ -654,7 +655,7 @@ function fitComment(
 ): DecisionBriefResult {
   const sections = [...assessments, ...optional];
   const layout = (count: number) => {
-    const omitted = sections.slice(count).map(({ name }) => name);
+    const omitted = sections.slice(count).map(({ name, omitted: label }) => label ?? name);
     return [
       ...head,
       ...assessments.slice(0, count).flatMap(({ lines }) => lines),
@@ -791,11 +792,45 @@ function recommendationText(outcome: DecisionCoverage['outcome']): string {
 /** Where the opening is shown: above the whole review, or above the digest that replaces it. */
 type Opening = 'review' | 'digest';
 
+/** The model holds the blocker section lists; a finding's own hold already covers the others. */
+function ownModelHolds({ modelHolds }: Review): ModelHold[] {
+  return modelHolds.filter(({ rule }) => !rule?.findingId);
+}
+
+/** The package a model hold is about. */
+function modelHoldMember({ unit, rule }: ModelHold): Member {
+  const memberId = unit.evidenceLinks.find((link) => link.id === rule?.sourceId)?.memberId;
+  const member = unit.members.find((entry) => entry.id === memberId);
+  if (!member) throw new RenderFailure('reference');
+  return member;
+}
+
+/** The first reason's action, with its package and how many other reasons there are. */
+function holdAction(r: Review, opening: Opening): string {
+  const [hold] = r.holds;
+  const own = ownModelHolds(r);
+  const action = hold?.finding?.remediation[0] ?? own[0]?.blocker.remediation[0];
+  const member = hold
+    ? hold.unit.members.find((entry) => entry.id === hold.finding?.memberId)
+    : own.length
+      ? modelHoldMember(own[0])
+      : undefined;
+  if (!action || !member) throw new RenderFailure('content');
+  const reasons = r.holds.length + own.length;
+  if (opening === 'digest')
+    return `${plural(reasons, 'reason')} listed in the step summary: ${text(action)}`;
+  const more = reasons - 1;
+  const others = more
+    ? ` ${plural(more, 'more reason')} ${more === 1 ? 'is' : 'are'} under Reasons not to merge.`
+    : '';
+  return `${displayName(r, member)}: ${text(action)}${others}`;
+}
+
 function nextAction(r: Review, opening: Opening, firstUnresolved?: UnitRecord): string {
-  const { input, holds, modelHolds, evidence } = r;
+  const { input, evidence } = r;
   const { inventoryGaps, outcome } = input.coverage;
   if (outcome.kind === 'advice' && outcome.verdict === 'do_not_merge')
-    return text(holds[0]?.finding?.remediation[0] ?? modelHolds[0]?.blocker.remediation[0] ?? '');
+    return holdAction(r, opening);
   if (firstUnresolved) {
     const action = recovery(firstUnresolved.category);
     return input.analysisUnavailable && inventoryGaps.length
@@ -966,21 +1001,19 @@ function findingHoldLine(r: Review, { unit, finding, blockers }: Review['holds']
 }
 
 function blockerLines(r: Review): string[] {
-  const { holds, modelHolds } = r;
-  if (!holds.length && !modelHolds.length) return [];
+  const { holds } = r;
+  const own = ownModelHolds(r);
+  if (!holds.length && !own.length) return [];
   const lines = [
     '',
     '## Reasons not to merge',
     '',
     ...holds.map((hold) => findingHoldLine(r, hold)),
   ];
-  for (const hold of modelHolds) {
-    if (hold.rule?.findingId) continue;
-    const { unit, blocker, rule } = hold;
+  for (const hold of own) {
+    const { blocker } = hold;
     const evidence = blockerEvidence(r, hold);
-    const memberId = unit.evidenceLinks.find((link) => link.id === rule?.sourceId)?.memberId;
-    const member = unit.members.find((entry) => entry.id === memberId);
-    if (!member) throw new RenderFailure('reference');
+    const member = modelHoldMember(hold);
     lines.push(
       `- ${displayName(r, member)}: ${text(blocker.reason)} Impact: ${text(blocker.impact)} Evidence: ${evidence || 'The policy requires action on the identified evidence gap.'} Remediation: ${blocker.remediation.map(text).join(' ')} Validation: ${blocker.validation.map(text).join(' ')}`,
     );
@@ -1278,6 +1311,20 @@ function joinedChanges(packet: Packet) {
 /** Reads digits as numbers, so step 2 comes before step 10. */
 const inOrder = new Intl.Collator('en', { numeric: true });
 
+/** How many updates there are, by role. An unknown role is never counted as direct. */
+function roleCounts(roles: readonly Change['role'][]): string {
+  const counts = (['direct', 'unknown', 'transitive'] as const)
+    .map((role) => ({
+      label: role === 'unknown' ? 'of unknown role' : role,
+      count: roles.filter((entry) => entry === role).length,
+    }))
+    .filter(({ count }) => count);
+  const [only] = counts;
+  if (counts.length === 1 && only.label !== 'of unknown role')
+    return plural(only.count, `${only.label} update`);
+  return `${plural(roles.length, 'update')}: ${counts.map(({ count, label }) => `${count} ${label}`).join(', ')}`;
+}
+
 /** Every change's versions (SPEC-comment-disclosure, What changes): required, so never omitted. */
 export function changeLines(packet: Packet): string[] {
   const entries = joinedChanges(packet).map(({ change, declaration }) => {
@@ -1313,7 +1360,7 @@ export function changeLines(packet: Packet): string[] {
   const visible = lines.filter(({ role }) => role !== 'transitive').map((entry) => entry.line);
   const transitive = lines.filter(({ role }) => role === 'transitive').map((entry) => entry.line);
   const joined = entries.filter(({ declaration }) => declaration).length;
-  const total = `${plural(entries.length, 'update')}, ${transitive.length || 'none'} transitive.`;
+  const total = `${roleCounts(entries.map((entry) => entry.change.role))}.`;
   return [
     '',
     '## What changes',
@@ -1494,7 +1541,7 @@ function findingCitations(
 const RELEASE_AGES: Record<ReleaseAge['result'], (days: number) => string> = {
   inside: (days) => `still inside the ${days}-day window`,
   exempt: (days) => `inside the ${days}-day window, but exempt for fixing a verified advisory`,
-  passed: (days) => `past the ${days}-day window`,
+  passed: (days) => `older than the ${days}-day minimum`,
 };
 
 /** One line for each release-age result policy recorded; the comment never works one out itself. */
@@ -1868,14 +1915,16 @@ function uncheckedSections(r: Review): Section[] {
   );
   if (!licenseFailures.length && !unchecked.length) return [];
   const groups = new Map<string, { member: Member; details: Map<string, string[]> }>();
-  function add(member: Member, label: string, detail: string) {
+  const kinds = new Set<string>();
+  function add(member: Member, kind: string, detail: string, side = '') {
+    kinds.add(kind);
     let group = groups.get(member.id);
     if (!group) {
       group = { member, details: new Map() };
       groups.set(member.id, group);
     }
     const labels = group.details.get(detail) ?? [];
-    labels.push(label);
+    labels.push(`${kind}${side}`);
     group.details.set(detail, labels);
   }
   for (const { unit, signal } of unchecked) {
@@ -1891,15 +1940,17 @@ function uncheckedSections(r: Review): Section[] {
     if (!member) throw new RenderFailure('reference');
     const side = attempt.side === 'head' ? 'proposed' : 'base';
     const reasons = attempt.reasons.map(readableLabel).join(', ') || 'not checked';
-    add(member, `license (${side})`, `${reasons}; ${readableLabel(attempt.outcome)}`);
+    add(member, 'license', `${reasons}; ${readableLabel(attempt.outcome)}`, ` (${side})`);
   }
   const lines: string[] = [];
   for (const { member, details } of groups.values()) {
     lines.push(`- **${packageName(member.name)}** (${uncheckedQualifier(r, member)})`);
     for (const [detail, labels] of details) lines.push(`  - ${labels.join(', ')}: ${detail}.`);
   }
-  const summaryText = `Optional signals not checked for ${plural(groups.size, 'update')}`;
-  return [collapsedSection('Unchecked signals', summaryText, lines)];
+  const names = listOf([...kinds].sort(byCodeUnit));
+  const summaryText = `Optional signals not checked for ${plural(groups.size, 'update')} (${names})`;
+  const section = collapsedSection('Unchecked signals', summaryText, lines);
+  return [{ ...section, omitted: `Unchecked signals (${names})` }];
 }
 
 function renderNonempty(input: DecisionBriefInput, binding: ReviewBinding): DecisionBriefResult {

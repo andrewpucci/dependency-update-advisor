@@ -151,7 +151,8 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    is never used. Without that proof, a commit SHA is shown short, and any other
    ref, such as `v4`, as written. The renderer never infers a tag.
 4. Transitive changes appear in a `<details>` directly below, in the same
-   form. The visible text gives the total and the transitive count.
+   form. The visible text gives the total and the count for each role; an
+   unknown role is never counted as direct (maintainer, 2026-12-28).
 5. An npm change to a declared range is its own packet record with no resolved
    version. When a direct resolved change has the same name and root and is the
    package's own top-level install, `node_modules/<name>`, the range joins that
@@ -170,11 +171,16 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    always gives the count and points to the step summary, so a long list of
    names can't push the digest over its limit. When a model follow-up is
    selected, the action starts with its package's name, or its group's names and
-   count, and the digest again gives the count (maintainer, 2026-12-28).
+   count, and the digest again gives the count (maintainer, 2026-12-28). A
+   hold's action starts with the package of the first listed reason and counts
+   the other reasons; the digest gives only the number of reasons (maintainer,
+   2026-12-28).
 2. Fixed renderer text uses plain words. "Update" replaces "decision unit"
    where each unit is one update; a direct-update group says it was assessed
    together. Each evidence reason has a fixed phrase, such as "hit a review
-   limit" for `budget`. The raw reason stays in the collapsed list.
+   limit" for `budget`. The raw reason stays in the collapsed list. An
+   informational finding also uses plain words: it says what the review can't
+   see or couldn't establish, not how it works (maintainer, 2026-12-28).
 3. `available` upstream evidence with no finding reads "release evidence read",
    not "none found", which suggests that no release exists.
 4. Policy records one release-age result for each proposed version with a
@@ -184,7 +190,9 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    remediation and validation steps reach the model only for a version inside
    the window, or when the finding also reports a deprecation.
 5. The comment groups release ages by result, one line each, under the rules in
-   section 1. A direct package's line gives its publication date.
+   section 1. A direct package's line gives its publication date. A passed
+   release reads "older than the 1-day minimum", because "past the window"
+   sounds like a failure (maintainer, 2026-12-28).
 6. When the model's verdict is stricter than the policy ceiling, a visible line
    in Non-blocking follow-ups says so and that the follow-ups are the reason. It
    names direct packages and counts transitive ones. Package assessments repeats
@@ -283,7 +291,9 @@ effect, and nothing deterministic depends on the model complying.
 ### 6. Size and fallback
 
 The omission order, digest, step summary, and `size` failure are unchanged. The
-omission notice names the omitted sections. Collapsed required content is still
+omission notice names the omitted sections. Unchecked signals names the kinds
+of signal, such as license or publisher, in its summary and in that notice
+(maintainer, 2026-12-28). Collapsed required content is still
 required, so it is never omitted to fit.
 
 What changes and the added tags make the required body larger. The R1-shaped and
@@ -307,7 +317,7 @@ Generated: 2026-12-27 18:48 UTC
 
 ## What changes
 
-2 direct updates and 40 transitive updates. All were assessed.
+42 updates: 2 direct, 40 transitive.
 
 - `build-tool`: 1.11.0 → 1.12.0
 - `@example/types`: 26.6.11 → 26.6.12
@@ -334,8 +344,9 @@ Generated: 2026-12-27 18:48 UTC
 
 ## Non-blocking follow-ups
 
-- `build-tool` and 40 transitive packages: no release notes were found under
-  the tag names this review checks. Read each project's own notes.
+- `build-tool` and 40 transitive packages: This review checked the source
+  repository under the usual version tags and found no release notes. Read each
+  project's own notes.
 ```
 
 The example leaves out the last `<details>` for length. The plan settles the

@@ -18,6 +18,7 @@ import {
   CollectorFailure,
   failureResult,
   type CapStopResult,
+  RELATIONSHIP_RATIONALE,
 } from './common.js';
 import { resolveMultiAnchor } from './multi-anchor.js';
 import {
@@ -267,7 +268,7 @@ function note(member: Resolved, reason: Observation): Finding {
     memberId: member.id,
     kind: 'informational',
     detail: explanations[reason],
-    rationale: 'Grouping preserves each installed instance and its own research requirements.',
+    rationale: RELATIONSHIP_RATIONALE,
     references: [side.sourceId],
     remediation: ['Assess this member and any concrete unanswered evidence questions.'],
     validation: ['Inspect the cited immutable lockfile and the exact member instance.'],

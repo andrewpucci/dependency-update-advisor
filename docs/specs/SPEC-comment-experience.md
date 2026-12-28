@@ -269,7 +269,8 @@ below must confirm the implemented result before any re-pin.
      evidence line counts packages by name.
    - Amended (same section and issue): a finding that is only a publication
      time renders in a release-age line instead. There is one line for each
-     result policy recorded: inside the window, exempt, or past it. Each
+     result policy recorded: inside the window, exempt, or older than the
+     minimum. Each
      package shows its publication date and, inside the window, when that
      ends. An Action's date says it is the first release of that version at the
      Action's commit. The line for releases inside says when to rerun CI, unless

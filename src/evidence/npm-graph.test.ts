@@ -340,6 +340,7 @@ test('sharing with an unchanged direct parent stays attributable without blockin
     expect.objectContaining({
       kind: 'informational',
       detail: expect.stringContaining('unchanged direct'),
+      rationale: 'Not traced to a single direct dependency.',
     }),
   );
 });

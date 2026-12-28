@@ -1258,7 +1258,7 @@ test.each<[string, Record<string, Answer>, string, string]>([
     'none',
     { [TAG]: respond(404) },
     '1 package has no reviewed notes.',
-    'in the repository the package names.',
+    'under the usual version tags and found no release notes.',
   ],
 ])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
   const review = await reviewWith(answers);
