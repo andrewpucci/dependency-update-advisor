@@ -285,7 +285,7 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes for the proposed version.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes for the version it checked.',
 };
 
 /**

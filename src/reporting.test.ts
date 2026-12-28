@@ -3458,7 +3458,7 @@ const ANSWERED_TEXT = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes for the proposed version.',
+  none: 'This review checked the source repository under the usual version tags and found no release notes for the version it checked.',
 };
 type AnsweredName = keyof typeof ANSWERED_TEXT;
 const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
@@ -5467,6 +5467,11 @@ test.each([
       (change) => changeName(change) === 'removed',
     )!;
     expect(removed.to).toBeNull();
+    const gap = followupSectionOf(body)
+      .split('\n')
+      .find((item) => item.includes(' evidence is '))!;
+    expect(gap).toContain(ANSWERED_TEXT.none);
+    expect(gap).not.toContain('proposed version');
     expect(headerOf(body, '**Next action:** ')).toBe(
       `**Next action:** You can merge. Then read the release notes for ${said} See Non-blocking follow-ups.`,
     );

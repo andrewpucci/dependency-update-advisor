@@ -1352,9 +1352,10 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    a version with no reviewed notes. Each such package says which case applies,
    and its next action is to read the project's own notes, not to rerun CI. For
    `none` it says: "This review checked the source repository under the usual
-   version tags and found no release notes for the proposed version." (reworded
-   by the maintainer, 2026-12-28). A version in between can still have notes the
-   review read. It never says the project published no notes.
+   version tags and found no release notes for the version it checked."
+   (reworded by the maintainer, 2026-12-28, because a removal's lookup checks
+   the old version). A version in between can still have notes the review read.
+   It never says the project published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
