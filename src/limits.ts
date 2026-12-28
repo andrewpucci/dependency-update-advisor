@@ -3218,11 +3218,11 @@ export const DEFINITIONS = [
       'Records how many GitHub requests the pinned app-token action can make in its main step, so that step can carry a timeout derived from the request timeout.',
     basis: {
       kind: 'external',
-      url: 'https://github.com/actions/create-github-app-token/blob/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc/lib/main.js',
-      checked: '2026-11-28',
+      url: 'https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/lib/main.js',
+      checked: '2026-12-28',
       platformValue: 12,
       margin:
-        "none. At the pinned v3.4.0, main.js retries the token request with p-retry (retries: 3, so 4 attempts, only on a 5xx or network error); each attempt is GET /repos/{owner}/{repo}/installation through the @octokit/auth-app 8.3.1 hook (dist-src/hook.js), which repeats a JWT request once after a clock-skew 401, and POST /app/installations/{installation_id}/access_tokens on the plain request (dist-src/get-installation-authentication.js), which has no retry: 4 × (2 + 1) = 12. The post step's one DELETE /installation/token (lib/post.js) runs after the review step and is not counted here",
+        "none. At the pinned v3.5.0, main.js retries the token request with p-retry (retries: 3, so 4 attempts, only on a 5xx or network error); each attempt is GET /repos/{owner}/{repo}/installation through the @octokit/auth-app 8.3.1 hook (dist-src/hook.js), which repeats a JWT request once after a clock-skew 401, and POST /app/installations/{installation_id}/access_tokens on the plain request (dist-src/get-installation-authentication.js), which has no retry: 4 × (2 + 1) = 12. The post step's one DELETE /installation/token (lib/post.js) runs after the review step and is not counted here",
     },
     effect:
       'Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.',
@@ -3236,11 +3236,11 @@ export const DEFINITIONS = [
       "Records the waits between the pinned app-token action's token attempts, so that step's timeout covers them.",
     basis: {
       kind: 'external',
-      url: 'https://github.com/actions/create-github-app-token/blob/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc/lib/main.js',
-      checked: '2026-11-28',
+      url: 'https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/lib/main.js',
+      checked: '2026-12-28',
       platformValue: 7_000,
       margin:
-        'none. main.js sets only retries: 3, so p-retry 8.0.1 (the version its package-lock.json resolves) waits minTimeout × factor^(n − 1) before retry n with its defaults minTimeout 1,000, factor 2 and randomize false: 1,000 + 2,000 + 4,000 = 7,000 ms',
+        'none. main.js sets only retries: 3, so p-retry 9.0.0 (the version its package-lock.json resolves) waits minTimeout × factor^(n − 1) before retry n with its defaults minTimeout 1,000, factor 2 and randomize false: 1,000 + 2,000 + 4,000 = 7,000 ms',
     },
     effect:
       'Not enforced: limit:workflow.dependabotReview.review.steps.0.timeoutMinutes is derived from it.',

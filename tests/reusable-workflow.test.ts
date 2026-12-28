@@ -150,7 +150,7 @@ test('R5 uses the exact privileged review job shape', () => {
         steps: [
           {
             id: 'app-token',
-            uses: 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
+            uses: 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e',
             'timeout-minutes': 3,
             with: {
               'client-id': '${{ secrets.review_app_client_id }}',
