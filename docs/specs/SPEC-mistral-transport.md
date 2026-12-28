@@ -374,7 +374,12 @@ TypeScript shape and named limits without weakening these semantics:
    the model does not explain remain visible; a missing explanation cannot
    erase a deterministic hold.
 6. A `merge_with_followups` assessment requires a nonempty bounded list of
-   specific non-blocking actions. Other verdicts have an empty follow-up list;
+   specific non-blocking actions, with one exception: the list may be empty when
+   `incompleteEvidence` is the only rule that sets the unit's
+   `merge_with_followups` ceiling, because the comment already gives each gap's
+   action. A rule relaxed below that ceiling doesn't set it. An assessment
+   stricter than its ceiling still needs a follow-up. Other verdicts have an
+   empty follow-up list;
    blockers retain their own remediation. Coverage gaps and incomplete units
    remain explicit even if a local policy override relaxes their ceiling.
 

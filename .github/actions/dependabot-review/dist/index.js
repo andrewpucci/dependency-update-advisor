@@ -29509,6 +29509,13 @@ function capability(value, scope) {
 		rationale: text$1(entry.rationale, scope.snapshot.limits.textBytes)
 	};
 }
+/**
+* Whether an evidence gap alone sets the unit's `merge_with_followups` ceiling. The comment already
+* gives each gap's action, so the model has nothing to add.
+*/
+function gapOnly({ effectiveCeiling, rules }) {
+	return effectiveCeiling === "merge_with_followups" && rules.filter((trace) => trace.effectiveVerdict === effectiveCeiling).every((trace) => trace.rule === "incompleteEvidence");
+}
 function assessment(value, snapshot) {
 	const entry = object$1(value, [
 		"unitId",
@@ -29538,7 +29545,7 @@ function assessment(value, snapshot) {
 	unique(blockers.map((item) => item.holdId));
 	check(verdict === "do_not_merge" ? blockers.length > 0 : blockers.length === 0, "policy");
 	const followups = list(entry.followups, snapshot.limits.steps).map((item) => followup(item, scope));
-	check(verdict === "merge_with_followups" ? followups.length > 0 : followups.length === 0, "policy");
+	check(verdict === "merge_with_followups" ? followups.length > 0 || gapOnly(policy) : followups.length === 0, "policy");
 	const newFunctionality = list(entry.newFunctionality, 1).map((item) => capability(item, scope));
 	return {
 		unitId: unit.id,

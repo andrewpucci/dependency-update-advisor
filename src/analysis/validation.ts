@@ -322,6 +322,19 @@ function capability(value: unknown, scope: Scope): ValidatedCapability {
   };
 }
 
+/**
+ * Whether an evidence gap alone sets the unit's `merge_with_followups` ceiling. The comment already
+ * gives each gap's action, so the model has nothing to add.
+ */
+function gapOnly({ effectiveCeiling, rules }: BatchSnapshot['policy']['units'][number]): boolean {
+  return (
+    effectiveCeiling === 'merge_with_followups' &&
+    rules
+      .filter((trace) => trace.effectiveVerdict === effectiveCeiling)
+      .every((trace) => trace.rule === 'incompleteEvidence')
+  );
+}
+
 function assessment(value: unknown, snapshot: BatchSnapshot): ValidatedAssessment {
   const entry = object(value, [
     'unitId',
@@ -355,7 +368,9 @@ function assessment(value: unknown, snapshot: BatchSnapshot): ValidatedAssessmen
     followup(item, scope),
   );
   check(
-    verdict === 'merge_with_followups' ? followups.length > 0 : followups.length === 0,
+    verdict === 'merge_with_followups'
+      ? followups.length > 0 || gapOnly(policy)
+      : followups.length === 0,
     'policy',
   );
   const newFunctionality = list(entry.newFunctionality, 1).map((item) => capability(item, scope));

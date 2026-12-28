@@ -236,6 +236,121 @@ test('rejects invented findings, unsupported holds and invalid follow-up combina
   }
 });
 
+/**
+ * Validates the scenario's document with the follow-ups removed from one unit, chosen by the
+ * policy rules that apply to it. child-0's malware lookup fails, so its unit has an evidence gap.
+ */
+async function withoutFollowups(
+  policy: object,
+  rules: readonly string[],
+  { groupGaps = false, licenseChange = false } = {},
+) {
+  const { input } = await analysisScenario({
+    mode: groupGaps ? 'malware-failed-group' : 'malware-failed',
+  });
+  const packet = structuredClone(input.inventory.packet);
+  const gapMember = packet.changes.find(
+    ({ evidence }) => evidence.malware && evidence.malware.status !== 'available',
+  )!;
+  const license = {
+    id: 'license',
+    memberId: gapMember.id,
+    kind: 'licenseChange' as const,
+    currentLicense: 'MIT',
+    proposedLicense: 'Apache-2.0',
+    references: [],
+    rationale: 'Synthetic license change.',
+    remediation: [],
+    validation: [],
+  };
+  const inventory = formDecisionUnits({
+    ...packet,
+    findings: [...packet.findings, ...(licenseChange ? [license] : [])],
+  });
+  const config = parseReviewConfig(
+    JSON.stringify({
+      version: 1,
+      analysis: { provider: 'mistral', model: 'synthetic-model' },
+      policy,
+    }),
+  );
+  const ready = prepareAnalysisBatch({
+    ...input,
+    inventory,
+    config,
+    limits: analysisLimits(),
+  });
+  if (ready.kind !== 'prepared') throw new Error('preparation');
+  const snapshot = preparedSnapshot(ready.batch)!;
+  const index = snapshot.units.findIndex(({ id }) => {
+    const unit = snapshot.policy.units.find((entry) => entry.id === id)!;
+    if (groupGaps && unit.gaps.length < 2) return false;
+    const applied = [...new Set(unit.rules.map(({ rule }) => rule))].sort();
+    return JSON.stringify(applied) === JSON.stringify([...rules].sort());
+  });
+  if (index < 0) throw new Error(`no unit has exactly the rules ${rules.join(', ')}`);
+  const document = analysisDocument(ready.batch);
+  document.assessments[index].verdict = 'merge_with_followups';
+  document.assessments[index].followups = [];
+  return validateAnalysisReply(
+    ready.batch,
+    await receiveAnalysisReply(ready.batch, async () => document),
+  );
+}
+
+test.each([
+  { name: 'an evidence gap is the only rule', policy: {}, rules: ['incompleteEvidence'] },
+  {
+    name: 'the other rule that applies is relaxed to merge',
+    policy: { minimumReleaseAgeDays: 3_650, verdicts: { recentRelease: 'merge' } },
+    rules: ['incompleteEvidence', 'recentRelease'],
+  },
+  {
+    name: 'one unit has several evidence gaps',
+    policy: {},
+    rules: ['incompleteEvidence'],
+    fixture: { groupGaps: true },
+  },
+])(
+  'accepts merge_with_followups without a follow-up when $name',
+  async ({ policy, rules, fixture }) => {
+    expect((await withoutFollowups(policy, rules, fixture)).kind).toBe('validated');
+  },
+);
+
+test.each([
+  {
+    name: 'a recent release also sets the ceiling',
+    policy: { minimumReleaseAgeDays: 3_650 },
+    rules: ['incompleteEvidence', 'recentRelease'],
+  },
+  {
+    name: 'a recent release is the only rule',
+    policy: { minimumReleaseAgeDays: 3_650 },
+    rules: ['recentRelease'],
+  },
+  {
+    name: 'a license change also sets the ceiling',
+    policy: {},
+    rules: ['incompleteEvidence', 'licenseChange'],
+    fixture: { licenseChange: true },
+  },
+  { name: 'no rule applies, so the verdict is stricter than its ceiling', policy: {}, rules: [] },
+  {
+    name: 'the gap rule is relaxed, so the verdict is stricter than its ceiling',
+    policy: { verdicts: { incompleteEvidence: 'merge' } },
+    rules: ['incompleteEvidence'],
+  },
+])(
+  'rejects merge_with_followups without a follow-up when $name',
+  async ({ policy, rules, fixture }) => {
+    expect(await withoutFollowups(policy, rules, fixture)).toMatchObject({
+      kind: 'failed',
+      category: 'policy',
+    });
+  },
+);
+
 test('captures detached reply data and refuses nested accessors without executing them', async () => {
   const { batch } = await preparedAnalysis();
   const document = analysisDocument(batch);
