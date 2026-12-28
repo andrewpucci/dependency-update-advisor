@@ -353,7 +353,7 @@ Generated: 2026-12-27 18:48 UTC
 
 - `build-tool` and 40 transitive packages: This review checked the source
   repository under the usual version tags and found no release notes for the
-  proposed version. Read each project's own notes.
+  version it checked. Read each project's own notes.
 ```
 
 The example leaves out the last `<details>` for length. The plan settles the
