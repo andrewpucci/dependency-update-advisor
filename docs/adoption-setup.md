@@ -106,16 +106,22 @@ caller must map each named secret explicitly.
 
 1. Tell the adoption implementer the App's public name or slug and that the
    three Actions secret names are present. Never provide secret values.
-2. The implementer adds the SHA-pinned caller and contract test. Before merge,
-   verify the App installation scope and permissions using the App settings
-   page or a permitted API read.
+2. The implementer adds the caller and its contract test, pinned to the
+   rehearsal revision, `a258af8deb6d8cb6495f4d9023e3510d5aef98f8`. It is the
+   last revision that posts nothing. Later ones post to the PR, and
+   [no input or flag turns that off](specs/SPEC-review-publication.md). Before
+   merge, verify the App installation scope and permissions using the App
+   settings page or a permitted API read.
 3. After the caller is merged, run the no-write rehearsal on a current-head
    Dependabot PR. It is the required proof that the trusted `workflow_run`
    receives the named secrets, resolves the pinned workflow, and writes neither
-   a status nor a comment.
+   a status nor a comment. The job always fails, by design. Look for
+   `no-write rehearsal recorded` and `nothing was published` in its log. The
+   rehearsal doesn't show how a later revision reviews a PR.
 4. A later production-publication gate is still required before any live
    status/comment trial. Do not infer it from credential setup or a no-write
-   rehearsal.
+   rehearsal. Once it passes, re-pin the caller to a live revision for the
+   trial.
 
 ## If a live review fails on a rejected model reply
 
