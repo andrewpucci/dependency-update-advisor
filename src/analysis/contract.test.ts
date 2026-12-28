@@ -351,6 +351,32 @@ test.each([
   },
 );
 
+test('a recent release alone can be answered with its window end and a re-run', async () => {
+  const { input } = await analysisScenario({ mode: 'recent' });
+  const ready = prepareAnalysisBatch({ ...input, limits: analysisLimits() });
+  if (ready.kind !== 'prepared') throw new Error('preparation');
+  const snapshot = preparedSnapshot(ready.batch)!;
+  const index = snapshot.units.findIndex(({ id }) => {
+    const { rules } = snapshot.policy.units.find((entry) => entry.id === id)!;
+    return rules.length > 0 && rules.every(({ rule }) => rule === 'recentRelease');
+  });
+  expect(index).toBeGreaterThanOrEqual(0);
+  const projection = JSON.parse(ready.batch.request.messages[1].content);
+  const { windowEndsAt } = projection.units[index].policy.releaseAges.find(
+    ({ result }: { result: string }) => result === 'inside',
+  );
+  expect(windowEndsAt).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/u);
+  const document = analysisDocument(ready.batch);
+  const description = `Re-run this review after ${windowEndsAt}, when the release-age window ends.`;
+  document.assessments[index].followups = [{ description, blocking: false, references: [] }];
+  const result = validateAnalysisReply(
+    ready.batch,
+    await receiveAnalysisReply(ready.batch, async () => document),
+  );
+  if (result.kind !== 'validated') throw new Error(`rejected: ${JSON.stringify(result)}`);
+  expect(result.assessments[index].followups[0].description).toBe(description);
+});
+
 test('captures detached reply data and refuses nested accessors without executing them', async () => {
   const { batch } = await preparedAnalysis();
   const document = analysisDocument(batch);
@@ -424,33 +450,33 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
   const pinned = [
     [
       [a, b, c],
-      'f5150d99097fe762167fda5cc5c43511ea3b95467789ca209150b4fbe5fe3d18',
-      54_946,
-      'e03b5ccba9201c38ce9da32b577aa583e4510d230fd7a3cf47f3f1bce0032c40',
+      'e869e7a6dd996dfb5840bf4dd3f178eda5a3c14d6134f658e47968f3d8761ee5',
+      55_506,
+      '2fffdb9cada446f8017b9d9221a95778960cd23f16afa4f60745c81a2fe1f13b',
     ],
     [
       [a],
-      '914b96795f9d97cabf6d9582792af8be6b88651a1dedd6e1a1d7e41ac52cbf37',
-      16_059,
-      '974b004edb847bcd2ca031385d815c800fa2d4bf5b7189cc0f2c096a1f8720b6',
+      '6703e9d57308b7018798b33e6e23d5b41b2c1c0901dada85274bd3118c24fa60',
+      16_619,
+      '5c7dc695225f4614c9fc36d200321350367233ddb11ac41ca0b97953faa924ad',
     ],
     [
       [b],
-      '04bce5eb621118fcf9df39e352701997f6cf5e81c5fa8a95e4f375ae83a39b56',
-      34_911,
-      'f0e0332e23a8e990d9d7f1c465b6fa4dca86185c1e2cfc5e751fd7b763cae898',
+      '953a0c1548316bba95bfd909c4b98d4c52909704914f040049d6b76964524004',
+      35_471,
+      '484cdcc56e3a4a6115af7eed19e736a8ba4c56572a10b55848cb1a931b43a2f7',
     ],
     [
       [c],
-      'bd8f2016c703e85a95d4549f8c6c68358b55bf0076864484ca9cbe342e98a6dc',
-      15_764,
-      '584c24c05b9d2a43614b480abfa91749285b4aad2dde34b02ebfea5ff6c26984',
+      'b747c11c2bbb4e1972ebfa0f45b50a1782312ac3bbc65ece05c91faa25af4276',
+      16_324,
+      '51a07f5ff590a6bec3f32eee1b08dec44e040cb2a88470e30a3375a95978b4c6',
     ],
     [
       [a, c],
-      '27f00cc63a96e5fb3c868027eb23434cbc2a3b4e6dab66cdcd94b69ee3452b43',
-      25_882,
-      'edf8efd206b27c7c75ed9d5c52c4da13f50b081de1662206ad5883c2c6e5f7df',
+      '88027daec66915f9d3020046a69408e97c1aa23fc2dacd79092a2d14a32be8e1',
+      26_442,
+      '233e5163d501e9fa84bbecad018b24821849130a901b3f541516192148e1f535',
     ],
   ] as const;
   expect(input.unitIds).toHaveLength(3);

@@ -315,6 +315,22 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
     in a separate user message. Explicitly request the common JSON shape and
     state that upstream, Dependabot, source, and model text are untrusted.
     Prompt instructions supplement local validation; they grant no authority.
+    The message also carries these rules, from
+    [progressive disclosure](SPEC-comment-disclosure.md), section 5, item 1:
+
+    > Only merge_with_followups has followups. It requires at least one, unless
+    > incompleteEvidence is the only rule setting the unit's
+    > merge_with_followups ceiling; then followups may be empty. In prose, name
+    > packages, never aliases. Do not restate a supplied evidence gap or ask for
+    > it to be completed; the comment reports it. Do not ask for a check whose
+    > result is supplied. A releaseAges result of passed or exempt needs no
+    > followup; for inside, give the time the window ends and ask for a re-run
+    > then. Do not make a non-blocking followup a condition of merging. Give an
+    > action the maintainer can take in the repository or upstream.
+
+    A reply that breaks a prose rule is still valid; validation doesn't check
+    prose. The rules add 560 bytes to the fixed request, and the limits that
+    derive from it follow their formulas.
 
 ## Provider-Neutral Assessment Contract
 
