@@ -4182,7 +4182,7 @@ const DEFINITIONS = [
 		protects: "Follow-up descriptions are capped at 280 bytes, which the spec says does not expand the baseline's 280-character bound.",
 		basis: {
 			kind: "safety",
-			reason: "Parse safety on untrusted model output, which section 5 makes never configurable. Largest legitimate use: one short follow-up sentence, the baseline's 280-character bound. Harm above: follow-ups are required content, so fitComment (src/reporting.ts) never drops them; limit:packet.changes units × limit:analysis.steps follow-ups × 280 bytes is 358,400 code units of description alone, above limit:comment.maxBodyCodeUnits (87,381). When required content does not fit, the comment carries the decision digest, one line per unit with its blocker and follow-up counts, at most about 86,300 code units at the change cap with ids at limit:packet.idCodeUnits (src/reporting.test.ts), and the full review goes to the step summary, limit:github.stepSummary.maxBytes. At the change cap with every follow-up unit at 8 follow-ups of 280 ASCII bytes, the comment is a 22,610-code-unit digest and the full review 454,175 bytes (158 units with follow-ups at 160 changes, measured 2026-12-25); with every character an & (5 code units escaped) the follow-up text alone is about 1.77 MB, above the step summary, so that run still fails with size (render-size). Approved by the maintainer on 2026-11-28 (L11, B1, #383)."
+			reason: "Parse safety on untrusted model output, which section 5 makes never configurable. Largest legitimate use: one short follow-up sentence, the baseline's 280-character bound. Harm above: follow-ups are required content, so fitComment (src/reporting.ts) never drops them; limit:packet.changes units × limit:analysis.steps follow-ups × 280 bytes is 358,400 code units of description alone, above limit:comment.maxBodyCodeUnits (87,381). When required content does not fit, the comment carries the decision digest, one line per unit with its blocker and follow-up counts, at most about 86,400 code units at the change cap with ids at limit:packet.idCodeUnits (src/reporting.test.ts), and the full review goes to the step summary, limit:github.stepSummary.maxBytes. At the change cap with every follow-up unit at 8 follow-ups of 280 ASCII bytes, the comment is a 22,610-code-unit digest and the full review 454,175 bytes (158 units with follow-ups at 160 changes, measured 2026-12-25); with every character an & (5 code units escaped) the follow-up text alone is about 1.77 MB, above the step summary, so that run still fails with size (render-size). Approved by the maintainer on 2026-11-28 (L11, B1, #383)."
 		},
 		effect: "An over-cap description fails validation of the whole reply (category schema), and no assessment is kept.",
 		test: "src/analysis/bounds.test.ts > follow-up descriptions and list lengths accept the byte ceiling and reject overflow"
@@ -32071,10 +32071,15 @@ function headerLines(r, opening) {
 	const firstUnresolved = input.records.find((record) => record.state.state !== "assessed");
 	const next = nextAction(r, opening, firstUnresolved);
 	if (!next) throw new RenderFailure("content");
+	const decision = [`**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? " Analysis is unavailable." : ""}`, `**Next action:** ${next}${input.analysisUnavailable && outcome.kind === "advice" && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ""}`];
+	const isHold = outcome.kind === "advice" && outcome.verdict === "do_not_merge";
 	return [
 		...metadataLines(input, binding),
-		`**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? " Analysis is unavailable." : ""}`,
-		`**Next action:** ${next}${input.analysisUnavailable && outcome.kind === "advice" && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ""}`,
+		...isHold ? [
+			"> [!CAUTION]",
+			...decision.map((line) => `> ${line}`),
+			""
+		] : decision,
 		`Required evidence: ${evidenceState(r)}`,
 		"",
 		...attributionLines(input, binding)

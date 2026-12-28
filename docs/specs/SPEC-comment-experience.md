@@ -73,6 +73,11 @@ reviewed head SHA in machine-readable metadata.
    recommendation**. State `do_not_merge` as a hold with its concrete blocker.
    A completed review may recommend `merge` or `merge_with_followups`, subject
    to policy. Avoid approval language for an incomplete review.
+   Amended ([progressive disclosure](SPEC-comment-disclosure.md), section 4,
+   item 7; [#670](https://github.com/andrewpucci/dependency-update-advisor/issues/670)):
+   a hold puts its recommendation and next action in one GitHub caution alert,
+   in the full comment and the digest. No other outcome has an alert. A blank
+   line after it keeps evidence completeness outside.
 3. Place a verified blocker immediately after the opening. If both a blocker
    and unresolved evidence exist, show the blocker first, then the decision
    queue. The verdict must not hide either condition.
@@ -126,7 +131,8 @@ reviewed head SHA in machine-readable metadata.
    distinct actions or findings. Use bold only for the verdict, next action,
    and short labels within lists. Do not combine bold, italics, and decorative
    symbols on the same point; never underline non-links or use decorative
-   color, emoji, borders, or filler images.
+   color, emoji, borders, or filler images. A hold's caution alert is allowed,
+   because its icon and the word "Caution" carry the meaning without color.
 2. Make links say what they lead to, such as a package release or advisory,
    rather than repeating "source" for every link. Render only vetted URLs.
 3. Every table or count, if one is ever used, must state what it measures.

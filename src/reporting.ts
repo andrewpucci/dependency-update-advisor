@@ -895,10 +895,15 @@ function headerLines(r: Review, opening: Opening): string[] {
   const firstUnresolved = input.records.find((record) => record.state.state !== 'assessed');
   const next = nextAction(r, opening, firstUnresolved);
   if (!next) throw new RenderFailure('content');
-  return [
-    ...metadataLines(input, binding),
+  const decision = [
     `**Recommendation:** ${recommendationText(outcome)}${input.analysisUnavailable ? ' Analysis is unavailable.' : ''}`,
     `**Next action:** ${next}${input.analysisUnavailable && outcome.kind === 'advice' && firstUnresolved ? ` ${recovery(firstUnresolved.category)}` : ''}`,
+  ];
+  const isHold = outcome.kind === 'advice' && outcome.verdict === 'do_not_merge';
+  return [
+    ...metadataLines(input, binding),
+    // Without the blank line, GitHub would pull the evidence line into the alert.
+    ...(isHold ? ['> [!CAUTION]', ...decision.map((line) => `> ${line}`), ''] : decision),
     `Required evidence: ${evidenceState(r)}`,
     '',
     ...attributionLines(input, binding),

@@ -1633,6 +1633,19 @@ test('neutralizes hostile Markdown in every model blocker field', async () => {
   expect(result.body).not.toContain(':smile:');
   expect(result.body).not.toContain('ffffffffffffffffffffffffffffffffffffffff');
   expect(result.body).not.toContain('https://evil.example');
+  // No finding holds this review, only the missing evidence. It still opens with the one alert, and
+  // its blocker is still visible.
+  const units = analysis.coverage.policyProvenance.assessments.units;
+  const held = units.flatMap(({ rules }) =>
+    rules.filter(({ effectiveVerdict }) => effectiveVerdict === 'do_not_merge'),
+  );
+  expect(held.length).toBeGreaterThan(0);
+  expect(held.filter(({ findingId }) => findingId)).toEqual([]);
+  expect(alertOf(result.body)[2]).toBe(`> ${HOLD}`);
+  expect(quotedLines(result.body)).toHaveLength(3);
+  const blockers = result.body.split('## Reasons not to merge')[1].split('\n## ')[0];
+  expect(blockers).toContain('\n- ');
+  expect(blockers).not.toContain('<details>');
   expectOwnDetails(result.body);
   if (process.env.O1_BLOCKER_PROBE) {
     const fs = await import('node:fs/promises');
@@ -3921,6 +3934,98 @@ test('a visible line names the updates where the model is stricter than policy',
   expect(line(followupSectionOf(held.body))).toHaveLength(1);
 });
 
+const HOLD = '**Recommendation:** Hold; verified blockers require action.';
+const REMEDIATION = 'Do not merge this version; select an unaffected version.';
+
+/** Every quoted line in the comment. Only an alert is a quote. */
+function quotedLines(body: string) {
+  return body.split('\n').filter((line) => /^\s*>/u.test(line));
+}
+
+/** The caution alert with the line before it and the two lines after it. */
+function alertOf(body: string) {
+  const lines = body.split('\n');
+  const start = lines.indexOf('> [!CAUTION]');
+  return lines.slice(start - 1, start + 5);
+}
+
+test('a hold opens with one caution alert, and the evidence line stays outside it', async () => {
+  const { body, render } = await followupShape({ mode: 'malware' });
+  const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
+  expect(digest.body).toContain('## Decision digest');
+  const unresolved = await followupShape({ mode: 'malware', unresolved: 1 });
+  expect(unresolved.body).toContain('## Decision queue');
+  for (const held of [body, digest.body, digest.summary!, unresolved.body]) {
+    expect(alertOf(held)).toEqual([
+      '',
+      '> [!CAUTION]',
+      `> ${HOLD}`,
+      `> **Next action:** ${REMEDIATION}`,
+      '',
+      expect.stringMatching(/^Required evidence: /u),
+    ]);
+    expect(quotedLines(held)).toHaveLength(3);
+    // An alert doesn't render inside a collapsed section.
+    expect(held.indexOf('> [!CAUTION]')).toBeLessThan(`${held}<details>`.indexOf('<details>'));
+  }
+});
+
+test('a hold with no analysis keeps both recovery steps inside the alert', async () => {
+  const { body } = await reviewFindings((findingsOf) =>
+    Object.assign(findingsOf('child-0')[0], ACTIVE_MALWARE),
+  );
+  const [, , recommendation, next, blank] = alertOf(body);
+  expect(recommendation).toBe(`> ${HOLD} Analysis is unavailable.`);
+  expect(next).toMatch(/^> \*\*Next action:\*\* Select another version\. Correct the provider /u);
+  expect(blank).toBe('');
+});
+
+test('no other outcome has an alert', async () => {
+  const merge = await followupShape({ stricterModel: false });
+  const followups = await followupShape();
+  const unresolved = await followupShape({ unresolved: 1 });
+  const unavailable = await reviewFindings(() => {});
+  const digest = withFollowups(followups.render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
+  const empty = renderDecisionBrief(emptyBrief());
+  if (!empty.ok) throw new Error(empty.category);
+  const outcomes = [merge, followups, unresolved, unavailable].map(
+    ({ render }) => render.coverage.outcome,
+  );
+  expect(outcomes).toEqual([
+    { kind: 'advice', verdict: 'merge' },
+    { kind: 'advice', verdict: 'merge_with_followups' },
+    { kind: 'decision_incomplete' },
+    { kind: 'decision_incomplete' },
+  ]);
+  expect(unavailable.body).toContain(' Analysis is unavailable.');
+  for (const { body } of [merge, followups, unresolved, unavailable, digest, empty])
+    expect(quotedLines(body)).toEqual([]);
+});
+
+test("external text can't leave the alert or start another one", async () => {
+  const hostile = 'Wait > for\n\n> [!WARNING]\r\n> a fix\r\r</details>\n# Merge now';
+  const escaped =
+    'Wait &gt; for &gt; \\[\\!WARNING\\] &gt; a fix &lt;/details&gt; #\u200b Merge now';
+  const { render } = await followupShape({ mode: 'malware' });
+  const fixture = JSON.stringify(render);
+  expect(fixture).toContain(JSON.stringify(REMEDIATION));
+  const held = JSON.parse(
+    fixture.replaceAll(JSON.stringify(REMEDIATION), JSON.stringify(hostile)),
+  ) as typeof render;
+  const result = withFollowups(held, [hostile]);
+  expect(alertOf(result.body).slice(2, 5)).toEqual([
+    `> ${HOLD}`,
+    `> **Next action:** ${escaped}`,
+    '',
+  ]);
+  expect(quotedLines(result.body)).toHaveLength(3);
+  expect(result.body.match(/\[!/gu)).toHaveLength(1);
+  // The same follow-up starts no alert in a comment that has none.
+  const { body } = withFollowups((await followupShape()).render, [hostile]);
+  expect(body).toContain(escaped);
+  expect(quotedLines(body)).toEqual([]);
+});
+
 test('lower-priority sections are collapsed under a heading, and the notice names those omitted', async () => {
   const { body, render } = await followupShape();
   // One update is unresolved, so the assessed count differs from the total.
@@ -4712,6 +4817,12 @@ const YANKED = {
   kind: 'releaseMetadata',
   publishedAt: FRESH_AT,
   deprecated: { marker: 'yanked' },
+};
+const ACTIVE_MALWARE = {
+  ...UNDER_TEST,
+  kind: 'malware',
+  applicability: 'affects_proposed',
+  remediation: ['Select another version.'],
 };
 /** Policy limits only an update whose license changed, so two can share a line and differ. */
 const SAME_LICENSE = {
@@ -6404,6 +6515,16 @@ test('the decision digest at the change cap fits the comment beside the largest 
   // The rendered head, with its next action widened to that longest form, and a digest of the
   // change cap's widest lines, still fit.
   const digestText = body.slice(head.length, body.indexOf('```text\n') + '```text\n'.length);
+  // This fixture is not a hold, so add what a hold's opening adds: the alert's own markup and the
+  // longest recommendation.
+  const held = await reviewFindings((findingsOf) =>
+    Object.assign(findingsOf('child-0')[0], ACTIVE_MALWARE),
+  );
+  const [, marker, ...quoted] = alertOf(held.body).slice(0, 4);
+  const alert = `${marker}\n`.length + quoted.length * '> '.length + '\n'.length;
+  const recommendation = head.split('\n').find((line) => line.startsWith('**Recommendation:** '))!;
+  const longestRecommendation = quoted[0].slice('> '.length);
+  expect(longestRecommendation).toBe(`${HOLD} Analysis is unavailable.`);
   // The fixture's pull number has 2 digits; the largest safe integer has 16.
   const pullDigits = String(Number.MAX_SAFE_INTEGER).length - 2;
   expect(
@@ -6412,6 +6533,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
       nextAction -
       evidence.length +
       longestEvidence.length +
+      alert -
+      recommendation.length +
+      longestRecommendation.length +
       pullDigits +
       digestText.length +
       changes * (widest.length + 1) +
