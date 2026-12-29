@@ -477,9 +477,8 @@ function aboveFloor(register) {
 const WORKFLOW_INPUT_SETTING_PREFIX = "inputs.";
 const MiB = 1048576;
 /**
-* Tags a package's target-release stage tries: `v<version>` and `<version>`, or
-* `<name>@<version>` and `v<version>` in a monorepo (`packageTags`,
-* src/evidence/upstream-github.ts).
+* Tags a package's target-release stage tries: `v<version>` and `<version>`, or one
+* `<name>@<version>` in a monorepo (`packageTags`, src/evidence/upstream-github.ts:508).
 */
 const UPSTREAM_TAG_CANDIDATES = 2;
 /**
@@ -22332,12 +22331,8 @@ async function resolvePackageVersion(target, repo, reader) {
 	if (!proven) throw new UpstreamFailure(failure);
 	return proven;
 }
-/**
-* The tags to try for one package version, most specific first. A tag is only a lead: the package's
-* own manifest must still match at its commit.
-*/
 function packageTags(target, repo) {
-	return repo.directory ? [target.name + "@" + target.version, "v" + target.version] : ["v" + target.version, target.version];
+	return repo.directory ? [target.name + "@" + target.version] : ["v" + target.version, target.version];
 }
 /**
 * Whether two versions of a package can have a comparison at all: they differ, and both name the

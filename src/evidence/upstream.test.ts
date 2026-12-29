@@ -1376,11 +1376,10 @@ describe('the batched tag existence pre-pass', () => {
     } finally {
       prepass.failFor = null;
     }
-    // Only the other member's tags were asked about, and an absent answer replaced its REST probe.
+    // Only the other member's tag was asked about, and its absent answer replaced its REST probe.
     expect(batched.sent).toHaveLength(1);
     expect(Object.values(batched.sent[0].variables).filter((v) => v.startsWith('refs/'))).toEqual([
       'refs/tags/synthetic-child-0@1.0.0',
-      'refs/tags/v1.0.0',
     ]);
     expect(batched.existence.get(JSON.stringify(['fixture/mono', 'synthetic-child-0@1.0.0']))).toBe(
       'absent',
@@ -1412,15 +1411,10 @@ describe('the batched tag existence pre-pass', () => {
     const tags = Object.entries(r.sent[0].variables)
       .filter(([key]) => key.startsWith('q'))
       .map(([, value]) => value);
-    // Both packages have a 1.0.0, so they share its repository version tag.
     expect(tags.sort()).toEqual(
-      [
-        'fixture-anchor@1.0.0',
-        'fixture-anchor@1.1.0',
-        'synthetic-child-0@1.0.0',
-        'v1.0.0',
-        'v1.1.0',
-      ].map((tag) => 'refs/tags/' + tag),
+      ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'].map(
+        (tag) => 'refs/tags/' + tag,
+      ),
     );
   });
 

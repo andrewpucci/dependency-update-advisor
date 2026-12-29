@@ -586,8 +586,7 @@ under the `<name>@<version>` rule. Checked 2026-11-19: `vitest-dev/vitest`
 has no tags starting with `@vitest` and tags releases `v<version>`, so every
 `@vitest/*` package's candidate misses. Fixing that adds candidates, so it
 interacts with this amendment, but it is a coverage question for its own
-amendment. The [Monorepo Version Tag Amendment](#monorepo-version-tag-amendment)
-now decides it.
+amendment.
 
 ## Approved Tag Query Size
 
@@ -2159,65 +2158,5 @@ already follow them.
    outcome for changes after the stop, which now have their required evidence.
 4. **Does an optional stage that a stop prevented leave the change's reasons
    alone?** Recommended: yes (rule 6). The skip is recorded in the attempts.
-
-## Monorepo Version Tag Amendment
-
-**Status: approved, 2026-12-28.** The maintainer approved trying plain version
-tags for packages that name a repository directory. It amends the candidate rule
-in [Discovery, Ranges, and Fallbacks](#discovery-ranges-and-fallbacks) and
-decides the [batched tag existence amendment's out-of-scope item](#out-of-scope).
-
-### Monorepo tags: problem
-
-A package whose registry metadata names a directory was looked up only under
-`<name>@<version>`. Repositories that release every package together tag
-`v<version>` instead, so the review reported no release notes although they
-exist. Read 2026-12-28: `@tabler/icons-svelte-runes` 3.62.0 names the directory
-`packages/icons-svelte-runes`, has no tag of its own, and its manifest there at
-tag `v3.62.0` has that exact name and version.
-
-### Monorepo tags: contract
-
-1. **Candidates.** For a package that names a directory, try `<name>@<version>`,
-   then `v<version>`. A package that names none keeps `v<version>`, then
-   `<version>`. The same candidates serve the target release, both comparison
-   endpoints, and the batched existence query.
-2. **Proof is unchanged.** The manifest in the package's own directory, at the
-   tag's commit, must have the exact name and version. The root manifest never
-   stands in for it.
-3. **Order.** The package's own tag wins. `v<version>` is tried only when the
-   first candidate supplied no usable result.
-4. **No limit changes.** Each package version still has at most two candidates,
-   the count that the upstream response-byte base and
-   `limit:research.maxAttempts` already assume.
-
-### Monorepo tags: what approving this accepts
-
-- Notes at `v<version>` can cover the whole repository, so some may be about
-  other packages in it.
-- If a repository versions its packages separately, a `v<version>` release can
-  belong to another package while this one happens to have the same version at
-  that commit. The notes then describe the other package. The excerpt names the
-  tag it came from.
-- A package without its own tag can cost one more tag lookup for each version.
-  The batched existence query answers a missing tag without a REST request.
-
-### Monorepo tags: deferred
-
-- **Bare `<version>` tags for these packages.** A third candidate would raise
-  the assumed count and the limits derived from it.
-- **Packages in a monorepo whose metadata names no directory.** For `bits-ui`
-  2.24.3 (read 2026-12-28), the tag `bits-ui@2.24.3` exists, but the root manifest
-  belongs to another package, and nothing attributable says where the package's
-  own manifest is.
-
-### Monorepo tags: success criteria
-
-- Notes at `v<version>` are used when the manifest in the package's directory
-  matches.
-- They are refused, without reading the release, when that manifest has another
-  name or version, or is missing, even when the root manifest matches.
-- With usable notes at `<name>@<version>`, `v<version>` is never read.
-- No package version has more candidates than the limits assume.
 
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository
