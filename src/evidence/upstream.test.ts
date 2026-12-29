@@ -1081,10 +1081,13 @@ describe('evidence a change keeps when a later stage stops or does not fit', () 
     }
   });
 
-  test('a stop while metadata is read ahead leaves every change undecided', async () => {
-    const { result } = await enrichOrbit({ ...full, limits: { maxRequests: 2 } });
+  test('a stop while metadata is read ahead decides only what metadata alone can', async () => {
+    const { result, upstream } = await enrichOrbit({ ...full, limits: { maxRequests: 2 } });
     expect(result.stopped).toBe('budget');
-    expect(result.changes.some((c) => c.evidence.upstream.disposition)).toBe(false);
+    expect(upstream).not.toHaveProperty('disposition');
+    // Two added packages' metadata was read, one request each, and names no repository.
+    const dispositions = result.changes.map((c) => c.evidence.upstream.disposition);
+    expect(dispositions.filter(Boolean)).toEqual(['unsourced', 'unsourced']);
     expect(result).not.toHaveProperty('everyChangeDecided');
   });
 });

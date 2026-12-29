@@ -21739,14 +21739,17 @@ async function publicRepository(repository, reader) {
 var UnsourcedFailure = class extends UpstreamFailure {};
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
 const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
-/** The start of npm's Git links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. */
-const GIT_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:)/iu;
+/**
+* The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
+* SSH link may have `:` there too, but digits after it are a port.
+*/
+const NPM_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/iu;
 /** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
 function npmRepositoryUrl(value) {
 	if (typeof value !== "string") return value;
-	const short = SHORT_REPOSITORY.exec(value);
-	if (short) return "https://github.com/" + short[1];
-	return value.replace(GIT_LINK, "https://github.com/").replace(/#.*$/su, "");
+	const link = value.replace(/#.*$/su, "");
+	const short = SHORT_REPOSITORY.exec(link);
+	return short ? "https://github.com/" + short[1] : link.replace(NPM_LINK, "https://github.com/");
 }
 /** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
 const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
@@ -21794,6 +21797,16 @@ function repositoryCandidate(metadata) {
 		repository,
 		directory: String(folder)
 	};
+}
+/** Whether the metadata alone says that no repository can be read, so nothing is asked of GitHub. */
+function namesNoRepository(metadata) {
+	try {
+		repositoryCandidate(metadata);
+		return false;
+	} catch (error) {
+		if (error instanceof UpstreamFailure) return error instanceof UnsourcedFailure;
+		throw error;
+	}
 }
 /** GitHub repository names are case-insensitive; tag names are compared exactly. */
 function existenceKey(repository, tag) {
@@ -26025,9 +26038,6 @@ function dropToFit(input, research, marks, reason) {
 		}
 	}
 }
-function markUnresearched({ parts }, from, reason) {
-	for (const part of parts.slice(from)) if (!("basis" in part.changes[0])) rollback(checkpoint(part), reason);
-}
 /**
 * Reads every package member's metadata before any member's tags are probed, so the pre-pass sees
 * every candidate (amendment item 1). A side that throws ends its member, as it does in the member
@@ -26038,7 +26048,7 @@ function markUnresearched({ parts }, from, reason) {
 * though the loop still refuses it at the same point. It can be larger, where an earlier member's
 * research rewrote its upstream evidence to something shorter than its metadata coverage; then a
 * side the member loop would have read is left unread and its member ends with `budget`. Reading
-* stops at a reader stop; `stop` names the member whose read it was and the reason.
+* stops at a reader stop, whose reason is `stop`.
 */
 async function prefetchMetadata(input, output, reader, pypiReader) {
 	const members = /* @__PURE__ */ new Map();
@@ -26063,10 +26073,7 @@ async function prefetchMetadata(input, output, reader, pypiReader) {
 		const reason = reader.stopped?.();
 		if (reason) return {
 			members,
-			stop: {
-				index,
-				reason
-			}
+			stop: reason
 		};
 	}
 	return {
@@ -26088,24 +26095,47 @@ function attachMetadata(input, research, part, prefetched) {
 	return lookups;
 }
 /**
-* A reader stop while reading ahead at member `stopAt`: every member up to it keeps the metadata
-* read for it and is then marked stopped exactly as a later member is marked unresearched, with no
-* GitHub stage read. Members after it are unresearched as before.
+* A reader stop while reading ahead: every member keeps the metadata read for it, and then all end
+* as members a later stop didn't reach do, with no GitHub stage read.
 */
-function stopAfterPrefetch(input, research, members, stopAt, reason) {
-	for (const [index, part] of research.parts.slice(0, stopAt + 1).entries()) {
-		const [change] = part.changes;
-		if ("basis" in change) continue;
+async function stopAfterPrefetch(input, research, members, reader, reason) {
+	for (const [index, sides] of members) {
+		const part = research.parts[index];
+		if (decidedByMetadata(part.changes[0], sides)) continue;
 		const point = checkpoint(part);
 		try {
-			if (change.ecosystem !== "actions") attachMetadata(input, research, part, members.get(index));
+			attachMetadata(input, research, part, sides);
 		} catch (error) {
 			rollback(point, upstreamFailureReason(error));
 		}
-		rollback(checkpoint(part), reason);
 	}
 	research.output.stopped = reason;
-	markUnresearched(research, stopAt + 1, reason);
+	return finishStopped$1(input, research, members, reader, 0, reason);
+}
+/** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
+function decidedByMetadata(change, sides) {
+	if (change.ecosystem === "actions" || "basis" in change) return false;
+	const data = (side) => sides?.get(side)?.lookup?.data;
+	if (change.from && !data("base")) return false;
+	if (!change.to) return true;
+	const target = data("head");
+	return !!target && namesNoRepository(target);
+}
+/**
+* Ends every member from `from` on, which a stop kept from being researched. One its metadata alone
+* decides is still decided, since that asks nothing more of the reader; any other is marked with the
+* stop's reason. Returns those members' optional stages that are still due.
+*/
+async function finishStopped$1(input, research, members, reader, from, reason) {
+	const due = [];
+	for (const [offset, part] of research.parts.slice(from).entries()) {
+		const [change] = part.changes;
+		const sides = members.get(from + offset);
+		const isDecided = decidedByMetadata(change, sides);
+		due.push(isDecided ? await researchMember(input, research, part, reader, sides) : []);
+		if (!isDecided && !("basis" in change)) rollback(checkpoint(part), reason);
+	}
+	return due;
 }
 /**
 * The exact tags the upstream stage may probe for one member: its target and comparison base. A
@@ -26180,24 +26210,29 @@ async function enrichChange(input, research, part, reader, prefetched, mark) {
 	requireFit(input, research, part);
 	return due;
 }
+/** Runs one member's required lookups; what fails or doesn't fit goes back to its last saved point. */
+async function researchMember(input, research, part, reader, prefetched) {
+	const marks = [];
+	try {
+		return await enrichChange(input, research, part, reader, prefetched, (p) => marks.push(p));
+	} catch (error) {
+		dropToFit(input, research, marks, upstreamFailureReason(error));
+		return [];
+	}
+}
 /**
 * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
-* stops. Returns each member's optional stages that are still due; a member not reached has none.
+* stops. Returns each member's optional stages that are still due.
 */
 async function requiredPass(input, research, members, reader) {
 	const { output, parts } = research;
-	const due = parts.map(() => []);
+	const due = [];
 	for (const [index, part] of parts.entries()) {
-		const marks = [];
-		try {
-			due[index] = await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
-		} catch (error) {
-			dropToFit(input, research, marks, upstreamFailureReason(error));
-		}
+		due.push(await researchMember(input, research, part, reader, members.get(index)));
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
-			markUnresearched(research, index + 1, stopped);
+			due.push(...await finishStopped$1(input, research, members, reader, index + 1, stopped));
 			const changes = parts.map((p) => p.changes[0]);
 			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
 			break;
@@ -26314,13 +26349,14 @@ async function enrichUpstream(value, dependencies) {
 		const { reader, pypiReader } = dependencies;
 		const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
 		const research = openResearch(output);
-		if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
+		let due;
+		if (stop) due = await stopAfterPrefetch(input, research, members, reader, stop);
 		else {
 			await tagPrepass(output.changes, members, reader);
-			const due = await requiredPass(input, research, members, reader);
+			due = await requiredPass(input, research, members, reader);
 			if (!output.stopped) await optionalPass(input, research, due, reader);
-			if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		}
+		if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		return freeze$3(assemble$2(research));
 	} catch (error) {
 		return {

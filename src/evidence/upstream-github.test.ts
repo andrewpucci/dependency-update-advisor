@@ -1640,6 +1640,8 @@ describe('package tag candidates', () => {
     ['owner/repo inside url', { type: 'git', url: 'fixture/orbit' }],
     ['github:owner/repo', 'github:fixture/orbit'],
     ['github:owner/repo inside url', { url: 'github:Fixture/Orbit' }],
+    ['owner/repo with a branch', 'fixture/orbit#main'],
+    ['github:owner/repo with a tag range', 'github:fixture/orbit#semver:^2'],
   ])('npm short form %s names a GitHub repository', (_name, repository) => {
     const { reader } = setup();
     expect(packageTagCandidates({ ...target, metadata: { repository } }, reader)).toEqual([
@@ -1667,6 +1669,12 @@ describe('package tag candidates', () => {
     ['git@', 'git@github.com:fixture/orbit.git'],
     ['a branch', 'git+https://github.com/fixture/orbit.git#main'],
     ['a branch after a Git link', 'git@github.com:Fixture/Orbit.git#feat/x'],
+    ['git+https:// with the user git', 'git+https://git@github.com/fixture/orbit.git'],
+    ['https:// with the user git', 'https://git@github.com/fixture/orbit'],
+    ['git+ssh:// with a colon', 'git+ssh://git@github.com:fixture/orbit.git'],
+    ['ssh:// with a colon', 'ssh://git@github.com:fixture/orbit'],
+    ['http://', 'http://github.com/fixture/orbit'],
+    ['git+http://', 'git+http://github.com/fixture/orbit.git'],
   ])('npm link form %s reads what the plain link does', async (_name, link) => {
     const read = async (repository: unknown) => {
       const { calls, reader } = setup();
@@ -1696,6 +1704,19 @@ describe('package tag candidates', () => {
     'git+ssh://root@github.com/fixture/orbit',
     'root@github.com:fixture/orbit',
     'ssh://git@github.com:22/fixture/orbit',
+    'ssh://git@github.com:22/orbit',
+    'git+https://git:secret@github.com/fixture/orbit',
+    'git+https://root@github.com/fixture/orbit',
+    'https://git@github.com:443/fixture/orbit',
+    'https://git@github.com:fixture/orbit',
+    'https://git@github.com@example.com/fixture/orbit',
+    'http://git@github.com/fixture/orbit',
+    'http://github.com:80/fixture/orbit',
+    'http://github.com.example/fixture/orbit',
+    'http://github.com/evil/../fixture/orbit',
+    'git+ssh://git@github.com:evil/../fixture/orbit',
+    'fixture/..#main',
+    '#fixture/orbit',
     'git://github.com:9418/fixture/orbit',
     'git://user@github.com/fixture/orbit',
     'git://github.com/fixture/orbit?ref=main',
@@ -1784,7 +1805,6 @@ describe('package tag candidates', () => {
     'fixture/..',
     '../fixture/orbit',
     './fixture',
-    'fixture/orbit#main',
     'fixture/orbit?x=1',
     'user@fixture/orbit',
     ' fixture/orbit',

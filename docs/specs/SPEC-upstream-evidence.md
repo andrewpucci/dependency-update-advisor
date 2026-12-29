@@ -147,7 +147,7 @@ only documented GitHub repository URL forms into owner/repository identifiers;
 do not fetch their original URL. In npm's `repository` field, as a string or as
 its `url`, also accept the short forms `owner/repo` and `github:owner/repo`,
 which npm documents for the string and publishers also put in `url` (`tinybench`
-6.2.6, read 2026-12-26), and the Git links in rule 1 of the
+6.2.6, read 2026-12-26), and the links in rule 1 of the
 [Repository Links Amendment](#repository-links-amendment). See [npm's
 `repository` field][npm-repository]. They go through the same checks as a full
 URL. The user approved this on 2026-12-26, in
@@ -1902,7 +1902,9 @@ although GitHub would have answered. Rerunning doesn't help.
 4. **A stop in the required pass.** Changes keep the evidence they would keep
    today, less any optional context. No optional lookup starts for any change.
    Whether every change was decided is worked out as today. A stop while
-   registry metadata is read ahead is handled as today.
+   registry metadata is read ahead is handled as today. Amended: after either
+   stop, a change its metadata alone decides is still decided ([Repository Links
+   Amendment](#repository-links-amendment), rule 5).
 5. **A stop in the optional pass.** Every change keeps what its required lookups
    found: evidence, disposition, version, and identity proofs. The stop is
    reported as one that came after every change was decided, so it doesn't block
@@ -2309,10 +2311,13 @@ needed.
    also name a GitHub repository, with or without `.git`:
 
    - `git://github.com/OWNER/REPO`
-   - `ssh://git@github.com/OWNER/REPO` and `git+ssh://git@github.com/OWNER/REPO`
+   - `ssh://git@github.com/OWNER/REPO` and `git+ssh://git@github.com/OWNER/REPO`,
+     also with `:` before the owner, unless digits follow it: those are a port
    - `git@github.com:OWNER/REPO`
-   - Any accepted URL followed by `#` and a branch, tag, or commit, which is
-     ignored.
+   - `https://git@github.com/OWNER/REPO` and `http://github.com/OWNER/REPO`, each
+     also with `git+` in front. Nothing is read over `http`.
+   - Any accepted form, including npm's short ones, followed by `#` and a branch,
+     tag, or commit, which is ignored.
 
    npm's `directory` may start with `./` and end with `/`; both are dropped
    before today's path check. Only the owner, repository, and folder are taken
@@ -2347,7 +2352,15 @@ needed.
    neither blocks success nor limits the verdict, and the comment asks nobody to
    read notes for it. Its vulnerability, malware, and policy-signal checks are
    unchanged, and so is an Actions removal.
-5. **Limits.** No default changes. The upstream share still counts removals until
+5. **After a stop.** When the reader stops, a change its registry metadata alone
+   decides is still decided, if all of that metadata was read: a removal, and a
+   package whose metadata names no repository to read. It sends no request, and
+   keeps the identity proofs its vulnerability and malware checks need. Every
+   other change the stop kept from being researched stays undecided, so the stop
+   still blocks success. This changes rule 4 of [Required Lookups
+   First](#required-lookups-first-amendment). The maintainer asked for this and
+   for the last link forms in rule 1 on 2026-12-29, after the first review.
+6. **Limits.** No default changes. The upstream share still counts removals until
    demand is measured again.
 
 ### Repository links: what approving this accepts
@@ -2383,6 +2396,10 @@ needed.
   vulnerability and malware results deep-equal to today's, and add no gap.
   Skipping the metadata read loses the identity those checks need, and fails.
 - A removal whose metadata can't be read is `failed`.
+- After a stop at an earlier package, or while other metadata was being read, a
+  removal and an `unsourced` package end as they do without the stop, apart from
+  the optional stages it prevented, and no request is added. One whose metadata
+  wasn't all read stays undecided.
 - Reviews with no removal and no newly accepted link are deep-equal to today's.
 - The live review above, measured again with its shares raised, has no `failed`
   upstream lookup. Its request count then sets that repository's limit.

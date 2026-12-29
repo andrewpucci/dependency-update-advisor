@@ -1111,3 +1111,93 @@ describe('a package whose registry entry names no repository this review can rea
     },
   );
 });
+
+describe('a package its registry metadata alone decides', () => {
+  const unread = (name: string, over: Partial<PassMember> = {}): PassMember => ({
+    ...noted(name),
+    link: 'https://gitlab.com/fixture/x',
+    ...over,
+  });
+  const settled: PassMember[] = [
+    { ...noted('gone'), kind: 'removal' },
+    { ...noted('gone-uv', 'uv'), kind: 'removal' },
+    unread('elsewhere'),
+    unread('elsewhere-uv', { ecosystem: 'uv' }),
+    unread('unlinked', { link: null, kind: 'addition' }),
+  ];
+  const members = [wanting('first'), ...settled, wanting('last')];
+  /** What a run found for the package, but for the optional stages a stop prevents. */
+  const found = (run: Review, name: string) => ({
+    ...run.of(name),
+    attempts: run
+      .attempts(name)
+      .filter((a) => !['range', 'changelog'].includes(a.stage) && !a.target.startsWith('Metadata')),
+  });
+  const expectSettled = (run: Review, normal: Review) => {
+    for (const { name, kind } of settled) {
+      const expected = kind === 'removal' ? 'unneeded' : 'unsourced';
+      expect(run.upstream(name).disposition, name).toBe(expected);
+      expect(found(run, name), name).toEqual(found(normal, name));
+      expect(run.of(name).identities.length, name).toBeGreaterThan(0);
+    }
+  };
+
+  test('is decided after a stop at an earlier package, with no more requests', async () => {
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => url.includes('/first/compare/'));
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.calls).toEqual(normal.calls.slice(0, maxRequests));
+    expectSettled(run, normal);
+    // The stop still blocks success: a package that needed GitHub was never reached.
+    expect(run.upstream('last')).not.toHaveProperty('disposition');
+    expect(run.upstream('last').reasons).toContain('budget');
+    expect(run.result).not.toHaveProperty('everyChangeDecided');
+    // The optional stage it was still due says what prevented it.
+    expect(run.attempts('elsewhere').at(-1)).toMatchObject({
+      stage: 'changelog',
+      outcome: 'skipped',
+      reasons: ['budget'],
+    });
+  });
+
+  test('is decided after a timeout too', async () => {
+    let time = 0;
+    const normal = await reviewPasses(members, { limits: many });
+    const run = await reviewPasses(members, {
+      limits: { ...many, totalTimeoutMs: 1000 },
+      now: () => time,
+      answer: (url) => {
+        if (url.pathname.startsWith('/repos/fixture/first/compare/')) time = 2000;
+        return undefined;
+      },
+    });
+    expect(run.result.stopped).toBe('timeout');
+    expectSettled(run, normal);
+  });
+
+  const beforeRead = async (list: PassMember[], path: RegExp) => {
+    const normal = await reviewPasses(list, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => path.test(url));
+    expect(maxRequests).toBeGreaterThan(0);
+    const run = await reviewPasses(list, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+    return { run, normal };
+  };
+
+  test('is decided after a stop while metadata was still being read', async () => {
+    const { run, normal } = await beforeRead(members, /\/last\/1\.0\.0/u);
+    expectSettled(run, normal);
+    for (const name of ['first', 'last'])
+      expect(run.upstream(name)).not.toHaveProperty('disposition');
+    expect(run.of('first').identities).toHaveLength(2);
+  });
+
+  test('stays undecided when the stop came before all its metadata', async () => {
+    const list = [wanting('first'), unread('elsewhere'), settled[0]];
+    const { run } = await beforeRead(list, /\/elsewhere\/2\.0\.0/u);
+    for (const name of ['elsewhere', 'gone'])
+      expect(run.upstream(name)).not.toHaveProperty('disposition');
+  });
+});

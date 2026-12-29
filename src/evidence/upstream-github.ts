@@ -124,15 +124,18 @@ export async function publicRepository(repository: string, reader: UpstreamReade
 class UnsourcedFailure extends UpstreamFailure {}
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
 const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
-/** The start of npm's Git links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. */
-const GIT_LINK =
-  /^(?:git:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:)/iu;
+/**
+ * The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
+ * SSH link may have `:` there too, but digits after it are a port.
+ */
+const NPM_LINK =
+  /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/iu;
 /** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
 function npmRepositoryUrl(value: unknown) {
   if (typeof value !== 'string') return value;
-  const short = SHORT_REPOSITORY.exec(value);
-  if (short) return 'https://github.com/' + short[1];
-  return value.replace(GIT_LINK, 'https://github.com/').replace(/#.*$/su, '');
+  const link = value.replace(/#.*$/su, '');
+  const short = SHORT_REPOSITORY.exec(link);
+  return short ? 'https://github.com/' + short[1] : link.replace(NPM_LINK, 'https://github.com/');
 }
 /** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
 const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
@@ -179,6 +182,16 @@ export function repositoryCandidate(
       : directory;
   if (folder !== '' && !isEvidencePath(folder)) throw new UnsourcedFailure('unsupported');
   return { repository, directory: String(folder) };
+}
+/** Whether the metadata alone says that no repository can be read, so nothing is asked of GitHub. */
+export function namesNoRepository(metadata: Readonly<Record<string, unknown>>): boolean {
+  try {
+    repositoryCandidate(metadata);
+    return false;
+  } catch (error) {
+    if (error instanceof UpstreamFailure) return error instanceof UnsourcedFailure;
+    throw error;
+  }
 }
 /** GitHub repository names are case-insensitive; tag names are compared exactly. */
 function existenceKey(repository: string, tag: string) {
