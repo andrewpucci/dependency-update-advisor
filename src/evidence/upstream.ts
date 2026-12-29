@@ -793,7 +793,7 @@ async function packageResearch(
   }
   const base = lookups.get('base');
   let compared: UpstreamResearch | undefined;
-  if (change.from && change.to && base?.data) {
+  if (change.from && base?.data) {
     compared = await collectPackageComparison(
       {
         ecosystem: change.ecosystem,
@@ -839,7 +839,7 @@ async function packageResearch(
     attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
     metadataFallback(part, current, lookup.url);
   });
-  if (!change.from || !change.to || !base?.data) {
+  if (!change.from || !base?.data) {
     skippedStages(
       output,
       change,

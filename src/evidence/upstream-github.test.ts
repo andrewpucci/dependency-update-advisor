@@ -1706,6 +1706,17 @@ describe('package tag candidates', () => {
     'git@github.com:/fixture/orbit',
     'git@github.com:fixture/..',
     'git://github.com/../fixture',
+    'git://github.com/evil/../fixture/orbit',
+    'git@github.com:evil/../fixture/orbit',
+    'https://github.com/evil/../fixture/orbit',
+    'https://github.com/evil/%2e%2e/fixture/orbit',
+    'https://github.com/evil\\..\\fixture/orbit',
+    'https://github.com/fixture/..git',
+    'https://github.com/fixture/.git',
+    'https://github.com:443/fixture/orbit',
+    'https://@github.com/fixture/orbit',
+    'https://github.com/fixture/orbit?',
+    'https://github.com/fixture/or\nbit',
     'https://github.com#@github.com/fixture/orbit',
     'https://user@github.com/fixture/orbit#main',
   ])('%j names no repository', (url) => {
@@ -1727,13 +1738,25 @@ describe('package tag candidates', () => {
       expect(calls.length).toBeGreaterThan(0);
     },
   );
-  test.each(['../orbit', './../orbit', 'packages/../orbit', '/packages/orbit', '/', '//', null, 7])(
-    'the folder %j is refused',
-    (directory) => {
-      const repository = { url: 'https://github.com/fixture/orbit', directory };
-      expect(candidates({ repository })).toEqual([]);
-    },
-  );
+  test.each([
+    '../orbit',
+    './../orbit',
+    '././packages/orbit',
+    'packages/../orbit',
+    '/packages/orbit',
+    '/',
+    '//',
+    null,
+    7,
+  ])('the folder %j is refused, which is an answer', async (directory) => {
+    const repository = { url: 'https://github.com/fixture/orbit', directory };
+    expect(candidates({ repository })).toEqual([]);
+    const { calls, reader } = setup();
+    const result = await collectTargetRelease({ ...target, metadata: { repository } }, reader);
+    reader.close();
+    expect(result.unsourced).toBe(true);
+    expect(calls).toEqual([]);
+  });
 
   test('one unreadable link is an answer, but not beside a different link', async () => {
     const unsourced = async (repository: unknown, Source?: string) => {

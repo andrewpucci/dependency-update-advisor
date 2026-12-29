@@ -876,8 +876,8 @@ function mergeLead({ evidence, summary }: Review, action: string): string {
 
 /**
  * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
- * the words after "this review". A removal's lookup reads its old version, so none of these says
- * which version was checked.
+ * the words after "this review". A removed Action's lookup reads its old version, so none of these
+ * says which version was checked.
  */
 const ANSWERED_ACTIONS: Record<AnsweredCase, (named: number, rest: number) => string> = {
   clipped: (named, rest) =>

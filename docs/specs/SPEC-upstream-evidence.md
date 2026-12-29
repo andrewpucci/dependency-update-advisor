@@ -1361,20 +1361,20 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    verdict still limits the recommendation; by default that is
    `merge_with_followups`. No release text is attributed to an `unlinked`
    package.
-7. A review whose only gaps are `clipped`, `limited`, `unlinked`, and `none` can
-   publish `success`. Its comment must not say plain "Complete": it says the
-   lookups finished, how many packages have no reviewed notes, and how many had
-   notes kept or read only in part (`clipped` and `limited`). A package with
-   versions in both groups counts once, as having no reviewed notes. If another
-   of its versions is `reviewed`, the comment says instead that the package has
-   a version with no reviewed notes. Each such package says which case applies,
-   and its next action is to read the project's own notes, not to rerun CI. For
-   `none` it says: "This review matched no release notes to the version it
-   checked, under the tag names it tries. The project may still have some."
-   (reworded by the maintainer, 2026-12-28, because a removal's lookup checks
-   the old version, and again on 2026-12-29 by the [Other Tag Notes
-   Amendment](#other-tag-notes-amendment)). A version in between can still have
-   notes the review read. It never says the project published no notes.
+7. A review whose only gaps are `clipped`, `limited`, `unlinked`, `none`, and
+   `unsourced` can publish `success`. Its comment must not say plain "Complete":
+   it says the lookups finished, how many packages have no reviewed notes, and
+   how many had notes kept or read only in part (`clipped` and `limited`). A
+   package with versions in both groups counts once, as having no reviewed
+   notes. If another of its versions is `reviewed`, the comment says instead
+   that the package has a version with no reviewed notes. Each such package says
+   which case applies, and its next action is to read the project's own notes,
+   not to rerun CI. For `none` it says: "This review matched no release notes to
+   the version it checked, under the tag names it tries. The project may still
+   have some." (reworded by the maintainer, 2026-12-28, because a removal's
+   lookup checks the old version, and again on 2026-12-29 by the [Other Tag
+   Notes Amendment](#other-tag-notes-amendment)). A version in between can still
+   have notes the review read. It never says the project published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
@@ -1493,7 +1493,7 @@ repository this review can read. These still do:
 - A downgrade whose comparison is empty ends by the target's own outcome.
 - Each `limited` cause in rule 4 has a fixture, and each differs from one where
   a page or a commit message is missing, which is `failed`.
-- An addition, a removal, an unchanged version, a changed repository, an
+- An addition, an unchanged version, a changed repository, an
   old version with no usable repository, and an old version without a tag each
   end by the target's own outcome.
 - A comparison with both a `limited` cause and a moved tag is `failed`.
@@ -1874,7 +1874,9 @@ although GitHub would have answered. Rerunning doesn't help.
    | Action update       | The proposed ref, its version, and its notes. Without usable notes, if the two can be compared, also the old ref and then the comparison | The old ref if not yet read, the old version |
    | Action, one side    | That side's ref, version, and notes                                                                                                      | None                                         |
 
-   A removal's one side is the version being removed.
+   A removed Action's one side is the version being removed. An npm or uv removal
+   needs neither lookup ([Repository Links
+   Amendment](#repository-links-amendment), rule 4).
 
 2. **No optional lookup starts until the last required one has ended.** This
    covers every limit the changes share, not only requests: pages, bytes, JSON

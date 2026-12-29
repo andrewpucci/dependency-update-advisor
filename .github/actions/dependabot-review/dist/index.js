@@ -21748,13 +21748,13 @@ function npmRepositoryUrl(value) {
 	if (short) return "https://github.com/" + short[1];
 	return value.replace(GIT_LINK, "https://github.com/").replace(/#.*$/su, "");
 }
+/** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
 /** The lowercase `owner/repo` a web URL names on GitHub. */
 function githubPath(link) {
-	const value = link.replace(/^git\+https:/u, "https:");
-	requireUpstream(URL.canParse(value), "malformed");
-	const url = new URL(value);
-	requireUpstream(url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash && /^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname), "unsupported");
-	return url.pathname.replace(/^\/|\/$/gu, "").replace(/\.git$/u, "").toLowerCase();
+	const path = WEB_LINK.exec(link)?.[1].replace(/\.git$/u, "").toLowerCase();
+	requireUpstream(path && !/\/\.{0,2}$/u.test(path), "unsupported");
+	return path;
 }
 /**
 * The one repository the links name. A single link that can't be read is an answer; one beside
@@ -25808,7 +25808,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 	}
 	const base = lookups.get("base");
 	let compared;
-	if (change.from && change.to && base?.data) {
+	if (change.from && base?.data) {
 		compared = await collectPackageComparison({
 			ecosystem: change.ecosystem,
 			name: change.from.name,
@@ -25844,7 +25844,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
 		metadataFallback(part, current, lookup.url);
 	});
-	if (!change.from || !change.to || !base?.data) {
+	if (!change.from || !base?.data) {
 		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
 		return [...first, changelog];
 	}
@@ -32220,8 +32220,8 @@ function mergeLead({ evidence, summary }, action) {
 }
 /**
 * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
-* the words after "this review". A removal's lookup reads its old version, so none of these says
-* which version was checked.
+* the words after "this review". A removed Action's lookup reads its old version, so none of these
+* says which version was checked.
 */
 const ANSWERED_ACTIONS = {
 	clipped: (named, rest) => `kept only a shortened excerpt of the notes or comparison ${forEach(named, rest)}`,

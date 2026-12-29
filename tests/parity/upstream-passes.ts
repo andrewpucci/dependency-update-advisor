@@ -43,7 +43,7 @@ export type PassOptions = {
   /** Whether the reader can ask about many tags in one request, as in a review with a token. */
   batched?: boolean;
   /** Answers a request in place of the registry or GitHub. */
-  answer?: (url: URL) => Response | undefined;
+  answer?: (url: URL) => Response | Promise<Response> | undefined;
 };
 export const passSha = (name: string, version: string) =>
   createHash('sha1').update(`${name}@${version}`).digest('hex');

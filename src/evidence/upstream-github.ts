@@ -134,24 +134,15 @@ function npmRepositoryUrl(value: unknown) {
   if (short) return 'https://github.com/' + short[1];
   return value.replace(GIT_LINK, 'https://github.com/').replace(/#.*$/su, '');
 }
+/** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
 /** The lowercase `owner/repo` a web URL names on GitHub. */
 function githubPath(link: string): string {
-  const value = link.replace(/^git\+https:/u, 'https:');
-  requireUpstream(URL.canParse(value), 'malformed');
-  const url = new URL(value);
-  requireUpstream(
-    url.origin === 'https://github.com' &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      /^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname),
-    'unsupported',
-  );
-  return url.pathname
-    .replace(/^\/|\/$/gu, '')
+  const path = WEB_LINK.exec(link)?.[1]
     .replace(/\.git$/u, '')
     .toLowerCase();
+  requireUpstream(path && !/\/\.{0,2}$/u.test(path), 'unsupported');
+  return path;
 }
 /**
  * The one repository the links name. A single link that can't be read is an answer; one beside

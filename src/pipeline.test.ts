@@ -1149,7 +1149,8 @@ test.each([
   expect(JSON.stringify(result)).not.toContain(sentinel);
 });
 
-type Answer = (url: URL) => Response;
+/** Given what the fixture itself would answer. */
+type Answer = (url: URL, usual: () => Promise<Response>) => Response | Promise<Response>;
 const respond =
   (status: number, body: unknown = {}): Answer =>
   () =>
@@ -1165,7 +1166,7 @@ async function reviewWith(answers: Readonly<Record<string, Answer>>) {
       const path = decodeURIComponent(url.pathname).replace('/repos/fixture/npm-orbit/', '');
       if (!(path in answers)) return input.publicFetch(value, init);
       served.add(path);
-      return answers[path](url);
+      return answers[path](url, () => Promise.resolve(input.publicFetch(value, init)));
     },
   });
   // Every replaced answer was really asked for.
@@ -1181,6 +1182,13 @@ async function reviewWith(answers: Readonly<Record<string, Answer>>) {
     gap: line('- `orbit` (npm): upstream evidence is '),
   };
 }
+const REGISTRY = '/orbit/2.0.0';
+const REPOSITORY = '/repos/fixture/npm-orbit';
+/** The registry's own answer with other fields. */
+const registered =
+  (fields: object): Answer =>
+  async (_url, usual) =>
+    Response.json({ ...(await (await usual()).json()), ...fields });
 const TAG = 'git/ref/tags/v2.0.0';
 const RELEASE = 'releases/tags/v2.0.0';
 const MANIFEST = 'contents/package.json';
@@ -1263,10 +1271,20 @@ test.each<[string, Record<string, Answer>, string, string]>([
   ],
   [
     'unsourced',
-    { '/repos/fixture/npm-orbit': respond(301) },
+    { [REPOSITORY]: respond(301) },
     '1 package has no reviewed notes.',
     'found no GitHub repository it can read for it.',
   ],
+  ...[
+    undefined,
+    'https://gitlab.com/fixture/npm-orbit',
+    'https://github.com/fixture/npm-orbit/tree/main',
+  ].map((repository): [string, Record<string, Answer>, string, string] => [
+    `unsourced (${repository ?? 'no link'})`,
+    { [REGISTRY]: registered({ repository }) },
+    '1 package has no reviewed notes.',
+    'found no GitHub repository it can read for it.',
+  ]),
 ])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
   const review = await reviewWith(answers);
   expect(review).toMatchObject({
@@ -1280,6 +1298,22 @@ test.each<[string, Record<string, Answer>, string, string]>([
     `**Next action:** You can merge. Then read the release notes for \`orbit\` (npm): this review ${said} See Non-blocking follow-ups.`,
   );
   expect(review.gap).toMatch(/ Read the project's own notes\.$/u);
+});
+
+test.each<[string, Record<string, Answer>]>([
+  ['is missing', { [REPOSITORY]: respond(404) }],
+  ['is private', { [REPOSITORY]: respond(200, { full_name: 'fixture/npm-orbit', private: true }) }],
+  ['is rate limited', { [REPOSITORY]: respond(429) }],
+  ['is malformed', { [REPOSITORY]: () => new Response('{') }],
+  [
+    'is one of two that are named',
+    { [REGISTRY]: registered({ project_urls: { Source: 'https://github.com/fixture/other' } }) },
+  ],
+])('a review fails when the repository %s', async (_case, answers) => {
+  expect(await reviewWith(answers)).toMatchObject({
+    outcome: 'incomplete-evidence',
+    status: 'failure',
+  });
 });
 
 // A stated limit: this recheck may use the run's own answer (answered release lookups, rule 2).

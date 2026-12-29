@@ -1084,7 +1084,17 @@ describe('a package whose registry entry names no repository this review can rea
 
   test('is still failed when its requests ran out before the repository was read', async () => {
     const run = await reviewPasses([noted('orbit')], { limits: { maxRequests: 2 } });
-    expect(run.upstream('orbit').disposition).not.toBe('unsourced');
+    expect(run.upstream('orbit').disposition ?? 'failed').toBe('failed');
+  });
+
+  test('is still failed when the repository does not answer in time', async () => {
+    const run = await reviewPasses([noted('orbit')], {
+      limits: { ...many, requestTimeoutMs: 5 },
+      answer: (url) =>
+        url.pathname === '/repos/fixture/orbit' ? new Promise<Response>(() => {}) : undefined,
+    });
+    expect(run.upstream('orbit').reasons).toContain('timeout');
+    expect(run.upstream('orbit').disposition).toBe('failed');
   });
 
   test.each(['/git/ref/tags/', '/contents/', '/releases/tags/'])(
