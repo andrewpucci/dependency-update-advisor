@@ -59,8 +59,9 @@ GitHub App token.
    publication exists), re-pinned to the publication commit for the live trial.
    A moving ref is never used.
 3. Secrets are exactly `llm_api_key`, `review_app_client_id`, and
-   `review_app_private_key`, with no `secrets: inherit`. The App is installed on
-   this repository only, with issues, pull requests, and statuses write access.
+   `review_app_private_key`, with no `secrets: inherit`. The App is installed only
+   on this repository and other selected consumers whose approved adoption records
+   name it, with issues, pull requests, and statuses write access.
 4. Branch rules, comment ownership, and the App identity are unrecorded and are
    inventoried from live GitHub state, not assumed. The caller filename is
    `.github/workflows/dependabot-review-caller.yml`; its first no-write pin is
@@ -223,7 +224,8 @@ its limits.
 ## Rollback
 
 The user approved these steps on 2026-12-26. They replace the earlier rollback,
-which was to revert the caller and config commits.
+which was to revert the caller and config commits. The credential cleanup was
+amended on 2026-12-28 because other consumers may share the App.
 
 To stop using the reviewer, merge one PR that deletes these files:
 
@@ -242,8 +244,9 @@ because it covers the Dependabot schedule.
 GitHub starts a `workflow_run` workflow only from the default branch, so no new
 review starts after the merge. Statuses and comments already on PRs stay. They
 block nothing, because `dependabot-review` isn't a required check. The
-maintainer can then remove the three secrets and the App installation; turning
-the reviewer back on needs them again.
+maintainer can then remove the three secrets, revoke this repository's private
+key, and remove this repository from the App installation; turning the reviewer
+back on needs them again. Don't uninstall the App while another consumer uses it.
 
 Two smaller steps are available first:
 
@@ -343,3 +346,5 @@ secret, or trigger change to R1.
 - Resolved 2026-12-26: the maintainer confirmed in GitHub's settings that the App
   is installed on this repository only. It has write access to commit statuses,
   issues, and pull requests, and read access to metadata.
+- Amended 2026-12-28: the maintainer approved sharing this App with other selected
+  consumers, under requirement 4 of [SPEC-repo-adoption.md](SPEC-repo-adoption.md).
