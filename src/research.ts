@@ -397,6 +397,7 @@ async function enrichSignalsStage(
       evaluationTime: input.evaluationTime,
       limits: limitsForStage,
       packetBytes: researchPacketBytes(input.packet),
+      ...(input.npmInventory ? { npmInventory: input.npmInventory } : {}),
     },
     {
       malwareReader: malware,
