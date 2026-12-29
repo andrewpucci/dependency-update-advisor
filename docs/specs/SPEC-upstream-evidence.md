@@ -2261,4 +2261,180 @@ two.
 - Notes that don't fit the packet leave the changes and sources as they were.
 - Tags that don't exist cost one query together, not one request each.
 
+## Repository Links Amendment
+
+**Status: draft for review, 2026-12-29.** Effort tier: L. It changes the packet
+contract, which links are read, and what blocks success. Rule 2 reverses
+decision 4 of the [Answered Release Lookup
+Amendment](#decisions-for-approval), approved on 2026-12-24.
+
+### Repository links: problem
+
+A live review in another repository changed 164 packages. Measured on 2026-12-29
+with every research share raised tenfold, 32 still ended as `failed`, so no
+request limit could have let that review succeed:
+
+| Why                                                       | Packages |
+| --------------------------------------------------------- | -------- |
+| A GitHub link in a form this review refuses               | 27       |
+| A repository that was renamed, so GitHub answers with 301 | 3        |
+| A link to another host                                    | 1        |
+| No link                                                   | 1        |
+
+A rerun gives the same answer for all of them. It isn't only large updates: that
+repository's lockfile has 734 packages, and 79 have a link this review refuses.
+Two of those are direct dependencies, whose every update fails.
+
+Nearly half of the 164 changes were removals. Each looked for the release notes
+of a version that is leaving, and those lookups took requests other packages
+needed.
+
+### Repository links: contract
+
+1. **Link forms.** In npm's `repository` field, as a string or as its `url`, these
+   also name a GitHub repository, with or without `.git`:
+
+   - `git://github.com/OWNER/REPO`
+   - `ssh://git@github.com/OWNER/REPO` and `git+ssh://git@github.com/OWNER/REPO`
+   - `git@github.com:OWNER/REPO`
+   - Any accepted URL followed by `#` and a branch, tag, or commit, which is
+     ignored.
+
+   npm's `directory` may start with `./` and end with `/`; both are dropped
+   before today's path check. Only the owner, repository, and folder are taken
+   from a link. It is never fetched, `git` is the only user name accepted, and a
+   password, port, or query is still refused. Every tag, manifest, and release
+   check is unchanged.
+
+2. **`unsourced`.** This new disposition doesn't block success. It needs the
+   metadata of every side the change has to have been read, and one of these
+   about the target:
+
+   | Case            | What proves it                                                         |
+   | --------------- | ---------------------------------------------------------------------- |
+   | No link         | The metadata has no repository, or none under a label this spec reads. |
+   | Another host    | The link is a valid URL whose host isn't `github.com`.                 |
+   | Unreadable form | The link isn't one of the accepted forms.                              |
+   | Renamed         | GitHub answered 301 for the repository itself.                         |
+
+   These stay `failed`: links that name two different repositories; a repository
+   that GitHub says is missing or private; metadata that wasn't read; and any
+   timeout, rate limit, refused permission, spent budget, or malformed answer.
+   A renamed repository isn't followed.
+
+3. **Still a gap.** An `unsourced` package keeps its `incompleteEvidence` verdict
+   limit, as `none` does. The comment names it and says that npm or PyPI names no
+   public GitHub repository this review can read, so its notes weren't looked
+   for. The next action is to read the project's own notes, not to rerun CI.
+4. **Removals.** An npm or uv removal reads its registry metadata and nothing else
+   upstream. It ends as `unneeded`, another new disposition, once that metadata
+   is read, and as `failed` otherwise. `unneeded` isn't an evidence gap: it
+   neither blocks success nor limits the verdict, and the comment asks nobody to
+   read notes for it. Its vulnerability, malware, and policy-signal checks are
+   unchanged, and so is an Actions removal.
+5. **Limits.** No default changes. The upstream share still counts removals until
+   demand is measured again.
+
+### Repository links: what approving this accepts
+
+- **Success for a package whose source nobody could find.** Decision 4 blocked
+  this because the reader couldn't tell a missing link from a refused one. Rule
+  2 tells them apart from failed reads. A publisher can already avoid `failed`
+  by linking a repository with no tags, which ends as `none`, so blocking a
+  missing link stops an oversight but not an attacker.
+- **`incompleteEvidence: merge` reaches further.** A repository with that setting
+  can get a merge recommendation and `success` for an `unsourced` package.
+- **More PyPI packages can succeed.** A GitHub link under a label this spec
+  doesn't read ends as `unsourced` instead of `failed`.
+- **A removal's notes are never read**, even for a direct dependency.
+- **A link's branch is ignored.** The tag and manifest checks decide which commit
+  the notes describe.
+
+### Repository links: success criteria
+
+- Each form in rule 1 ends as `reviewed` where the plain HTTPS link does, and
+  requests the same URLs. Each fails on the current code.
+- A password, another user name, a port, a query, a look-alike host such as
+  `github.com.example`, an extra path segment, and a `..` in the repository or
+  folder each send no GitHub request.
+- Each `unsourced` case can reach `success`, and its comment names the package
+  and the case's action.
+- A conflict between two repositories, a 404 or private repository, a timeout, a
+  rate limit, a spent budget, and a malformed answer each still end in
+  `failure`. Treating every refused repository as `unsourced` fails this.
+- A 301 for a tag, commit, or release, rather than for the repository, is still
+  `failed`, and no redirect is followed.
+- An npm and a uv removal each send no GitHub upstream request, keep their
+  vulnerability and malware results deep-equal to today's, and add no gap.
+  Skipping the metadata read loses the identity those checks need, and fails.
+- A removal whose metadata can't be read is `failed`.
+- Reviews with no removal and no newly accepted link are deep-equal to today's.
+- The live review above, measured again with its shares raised, has no `failed`
+  upstream lookup. Its request count then sets that repository's limit.
+
+### Repository links: other hosts
+
+Not part of this amendment. Supporting GitLab.com and Codeberg would need its own,
+because it adds a source provider. Read on 2026-12-29 without an account:
+
+| What the review needs       | GitLab.com              | Codeberg                  |
+| --------------------------- | ----------------------- | ------------------------- |
+| Tag resolved to a commit    | Yes                     | Yes                       |
+| Manifest with its Git hash  | Yes                     | Yes                       |
+| Releases                    | Has an endpoint         | Has an endpoint           |
+| Comparison                  | Not tried               | Yes                       |
+| Anonymous limit it reported | Yes, without its window | Yes, for each ten minutes |
+
+What it would have us trust:
+
+- **The host, to report tags and files honestly.** This is what the review trusts
+  GitHub for today. A Git hash shows a file matches the host's answer, not that
+  the host is honest.
+- **The publisher's link, no more than today.** A matching manifest doesn't prove
+  the npm package was built from that repository. Only a verified provenance
+  attestation would, and neither package below has one.
+- **More untrusted text in the model's input.** Notes from another host get the
+  same handling as GitHub's.
+
+What it would require:
+
+- A fixed list of exact hosts. A link must never choose the host, or a package
+  could send the review's requests anywhere. So self-hosted servers stay out.
+- No credentials. The GitHub token must never reach another host.
+- Separate request, byte, and time shares, and a reader for each host's API,
+  redirects, and paging.
+- A decision on whether an outage or rate limit there blocks success. Anonymous
+  limits may be shared with other jobs on the same runner address.
+
+**Recommendation: not yet.** In that lockfile and update, two packages use another
+host. `locate-character` has no GitLab releases and no tag for its latest version.
+`http-link-header` has no Codeberg releases, though its tags could be compared.
+`unsourced` stops both from blocking. Revisit when a direct dependency has notes
+on another host.
+
+### Repository links: decisions for approval
+
+1. **Does a package with no readable GitHub repository stop blocking success?**
+   Recommended: yes (rule 2). This reverses the earlier decision 4.
+2. **Is a renamed repository `unsourced`, or followed?** Recommended: `unsourced`.
+   Following it would read more notes, but needs a redirect rule of its own, since
+   an old name can be taken over by someone else.
+3. **Do removals skip release notes and stop counting as a gap?** Recommended: yes
+   (rule 4).
+4. **Do other hosts wait?** Recommended: yes.
+
+### Repository links: text this changes on approval
+
+- This spec: requirement 2 of [Inputs and Handoff](#inputs-and-handoff), the link
+  forms in [Eligible Sources and Identity](#eligible-sources-and-identity), the
+  removal rule in [Discovery, Ranges, and
+  Fallbacks](#discovery-ranges-and-fallbacks), and rules 1, 3, and 7, the list of
+  packages that still fail, the missing-link success criterion, and decision 4 of
+  the Answered Release Lookup Amendment.
+- [SPEC-review-packet](SPEC-review-packet.md): two more dispositions.
+- [SPEC-decision-units](SPEC-decision-units.md) and
+  [SPEC-advisory-policy](SPEC-advisory-policy.md): `unneeded` isn't a gap.
+- [SPEC-comment-experience](SPEC-comment-experience.md): the wording for
+  `unsourced`.
+
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository
