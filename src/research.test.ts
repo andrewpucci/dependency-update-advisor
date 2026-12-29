@@ -182,6 +182,45 @@ test('feeds upstream proofs to advisory lookup and signals, and returns a revali
   expect(result.signalAttempts.length).toBeGreaterThan(0);
 });
 
+test('reads npm publishing and license metadata for both versions, and reports a changed license', async () => {
+  const { fixture, packet } = await scenario();
+  const licenses: Record<string, string> = { '1.0.0': 'MIT', '2.0.0': 'Apache-2.0' };
+  const result = await runResearch({
+    ...base(fixture, packet),
+    fetch: async (url: string, init: RequestInit) => {
+      const response = await fixture.fetch(url, init);
+      const version = /^https:\/\/registry\.npmjs\.org\/orbit\/([^/]+)$/u.exec(url)?.[1];
+      if (!version) return response;
+      const metadata = (await response.json()) as Record<string, unknown>;
+      return Response.json({ ...metadata, license: licenses[version] });
+    },
+  });
+  expect(result.kind).toBe('ready');
+  if (result.kind !== 'ready') return;
+  expect(result.unavailable).toEqual([]);
+  const member = packet.changes.find(
+    (change) => change.ecosystem === 'npm' && !('basis' in change) && change.to?.name === 'orbit',
+  )!;
+  const license = result.signalAttempts.filter(
+    (attempt) => attempt.memberId === member.id && attempt.category === 'license',
+  );
+  expect(license.map(({ side, outcome }) => [side, outcome])).toEqual([
+    ['base', 'available'],
+    ['head', 'available'],
+  ]);
+  expect(result.packet.findings).toContainEqual(
+    expect.objectContaining({
+      memberId: member.id,
+      kind: 'licenseChange',
+      currentLicense: 'MIT',
+      proposedLicense: 'Apache-2.0',
+    }),
+  );
+  const enriched = result.packet.changes.find((change) => change.id === member.id)!;
+  if ('basis' in enriched) throw new Error('expected a resolved npm change');
+  expect(enriched.evidence.deprecation.status).toBe('available');
+});
+
 test('hands every stage the research byte bound of the collected packet', async () => {
   const { fixture, packet } = await scenario();
   const stages = [
