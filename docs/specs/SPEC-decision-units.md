@@ -293,6 +293,9 @@ gaps, and relaxed policy cannot turn those gaps into execution success. An
 upstream gap whose lookup was answered never blocked it in the first place
 ([Answered Release Lookup
 Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
+A removal whose upstream evidence is `unneeded` has no upstream entry in its
+unit, so it has no such gap ([Repository Links
+Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 4).
 Optional unchecked signals alone do not fail execution. T2/W2 decide and
 publish execution status; T5 returns facts, not write authority or success.
 

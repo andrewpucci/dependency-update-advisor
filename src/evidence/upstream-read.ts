@@ -98,6 +98,8 @@ export type UpstreamLookup = Readonly<{
    * amendment, item 2).
    */
   refusedBy?: ReadLimit;
+  /** Set only when GitHub answered 301: what was asked for has another address, which isn't read. */
+  moved?: true;
 }>;
 /** One exact tag candidate for the batched existence query (S2 Batched Tag Existence Amendment). */
 export type TagCandidate = Readonly<{ repository: string; tag: string }>;
@@ -171,6 +173,8 @@ export class UpstreamFailure extends Error {
     readonly reason: EvidenceReason,
     /** The per-read limit behind a `budget` refusal that did not stop the reader, if one did. */
     readonly limit?: ReadLimit,
+    /** Whether the answer was a 301. */
+    readonly moved = false,
   ) {
     super(reason);
   }
@@ -806,7 +810,8 @@ class Reader {
         const immediate = httpReason(response, Buffer.alloc(0));
         if (response.status !== HTTP_STATUS.ok && immediate !== 'unknown') {
           if (immediate === 'rate_limit') this.limitedBy(url, response);
-          throw new UpstreamFailure(immediate);
+          const moved = response.status === HTTP_STATUS.movedPermanently;
+          throw new UpstreamFailure(immediate, undefined, moved);
         }
         const bytes = response.body ? await this.body(response, aborted, cached) : Buffer.alloc(0);
         if (response.status !== HTTP_STATUS.ok) {
@@ -902,10 +907,11 @@ class Reader {
       error instanceof UpstreamFailure && reason === 'budget' && !this.stopReason()
         ? error.limit
         : undefined;
+    const moved = error instanceof UpstreamFailure && error.moved;
     if (key && !this.failures.has(key) && this.reads > before) {
       try {
         this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-        this.failures.set(key, new UpstreamFailure(reason, refusedBy));
+        this.failures.set(key, new UpstreamFailure(reason, refusedBy, moved));
       } catch {
         reason = 'budget';
         refusedBy = undefined;
@@ -918,6 +924,7 @@ class Reader {
       data: null,
       reasons: [reason],
       ...(refusedBy ? { refusedBy } : {}),
+      ...(moved ? { moved } : {}),
     });
   }
   /**

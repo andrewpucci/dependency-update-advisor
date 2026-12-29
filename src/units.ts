@@ -168,6 +168,8 @@ function projectMembers(
   const changes = memberIds.map((id) => packet.changes.find((c) => c.id === id)!);
   const evidenceLinks = changes.flatMap((c) =>
     Object.keys(c.evidence)
+      // A removed version needs no release evidence, so its absence isn't a gap.
+      .filter((category) => c.evidence[category].disposition !== 'unneeded')
       .sort()
       .map((category) => {
         const entry = c.evidence[category];

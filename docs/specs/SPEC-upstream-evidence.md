@@ -70,12 +70,13 @@ stays active.
    Validate unknown inputs, exact inventory references, and limits before
    network I/O. Invalid, obsolete, and unavailable collector results cannot
    become empty successful research.
-2. Research the proposed side of updates/additions and the base side of
-   removals. Updates may use both sides to establish a comparison. Discover
-   public-package identity proofs and Actions mappings for both existing
-   sides so S1 can check current and proposed versions. A failed base lookup
-   does not erase successful proposed research; it prevents unsupported
-   before/after claims. Never invent a missing side.
+2. Research the proposed side of updates/additions, and only the registry
+   metadata of an npm or uv removal's base side ([Repository Links
+   Amendment](#repository-links-amendment), rule 4). Updates may use both sides
+   to establish a comparison. Discover public-package identity proofs and
+   Actions mappings for both existing sides so S1 can check current and proposed
+   versions. A failed base lookup does not erase successful proposed research;
+   it prevents unsupported before/after claims. Never invent a missing side.
 3. npm declaration records retain their empty research object and receive
    no lookup. Unresolved uv records remain collector gaps. Repeated roots,
    npm aliases and installed paths, uv source/marker/extra variants, and
@@ -146,8 +147,10 @@ only documented GitHub repository URL forms into owner/repository identifiers;
 do not fetch their original URL. In npm's `repository` field, as a string or as
 its `url`, also accept the short forms `owner/repo` and `github:owner/repo`,
 which npm documents for the string and publishers also put in `url` (`tinybench`
-6.2.6, read 2026-12-26). See [npm's `repository` field][npm-repository]. They go
-through the same checks as a full URL. The user approved this on 2026-12-26, in
+6.2.6, read 2026-12-26), and the Git links in rule 1 of the
+[Repository Links Amendment](#repository-links-amendment). See [npm's
+`repository` field][npm-repository]. They go through the same checks as a full
+URL. The user approved this on 2026-12-26, in
 [#618](https://github.com/andrewpucci/dependency-update-advisor/pull/618).
 Reject userinfo, query/fragment credentials, ambiguous source URLs, and
 conflicting repository claims. Monorepo package directories and shared release
@@ -213,7 +216,9 @@ documents pagination and file-list limits; follow bounded pages and retain
 limits rather than treating the first page as exhaustive.
 
 Additions/removals have only one inventory side, so use exact-side releases
-or metadata without constructing a fictitious comparison endpoint. A change
+or metadata without constructing a fictitious comparison endpoint. An npm or uv
+removal needs no release lookup at all ([Repository Links
+Amendment](#repository-links-amendment), rule 4). A change
 of repository/package identity cannot be compared as one continuous release
 stream. Preserve useful independent evidence when a stage fails.
 
@@ -288,8 +293,9 @@ lookup recorded, never from reason codes (the
 [Answered Release Lookup Amendment](#answered-release-lookup-amendment), rules
 1 to 4). It is set once the registry metadata, target release, and comparison
 stages are done, and the in-range and changelog stages leave it alone. A
-disposition of `clipped`, `limited`, `unlinked`, or `none` isn't complete
-upstream coverage, but it doesn't block a successful review.
+disposition of `clipped`, `limited`, `unlinked`, `none`, or `unsourced` isn't
+complete upstream coverage, but it doesn't block a successful review. One of
+`unneeded` isn't a gap.
 
 An Action's old version is looked up after every change's required lookups. If
 it doesn't fit the packet, only it is dropped: the proposed version, the notes,
@@ -1243,7 +1249,12 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    | `limited`   | The comparison was read as far as it can be; see rule 4.                           | No             |
    | `unlinked`  | A tag exists, but the manifest there doesn't prove it is this package and version. | No             |
    | `none`      | No release with notes exists under the tag names this review checks.               | No             |
+   | `unsourced` | The registry names no public GitHub repository this review can read.               | No             |
+   | `unneeded`  | A removal, whose release notes aren't looked for. It isn't a gap at all.           | No             |
    | `failed`    | Anything else, including a resolved npm or uv change with no disposition.          | Yes            |
+
+   The [Repository Links Amendment](#repository-links-amendment) added
+   `unsourced` and `unneeded`, on 2026-12-29.
 
 2. Each tag this review checks for a version gets one outcome. All are kept, so
    a later one can't hide an earlier failure. The first four each need the
@@ -1282,8 +1293,10 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    2026-12-25 and the shortened case on 2026-12-26, after the reviews of
    [#615](https://github.com/andrewpucci/dependency-update-advisor/pull/615).
 
-3. The target is the new version, or the old one for a removal. The first line
-   that applies decides the disposition:
+3. The target is the new version. A removal has none, and `unsourced` comes right
+   after line 3; the [Repository Links
+   Amendment](#repository-links-amendment) gives both rules. The first line that
+   applies decides the disposition:
    1. A target tag has the outcome "notes" and they are kept whole: `reviewed`.
    2. The comparison is complete and kept whole: `reviewed`.
    3. The notes, or a complete comparison, were read but the excerpt is
@@ -1395,17 +1408,12 @@ answered ones. Approving it approves that reading, and these results of it:
   when the excerpt is shortened; see rule 2.
 
 Some packages will still fail on every run, because their lookup is refused
-rather than answered:
+rather than answered. Until the [Repository Links
+Amendment](#repository-links-amendment), so did a package whose metadata names no
+repository this review can read. These still do:
 
-- The new version's metadata names no repository, one that isn't on public
-  GitHub, or one that was renamed.
-- The repository link is written in a form the reader doesn't accept, such as
-  `git://` or `git+ssh:`. npm's short form `owner/repo` was one of these until
-  2026-12-26, when the live trial met it
-  ([#288](https://github.com/andrewpucci/dependency-update-advisor/issues/288)).
-- A PyPI project labels its GitHub link with something other than `Source`,
-  `Source Code`, or `Repository`. This is ordinary: `urllib3` uses `Code` and
-  `attrs` uses `GitHub` (read 2026-12-24).
+- The repository its metadata names is missing or private, or it gives two
+  different links.
 - The package comes from a private registry, git, or a tarball, or its lock
   entry has no integrity value.
 - The registry no longer has the old version. Its 404 is an answer, but it
@@ -1496,7 +1504,8 @@ rather than answered:
 - A packet overflow in the release or comparison stage, and a revert when the
   packet is checked again, each give `failed`.
 - A target whose repository link is missing, or in a form or under a label the
-  reader doesn't accept, gives `failed`.
+  reader doesn't accept, gives `unsourced` ([Repository Links
+  Amendment](#repository-links-amendment), rule 2). It gave `failed` until then.
 - A stop and a packet overflow in the in-range and changelog stages each leave
   the change decided. A stop also leaves every other change decided.
 - The comment and the status agree when a research stage stopped and no unit
@@ -1531,7 +1540,9 @@ already follow them.
    decided?** Recommended: yes (rule 5). Nothing required was lost.
 3. **Does a comparison that is only `limited` pass?** Recommended: yes
    (rule 4), because a rerun can't get more.
-4. **Does a package whose repository can't be used block?** Recommended: yes,
+4. **Does a package whose repository can't be used block?** _Reversed on
+   2026-12-29 by the [Repository Links
+   Amendment](#repository-links-amendment)._ Recommended: yes,
    as `failed`, because the reader can't tell a missing link from a refused
    one. #579 has no such change, but it only updates npm packages. On PyPI the
    unread labels above make this ordinary, so a pull request that updates such
@@ -2263,7 +2274,8 @@ two.
 
 ## Repository Links Amendment
 
-**Status: draft for review, 2026-12-29.** Effort tier: L. It changes the packet
+**Status: approved for execution, 2026-12-29.** Effort tier: L. The maintainer
+approved the draft with all four decisions as recommended. It changes the packet
 contract, which links are read, and what blocks success. Rule 2 reverses
 decision 4 of the [Answered Release Lookup
 Amendment](#decisions-for-approval), approved on 2026-12-24.
@@ -2317,7 +2329,8 @@ needed.
    | Unreadable form | The link isn't one of the accepted forms.                              |
    | Renamed         | GitHub answered 301 for the repository itself.                         |
 
-   These stay `failed`: links that name two different repositories; a repository
+   These stay `failed`: two different links, unless both name the same GitHub
+   repository, because they may name different projects; a repository
    that GitHub says is missing or private; metadata that wasn't read; and any
    timeout, rate limit, refused permission, spent budget, or malformed answer.
    A renamed repository isn't followed.
@@ -2414,6 +2427,9 @@ on another host.
 
 ### Repository links: decisions for approval
 
+The maintainer approved all four as recommended on 2026-12-29. The rules above
+already follow them.
+
 1. **Does a package with no readable GitHub repository stop blocking success?**
    Recommended: yes (rule 2). This reverses the earlier decision 4.
 2. **Is a renamed repository `unsourced`, or followed?** Recommended: `unsourced`.
@@ -2423,7 +2439,7 @@ on another host.
    (rule 4).
 4. **Do other hosts wait?** Recommended: yes.
 
-### Repository links: text this changes on approval
+### Repository links: text this changes
 
 - This spec: requirement 2 of [Inputs and Handoff](#inputs-and-handoff), the link
   forms in [Eligible Sources and Identity](#eligible-sources-and-identity), the
@@ -2434,7 +2450,11 @@ on another host.
 - [SPEC-review-packet](SPEC-review-packet.md): two more dispositions.
 - [SPEC-decision-units](SPEC-decision-units.md) and
   [SPEC-advisory-policy](SPEC-advisory-policy.md): `unneeded` isn't a gap.
-- [SPEC-comment-experience](SPEC-comment-experience.md): the wording for
-  `unsourced`.
+- [SPEC-comment-experience](SPEC-comment-experience.md),
+  [SPEC-evidence-coverage](SPEC-evidence-coverage.md), and
+  [SPEC-decision-brief](SPEC-decision-brief.md): `unsourced` is one more answered
+  case.
+- [SPEC-limit-register](SPEC-limit-register.md): the packet floor carries the
+  longer disposition.
 
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository

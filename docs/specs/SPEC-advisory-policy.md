@@ -344,7 +344,9 @@ may be stricter than its ceiling, never more permissive.
    was answered ([Answered Release Lookup
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
    It still triggers `incompleteEvidence`; only a failed lookup is evidence
-   that policy can't turn into success.
+   that policy can't turn into success. A removal's `unneeded` upstream evidence
+   isn't a gap and triggers nothing ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment)).
 6. Expose policy ceilings, findings, unchecked signals, and unresolved-unit
    information for downstream consumers; do not infer GitHub execution
    success from them. Local contract tests cover this handoff. Provider

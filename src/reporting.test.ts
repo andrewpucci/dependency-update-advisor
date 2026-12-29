@@ -3459,6 +3459,8 @@ const ANSWERED_TEXT = {
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
   none: 'This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.',
+  unsourced:
+    "The registry names no public GitHub repository this review can read, so its release notes weren't looked for.",
 };
 type AnsweredName = keyof typeof ANSWERED_TEXT;
 const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
@@ -3471,19 +3473,19 @@ const upstreamGap = (disposition?: ChangeEvidence['disposition']): ChangeEvidenc
 });
 
 test('says which answered case each package is, and never to rerun CI for one', async () => {
-  // Children 0 to 7 have the same status and reasons: each case twice, then failed and nothing.
+  // Children 0 to 9 have the same status and reasons: each case twice, then failed and nothing.
   const { body, render } = await renderLargeInventory({
     followups: 71,
     evidence: (index, category) => {
       if (category !== 'upstream') return null;
-      if (index < 8) return upstreamGap(ANSWERED_NAMES[index % 4]);
-      return index === 8 ? upstreamGap('failed') : index === 9 ? upstreamGap() : null;
+      if (index < 10) return upstreamGap(ANSWERED_NAMES[index % 5]);
+      return index === 10 ? upstreamGap('failed') : index === 11 ? upstreamGap() : null;
     },
   });
   const upstream = assessedGapsOf(render).filter(
     ({ link }) => link.category === 'upstream' && link.reasons.join() === 'timeout',
   );
-  expect(upstream).toHaveLength(10);
+  expect(upstream).toHaveLength(12);
   const lines = gapLinesOf(body).filter((line) => line.includes('upstream evidence is'));
   const lineOf = (index: number) => {
     const { member, link } = upstream[index];
@@ -3506,7 +3508,7 @@ test('says which answered case each package is, and never to rerun CI for one', 
     );
   }
   // One line per case, and one for the failed lookup and the change with no record.
-  expect(new Set(upstream.map((_, index) => lineOf(index))).size).toBe(5);
+  expect(new Set(upstream.map((_, index) => lineOf(index))).size).toBe(6);
 });
 
 const headerOf = (body: string, start: string) =>
@@ -3543,6 +3545,7 @@ test.each([
   ['none', null, 'a version with no reviewed notes'],
   [null, 'unlinked', 'a version with no reviewed notes'],
   ['clipped', null, 'notes kept or read only in part'],
+  ['clipped', 'unsourced', 'no reviewed notes'],
 ] as const)('two versions of a package, %s and %s, count once as %s', async (first, second, as) => {
   const { render } = await renderLargeInventory();
   const twins = render.coverage.inventory.packet.changes.filter(
@@ -4992,10 +4995,10 @@ test('one visible line names direct packages and counts transitive ones over a f
   const coverage = coverageSectionOf(body);
   expect(coverage).toContain(
     [
-      '- vulnerability, malware, and install script: checked, none found for `carrier` and 5 transitive updates.',
+      '- vulnerability, malware, and install script: checked, none found for `carrier` and 6 transitive updates.',
       '',
       '<details>',
-      '<summary>All 6 updates checked for vulnerability, malware, and install script</summary>',
+      '<summary>All 7 updates checked for vulnerability, malware, and install script</summary>',
       '',
       '- `carrier`',
     ].join('\n'),
@@ -5428,6 +5431,7 @@ test.each([
     'unlinked',
     "couldn't confirm that the matching tags are the right ones for it and for 5 transitive updates",
   ],
+  ['unsourced', 'found no GitHub repository it can read for it and for 5 transitive updates'],
 ] as const)(
   'the next action says what an answered lookup that ends as %s left out',
   async (disposition, said) => {
@@ -6952,7 +6956,7 @@ test('the decision digest at the change cap fits the comment beside the largest 
   expect(next).toMatch(/^\*\*Next action:\*\* \d+ updates: [^`]*Listed in the step summary\.$/u);
   // An answered gap's action, for every update at once, is no longer.
   const { PR_579_SHAPE } = await shapes();
-  for (const disposition of ['clipped', 'limited', 'unlinked', 'none'] as const) {
+  for (const disposition of ['clipped', 'limited', 'unlinked', 'none', 'unsourced'] as const) {
     const answered = await renderLargeInventory({
       ...PR_579_SHAPE,
       members: 3,

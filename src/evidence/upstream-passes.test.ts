@@ -344,26 +344,6 @@ describe('notes under another tag', () => {
     ]);
   });
 
-  test("of a removal are its old version's", async () => {
-    const answer = (url: URL) =>
-      url.pathname.endsWith('/releases/tags/v1.0.0')
-        ? Response.json({
-            id: 9,
-            tag_name: 'v1.0.0',
-            draft: false,
-            published_at: '2026-10-01T00:00:00Z',
-            name: 'v1.0.0',
-            body: 'Old notes.',
-            html_url: 'https://github.com/fixture/plain/releases/tag/v1.0.0',
-          })
-        : undefined;
-    const member: PassMember = { ...noted('plain'), folder: 'packages/plain', kind: 'removal' };
-    const run = await reviewPasses([member], { limits: many, answer });
-    expect(run.upstream('plain').disposition).toBe('reviewed');
-    const [release] = run.of('plain').sources.filter((s) => s.kind === 'release');
-    expect(release.provenance).toMatchObject({ subjects: [{ side: 'base', value: '1.0.0' }] });
-  });
-
   test('that are too long are clipped, and later context is still read', async () => {
     const long = { ...elsewhere['under a plain tag, with its folder listed'], changelog: '# C' };
     const run = await reviewPasses([{ ...long, notes: 'x'.repeat(20_000) }], { limits: many });
@@ -995,4 +975,129 @@ test('with enough budget a mixed review keeps the order of every list and its re
     'ready/git/ref/tags/v2.0.0',
     'ready/releases/tags/v2.0.0',
   ]);
+});
+
+describe('a removed package', () => {
+  const removed = (name: string, over: Partial<PassMember> = {}): PassMember => ({
+    ...noted(name),
+    kind: 'removal',
+    ...over,
+  });
+
+  test.each(['npm', 'uv'] as const)(
+    'from %s reads its metadata and no repository',
+    async (kind) => {
+      const run = await reviewPasses([removed('gone', { ecosystem: kind }), noted('kept')], {
+        limits: many,
+        batched: true,
+      });
+      expect(run.upstream('gone')).toMatchObject({ status: 'partial', disposition: 'unneeded' });
+      expect(run.calls.filter((url) => url.includes('/fixture/gone'))).toEqual([]);
+      expect(run.queries.join()).not.toContain('gone');
+      // The vulnerability and malware checks need this proof.
+      expect(run.of('gone').identities).toMatchObject([{ side: 'base', version: '1.0.0' }]);
+      expect(run.attempts('gone').map((a) => [a.stage, a.outcome])).toEqual([
+        ['metadata', 'available'],
+        ['release', 'skipped'],
+        ['compare', 'skipped'],
+        ['range', 'skipped'],
+        ['changelog', 'skipped'],
+      ]);
+      const alone = await reviewPasses([noted('kept')], { limits: many, batched: true });
+      expect(run.of('kept')).toEqual(alone.of('kept'));
+    },
+  );
+
+  test('whose metadata cannot be read is failed', async () => {
+    const run = await reviewPasses([removed('gone', { unregistered: true })], { limits: many });
+    expect(run.upstream('gone').disposition).toBe('failed');
+  });
+
+  test('needs no repository link', async () => {
+    const run = await reviewPasses([removed('gone', { link: null })], { limits: many });
+    expect(run.upstream('gone').disposition).toBe('unneeded');
+  });
+});
+
+describe('a package whose registry entry names no repository this review can read', () => {
+  const linked = (link: PassMember['link']): PassMember => ({ ...noted('orbit'), link });
+
+  test.each<[string, PassMember['link']]>([
+    ['no link', null],
+    ['a link to GitLab', 'https://gitlab.com/fixture/orbit'],
+    ['a link to Codeberg', 'git+https://codeberg.org/fixture/orbit.git'],
+    [
+      'a link in a form that is not accepted',
+      'https://github.com/fixture/orbit/tree/main/packages',
+    ],
+    ['text that is not a link', 'orbit'],
+  ])('is unsourced with %s, and asks GitHub nothing', async (_, link) => {
+    for (const ecosystem of ['npm', 'uv'] as const) {
+      const run = await reviewPasses([{ ...linked(link), ecosystem }], { limits: many });
+      expect(run.upstream('orbit'), ecosystem).toMatchObject({
+        status: 'partial',
+        disposition: 'unsourced',
+      });
+      expect(run.calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+      expect(run.of('orbit').identities.length).toBeGreaterThan(0);
+    }
+  });
+
+  const repository = (response: () => Response) => (url: URL) =>
+    url.pathname === '/repos/fixture/orbit' ? response() : undefined;
+  test('is unsourced when GitHub says the repository was renamed, which is not followed', async () => {
+    const location = 'https://api.github.com/repositories/7';
+    const run = await reviewPasses([noted('orbit')], {
+      limits: many,
+      answer: repository(() => Response.json({}, { status: 301, headers: { location } })),
+    });
+    expect(run.upstream('orbit').disposition).toBe('unsourced');
+    expect(run.calls).not.toContain(location);
+  });
+
+  test('is unsourced for every package of one renamed repository, which is asked for once', async () => {
+    const run = await reviewPasses(
+      ['one', 'two'].map((name) => ({ ...noted(name), repository: 'orbit' })),
+      { limits: many, answer: repository(() => Response.json({}, { status: 301 })) },
+    );
+    expect(run.upstream('one').disposition).toBe('unsourced');
+    expect(run.upstream('two').disposition).toBe('unsourced');
+    expect(run.calls.filter((url) => url.includes('/repos/fixture/orbit'))).toHaveLength(1);
+  });
+
+  test.each<[string, () => Response]>([
+    ['is missing', () => Response.json({}, { status: 404 })],
+    ['redirects for now', () => Response.json({}, { status: 302 })],
+    ['is private', () => Response.json({ private: true, full_name: 'fixture/orbit' })],
+    ['answers with another name', () => Response.json({ private: false, full_name: 'fixture/x' })],
+    ['is refused', () => Response.json({}, { status: 403 })],
+    ['is rate limited', () => Response.json({}, { status: 429 })],
+    ['fails', () => Response.json({}, { status: 500 })],
+    ['is malformed', () => new Response('{', { headers: { 'content-type': 'application/json' } })],
+  ])('is still failed when the repository %s', async (_, response) => {
+    const run = await reviewPasses([noted('orbit')], {
+      limits: many,
+      answer: repository(response),
+    });
+    expect(run.upstream('orbit').disposition).toBe('failed');
+  });
+
+  test('is still failed when its requests ran out before the repository was read', async () => {
+    const run = await reviewPasses([noted('orbit')], { limits: { maxRequests: 2 } });
+    expect(run.upstream('orbit').disposition).not.toBe('unsourced');
+  });
+
+  test.each(['/git/ref/tags/', '/contents/', '/releases/tags/'])(
+    'is still failed when a 301 answers %s and not the repository',
+    async (part) => {
+      const run = await reviewPasses([noted('orbit')], {
+        limits: many,
+        answer: (url) =>
+          url.pathname.includes('/fixture/orbit' + part)
+            ? Response.json({}, { status: 301 })
+            : undefined,
+      });
+      expect(run.upstream('orbit').disposition).toBe('failed');
+    },
+  );
 });

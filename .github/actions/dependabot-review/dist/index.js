@@ -65,6 +65,7 @@ const HTTP_STATUS = Object.freeze({
 	created: 201,
 	successMax: 299,
 	redirectMin: 300,
+	movedPermanently: 301,
 	clientErrorMin: 400,
 	unauthorized: 401,
 	forbidden: 403,
@@ -810,7 +811,7 @@ function floorParts(changes, caps, shape) {
 		status: "unavailable",
 		reasons: [...FLOOR_EVIDENCE_REASONS],
 		sourceIds: [],
-		...key === "upstream" && shape !== "actions" ? { disposition: "unlinked" } : {}
+		...key === "upstream" && shape !== "actions" ? { disposition: "unsourced" } : {}
 	}]));
 	const registry = {
 		kind: "registry",
@@ -14792,7 +14793,8 @@ const REASONS$1 = [
 const EVIDENCE_REASONS = REASONS$1;
 /**
 * What the upstream lookups of a change ended as (SPEC-upstream-evidence, Answered Release Lookup
-* Amendment, rule 1). Only `failed` blocks a successful review.
+* Amendment, rule 1, and Repository Links Amendment, rules 2 and 4). Only `failed` blocks a
+* successful review, and `unneeded`, which only a removal has, isn't a gap at all.
 */
 const UPSTREAM_DISPOSITIONS = [
 	"reviewed",
@@ -14800,6 +14802,8 @@ const UPSTREAM_DISPOSITIONS = [
 	"limited",
 	"unlinked",
 	"none",
+	"unsourced",
+	"unneeded",
 	"failed"
 ];
 const SOURCE_KINDS = [
@@ -15484,6 +15488,7 @@ function change$1(value) {
 		], "changes"),
 		evidence: evidence(r.evidence, ecosystem)
 	};
+	requireValue$2(!(facts.evidence.upstream.disposition === "unneeded") || facts.kind === "removal", "changes", "coverage");
 	requireValue$2(ecosystem === "npm" || !Object.hasOwn(r, "directRoles"), "changes");
 	if (ecosystem === "actions") return {
 		...facts,
@@ -19377,10 +19382,12 @@ const COMPARE_PAGE_SIZES = Object.freeze(divisorChain$1(limit("upstream.compareP
 var UpstreamFailure = class extends Error {
 	reason;
 	limit;
-	constructor(reason, limit) {
+	moved;
+	constructor(reason, limit, moved = false) {
 		super(reason);
 		this.reason = reason;
 		this.limit = limit;
+		this.moved = moved;
 	}
 };
 function upstreamFailureReason(error) {
@@ -19887,7 +19894,8 @@ var Reader = class {
 			const immediate = httpReason$2(response, Buffer.alloc(0));
 			if (response.status !== HTTP_STATUS.ok && immediate !== "unknown") {
 				if (immediate === "rate_limit") this.limitedBy(url, response);
-				throw new UpstreamFailure(immediate);
+				const moved = response.status === HTTP_STATUS.movedPermanently;
+				throw new UpstreamFailure(immediate, void 0, moved);
 			}
 			const bytes = response.body ? await this.body(response, aborted, cached) : Buffer.alloc(0);
 			if (response.status !== HTTP_STATUS.ok) {
@@ -19957,9 +19965,10 @@ var Reader = class {
 	failedLookup(error, before, url, key) {
 		let reason = upstreamFailureReason(error);
 		let refusedBy = error instanceof UpstreamFailure && reason === "budget" && !this.stopReason() ? error.limit : void 0;
+		const moved = error instanceof UpstreamFailure && error.moved;
 		if (key && !this.failures.has(key) && this.reads > before) try {
 			this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-			this.failures.set(key, new UpstreamFailure(reason, refusedBy));
+			this.failures.set(key, new UpstreamFailure(reason, refusedBy, moved));
 		} catch {
 			reason = "budget";
 			refusedBy = void 0;
@@ -19970,7 +19979,8 @@ var Reader = class {
 			url,
 			data: null,
 			reasons: [reason],
-			...refusedBy ? { refusedBy } : {}
+			...refusedBy ? { refusedBy } : {},
+			...moved ? { moved } : {}
 		});
 	}
 	/**
@@ -21703,7 +21713,7 @@ async function githubData(reader, target, fresh = false) {
 		kind: "github",
 		...target
 	}, fresh);
-	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy);
+	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy, result.moved);
 	return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -21722,36 +21732,67 @@ async function publicRepository(repository, reader) {
 	});
 	requireUpstream(data.private === false && typeof data.full_name === "string" && data.full_name.toLowerCase() === repository.toLowerCase(), "conflict");
 }
+/**
+* The registry names no repository this review can read, which a rerun would find again: no link, one
+* to another host, or one in a form that isn't accepted (Repository Links Amendment, rule 2).
+*/
+var UnsourcedFailure = class extends UpstreamFailure {};
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
 const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
-function fullRepositoryUrl(value) {
-	const short = typeof value === "string" ? SHORT_REPOSITORY.exec(value) : null;
-	return short ? "https://github.com/" + short[1] : value;
+/** The start of npm's Git links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. */
+const GIT_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:)/iu;
+/** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
+function npmRepositoryUrl(value) {
+	if (typeof value !== "string") return value;
+	const short = SHORT_REPOSITORY.exec(value);
+	if (short) return "https://github.com/" + short[1];
+	return value.replace(GIT_LINK, "https://github.com/").replace(/#.*$/su, "");
+}
+/** The lowercase `owner/repo` a web URL names on GitHub. */
+function githubPath(link) {
+	const value = link.replace(/^git\+https:/u, "https:");
+	requireUpstream(URL.canParse(value), "malformed");
+	const url = new URL(value);
+	requireUpstream(url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash && /^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname), "unsupported");
+	return url.pathname.replace(/^\/|\/$/gu, "").replace(/\.git$/u, "").toLowerCase();
+}
+/**
+* The one repository the links name. A single link that can't be read is an answer; one beside
+* another link is not, because the two may name different repositories.
+*/
+function linkedRepository(links) {
+	const distinct = [...new Set(links)];
+	if (!distinct.length) throw new UnsourcedFailure("unsupported");
+	try {
+		const named = new Set(distinct.map(githubPath));
+		requireUpstream(named.size === 1, "conflict");
+		return [...named][0];
+	} catch (error) {
+		if (distinct.length > 1) throw error;
+		throw new UnsourcedFailure(upstreamFailureReason(error));
+	}
 }
 function repositoryCandidate(metadata) {
 	const repo = metadata.repository;
-	const candidates = [];
-	if (typeof repo === "string") candidates.push(fullRepositoryUrl(repo));
-	if (isPlainObject(repo)) candidates.push(fullRepositoryUrl(repo.url));
+	const links = [npmRepositoryUrl(isPlainObject(repo) ? repo.url : repo)];
 	if (isPlainObject(metadata.project_urls)) {
 		for (const [key, value] of Object.entries(metadata.project_urls)) if ([
 			"source",
 			"source code",
 			"repository"
-		].includes(key.toLowerCase())) candidates.push(value);
+		].includes(key.toLowerCase())) links.push(value);
 	}
-	const normalized = new Set(candidates.filter((v) => typeof v === "string").map((value) => {
-		const url = new URL(value.replace(/^git\+https:/u, "https:"));
-		requireUpstream(url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash, "unsupported");
-		requireUpstream(/^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname), "unsupported");
-		return url.pathname.replace(/^\/|\/$/gu, "").replace(/\.git$/u, "").toLowerCase();
-	}));
-	requireUpstream(normalized.size === 1, normalized.size ? "conflict" : "unsupported");
-	const directory = isPlainObject(repo) && repo.directory !== void 0 ? repo.directory : "";
-	requireUpstream(directory === "" || isEvidencePath(directory), "unsupported");
+	const repository = linkedRepository(links.filter((v) => typeof v === "string"));
+	if (!isPlainObject(repo) || repo.directory === void 0) return {
+		repository,
+		directory: ""
+	};
+	const { directory } = repo;
+	const folder = typeof directory === "string" ? directory.replace(/^\.\//u, "").replace(/(?<=.)\/$/u, "") : directory;
+	if (folder !== "" && !isEvidencePath(folder)) throw new UnsourcedFailure("unsupported");
 	return {
-		repository: [...normalized][0],
-		directory: String(directory)
+		repository,
+		directory: String(folder)
 	};
 }
 /** GitHub repository names are case-insensitive; tag names are compared exactly. */
@@ -21790,17 +21831,13 @@ function packageTagCandidates(target, reader) {
 	try {
 		repo = repositoryCandidate(target.metadata);
 	} catch (error) {
-		if (error instanceof UpstreamFailure || invalidUrl(error)) return [];
+		if (error instanceof UpstreamFailure) return [];
 		throw error;
 	}
 	return packageTags(target, repo).slice(0, reader.limits.maxTagCandidates).map((tag) => ({
 		repository: repo.repository,
 		tag
 	}));
-}
-/** The error `new URL` throws for a string it cannot parse. */
-function invalidUrl(error) {
-	return error instanceof TypeError && error.code === "ERR_INVALID_URL";
 }
 /** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
 async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
@@ -22030,6 +22067,8 @@ async function collectTargetRelease(target, reader) {
 		}
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
+		const isRenamed = error instanceof UpstreamFailure && error.moved;
+		if (error instanceof UnsourcedFailure || isRenamed) result.unsourced = true;
 		result.reasons.push(reason);
 		result.attempts.push({
 			stage: "release",
@@ -22389,7 +22428,7 @@ function comparable(base, head) {
 		const before = repositoryCandidate(base.metadata);
 		return before.repository === after.repository && before.directory === after.directory;
 	} catch (error) {
-		return !(error instanceof UpstreamFailure || invalidUrl(error));
+		return !(error instanceof UpstreamFailure);
 	}
 }
 /** The proven tag, or a throw that first says whether every tag was answered. */
@@ -25059,11 +25098,13 @@ function moved(release, comparison) {
 * codes (Answered Release Lookup Amendment, rule 3). The first line that applies decides.
 */
 function upstreamDisposition(lookups) {
-	const { available, metadataRead, release, comparison } = lookups;
+	const { available, metadataRead, release, comparison, removed } = lookups;
 	if (available) return "reviewed";
+	if (removed) return "unneeded";
 	const tags = release?.tags ?? [];
 	const has = (outcome) => tags.some((read) => read.outcome === outcome);
 	if (has("notes") || comparison?.comparison === "complete") return "clipped";
+	if (metadataRead && release?.unsourced) return "unsourced";
 	if (!metadataRead || !tags.length || has("failed") || moved(tags, comparison?.tags ?? []) || comparison?.comparison === "failed") return "failed";
 	if (comparison?.comparison === "limited") return "limited";
 	return has("other_package") && !has("no_notes") ? "unlinked" : "none";
@@ -25737,6 +25778,17 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
 		return [];
 	}
+	if (!change.to) {
+		decide(change, lookups, { removed: true });
+		save();
+		skippedStages(output, change, [
+			"release",
+			"compare",
+			"range",
+			"changelog"
+		], [], "A removed version needs no release evidence");
+		return [];
+	}
 	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
 		name: instance.name,
@@ -26055,10 +26107,13 @@ function stopAfterPrefetch(input, research, members, stopAt, reason) {
 	research.output.stopped = reason;
 	markUnresearched(research, stopAt + 1, reason);
 }
-/** The exact tags the upstream stage may probe for one member: its target and comparison base. */
+/**
+* The exact tags the upstream stage may probe for one member: its target and comparison base. A
+* removal has neither.
+*/
 function memberTagCandidates(change, sides, reader) {
-	if (change.ecosystem === "actions" || "basis" in change) return [];
-	const instance = change.to ?? change.from, lookup = sides.get(change.to ? "head" : "base")?.lookup, base = sides.get("base")?.lookup;
+	if (change.ecosystem === "actions" || "basis" in change || !change.to) return [];
+	const lookup = sides.get("head")?.lookup, base = sides.get("base")?.lookup;
 	const candidates = [];
 	const side = (name, version, data) => candidates.push(...packageTagCandidates({
 		ecosystem: change.ecosystem,
@@ -26066,8 +26121,8 @@ function memberTagCandidates(change, sides, reader) {
 		version,
 		metadata: data
 	}, reader));
-	if (instance && lookup?.data) side(instance.name, instance.version, lookup.data);
-	if (change.from && change.to && base?.data) side(change.from.name, change.from.version, base.data);
+	if (lookup?.data) side(change.to.name, change.to.version, lookup.data);
+	if (change.from && base?.data) side(change.from.name, change.from.version, base.data);
 	return candidates;
 }
 /**
@@ -28681,7 +28736,7 @@ const GROUPING_ACTIONS = {
 };
 function projectMembers(packet, memberIds) {
 	const changes = memberIds.map((id) => packet.changes.find((c) => c.id === id));
-	const evidenceLinks = changes.flatMap((c) => Object.keys(c.evidence).sort().map((category) => {
+	const evidenceLinks = changes.flatMap((c) => Object.keys(c.evidence).filter((category) => c.evidence[category].disposition !== "unneeded").sort().map((category) => {
 		const entry = c.evidence[category];
 		return {
 			id: JSON.stringify([c.id, category]),
@@ -29173,7 +29228,7 @@ function wireChange(change, alias, maps) {
 	return {
 		...change,
 		id: alias,
-		evidence: Object.fromEntries(Object.entries(change.evidence).map(([category, entry]) => [category, wireEvidence(entry, maps)])),
+		evidence: Object.fromEntries(Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded").map(([category, entry]) => [category, wireEvidence(entry, maps)])),
 		from: wireSide(change.from, maps),
 		to: wireSide(change.to, maps)
 	};
@@ -31591,7 +31646,8 @@ const ANSWERED = [
 	"clipped",
 	"limited",
 	"unlinked",
-	"none"
+	"none",
+	"unsourced"
 ];
 /**
 * Which answered case an evidence gap is, or null for every other gap: another category, an Actions
@@ -31818,7 +31874,8 @@ const ANSWERED_CASES = {
 	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
 	limited: "The comparison with the old version could be read only in part.",
 	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some."
+	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.",
+	unsourced: "The registry names no public GitHub repository this review can read, so its release notes weren't looked for."
 };
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -32173,7 +32230,8 @@ const ANSWERED_ACTIONS = {
 	none: (named, rest) => {
 		const others = rest ? `, or to ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
 		return `matched none to the ${named === 1 ? "version" : "versions"} it checked${others}`;
-	}
+	},
+	unsourced: (named, rest) => `found no GitHub repository it can read ${forEach(named, rest)}`
 };
 function forEach(named, rest) {
 	const others = rest ? ` and for ${plural(rest, "transitive update")}` : "";

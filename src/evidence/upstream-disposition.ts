@@ -11,6 +11,8 @@ export type DecidingLookups = Readonly<{
   release?: UpstreamResearch;
   /** Absent for an addition or a removal, and when metadata is missing. */
   comparison?: UpstreamResearch;
+  /** A removal whose registry metadata was read, so nothing else is looked up. */
+  removed?: boolean;
 }>;
 
 /**
@@ -46,12 +48,14 @@ function moved(release: readonly TagRead[], comparison: readonly TagRead[]): boo
  * codes (Answered Release Lookup Amendment, rule 3). The first line that applies decides.
  */
 export function upstreamDisposition(lookups: DecidingLookups): UpstreamDisposition {
-  const { available, metadataRead, release, comparison } = lookups;
+  const { available, metadataRead, release, comparison, removed } = lookups;
   if (available) return 'reviewed';
+  if (removed) return 'unneeded';
   const tags = release?.tags ?? [];
   const has = (outcome: TagRead['outcome']) => tags.some((read) => read.outcome === outcome);
   // Read in full but not kept whole, so only the excerpt is shortened.
   if (has('notes') || comparison?.comparison === 'complete') return 'clipped';
+  if (metadataRead && release?.unsourced) return 'unsourced';
   if (
     !metadataRead ||
     // No tag was read, so the repository itself could not be.

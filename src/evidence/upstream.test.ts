@@ -450,7 +450,7 @@ test("a member's attempt overflow drops only the stage that overflowed", async (
   expect(result).not.toHaveProperty('stopped');
   // Its last optional stage overflows, so what the member had by then is kept.
   const upstream = result.changes[3].evidence.upstream;
-  expect(upstream.disposition).toBe('failed');
+  expect(upstream.disposition).toBe('unsourced');
   expect(upstream.status).toBe('partial');
   expect(upstream.reasons).toEqual(['unsupported', 'budget']);
   expect(upstream.sourceIds).toEqual(normal.changes[3].evidence.upstream.sourceIds);
@@ -1184,16 +1184,19 @@ describe('the disposition of an npm or uv change', () => {
     expect(await disposition({ registryRefuses: 'head', head: [notes, 'missing'] })).toBe('failed');
   });
 
-  test.each<[string, unknown]>([
-    ['missing', undefined],
-    ['on another host', { url: 'https://gitlab.com/fixture/orbit' }],
-    ['in a form that is not read', { url: 'git+ssh://git@github.com/fixture/orbit.git' }],
-  ])('a repository link that is %s is failed', async (_, link) => {
-    const repository = { head: link, base: link };
-    expect(await disposition({ repository, head: [notes, 'missing'] })).toBe('failed');
+  test('only the target needs a readable repository link', async () => {
+    const link = { url: 'https://gitlab.com/fixture/orbit' };
+    const head: Orbit['head'] = [notes, 'missing'];
+    expect(await disposition({ repository: { head: link }, head })).toBe('unsourced');
+    expect(await disposition({ repository: { base: link }, head })).toBe('reviewed');
   });
 
-  test('a PyPI link under a label that is not read is failed', async () => {
+  test('an unreadable link is failed when the old version could not be read', async () => {
+    const repository = { head: undefined };
+    expect(await disposition({ repository, registryRefuses: 'base' })).toBe('failed');
+  });
+
+  test('a PyPI link under a label that is not read is unsourced', async () => {
     const run = async (label: string) => {
       const f = await collectAdvisoryUv();
       const opened = createUpstreamReader(limits, {
@@ -1216,7 +1219,7 @@ describe('the disposition of an npm or uv change', () => {
       if (result.kind !== 'enriched') throw new Error('enrichment');
       return result.changes.map((change) => change.evidence.upstream.disposition);
     };
-    expect(await run('Code')).toEqual(['failed']);
+    expect(await run('Code')).toEqual(['unsourced']);
     expect(await run('Source')).toEqual(['none']);
   });
 

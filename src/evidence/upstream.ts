@@ -663,7 +663,7 @@ function upstreamComplete(change: PacketChange) {
 function decide(
   change: PacketChange,
   lookups: Map<string, UpstreamLookup>,
-  stages: Pick<DecidingLookups, 'release' | 'comparison'> = {},
+  stages: Pick<DecidingLookups, 'release' | 'comparison' | 'removed'> = {},
 ) {
   const metadataRead = (['base', 'head'] as const).every(
     (side) => !(side === 'base' ? change.from : change.to) || !!lookups.get(side)?.data,
@@ -754,6 +754,18 @@ async function packageResearch(
       ['release', 'compare', 'range', 'changelog'],
       lookup?.reasons ?? ['missing'],
       'No attributable metadata',
+    );
+    return [];
+  }
+  if (!change.to) {
+    decide(change, lookups, { removed: true });
+    save();
+    skippedStages(
+      output,
+      change,
+      ['release', 'compare', 'range', 'changelog'],
+      [],
+      'A removed version needs no release evidence',
     );
     return [];
   }
@@ -1137,15 +1149,17 @@ function stopAfterPrefetch(
   research.output.stopped = reason;
   markUnresearched(research, stopAt + 1, reason);
 }
-/** The exact tags the upstream stage may probe for one member: its target and comparison base. */
+/**
+ * The exact tags the upstream stage may probe for one member: its target and comparison base. A
+ * removal has neither.
+ */
 function memberTagCandidates(
   change: PacketChange,
   sides: MemberLookups,
   reader: UpstreamReader,
 ): TagCandidate[] {
-  if (change.ecosystem === 'actions' || 'basis' in change) return [];
-  const instance = change.to ?? change.from,
-    lookup = sides.get(change.to ? 'head' : 'base')?.lookup,
+  if (change.ecosystem === 'actions' || 'basis' in change || !change.to) return [];
+  const lookup = sides.get('head')?.lookup,
     base = sides.get('base')?.lookup;
   const candidates: TagCandidate[] = [];
   const side = (name: string, version: string, data: Readonly<Record<string, unknown>>) =>
@@ -1155,9 +1169,8 @@ function memberTagCandidates(
         reader,
       ),
     );
-  if (instance && lookup?.data) side(instance.name, instance.version, lookup.data);
-  if (change.from && change.to && base?.data)
-    side(change.from.name, change.from.version, base.data);
+  if (lookup?.data) side(change.to.name, change.to.version, lookup.data);
+  if (change.from && base?.data) side(change.from.name, change.from.version, base.data);
   return candidates;
 }
 /**

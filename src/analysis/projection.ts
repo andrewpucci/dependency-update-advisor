@@ -313,10 +313,10 @@ function wireChange(change: Packet['changes'][number], alias: string, maps: Alia
     ...change,
     id: alias,
     evidence: Object.fromEntries(
-      Object.entries(change.evidence).map(([category, entry]) => [
-        category,
-        wireEvidence(entry, maps),
-      ]),
+      Object.entries(change.evidence)
+        // Unneeded evidence would read as a gap, and the unit doesn't list it either.
+        .filter(([, entry]) => entry.disposition !== 'unneeded')
+        .map(([category, entry]) => [category, wireEvidence(entry, maps)]),
     ),
     from: wireSide(change.from, maps),
     to: wireSide(change.to, maps),

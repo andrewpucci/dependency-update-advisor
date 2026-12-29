@@ -279,9 +279,10 @@ owns how these states and actions are rendered.
 Amended ([Answered Release Lookup
 Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
 rule 7): an upstream gap whose disposition is `clipped`, `limited`,
-`unlinked`, or `none` doesn't use the table. A rerun gives the same answer, so
-whatever its reasons, it says which case applies and to read the project's own
-notes. An upstream gap that is `failed` or has no disposition uses the table.
+`unlinked`, `none`, or `unsourced` doesn't use the table. A rerun gives the same
+answer, so whatever its reasons, it says which case applies and to read the
+project's own notes. An upstream gap that is `failed` or has no disposition uses
+the table.
 
 ## Demand corpus and measurement tooling
 

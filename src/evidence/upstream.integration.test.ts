@@ -85,6 +85,10 @@ test('mixed additions/removals/declarations keep nullable sides and declaration 
   const r = await review({ extras: true, declaration: true });
   expect(r.result.changes.some((c) => c.kind === 'addition')).toBe(true);
   expect(r.result.changes.some((c) => c.kind === 'removal')).toBe(true);
+  // A removal needs no release notes, and keeps the checks that its registry identity allows.
+  const removal = r.result.changes.find((c) => c.kind === 'removal' && !('basis' in c))!;
+  expect(removal.evidence.upstream.disposition).toBe('unneeded');
+  expect(removal.evidence.vulnerability.status).toBe('available');
   const declaration = r.result.changes.find((c) => 'basis' in c);
   expect(declaration?.evidence).toEqual({});
   expect(r.upstream.attempts.some((a) => a.memberId === declaration?.id)).toBe(false);

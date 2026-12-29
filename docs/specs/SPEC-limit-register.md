@@ -3783,6 +3783,10 @@ above 162 and the J2 test above 172.
     fails with `limits`, now on `limit:packet.changesMax`. The highest
     completion tokens fall by one more token, and the highest evidence
     deadline by 7 ms more. No default or formula changes.
+  - Amended 2026-12-29 ([Repository Links
+    Amendment](SPEC-upstream-evidence.md#repository-links-amendment)): the
+    longest disposition is one byte longer, so the evidence byte settings' maximums
+    fall by at most 86 bytes. No default or formula changes.
 - **The decision digest on PRs of about 145 to 160 units.** The #412 replay's
   required body was 63,477 code units for 105 units, about 605 a unit. At that
   rate the normal comment passes `limit:comment.maxBodyCodeUnits` at about 144

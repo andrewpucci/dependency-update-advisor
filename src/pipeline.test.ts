@@ -1261,6 +1261,12 @@ test.each<[string, Record<string, Answer>, string, string]>([
     '1 package has no reviewed notes.',
     'matched none to the version it checked.',
   ],
+  [
+    'unsourced',
+    { '/repos/fixture/npm-orbit': respond(301) },
+    '1 package has no reviewed notes.',
+    'found no GitHub repository it can read for it.',
+  ],
 ])('an answered lookup that ends as %s can succeed', async (_case, answers, counted, said) => {
   const review = await reviewWith(answers);
   expect(review).toMatchObject({
