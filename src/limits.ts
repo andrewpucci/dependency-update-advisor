@@ -660,8 +660,9 @@ export function hardMaximum(register: ReadonlyMap<string, Limit>, id: string): n
 
 const MiB = 1024 * 1024;
 /**
- * Tags a package's target-release stage tries: `v<version>` and `<version>`, or one
- * `<name>@<version>` in a monorepo (`packageTags`, src/evidence/upstream-github.ts:508).
+ * Tags a package's target-release stage tries: `v<version>` and `<version>`, or
+ * `<name>@<version>` and `v<version>` in a monorepo (`packageTags`,
+ * src/evidence/upstream-github.ts).
  */
 export const UPSTREAM_TAG_CANDIDATES = 2;
 

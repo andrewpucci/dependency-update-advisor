@@ -170,24 +170,59 @@ test.each([
   await expect(resolvePackageVersion(target, repo, f.reader)).rejects.toMatchObject({ reason });
   f.reader.close();
 });
-test('a generic repository release cannot stand for a directory component release', async () => {
-  const f = setup({
-    '/contents/packages/orbit/package.json': file({ name: 'orbit', version: '2.0.0' }),
-  });
-  const result = await collectTargetRelease(
-    {
-      ...target,
-      metadata: {
-        repository: {
-          url: 'https://github.com/fixture/orbit',
-          directory: 'packages/orbit',
-        },
-      },
+describe('a package in a repository directory', () => {
+  const component = {
+    ...target,
+    metadata: {
+      repository: { url: 'https://github.com/fixture/orbit', directory: 'packages/orbit' },
     },
-    f.reader,
-  );
-  expect(result.status).toBe('unavailable');
-  f.reader.close();
+  };
+  const manifestPath = '/contents/packages/orbit/package.json';
+
+  test('takes notes from the repository version tag when its own manifest matches there', async () => {
+    const f = setup({ [manifestPath]: file({ name: 'orbit', version: '2.0.0' }) });
+    const result = await collectTargetRelease(component, f.reader);
+    expect(result.status).toBe('available');
+    expect(result.head).toEqual({ sha, ref: 'v2.0.0' });
+    expect(result.sources[0].text).toContain('Exact target notes.');
+    f.reader.close();
+  });
+  test.each([
+    ['another version', { [manifestPath]: file({ name: 'orbit', version: '1.9.0' }) }],
+    ['another name', { [manifestPath]: file({ name: 'comet', version: '2.0.0' }) }],
+    // The root manifest in `setup` matches; only the one in the package's directory counts.
+    ['no manifest in its directory', {}],
+  ])('takes no notes from a repository version tag with %s', async (_label, overrides) => {
+    const f = setup(overrides);
+    expect((await collectTargetRelease(component, f.reader)).status).toBe('unavailable');
+    expect(f.calls.some((url) => url.includes('/releases/tags/'))).toBe(false);
+    f.reader.close();
+  });
+  test('prefers its own tag and then never reads the repository version tag', async () => {
+    const tag = 'orbit@2.0.0';
+    const encoded = encodeURIComponent(tag);
+    const f = setup({
+      [manifestPath]: file({ name: 'orbit', version: '2.0.0' }),
+      ['/git/ref/tags/' + encoded]: {
+        ref: 'refs/tags/' + tag,
+        object: { type: 'commit', sha },
+      },
+      ['/releases/tags/' + encoded]: {
+        id: 2,
+        tag_name: tag,
+        draft: false,
+        published_at: '2026-10-01T00:00:00Z',
+        html_url: 'https://github.com/fixture/orbit/releases/tag/' + encoded,
+        name: tag,
+        body: 'Component notes.',
+      },
+    });
+    const result = await collectTargetRelease(component, f.reader);
+    expect(result.head).toEqual({ sha, ref: tag });
+    expect(result.sources[0].text).toContain('Component notes.');
+    expect(f.calls.some((url) => url.includes('v2.0.0'))).toBe(false);
+    f.reader.close();
+  });
 });
 test('a matching tag in another monorepo component cannot supply notes', async () => {
   const f = setup({
@@ -1486,7 +1521,7 @@ test('package tag candidates stay within the count the upstream byte base assume
     directory: 'packages/orbit',
   });
   expect(root).toEqual(['v2.0.0', '2.0.0']);
-  expect(component).toEqual(['orbit@2.0.0']);
+  expect(component).toEqual(['orbit@2.0.0', 'v2.0.0']);
   expect(root.length).toBeLessThanOrEqual(UPSTREAM_TAG_CANDIDATES);
   expect(component.length).toBeLessThanOrEqual(UPSTREAM_TAG_CANDIDATES);
 });

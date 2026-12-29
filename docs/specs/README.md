@@ -135,7 +135,11 @@ By convention, specs are value-free: they cite a register entry as
   [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
   through
   [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655):
-  run every change's required lookups before any change's optional ones.
+  run every change's required lookups before any change's optional ones. A
+  [monorepo version tag
+  amendment](SPEC-upstream-evidence.md#monorepo-version-tag-amendment) is approved
+  and implemented (2026-12-28): also try `v<version>` for a package that names a
+  repository directory.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented and merged into `main` in
   [PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).

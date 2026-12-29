@@ -905,9 +905,13 @@ export async function resolvePackageVersion(
   if (!proven) throw new UpstreamFailure(failure);
   return proven;
 }
+/**
+ * The tags to try for one package version, most specific first. A tag is only a lead: the package's
+ * own manifest must still match at its commit.
+ */
 export function packageTags(target: PackageResearchTarget, repo: UpstreamRepository) {
   return repo.directory
-    ? [target.name + '@' + target.version]
+    ? [target.name + '@' + target.version, 'v' + target.version]
     : ['v' + target.version, target.version];
 }
 /**
