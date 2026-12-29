@@ -27,6 +27,7 @@ type Review = Awaited<ReturnType<typeof reviewPasses>>;
 const packetPart = ({ result: { changes, sources, findings } }: Review) =>
   Buffer.byteLength(JSON.stringify({ changes, sources, findings }));
 const many = { maxRequests: 500 };
+const isGitHub = (url: string) => new URL(url).hostname === 'api.github.com';
 
 describe('optional package lookups', () => {
   test("don't cost a later package its notes (#591)", async () => {
@@ -1038,7 +1039,7 @@ describe('a package whose registry entry names no repository this review can rea
         status: 'partial',
         disposition: 'unsourced',
       });
-      expect(run.calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+      expect(run.calls.filter(isGitHub)).toEqual([]);
       expect(run.of('orbit').identities.length).toBeGreaterThan(0);
     }
   });
@@ -1182,7 +1183,7 @@ describe('a package its registry metadata alone decides', () => {
     expect(maxRequests).toBeGreaterThan(0);
     const run = await reviewPasses(list, { limits: { maxRequests } });
     expect(run.result.stopped).toBe('budget');
-    expect(run.calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+    expect(run.calls.filter(isGitHub)).toEqual([]);
     return { run, normal };
   };
 
