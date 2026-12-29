@@ -172,7 +172,7 @@ test('the PR #579 shape has direct, transitive, added and removed updates that r
     /^- `carrier` and \d{3} transitive updates: upstream evidence is partial \(not found, no supported source, details don't match\)/mu,
   );
   expect(result.body).toMatch(
-    /^\*\*Next action:\*\* You can merge\. Then read the release notes for `carrier`: this review found none for the version it checked, or for those of \d{3} transitive updates\. See Non-blocking follow-ups\.$/mu,
+    /^\*\*Next action:\*\* You can merge\. Then read the release notes for `carrier`: this review matched none to the version it checked, or to those of \d{3} transitive updates\. See Non-blocking follow-ups\.$/mu,
   );
 });
 

@@ -3458,7 +3458,7 @@ const ANSWERED_TEXT = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes for the version it checked.',
+  none: 'This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.',
 };
 type AnsweredName = keyof typeof ANSWERED_TEXT;
 const ANSWERED_NAMES = Object.keys(ANSWERED_TEXT) as AnsweredName[];
@@ -3618,7 +3618,7 @@ test('the next action is a blocking gap, then a blocking stage, then an answered
   expect(stopped.evidence).toBe(incomplete);
   const none = await next(answered, []);
   expect(none.next).toBe(
-    '**Next action:** You can merge. Then read the release notes for 8 transitive updates: this review found none for the versions it checked. See Non-blocking follow-ups.',
+    '**Next action:** You can merge. Then read the release notes for 8 transitive updates: this review matched none to the versions it checked. See Non-blocking follow-ups.',
   );
   // What blocks the review is never called ready to merge.
   expect(stopped.next).not.toContain('You can merge');
@@ -5388,12 +5388,12 @@ test('the next action for a gap covers every package in its group and says where
   expect(line).toMatch(/^- `carrier` and 5 transitive updates: upstream evidence is partial/u);
   const next = headerOf(body, '**Next action:** ')!;
   expect(next).toBe(
-    '**Next action:** You can merge. Then read the release notes for `carrier`: this review found none for the version it checked, or for those of 5 transitive updates. See Non-blocking follow-ups.',
+    '**Next action:** You can merge. Then read the release notes for `carrier`: this review matched none to the version it checked, or to those of 5 transitive updates. See Non-blocking follow-ups.',
   );
   // The digest counts them all and points to the step summary, which keeps the full form.
   const digest = withFollowups(render, ['x'.repeat(limit('comment.maxBodyCodeUnits'))]);
   expect(headerOf(digest.body, '**Next action:** ')).toBe(
-    '**Next action:** You can merge. Then read the release notes for 6 updates: this review found none for the versions it checked. See the step summary.',
+    '**Next action:** You can merge. Then read the release notes for 6 updates: this review matched none to the versions it checked. See the step summary.',
   );
   expect(headerOf(digest.summary!, '**Next action:** ')).toBe(next);
 
@@ -5411,7 +5411,7 @@ test('the next action for a gap covers every package in its group and says where
     },
   );
   expect(headerOf(direct, '**Next action:** ')).toMatch(
-    /^\*\*Next action:\*\* You can merge\. Then read the release notes for `child-\d`, `child-\d`, and `child-\d`: this review found none for the versions it checked\. See Non-blocking follow-ups\.$/u,
+    /^\*\*Next action:\*\* You can merge\. Then read the release notes for `child-\d`, `child-\d`, and `child-\d`: this review matched none to the versions it checked\. See Non-blocking follow-ups\.$/u,
   );
 });
 
@@ -5453,10 +5453,10 @@ test.each([
 );
 
 test.each([
-  [['removed'], '1 transitive update: this review found none for the version it checked.'],
+  [['removed'], '1 transitive update: this review matched none to the version it checked.'],
   [
     ['carrier', 'removed'],
-    '`carrier`: this review found none for the version it checked, or for that of 1 transitive update.',
+    '`carrier`: this review matched none to the version it checked, or to that of 1 transitive update.',
   ],
 ] as const)(
   'the next action promises a removed package no proposed version: %j',
