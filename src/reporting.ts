@@ -285,7 +285,7 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-  none: 'This review checked the source repository under the usual version tags and found no release notes for the version it checked.',
+  none: 'This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.',
 };
 
 /**
@@ -886,9 +886,9 @@ const ANSWERED_ACTIONS: Record<AnsweredCase, (named: number, rest: number) => st
     `couldn't confirm that the matching ${named + rest === 1 ? 'tag is the right one' : 'tags are the right ones'} ${forEach(named, rest)}`,
   none: (named, rest) => {
     const others = rest
-      ? `, or for ${rest === 1 ? 'that' : 'those'} of ${plural(rest, 'transitive update')}`
+      ? `, or to ${rest === 1 ? 'that' : 'those'} of ${plural(rest, 'transitive update')}`
       : '';
-    return `found none for the ${named === 1 ? 'version' : 'versions'} it checked${others}`;
+    return `matched none to the ${named === 1 ? 'version' : 'versions'} it checked${others}`;
   },
 };
 

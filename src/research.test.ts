@@ -486,8 +486,9 @@ test('with a research token, a fixture packet is unchanged with fewer REST reque
   const batched = await monorepoRun(true);
   expect(today.result.kind).toBe('ready');
   expect(batched.result).toEqual(today.result);
-  // Every npm package shares one repository, so one query answers all of its absent tags.
-  expect(batched.graphql).toBe(1);
+  // Every npm package shares one repository, so one query answers all of its absent tags, and
+  // another the tags tried once the usual ones have no notes.
+  expect(batched.graphql).toBe(2);
   expect(batched.rest).toBeLessThan(today.rest);
   // The upstream stage and the signals upstream reader share the run's one existence map.
   expect(batched.deps).toHaveLength(2);
@@ -499,8 +500,8 @@ test('with a research token, a fixture packet is unchanged with fewer REST reque
 test('another run does not reuse the existence map: its query reaches the network again', async () => {
   const first = await monorepoRun(true);
   const second = await monorepoRun(true);
-  expect(first.graphql).toBe(1);
-  expect(second.graphql).toBe(1);
+  expect(first.graphql).toBe(2);
+  expect(second.graphql).toBe(2);
   expect(second.rest).toBe(first.rest);
   expect(second.deps[0].existence).not.toBe(first.deps[0].existence);
 });

@@ -183,8 +183,11 @@ exception-to-empty conversions, or larger excerpt limits.
 
 Try bounded exact tag candidates such as `v<version>` and `<version>` only as
 discovery. Any package-prefixed or directory-specific convention must be
-established by attributable metadata and fixtures. Do not use `latest`, a
-release publication date, a version-looking title, or PR prose as range proof.
+established by attributable metadata and fixtures; the
+[Other Tag Notes Amendment](#other-tag-notes-amendment) says which other
+convention may be tried, and how the package is still proven. Do not use
+`latest`, a release publication date, a version-looking title, or PR prose as
+range proof.
 GitHub's [releases API](https://docs.github.com/en/rest/releases/releases)
 lists published releases separately from ordinary Git tags; absence of a
 release is not absence of a tag or change.
@@ -586,7 +589,7 @@ under the `<name>@<version>` rule. Checked 2026-11-19: `vitest-dev/vitest`
 has no tags starting with `@vitest` and tags releases `v<version>`, so every
 `@vitest/*` package's candidate misses. Fixing that adds candidates, so it
 interacts with this amendment, but it is a coverage question for its own
-amendment.
+amendment: the [Other Tag Notes Amendment](#other-tag-notes-amendment).
 
 ## Approved Tag Query Size
 
@@ -1320,8 +1323,10 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    page refused only for its size doesn't count as a missing page there, as long
    as every commit message was read.
 
-5. The registry metadata, target release, and comparison stages decide. The
-   in-range and changelog stages only add partial context, so nothing that
+5. The registry metadata, target release, and comparison stages decide. Notes
+   that the [Other Tag Notes Amendment](#other-tag-notes-amendment) finds can
+   then improve the disposition, and nothing else about that lookup changes it.
+   The in-range and changelog stages only add partial context, so nothing that
    happens in them changes the disposition:
    - If the evidence from a deciding stage doesn't fit the packet, the
      disposition is `failed`, even though the lookup was answered.
@@ -1351,11 +1356,12 @@ answer of "no usable notes" doesn't.** The gap stays visible either way.
    of its versions is `reviewed`, the comment says instead that the package has
    a version with no reviewed notes. Each such package says which case applies,
    and its next action is to read the project's own notes, not to rerun CI. For
-   `none` it says: "This review checked the source repository under the usual
-   version tags and found no release notes for the version it checked."
+   `none` it says: "This review matched no release notes to the version it
+   checked, under the tag names it tries. The project may still have some."
    (reworded by the maintainer, 2026-12-28, because a removal's lookup checks
-   the old version). A version in between can still have notes the review read.
-   It never says the project published no notes.
+   the old version, and again on 2026-12-29 by the [Other Tag Notes
+   Amendment](#other-tag-notes-amendment)). A version in between can still have
+   notes the review read. It never says the project published no notes.
 8. The status and the comment use one shared check, so they can't disagree. It
    takes every input that can block success, including stopped research stages,
    which the comment isn't given today.
@@ -2130,7 +2136,8 @@ The approved text below is amended when this is implemented, not before.
 - **Ask first:** change a request share or its rate, move another lookup between
   the two passes, or run optional lookups after another research stage.
 - **Never:** let an optional stage change a disposition, or record a lookup that
-  never started as answered or failed.
+  never started as answered or failed. Notes found under the
+  [Other Tag Notes Amendment](#other-tag-notes-amendment) are the one exception.
 
 ### Required first: deferred
 
@@ -2158,5 +2165,100 @@ already follow them.
    outcome for changes after the stop, which now have their required evidence.
 4. **Does an optional stage that a stop prevented leave the change's reasons
    alone?** Recommended: yes (rule 6). The skip is recorded in the attempts.
+
+## Other Tag Notes Amendment
+
+**Status: approved for execution, 2026-12-29.** Effort tier: L. The maintainer
+approved the lookup, the guessed folder, and the wording in rule 6 together,
+after a live review in another repository told its reader that no release notes
+existed for packages that had them.
+
+### Other tags: problem
+
+The target-release stage tries one tag style for each package. When npm names a
+folder it tries `<name>@<version>`, and otherwise `v<version>` and `<version>`.
+Many repositories use the other style. Three packages read on 2026-12-29:
+
+| Package                               | npm names a folder | Release tag      | Manifest that matches                      |
+| ------------------------------------- | ------------------ | ---------------- | ------------------------------------------ |
+| `@tabler/icons-svelte-runes` `3.62.0` | Yes                | `v3.62.0`        | `packages/icons-svelte-runes/package.json` |
+| `@tabler/icons` `3.62.0`              | No                 | `v3.62.0`        | `packages/icons/package.json`              |
+| `bits-ui` `2.24.3`                    | No                 | `bits-ui@2.24.3` | `packages/bits-ui/package.json`            |
+
+Trying both styles in the required pass was built and withdrawn in
+[PR #682](https://github.com/andrewpucci/dependency-update-advisor/pull/682). In
+a large group from one repository it used requests that other packages needed.
+
+### Other tags: contract
+
+1. **When.** An npm change whose disposition is `none` or `unlinked` once its
+   required lookups end gets one more lookup, for notes only. The comparison,
+   the in-range releases, and the changelog still use the usual tags. uv and
+   Actions changes don't get it, and neither does a package that has used up
+   `limits.coverage.tagCandidates`.
+2. **Where.** One tag and one folder:
+
+   | npm names a folder | Usual tags                                | Tag tried                 | Folder                     |
+   | ------------------ | ----------------------------------------- | ------------------------- | -------------------------- |
+   | Yes                | Any                                       | `v<version>`              | The one npm names          |
+   | No                 | One exists, and its root manifest differs | That tag                  | `packages/<unscoped name>` |
+   | No                 | None exists                               | `<name>@<version>`        | `packages/<unscoped name>` |
+   | No                 | One is proven, without notes              | None; the package is root |                            |
+
+3. **Proof.** As for every tag: the manifest in that folder, at the tag's commit,
+   must have the exact name and version, and the tag is checked again after the
+   notes are read. The guessed folder only says where to look.
+4. **Order.** These lookups are optional, so none starts until every required
+   lookup has ended. They come after the Actions' old versions and before any
+   package's in-range releases or changelog, which could use up the requests.
+   First one [existence query](#batched-tag-existence-amendment) asks about all
+   of their tags. No request share changes.
+5. **Result.** Notes kept whole make the change `reviewed`, and its in-range and
+   changelog stages are recorded as not needed. Shortened notes make it
+   `clipped`, and those stages still run. Anything else, including a stop, a
+   refusal, a failure, or notes that don't fit the packet, leaves the change's
+   evidence and disposition as they were. It is recorded as one `release`
+   attempt with the reason.
+6. **Wording.** The comment no longer says the review "found no release notes".
+   For `none` it says the review matched none to the version under the tag names
+   it tries, and that the project may still have some. The next action says it
+   "matched none to" the versions. Neither lists the tags, because the packet
+   doesn't carry them.
+
+A package records at most one more `release` attempt, but never more than
+`limit:research.maxAttempts` allows for. Only a package with a folder can use
+this lookup and also have a proven tag to compare, and it has one usual tag, not
+two.
+
+### Other tags: what approving this accepts
+
+- **Another package's notes, in a narrow case.** In a repository that versions
+  its packages separately, `v1.2.3` can be one package's release while another
+  package's manifest there also says `1.2.3`. The source names its tag.
+- **Less later context in some reviews.** These lookups come before in-range
+  releases and changelogs, so when requests run short some changes lose those.
+- **A sentence that is loose in two rare cases.** When notes were found but
+  didn't fit the packet, or this lookup was stopped, the comment still says the
+  review matched none. The attempts record the reason.
+- **Still missed:** other folders and tag styles, such as `name-v1.2.3`, uv
+  packages, and a package in a repository npm doesn't name.
+
+### Other tags: success criteria
+
+- Each package shape in the table above ends as `reviewed` with whole notes. It
+  fails without this lookup.
+- Long notes end as `clipped`, not `none` and not without a disposition.
+- A missing manifest, another name, another version, no release, a server error,
+  and a rate limit each leave the disposition as it was. Skipping the manifest
+  check fails the first three.
+- Every one of these lookups comes after the last required lookup and before the
+  first in-range or changelog lookup, across all packages. Running each
+  package's optional stages together fails it.
+- A 45-package release from one repository, reviewed with 0, 15, 30, and 40 other
+  packages, leaves the others and every identity proof deep-equal to a run where
+  the extra tags don't exist. Looking for the tag in the required pass fails it.
+- A stop before this lookup records it once as skipped and changes no evidence.
+- Notes that don't fit the packet leave the changes and sources as they were.
+- Tags that don't exist cost one query together, not one request each.
 
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository

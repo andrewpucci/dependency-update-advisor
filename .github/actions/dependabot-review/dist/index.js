@@ -1592,7 +1592,7 @@ const Q10_RETAINED_INPUTS = [
 ];
 /**
 * The attempts one upstream member records outside the range scan, at most: 2 metadata reads and
-* the metadata fallback record, 2 release tag candidates, the comparison, its dropped file list
+* the metadata fallback record, 2 release tags, the comparison, its dropped file list
 * (#472) and its final recheck, and 3 changelog paths. Pinned by the structural test named on
 * research.maxAttempts.
 */
@@ -4482,7 +4482,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["packet.changes", "research.maxTagCandidates"],
 			formula: (changes, candidates) => changes * (candidates + 1 + 11),
-			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
+			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts), and one more for a tag tried last (otherTag), which makes 3 only for a package whose usual tags are all unproven, and its comparison then records 1 attempt, not 3; the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
 			structuralTest: "src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts"
 		},
 		test: "src/evidence/upstream.test.ts > upstream bounds keep exactly research.maxAttempts attempts and refuse one more"
@@ -21960,6 +21960,35 @@ async function targetAtTag(target, repo, tag, reader) {
 		resolved
 	};
 }
+function releaseAttempt(target, { repository }, tag, reasons) {
+	return {
+		stage: "release",
+		target: tag,
+		url: "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag),
+		outcome: reasons.length ? "unavailable" : "available",
+		reasons,
+		range: {
+			from: null,
+			to: target.version
+		}
+	};
+}
+/** The notes at a tag proven to be the target's, as a source, with the record of reading them. */
+async function releaseAtTag(target, repo, tag, reader) {
+	const { document, resolved } = await targetAtTag(target, repo, tag, reader);
+	return {
+		source: {
+			...document,
+			text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
+			range: {
+				from: null,
+				to: target.version
+			}
+		},
+		resolved,
+		attempt: releaseAttempt(target, repo, tag, [])
+	};
+}
 async function collectTargetRelease(target, reader) {
 	const tags = [];
 	const result = {
@@ -21974,57 +22003,30 @@ async function collectTargetRelease(target, reader) {
 		await publicRepository(repo.repository, reader);
 		result.repository = repo;
 		const candidates = packageTags(target, repo);
-		for (const [index, tag] of candidates.entries()) {
-			const url = "https://github.com/" + repo.repository + "/releases/tag/" + encodeURIComponent(tag);
-			try {
-				requireUpstream(index < reader.limits.maxTagCandidates, "budget");
-				const { document, resolved } = await targetAtTag(target, repo, tag, reader);
-				result.sources.push({
-					...document,
-					text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-				tags.push({
-					tag,
-					outcome: "notes",
-					sha: resolved.sha
-				});
-				result.head = {
-					sha: resolved.sha,
-					ref: tag
-				};
-				result.status = "available";
-				result.attempts.push({
-					stage: "release",
-					target: tag,
-					url,
-					outcome: "available",
-					reasons: [],
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-				return result;
-			} catch (error) {
-				const reason = upstreamFailureReason(error);
-				tags.push(failedTag(tag, error));
-				result.reasons.push(reason);
-				result.attempts.push({
-					stage: "release",
-					target: tag,
-					url,
-					outcome: index < reader.limits.maxTagCandidates ? "unavailable" : "skipped",
-					reasons: [reason],
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-			}
+		for (const [index, tag] of candidates.entries()) try {
+			requireUpstream(index < reader.limits.maxTagCandidates, "budget");
+			const { source, resolved, attempt } = await releaseAtTag(target, repo, tag, reader);
+			result.sources.push(source);
+			tags.push({
+				tag,
+				outcome: "notes",
+				sha: resolved.sha
+			});
+			result.head = {
+				sha: resolved.sha,
+				ref: tag
+			};
+			result.status = "available";
+			result.attempts.push(attempt);
+			return result;
+		} catch (error) {
+			const reason = upstreamFailureReason(error);
+			tags.push(failedTag(tag, error));
+			result.reasons.push(reason);
+			result.attempts.push({
+				...releaseAttempt(target, repo, tag, [reason]),
+				outcome: index < reader.limits.maxTagCandidates ? "unavailable" : "skipped"
+			});
 		}
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
@@ -22040,6 +22042,43 @@ async function collectTargetRelease(target, reader) {
 	}
 	result.reasons = [...new Set(result.reasons)];
 	return result;
+}
+/**
+* Where else an npm package's notes may be, once `release` found none (Other Tag Notes Amendment,
+* rule 2). The folder is only where to look: the manifest there must still name the package and
+* version. Null when nothing is left to try.
+*/
+function otherTag(target, release, reader) {
+	const { repository: repo, tags = [] } = release;
+	if (target.ecosystem !== "npm" || !repo || tags.length >= reader.limits.maxTagCandidates) return null;
+	if (repo.directory) return {
+		repo,
+		tag: "v" + target.version
+	};
+	if (tags.some((read) => read.outcome === "no_notes")) return null;
+	const directory = "packages/" + target.name.split("/").at(-1);
+	const plain = tags.find((read) => read.outcome === "other_package");
+	return {
+		repo: {
+			...repo,
+			directory
+		},
+		tag: plain?.tag ?? target.name + "@" + target.version
+	};
+}
+/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
+async function collectOtherTagNotes(target, { repo, tag }, reader) {
+	return await releaseAtTag(target, repo, tag, reader).then(({ source, attempt }) => ({
+		status: "available",
+		reasons: [],
+		sources: [source],
+		attempts: [attempt]
+	}), (error) => ({
+		status: "unavailable",
+		reasons: [],
+		sources: [],
+		attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])]
+	}));
 }
 /** Records a problem and whether it leaves the comparison `limited` or `failed`. */
 function problem(state, end, reason) {
@@ -25579,8 +25618,8 @@ function researchSource(input, change, doc, research) {
 		}
 	};
 }
-function researchAttempts(output, change, research) {
-	for (const a of research.attempts) {
+function researchAttempts(output, change, attempts) {
+	for (const a of attempts) {
 		const side = a.side ?? (change.to ? "head" : "base");
 		const linked = output.sources.filter((s) => s.memberIds.includes(change.id) && s.provenance.kind === "upstream" && s.provenance.url === a.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === side));
 		output.attempts.push({
@@ -25623,7 +25662,7 @@ function researchReasons(previous, research, added) {
 function attachUpstreamResearch(input, output, change, research) {
 	const added = research.sources.map((doc) => researchSource(input, change, doc, research));
 	for (const source of added) retain(output, source);
-	researchAttempts(output, change, research);
+	researchAttempts(output, change, research.attempts);
 	researchCoverage(change, research, added);
 }
 function upstreamComplete(change) {
@@ -25639,11 +25678,44 @@ function decide(change, lookups, stages = {}) {
 	});
 }
 /** A package's optional stage, which adds partial context. */
-function contextStage(stage, run) {
+function contextStage(name, run) {
 	return {
+		name,
 		run: (part) => run(part, part.changes[0]),
-		skip: (part, reason) => skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage"),
+		skip: (part, reason) => skippedStages(part, part.changes[0], [name], [reason], "Research stopped before this stage"),
 		drop: rollback
+	};
+}
+/**
+* Reads the notes at one more tag, for a package whose usual tags have none. Only notes it finds
+* change the evidence; anything else leaves what the deciding stages found, with an attempt.
+*/
+function otherTagStage(input, target, other, reader) {
+	const record = (part, reason, outcome) => {
+		const attempt = releaseAttempt(target, other.repo, other.tag, [reason]);
+		researchAttempts(part, part.changes[0], [{
+			...attempt,
+			outcome
+		}]);
+	};
+	return {
+		name: "release",
+		tag: {
+			repository: other.repo.repository,
+			tag: other.tag
+		},
+		run: async (part) => {
+			const [change] = part.changes;
+			const research = await collectOtherTagNotes(target, other, reader);
+			if (!research.sources.length) return researchAttempts(part, change, research.attempts);
+			attachUpstreamResearch(input, part, change, research);
+			change.evidence.upstream.disposition = upstreamComplete(change) ? "reviewed" : "clipped";
+		},
+		skip: (part, reason) => record(part, reason, "skipped"),
+		drop: (before, reason) => {
+			restore(before);
+			record(before.part, reason, "unavailable");
+		}
 	};
 }
 /**
@@ -25713,13 +25785,16 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: instance.version,
 		metadata: lookup.data
 	};
+	const { disposition } = change.evidence.upstream;
+	const other = disposition === "none" || disposition === "unlinked" ? otherTag(target, research, reader) : null;
+	const first = other ? [otherTagStage(input, target, other, reader)] : [];
 	const changelog = contextStage("changelog", async (part, current) => {
 		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
 		metadataFallback(part, current, lookup.url);
 	});
 	if (!change.from || !change.to || !base?.data) {
 		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
-		return [changelog];
+		return [...first, changelog];
 	}
 	const before = {
 		ecosystem: change.ecosystem,
@@ -25727,7 +25802,12 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: change.from.version,
 		metadata: base.data
 	};
-	return [contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader))), changelog];
+	const range = contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader)));
+	return [
+		...first,
+		range,
+		changelog
+	];
 }
 /** Records that the metadata read for the change is its last fallback. */
 function metadataFallback(output, change, url) {
@@ -26018,6 +26098,7 @@ function attachAction(input, start, result) {
 */
 function oldVersionStage(input, start, old) {
 	return {
+		name: "mapping",
 		run: async () => attachAction(input, start, await old.run()),
 		skip: (_, reason) => attachAction(input, start, old.without("skipped", reason)),
 		drop: (_, reason) => attachAction(input, start, old.without("unavailable", reason))
@@ -26079,6 +26160,31 @@ function recordIfFits(input, research, before, record) {
 	}
 }
 /**
+* Reads each package's notes at one more tag, where that is due, until the reader stops. The tags
+* are asked about together first, so one that doesn't exist costs no request of its own. A package
+* whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
+*/
+async function otherTagPass(input, research, due, reader) {
+	const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tag);
+	await settleTagExistence(reader, waiting.map(([index]) => due[index][0].tag)).catch(() => {});
+	for (const [index, part] of waiting) {
+		if (reader.stopped?.()) return;
+		const stage = due[index].shift();
+		const before = checkpoint(part);
+		try {
+			await stage.run(part);
+			requireFit(input, research, part);
+		} catch (error) {
+			const reason = upstreamFailureReason(error);
+			recordIfFits(input, research, before, () => stage.drop(before, reason));
+		}
+		if (upstreamComplete(part.changes[0])) {
+			const rest = due[index].splice(0).map(({ name }) => name);
+			recordIfFits(input, research, checkpoint(part), () => skippedStages(part, part.changes[0], rest, [], "Target notes satisfied upstream research"));
+		}
+	}
+}
+/**
 * Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
 * that doesn't fit is dropped, and the change's later ones with it.
 */
@@ -26099,12 +26205,15 @@ async function runOptional(input, research, part, due, reader) {
 /**
 * Runs the optional lookups once every required one has ended, so whatever they use up, a change
 * keeps what decides it. Actions come first: an old version costs few requests and can decide a
-* policy rule. A stop here comes after every change was decided.
+* policy rule. Then come packages' notes at other tags, for every package before any package's
+* partial context, which can use up the requests. A stop here comes after every change was decided.
 */
 async function optionalPass(input, research, due, reader) {
 	const parts = [...research.parts.entries()];
 	const isAction = ([, part]) => part.changes[0].ecosystem === "actions";
-	for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))]) await runOptional(input, research, part, due[index], reader);
+	for (const [index, part] of parts.filter(isAction)) await runOptional(input, research, part, due[index], reader);
+	await otherTagPass(input, research, due, reader);
+	for (const [index, part] of parts.filter((p) => !isAction(p))) await runOptional(input, research, part, due[index], reader);
 	const stopped = reader.stopped?.();
 	if (stopped) Object.assign(research.output, {
 		stopped,
@@ -31709,7 +31818,7 @@ const ANSWERED_CASES = {
 	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
 	limited: "The comparison with the old version could be read only in part.",
 	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-	none: "This review checked the source repository under the usual version tags and found no release notes for the version it checked."
+	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some."
 };
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -32062,8 +32171,8 @@ const ANSWERED_ACTIONS = {
 	limited: (named, rest) => `could read only part of the comparison with the old version ${forEach(named, rest)}`,
 	unlinked: (named, rest) => `couldn't confirm that the matching ${named + rest === 1 ? "tag is the right one" : "tags are the right ones"} ${forEach(named, rest)}`,
 	none: (named, rest) => {
-		const others = rest ? `, or for ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
-		return `found none for the ${named === 1 ? "version" : "versions"} it checked${others}`;
+		const others = rest ? `, or to ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
+		return `matched none to the ${named === 1 ? "version" : "versions"} it checked${others}`;
 	}
 };
 function forEach(named, rest) {

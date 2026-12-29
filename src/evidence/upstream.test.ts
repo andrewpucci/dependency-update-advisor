@@ -643,6 +643,8 @@ function ownRepositoryReader(overrides: Partial<typeof limits>) {
 /** Whether an attempt was made in the optional pass. A stage not needed is recorded before it. */
 const isOptional = ({ stage, target }: { stage: string; target: string }) =>
   target.startsWith('Metadata fallback') ||
+  // These packages have no folder, so a tag with a package's name is the one tried last.
+  (stage === 'release' && target.includes('@')) ||
   (['range', 'changelog'].includes(stage) && !/^No | satisfied /u.test(target));
 test('a share that runs out during GitHub research keeps completed members and their identities', async () => {
   // #441: every other stop test runs out while reading metadata ahead. Here every member's
@@ -1311,6 +1313,12 @@ describe('the batched tag existence pre-pass', () => {
     if (opened.kind !== 'ready') throw new Error('reader');
     return { reader: opened.reader, calls, sent, existence };
   }
+  /** The tags one query asked about. */
+  const asked = ({ variables }: { variables: Record<string, string> }) =>
+    Object.keys(variables)
+      .filter((key) => key.startsWith('q'))
+      .map((key) => variables[key].replace('refs/tags/', ''))
+      .sort();
   const restTagProbes = (calls: string[]) =>
     calls.filter((url) => url.includes('/git/ref/')).map((url) => decodeURIComponent(url));
   async function run(r: ReturnType<typeof monorepo>, additions = 1) {
@@ -1377,10 +1385,7 @@ describe('the batched tag existence pre-pass', () => {
       prepass.failFor = null;
     }
     // Only the other member's tag was asked about, and its absent answer replaced its REST probe.
-    expect(batched.sent).toHaveLength(1);
-    expect(Object.values(batched.sent[0].variables).filter((v) => v.startsWith('refs/'))).toEqual([
-      'refs/tags/synthetic-child-0@1.0.0',
-    ]);
+    expect(asked(batched.sent[0])).toEqual(['synthetic-child-0@1.0.0']);
     expect(batched.existence.get(JSON.stringify(['fixture/mono', 'synthetic-child-0@1.0.0']))).toBe(
       'absent',
     );
@@ -1407,15 +1412,11 @@ describe('the batched tag existence pre-pass', () => {
   test('sibling packages in one repository, and both sides of a comparison, share one query', async () => {
     const r = monorepo();
     await run(r);
-    expect(r.sent).toHaveLength(1);
-    const tags = Object.entries(r.sent[0].variables)
-      .filter(([key]) => key.startsWith('q'))
-      .map(([, value]) => value);
-    expect(tags.sort()).toEqual(
-      ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'].map(
-        (tag) => 'refs/tags/' + tag,
-      ),
-    );
+    expect(r.sent.map(asked)).toEqual([
+      ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'],
+      // Then the other tags, once every required lookup has ended.
+      ['v1.0.0', 'v1.1.0'],
+    ]);
   });
 
   test("a missing candidate's attempt cites the release-tag page link, not a REST URL", async () => {
@@ -1438,7 +1439,8 @@ describe('the batched tag existence pre-pass', () => {
     const expected = await run(today);
     const batched = monorepo(graphql);
     expect(await run(batched)).toEqual(expected);
-    expect(batched.sent).toHaveLength(1);
+    // One before the required lookups, and one for the other tags after them.
+    expect(batched.sent).toHaveLength(2);
     expect(restTagProbes(batched.calls)).toEqual(restTagProbes(today.calls));
     for (const tag of [...absentTags, ...present])
       expect(restTagProbes(batched.calls).some((url) => url.endsWith('/tags/' + tag))).toBe(true);

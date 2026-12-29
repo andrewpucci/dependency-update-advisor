@@ -32,12 +32,17 @@ import {
 } from './upstream-disposition.js';
 import { collectRangeFallback, collectChangelog } from './upstream-range.js';
 import {
+  collectOtherTagNotes,
   collectTargetRelease,
   collectPackageComparison,
+  otherTag,
   packageTagCandidates,
+  releaseAttempt,
   settleTagExistence,
   type UpstreamResearch,
   type UpstreamDocument,
+  type OtherTag,
+  type PackageResearchTarget,
 } from './upstream-github.js';
 import {
   requireUpstream,
@@ -583,9 +588,9 @@ function researchSource(
 function researchAttempts(
   output: UpstreamEnrichment,
   change: PacketChange,
-  research: UpstreamResearch,
+  attempts: UpstreamResearch['attempts'],
 ) {
-  for (const a of research.attempts) {
+  for (const a of attempts) {
     const side = a.side ?? (change.to ? 'head' : 'base');
     const linked = output.sources.filter(
       (s) =>
@@ -648,7 +653,7 @@ export function attachUpstreamResearch(
 ) {
   const added = research.sources.map((doc) => researchSource(input, change, doc, research));
   for (const source of added) retain(output, source);
-  researchAttempts(output, change, research);
+  researchAttempts(output, change, research.attempts);
   researchCoverage(change, research, added);
 }
 function upstreamComplete(change: PacketChange) {
@@ -671,22 +676,57 @@ function decide(
 }
 /** A lookup that decides nothing required, left for the optional pass. */
 type OptionalStage = Readonly<{
+  name: UpstreamAttempt['stage'];
   run: (part: Part) => Promise<void>;
   /** Records that a stop prevented it; the change's evidence stays as it is. */
   skip: (part: Part, reason: EvidenceReason) => void;
   /** Puts back what was there before it, and records why its result was dropped. */
   drop: (before: Checkpoint, reason: EvidenceReason) => void;
+  /** Set on the stage that reads the notes at one more tag, which runs before package context. */
+  tag?: TagCandidate;
 }>;
 /** A package's optional stage, which adds partial context. */
 function contextStage(
-  stage: UpstreamAttempt['stage'],
+  name: UpstreamAttempt['stage'],
   run: (part: Part, change: PacketChange) => Promise<void>,
 ): OptionalStage {
   return {
+    name,
     run: (part) => run(part, part.changes[0]),
     skip: (part, reason) =>
-      skippedStages(part, part.changes[0], [stage], [reason], 'Research stopped before this stage'),
+      skippedStages(part, part.changes[0], [name], [reason], 'Research stopped before this stage'),
     drop: rollback,
+  };
+}
+/**
+ * Reads the notes at one more tag, for a package whose usual tags have none. Only notes it finds
+ * change the evidence; anything else leaves what the deciding stages found, with an attempt.
+ */
+function otherTagStage(
+  input: UpstreamInput,
+  target: PackageResearchTarget,
+  other: OtherTag,
+  reader: UpstreamReader,
+): OptionalStage {
+  const record = (part: Part, reason: EvidenceReason, outcome: 'skipped' | 'unavailable') => {
+    const attempt = releaseAttempt(target, other.repo, other.tag, [reason]);
+    researchAttempts(part, part.changes[0], [{ ...attempt, outcome }]);
+  };
+  return {
+    name: 'release',
+    tag: { repository: other.repo.repository, tag: other.tag },
+    run: async (part) => {
+      const [change] = part.changes;
+      const research = await collectOtherTagNotes(target, other, reader);
+      if (!research.sources.length) return researchAttempts(part, change, research.attempts);
+      attachUpstreamResearch(input, part, change, research);
+      change.evidence.upstream.disposition = upstreamComplete(change) ? 'reviewed' : 'clipped';
+    },
+    skip: (part, reason) => record(part, reason, 'skipped'),
+    drop: (before, reason) => {
+      restore(before);
+      record(before.part, reason, 'unavailable');
+    },
   };
 }
 /**
@@ -777,6 +817,12 @@ async function packageResearch(
     version: instance.version,
     metadata: lookup.data,
   };
+  const { disposition } = change.evidence.upstream;
+  const other =
+    disposition === 'none' || disposition === 'unlinked'
+      ? otherTag(target, research, reader)
+      : null;
+  const first = other ? [otherTagStage(input, target, other, reader)] : [];
   const changelog = contextStage('changelog', async (part, current) => {
     attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
     metadataFallback(part, current, lookup.url);
@@ -789,7 +835,7 @@ async function packageResearch(
       base?.reasons ?? ['unsupported'],
       'No proven two-side range',
     );
-    return [changelog];
+    return [...first, changelog];
   }
   const before = {
     ecosystem: change.ecosystem,
@@ -805,7 +851,7 @@ async function packageResearch(
       await collectRangeFallback(before, target, reader),
     ),
   );
-  return [range, changelog];
+  return [...first, range, changelog];
 }
 /** Records that the metadata read for the change is its last fallback. */
 function metadataFallback(output: UpstreamEnrichment, change: PacketChange, url: string | null) {
@@ -1156,6 +1202,7 @@ function oldVersionStage(
   old: OldVersionLookup,
 ): OptionalStage {
   return {
+    name: 'mapping',
     run: async () => attachAction(input, start, await old.run()),
     skip: (_, reason) => attachAction(input, start, old.without('skipped', reason)),
     drop: (_, reason) => attachAction(input, start, old.without('unavailable', reason)),
@@ -1239,6 +1286,43 @@ function recordIfFits(
   }
 }
 /**
+ * Reads each package's notes at one more tag, where that is due, until the reader stops. The tags
+ * are asked about together first, so one that doesn't exist costs no request of its own. A package
+ * whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
+ */
+async function otherTagPass(
+  input: UpstreamInput,
+  research: Research,
+  due: readonly OptionalStage[][],
+  reader: UpstreamReader,
+) {
+  const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tag);
+  await settleTagExistence(
+    reader,
+    waiting.map(([index]) => due[index][0].tag!),
+  ).catch(() => {
+    // Unanswered tags are probed over REST.
+  });
+  for (const [index, part] of waiting) {
+    if (reader.stopped?.()) return;
+    const stage = due[index].shift()!;
+    const before = checkpoint(part);
+    try {
+      await stage.run(part);
+      requireFit(input, research, part);
+    } catch (error) {
+      const reason = upstreamFailureReason(error);
+      recordIfFits(input, research, before, () => stage.drop(before, reason));
+    }
+    if (upstreamComplete(part.changes[0])) {
+      const rest = due[index].splice(0).map(({ name }) => name);
+      recordIfFits(input, research, checkpoint(part), () =>
+        skippedStages(part, part.changes[0], rest, [], 'Target notes satisfied upstream research'),
+      );
+    }
+  }
+}
+/**
  * Runs one change's optional stages until the reader stops, taking each off `due` as it begins. One
  * that doesn't fit is dropped, and the change's later ones with it.
  */
@@ -1265,7 +1349,8 @@ async function runOptional(
 /**
  * Runs the optional lookups once every required one has ended, so whatever they use up, a change
  * keeps what decides it. Actions come first: an old version costs few requests and can decide a
- * policy rule. A stop here comes after every change was decided.
+ * policy rule. Then come packages' notes at other tags, for every package before any package's
+ * partial context, which can use up the requests. A stop here comes after every change was decided.
  */
 async function optionalPass(
   input: UpstreamInput,
@@ -1275,7 +1360,10 @@ async function optionalPass(
 ) {
   const parts = [...research.parts.entries()];
   const isAction = ([, part]: (typeof parts)[number]) => part.changes[0].ecosystem === 'actions';
-  for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))])
+  for (const [index, part] of parts.filter(isAction))
+    await runOptional(input, research, part, due[index], reader);
+  await otherTagPass(input, research, due, reader);
+  for (const [index, part] of parts.filter((p) => !isAction(p)))
     await runOptional(input, research, part, due[index], reader);
   const stopped = reader.stopped?.();
   if (stopped) Object.assign(research.output, { stopped, everyChangeDecided: true });

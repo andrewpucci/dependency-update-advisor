@@ -135,7 +135,10 @@ By convention, specs are value-free: they cite a register entry as
   [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
   through
   [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655):
-  run every change's required lookups before any change's optional ones.
+  run every change's required lookups before any change's optional ones. An
+  [other tag notes
+  amendment](SPEC-upstream-evidence.md#other-tag-notes-amendment), approved
+  2026-12-29, then looks for an npm package's notes under one other tag.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented and merged into `main` in
   [PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).

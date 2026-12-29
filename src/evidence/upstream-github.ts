@@ -454,6 +454,36 @@ export async function targetAtTag(
   requireUpstream(await still(false), 'conflict');
   return { document, resolved };
 }
+export function releaseAttempt(
+  target: PackageResearchTarget,
+  { repository }: UpstreamRepository,
+  tag: string,
+  reasons: EvidenceReason[],
+): ResearchAttempt {
+  return {
+    stage: 'release',
+    target: tag,
+    url: 'https://github.com/' + repository + '/releases/tag/' + encodeURIComponent(tag),
+    outcome: reasons.length ? 'unavailable' : 'available',
+    reasons,
+    range: { from: null, to: target.version },
+  };
+}
+/** The notes at a tag proven to be the target's, as a source, with the record of reading them. */
+async function releaseAtTag(
+  target: PackageResearchTarget,
+  repo: UpstreamRepository,
+  tag: string,
+  reader: UpstreamReader,
+) {
+  const { document, resolved } = await targetAtTag(target, repo, tag, reader);
+  const source: UpstreamDocument = {
+    ...document,
+    text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
+    range: { from: null, to: target.version },
+  };
+  return { source, resolved, attempt: releaseAttempt(target, repo, tag, []) };
+}
 export async function collectTargetRelease(
   target: PackageResearchTarget,
   reader: UpstreamReader,
@@ -472,39 +502,22 @@ export async function collectTargetRelease(
     result.repository = repo;
     const candidates = packageTags(target, repo);
     for (const [index, tag] of candidates.entries()) {
-      const url =
-        'https://github.com/' + repo.repository + '/releases/tag/' + encodeURIComponent(tag);
       try {
         requireUpstream(index < reader.limits.maxTagCandidates, 'budget');
-        const { document, resolved } = await targetAtTag(target, repo, tag, reader);
-        result.sources.push({
-          ...document,
-          text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
-          range: { from: null, to: target.version },
-        });
+        const { source, resolved, attempt } = await releaseAtTag(target, repo, tag, reader);
+        result.sources.push(source);
         tags.push({ tag, outcome: 'notes', sha: resolved.sha });
         result.head = { sha: resolved.sha, ref: tag };
         result.status = 'available';
-        result.attempts.push({
-          stage: 'release',
-          target: tag,
-          url,
-          outcome: 'available',
-          reasons: [],
-          range: { from: null, to: target.version },
-        });
+        result.attempts.push(attempt);
         return result;
       } catch (error) {
         const reason = upstreamFailureReason(error);
         tags.push(failedTag(tag, error));
         result.reasons.push(reason);
         result.attempts.push({
-          stage: 'release',
-          target: tag,
-          url,
+          ...releaseAttempt(target, repo, tag, [reason]),
           outcome: index < reader.limits.maxTagCandidates ? 'unavailable' : 'skipped',
-          reasons: [reason],
-          range: { from: null, to: target.version },
         });
       }
     }
@@ -522,6 +535,53 @@ export async function collectTargetRelease(
   }
   result.reasons = [...new Set(result.reasons)];
   return result;
+}
+
+/** One more tag to try for a version's notes, and the folder its manifest must be in there. */
+export type OtherTag = Readonly<{ repo: UpstreamRepository; tag: string }>;
+/**
+ * Where else an npm package's notes may be, once `release` found none (Other Tag Notes Amendment,
+ * rule 2). The folder is only where to look: the manifest there must still name the package and
+ * version. Null when nothing is left to try.
+ */
+export function otherTag(
+  target: PackageResearchTarget,
+  release: UpstreamResearch,
+  reader: UpstreamReader,
+): OtherTag | null {
+  const { repository: repo, tags = [] } = release;
+  if (target.ecosystem !== 'npm' || !repo || tags.length >= reader.limits.maxTagCandidates)
+    return null;
+  if (repo.directory) return { repo, tag: 'v' + target.version };
+  // The root manifest already is this package, so it isn't in a folder of its own.
+  if (tags.some((read) => read.outcome === 'no_notes')) return null;
+  const directory = 'packages/' + target.name.split('/').at(-1);
+  const plain = tags.find((read) => read.outcome === 'other_package');
+  return {
+    repo: { ...repo, directory },
+    tag: plain?.tag ?? target.name + '@' + target.version,
+  };
+}
+/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
+export async function collectOtherTagNotes(
+  target: PackageResearchTarget,
+  { repo, tag }: OtherTag,
+  reader: UpstreamReader,
+): Promise<UpstreamResearch> {
+  return await releaseAtTag(target, repo, tag, reader).then(
+    ({ source, attempt }) => ({
+      status: 'available',
+      reasons: [],
+      sources: [source],
+      attempts: [attempt],
+    }),
+    (error: unknown) => ({
+      status: 'unavailable',
+      reasons: [],
+      sources: [],
+      attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])],
+    }),
+  );
 }
 
 type Endpoint = Readonly<{ sha: string; value: string }>;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vite-plus/test';
 import { identityGaps } from './upstream.js';
 import { UPSTREAM_FIXED_ATTEMPTS } from '../limits.js';
@@ -292,6 +293,336 @@ describe('optional package stages that never ran or did not fit', () => {
       expect(run.result.changes).toEqual(roomy.result.changes);
     }
   });
+});
+
+/** Packages whose notes the usual lookup misses, as in the live cases the spec names. */
+const LISTED = { repository: 'mono', directory: 'packages/listed', folder: 'packages/listed' };
+const elsewhere: Record<string, PassMember> = {
+  'under a plain tag, with its folder listed': { ...noted('listed'), ...LISTED },
+  'under a plain tag, with no folder listed': { ...noted('plain'), folder: 'packages/plain' },
+  'under a plain tag, for a scoped package with no folder listed': {
+    ...noted('@scope/icons'),
+    repository: 'icons',
+    folder: 'packages/icons',
+  },
+  'under a tag with its name, with no folder listed': {
+    ...noted('named'),
+    folder: 'packages/named',
+    tagged: 'name',
+  },
+};
+/** A read only the extra notes lookup makes: a listed package's plain tag, or a guessed folder. */
+const isExtra = (url: string) =>
+  /\/mono\/git\/ref\/tags\/v|\/contents\/packages\/(?:plain|named)\/|tags\/named%40/u.test(url);
+
+describe('notes under another tag', () => {
+  test.each(Object.entries(elsewhere))('are found %s', async (_, member) => {
+    const run = await reviewPasses([{ ...member, changelog: '# C' }], { limits: many });
+    const { name } = member;
+    const tag = member.tagged ? `${name}@2.0.0` : 'v2.0.0';
+    expect(run.upstream(name)).toMatchObject({
+      status: 'available',
+      reasons: [],
+      disposition: 'reviewed',
+    });
+    const [release, ...others] = run.of(name).sources.filter((s) => s.kind === 'release');
+    expect(others).toEqual([]);
+    expect(run.upstream(name).sourceIds).toEqual([release.id]);
+    expect(release.provenance).toMatchObject({
+      title: tag,
+      excerpt: expect.stringContaining(`Tag ${tag} resolves to`),
+      subjects: [{ side: 'head', value: '2.0.0' }],
+    });
+    // Whole notes leave nothing for the later optional stages to add.
+    expect(run.calls.filter((url) => /\/releases\?|CHANGELOG/u.test(url))).toEqual([]);
+    const skipped = run
+      .attempts(name)
+      .filter((a) => a.stage === 'range' || a.stage === 'changelog');
+    expect(skipped).toMatchObject([
+      { stage: 'range', outcome: 'skipped', reasons: [] },
+      { stage: 'changelog', outcome: 'skipped', reasons: [] },
+    ]);
+  });
+
+  test("of a removal are its old version's", async () => {
+    const answer = (url: URL) =>
+      url.pathname.endsWith('/releases/tags/v1.0.0')
+        ? Response.json({
+            id: 9,
+            tag_name: 'v1.0.0',
+            draft: false,
+            published_at: '2026-10-01T00:00:00Z',
+            name: 'v1.0.0',
+            body: 'Old notes.',
+            html_url: 'https://github.com/fixture/plain/releases/tag/v1.0.0',
+          })
+        : undefined;
+    const member: PassMember = { ...noted('plain'), folder: 'packages/plain', kind: 'removal' };
+    const run = await reviewPasses([member], { limits: many, answer });
+    expect(run.upstream('plain').disposition).toBe('reviewed');
+    const [release] = run.of('plain').sources.filter((s) => s.kind === 'release');
+    expect(release.provenance).toMatchObject({ subjects: [{ side: 'base', value: '1.0.0' }] });
+  });
+
+  test('that are too long are clipped, and later context is still read', async () => {
+    const long = { ...elsewhere['under a plain tag, with its folder listed'], changelog: '# C' };
+    const run = await reviewPasses([{ ...long, notes: 'x'.repeat(20_000) }], { limits: many });
+    expect(run.upstream('listed')).toMatchObject({ status: 'partial', disposition: 'clipped' });
+    expect(run.upstream('listed').reasons).toContain('truncated');
+    expect(run.calls.some((url) => url.includes('/releases?'))).toBe(true);
+  });
+
+  const { [`under a plain tag, with no folder listed`]: plain } = elsewhere;
+  const at = (path: RegExp, response: () => Response) => (url: URL) =>
+    path.test(url.pathname) ? response() : undefined;
+  const manifest = (value: object) => () => text(JSON.stringify(value));
+  const text = (value: string) => {
+    const bytes = Buffer.from(value);
+    const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    return Response.json({
+      type: 'file',
+      encoding: 'base64',
+      content: bytes.toString('base64'),
+      sha,
+    });
+  };
+  const folder = /\/contents\/packages\/plain\//u;
+  const release = /\/releases\/tags\//u;
+  test.each<[string, (url: URL) => Response | undefined]>([
+    ['no package there', at(folder, () => Response.json({}, { status: 404 }))],
+    ['another name', at(folder, manifest({ name: 'other', version: '2.0.0' }))],
+    ['another version', at(folder, manifest({ name: 'plain', version: '2.0.1' }))],
+    ['no release', at(release, () => Response.json({}, { status: 404 }))],
+    ['a server error', at(release, () => Response.json({}, { status: 500 }))],
+    [
+      'a rate limit',
+      at(release, () =>
+        Response.json({}, { status: 429, headers: { 'x-ratelimit-remaining': '0' } }),
+      ),
+    ],
+  ])('that end in %s leave the change as it was', async (_, answer) => {
+    // Its later context can't be read either way, so what is left is what the required pass found.
+    const run = await reviewPasses([plain], { limits: many, answer });
+    const before = await reviewPasses([plain], {
+      limits: { ...many, maxTagCandidates: 2 },
+      answer,
+    });
+    expect(before.calls.filter(isExtra)).toEqual([]);
+    expect(run.calls.filter(isExtra)).toHaveLength(1);
+    expect(run.upstream('plain').disposition).toBe('unlinked');
+    expect(run.upstream('plain')).toMatchObject({
+      status: before.upstream('plain').status,
+      sourceIds: before.upstream('plain').sourceIds,
+      disposition: before.upstream('plain').disposition,
+    });
+    expect(run.attempts('plain').filter((a) => a.stage === 'release')).toHaveLength(3);
+  });
+
+  test('that end in a tag of no package leave it with none found', async () => {
+    const member: PassMember = { ...noted('named'), folder: 'lib', tagged: 'name' };
+    const run = await reviewPasses([member], { limits: many });
+    expect(run.upstream('named').disposition).toBe('none');
+    // The range and changelog stages add their own reasons; a refused extra lookup adds none.
+    expect(
+      run
+        .attempts('named')
+        .filter((a) => a.stage === 'release')
+        .at(-1),
+    ).toMatchObject({
+      target: 'named@2.0.0',
+      outcome: 'unavailable',
+      reasons: ['missing'],
+    });
+  });
+
+  test.each<[string, PassMember]>([
+    [
+      'a package whose tags could be compared in part',
+      { name: 'none', ecosystem: 'npm', ...LISTED, tagged: 'name' },
+    ],
+    ['a package whose own tag has no notes', { name: 'none', ecosystem: 'npm', complete: true }],
+    ['a package with notes', noted('none')],
+  ])('are never looked for, for %s', async (_, member) => {
+    const run = await reviewPasses([member], { limits: many });
+    const tags = run.attempts('none').filter((a) => a.stage === 'release' && a.url);
+    expect(tags).toHaveLength(member.notes || member.directory ? 1 : 2);
+  });
+
+  test('are never looked for, for a uv package whose tag holds another', async () => {
+    const answer = at(/\/contents\/pyproject/u, () => Response.json({}, { status: 404 }));
+    const run = await reviewPasses([{ ...noted('one', 'uv') }], { limits: many, answer });
+    expect(run.upstream('one').disposition).toBe('unlinked');
+    expect(run.attempts('one').filter((x) => x.stage === 'release')).toHaveLength(2);
+  });
+
+  test("don't rescue a package whose required lookup failed", async () => {
+    const member = elsewhere['under a plain tag, with its folder listed'];
+    const answer = at(/\/tags\/listed(?:@|%40)2/u, () => Response.json({}, { status: 500 }));
+    const run = await reviewPasses([member], { limits: many, answer });
+    expect(run.upstream('listed').disposition).toBe('failed');
+    expect(run.calls.filter((url) => url.includes('/tags/v2.0.0'))).toEqual([]);
+  });
+
+  test('that fail add no reason of their own to the evidence', async () => {
+    // An addition has no comparison or in-range stage to add one either.
+    const member: PassMember = { ...plain, kind: 'addition' };
+    const answer = at(release, () => Response.json({}, { status: 500 }));
+    const run = await reviewPasses([member], { limits: many, answer });
+    const before = await reviewPasses([member], {
+      limits: { ...many, maxTagCandidates: 2 },
+      answer,
+    });
+    expect(run.attempts('plain').some((a) => a.reasons.includes('unknown'))).toBe(true);
+    expect(run.upstream('plain')).toEqual(before.upstream('plain'));
+  });
+
+  test("come after the Actions' old versions", async () => {
+    const members = [plain, action('tool', { pin: 'tag' })];
+    const { calls, asked } = await reviewPasses(members, { limits: many });
+    const old = asked('tool', '/git/ref/tags/v1.0.0');
+    expect(old).toBeGreaterThan(-1);
+    expect(old).toBeLessThan(calls.findIndex(isExtra));
+  });
+
+  test('use the plain tag that comes first when both hold another package', async () => {
+    // The bare tag leads to the same commit, whose root manifest is another package's.
+    const answer = at(/\/git\/ref\/tags\/2\.0\.0$/u, () =>
+      Response.json({
+        ref: 'refs/tags/2.0.0',
+        object: { type: 'commit', sha: passSha('plain', '2.0.0') },
+      }),
+    );
+    const run = await reviewPasses([plain], { limits: many, answer });
+    const releases = run.attempts('plain').filter((a) => a.stage === 'release');
+    expect(releases.map((a) => a.target)).toEqual(['v2.0.0', '2.0.0', 'v2.0.0']);
+  });
+
+  test('never take a package past its fixed attempts', async () => {
+    // No usual tag is proven, so the comparison leaves one record where it could leave three.
+    const run = await reviewPasses([{ ...plain, between: 0, notes: undefined }], { limits: many });
+    const attempts = run.attempts('plain');
+    expect(attempts.filter((a) => a.stage === 'release')).toHaveLength(3);
+    expect(attempts.filter((a) => a.stage === 'compare')).toHaveLength(1);
+    expect(attempts.filter((a) => a.stage !== 'range').length).toBeLessThanOrEqual(
+      UPSTREAM_FIXED_ATTEMPTS,
+    );
+  });
+
+  test('are looked for after every required lookup and before any other package context', async () => {
+    const members = [wanting('first'), ...Object.values(elsewhere), wanting('last')];
+    const { calls } = await reviewPasses(members, { limits: many });
+    const extra = calls.flatMap((url, i) => (isExtra(url) ? [i] : []));
+    const required = calls.flatMap((url, i) => (/\/compare\//u.test(url) ? [i] : []));
+    expect(extra.length).toBeGreaterThanOrEqual(3);
+    expect(required).toHaveLength(2);
+    expect(Math.min(...extra)).toBeGreaterThan(Math.max(...required));
+    expect(Math.max(...extra)).toBeLessThan(calls.findIndex(isOptional));
+  });
+
+  test("aren't lost when an earlier package's context uses up the requests", async () => {
+    const members = [wanting('first'), elsewhere['under a plain tag, with no folder listed']];
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.asked('first', '/releases') + 1;
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.upstream('plain').disposition).toBe('reviewed');
+  });
+
+  test('that a stop prevents are recorded once and change nothing else', async () => {
+    const members = Object.values(elsewhere);
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.calls.findIndex(isExtra);
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+    expect(run.upstream('named')).toMatchObject({ disposition: 'none' });
+    expect(run.upstream('named').reasons).not.toContain('budget');
+    const skipped = run.attempts('named').filter((a) => a.reasons.includes('budget'));
+    expect(skipped.map((a) => [a.stage, a.outcome])).toEqual([
+      ['release', 'skipped'],
+      ['range', 'skipped'],
+      ['changelog', 'skipped'],
+    ]);
+  });
+
+  test("that don't fit the packet leave the change and its other context as they were", async () => {
+    // Its own tag has no release, but the changelog there can still be read.
+    const member: PassMember = {
+      ...noted('listed'),
+      ...LISTED,
+      notes: 'y'.repeat(2000),
+      kind: 'addition',
+    };
+    const named = (url: URL) => {
+      const path = decodeURIComponent(url.pathname);
+      if (path.endsWith('/git/ref/tags/listed@2.0.0'))
+        return Response.json({
+          ref: 'refs/tags/listed@2.0.0',
+          object: { type: 'commit', sha: passSha('mono', '2.0.0') },
+        });
+      return path.endsWith('/contents/packages/listed/CHANGELOG.md') ? text('# C') : undefined;
+    };
+    const without = await reviewPasses([member], {
+      limits: { ...many, maxTagCandidates: 1 },
+      answer: named,
+    });
+    expect(without.of('listed').sources.map((x) => x.kind)).toEqual(['metadata', 'metadata']);
+    const packetBytes = packetPart(without) + 20;
+    const run = await reviewPasses([member], { limits: many, packetBytes, answer: named });
+    expect(run.result.changes).toEqual(without.result.changes);
+    expect(run.result.sources).toEqual(without.result.sources);
+    const dropped = run.attempts('listed').filter((a) => a.target === 'v2.0.0');
+    expect(dropped).toMatchObject([{ outcome: 'unavailable', reasons: ['budget'] }]);
+  });
+
+  test('are first asked about together', async () => {
+    const members = Array.from({ length: 6 }, (_, i): PassMember => ({
+      name: 'p' + i,
+      ecosystem: 'npm',
+      folder: 'lib',
+      tagged: 'v',
+      repository: 'r' + i,
+    })).map((m) => ({ ...m, directory: 'lib/' + m.name }));
+    const run = await reviewPasses(
+      members.map((m) => ({ ...m, tagged: 'name' as const, folder: 'other' })),
+      { limits: many, batched: true },
+    );
+    expect(run.calls.filter((url) => url.endsWith('/graphql'))).toHaveLength(2);
+    expect(run.calls.filter((url) => url.includes('/git/ref/tags/v2.0.0'))).toEqual([]);
+    for (const { name } of members) expect(run.upstream(name).disposition).not.toBe('failed');
+  });
+
+  // PR #682 looked for these tags in the required pass, and its large groups lost required lookups.
+  test.each([0, 15, 20, 30, 40])(
+    'cost a 45-package release and %i other packages nothing they need',
+    async (count) => {
+      const family = Array.from({ length: 45 }, (_, i): PassMember => ({
+        name: 'member-' + i,
+        ecosystem: 'npm',
+        repository: 'mono',
+        directory: 'packages/member-' + i,
+        folder: 'packages/member-' + i,
+        notes: 'z'.repeat(20_000),
+      }));
+      const others = Array.from({ length: count }, (_, i) => noted('other-' + i));
+      const members = [...family, ...others];
+      const run = await reviewPasses(members, { batched: true });
+      // The larger groups run out of requests without the extra lookups too, so what matters is that
+      // nothing is worse than when they find no tag to read.
+      const untagged = members.map((m) => (m.repository ? { ...m, tagged: 'not' as const } : m));
+      const before = await reviewPasses(untagged, { batched: true });
+      expect(run.result.publicIdentities).toEqual(before.result.publicIdentities);
+      for (const { name } of others) expect(run.of(name)).toEqual(before.of(name));
+      for (const { name } of family) {
+        const { disposition } = before.upstream(name);
+        expect([disposition, disposition && 'clipped']).toContain(run.upstream(name).disposition);
+      }
+      const found = family.map(({ name }) => run.upstream(name).disposition);
+      if (!before.result.stopped) expect(found).toContain('clipped');
+      // The share runs out partway through these lookups, so some of the family go without.
+      if (count === 20) expect(found).toContain('none');
+      expect(run.result.everyChangeDecided ?? !run.result.stopped).toBe(count < 30);
+    },
+  );
 });
 
 const action = (name: string, more: Partial<PassMember> = {}): PassMember => ({
