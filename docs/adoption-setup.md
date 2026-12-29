@@ -21,13 +21,21 @@ actual `workflow_run` context.
 3. Decide which account will own the GitHub App. Use an account controlled by
    the consumer's maintainers, not a personal account that might later lose
    access.
+4. Decide whether to create an App or reuse one that the same maintainers
+   already use for another consumer. A shared App is one identity: anyone who
+   obtains any of its private keys can write to every repository it is installed
+   on. Use a separate App when that is not acceptable. To reuse one, check
+   that it has exactly the permissions in step 3 of the next section, then do
+   only steps 4 and 5: copy its Client ID and generate this repository's own
+   key.
 
 ## Create the GitHub App
 
 1. Open GitHub **Settings**, then **Developer settings**, then **GitHub Apps**,
    and select **New GitHub App**.
-2. Give the App a consumer-specific name and a homepage that identifies its
-   owner. Disable webhooks: this integration needs no webhook delivery.
+2. Give the App a name that identifies its consumer, or its purpose if several
+   consumers will share it, and a homepage that identifies its owner. Disable
+   webhooks: this integration needs no webhook delivery.
 3. Under **Repository permissions**, grant exactly:
 
    - **Issues: Read and write** — covers the issue-comment endpoints that the
@@ -41,8 +49,9 @@ actual `workflow_run` context.
    Actions, Checks, Contents, or any organization/account permission for this
    reviewer.
 
-4. Create the App. From its **General** settings, copy its **Client ID**; this
-   is the value for `review_app_client_id`. It is not the numeric App ID.
+4. Create the App, unless you are reusing one. From its **General** settings,
+   copy its **Client ID**; this is the value for `review_app_client_id`. It is
+   not the numeric App ID.
 5. Open **Credentials** then **Key pairs**, choose **New key**, and keep the
    downloaded PEM private. Its complete contents, including the begin/end
    lines, are the value for `review_app_private_key`. Do not commit it, paste it
@@ -52,15 +61,16 @@ GitHub's current App-registration guidance is [Choosing permissions for a
 GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
 and [Managing private keys for GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
 
-## Install with one-repository scope
+## Install on selected repositories only
 
 1. On the App's settings page, select **Install App** and choose the consumer's
    account or organization.
-2. Select **Only select repositories**, then select only the consumer
-   repository. Do not choose all repositories.
+2. Select **Only select repositories**, then select only the repositories whose
+   approved adoption records name this App. Do not choose all repositories.
+   For a shared App, add the new consumer to the existing installation.
 3. Review the requested permissions one final time: only Issues, Pull
    requests and Commit statuses may be write-capable. Complete installation.
-4. Record the App name/slug, installation account, selected repository, and
+4. Record the App name/slug, installation account, selected repositories, and
    granted permissions in the consumer's private adoption record. Do not record
    its private key there.
 
@@ -68,6 +78,11 @@ If the App is already installed without Pull requests, add that permission in
 the App's settings, then approve the updated permissions on the installation.
 Do this before re-pinning the caller to a revision that requests it: until the
 installation has the permission, the token step fails and no review runs.
+
+If consumers share the App, generate a separate private key for each repository.
+A separate key lets you revoke one repository's copy without interrupting the
+others. It does not limit what that key can reach. If a key might have leaked,
+revoke it and check every repository the App is installed on.
 
 GitHub documents the selected-repository install flow in [Installing your own
 GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).

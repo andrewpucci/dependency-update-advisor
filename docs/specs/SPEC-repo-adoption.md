@@ -3,6 +3,9 @@
 Status: approved for planning, 2026-09-23. Module: `repo-adoption` in
 [the capability map](README.md).
 
+Amended 2026-12-28: the maintainer approved sharing one GitHub App between
+selected consumer repositories (requirement 4).
+
 ## Objective
 
 Prepare each of the four initial consumer repositories to call the shared
@@ -87,9 +90,12 @@ and advisory rules. A changed config in the PR head cannot affect that run.
    file allowlist, allowed source-line shape, excluded content, provider
    destination, and a no-send payload sample before enabling transmission.
    Store the disclosure record locally. An opt-out must send no source lines.
-4. Configure only the named provider and App secrets. Verify that the App
-   installation is scoped to that repository and can write its managed issue
-   comment and the `dependabot-review` commit status. Keep the built-in
+4. Configure only the named provider and App secrets. Verify that the App is
+   installed only on selected repositories whose approved adoption records name
+   it, never on all repositories, and that it can write its managed issue
+   comment and the `dependabot-review` commit status. Consumers may share one
+   App. If they do, give each repository its own private key and record that a
+   leaked key reaches every repository the App is installed on. Keep the built-in
    `GITHUB_TOKEN` read permissions limited to the documented inputs.
 5. Add the caller with the intended CI workflow name and a full shared
    workflow SHA. Test its reusable-workflow resolution and bundled action
