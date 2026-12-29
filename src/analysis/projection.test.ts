@@ -521,12 +521,13 @@ test('the system prompt states the #663 prose and follow-up rules', async () => 
   const system = result.batch.request.messages[0].content;
   // SPEC-comment-disclosure, section 5, item 1, word for word.
   expect(system).toContain(
-    'In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream.',
+    "In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action for this repository's maintainer, not a package owner.",
   );
   expect(system).toContain(
     "Only merge_with_followups has followups. It requires at least one, unless incompleteEvidence is the only rule setting the unit's merge_with_followups ceiling; then followups may be empty.",
   );
   expect(system).not.toContain('has followups and it requires at least one');
+  expect(system).not.toContain('or upstream');
 });
 
 test('sends the exact fixed request: greedy sampling with top_p 1 and no reasoning effort', async () => {

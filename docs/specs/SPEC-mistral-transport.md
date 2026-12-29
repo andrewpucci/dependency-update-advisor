@@ -327,7 +327,7 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
     > passed or exempt needs no followup; for inside, when the verdict is
     > merge_with_followups, give the time the window ends and ask for a re-run
     > then. Do not make a non-blocking followup a condition of merging. Give an
-    > action the maintainer can take in the repository or upstream.
+    > action for this repository's maintainer, not a package owner.
 
     A reply that breaks a prose rule is still valid; validation doesn't check
     prose. The rules add 620 bytes to the fixed request, and the limits that
