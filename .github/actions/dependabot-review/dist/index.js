@@ -21738,12 +21738,12 @@ async function publicRepository(repository, reader) {
 */
 var UnsourcedFailure = class extends UpstreamFailure {};
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
-const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/i;
 /**
 * The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
 * SSH link may have `:` there too, but digits after it are a port.
 */
-const NPM_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/iu;
+const NPM_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/i;
 /** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
 function npmRepositoryUrl(value) {
 	if (typeof value !== "string") return value;
@@ -21752,10 +21752,10 @@ function npmRepositoryUrl(value) {
 	return short ? "https://github.com/" + short[1] : link.replace(NPM_LINK, "https://github.com/");
 }
 /** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
-const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/i;
 /** The lowercase `owner/repo` a web URL names on GitHub. */
 function githubPath(link) {
-	const path = WEB_LINK.exec(link)?.[1].replace(/\.git$/u, "").toLowerCase();
+	const path = WEB_LINK.exec(link.trim())?.[1].replace(/\.git$/u, "").toLowerCase();
 	requireUpstream(path && !/\/\.{0,2}$/u.test(path), "unsupported");
 	return path;
 }
@@ -26095,22 +26095,19 @@ function attachMetadata(input, research, part, prefetched) {
 	return lookups;
 }
 /**
-* A reader stop while reading ahead: every member keeps the metadata read for it, and then all end
-* as members a later stop didn't reach do, with no GitHub stage read.
+* A reader stop while reading ahead: every member keeps the metadata read for it, and ends as one a
+* later stop didn't reach does, with no GitHub stage read.
 */
 async function stopAfterPrefetch(input, research, members, reader, reason) {
-	for (const [index, sides] of members) {
-		const part = research.parts[index];
-		if (decidedByMetadata(part.changes[0], sides)) continue;
+	research.output.stopped = reason;
+	return finishStopped$1(input, research, members, reader, 0, reason, (part, sides) => {
 		const point = checkpoint(part);
 		try {
 			attachMetadata(input, research, part, sides);
 		} catch (error) {
 			rollback(point, upstreamFailureReason(error));
 		}
-	}
-	research.output.stopped = reason;
-	return finishStopped$1(input, research, members, reader, 0, reason);
+	});
 }
 /** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
 function decidedByMetadata(change, sides) {
@@ -26124,16 +26121,19 @@ function decidedByMetadata(change, sides) {
 /**
 * Ends every member from `from` on, which a stop kept from being researched. One its metadata alone
 * decides is still decided, since that asks nothing more of the reader; any other is marked with the
-* stop's reason. Returns those members' optional stages that are still due.
+* stop's reason, after `keep` has saved what was read for it. All go in order, so an earlier one gets
+* the room that is left. Returns those members' optional stages that are still due.
 */
-async function finishStopped$1(input, research, members, reader, from, reason) {
+async function finishStopped$1(input, research, members, reader, from, reason, keep) {
 	const due = [];
 	for (const [offset, part] of research.parts.slice(from).entries()) {
 		const [change] = part.changes;
 		const sides = members.get(from + offset);
 		const isDecided = decidedByMetadata(change, sides);
 		due.push(isDecided ? await researchMember(input, research, part, reader, sides) : []);
-		if (!isDecided && !("basis" in change)) rollback(checkpoint(part), reason);
+		if (isDecided || "basis" in change) continue;
+		if (sides) keep?.(part, sides);
+		rollback(checkpoint(part), reason);
 	}
 	return due;
 }

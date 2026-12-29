@@ -1121,8 +1121,8 @@ function attachMetadata(
   return lookups;
 }
 /**
- * A reader stop while reading ahead: every member keeps the metadata read for it, and then all end
- * as members a later stop didn't reach do, with no GitHub stage read.
+ * A reader stop while reading ahead: every member keeps the metadata read for it, and ends as one a
+ * later stop didn't reach does, with no GitHub stage read.
  */
 async function stopAfterPrefetch(
   input: UpstreamInput,
@@ -1131,18 +1131,15 @@ async function stopAfterPrefetch(
   reader: UpstreamReader,
   reason: EvidenceReason,
 ) {
-  for (const [index, sides] of members) {
-    const part = research.parts[index];
-    if (decidedByMetadata(part.changes[0], sides)) continue;
+  research.output.stopped = reason;
+  return finishStopped(input, research, members, reader, 0, reason, (part, sides) => {
     const point = checkpoint(part);
     try {
       attachMetadata(input, research, part, sides);
     } catch (error) {
       rollback(point, upstreamFailureReason(error));
     }
-  }
-  research.output.stopped = reason;
-  return finishStopped(input, research, members, reader, 0, reason);
+  });
 }
 /** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
 function decidedByMetadata(change: PacketChange, sides: MemberLookups | undefined): boolean {
@@ -1156,7 +1153,8 @@ function decidedByMetadata(change: PacketChange, sides: MemberLookups | undefine
 /**
  * Ends every member from `from` on, which a stop kept from being researched. One its metadata alone
  * decides is still decided, since that asks nothing more of the reader; any other is marked with the
- * stop's reason. Returns those members' optional stages that are still due.
+ * stop's reason, after `keep` has saved what was read for it. All go in order, so an earlier one gets
+ * the room that is left. Returns those members' optional stages that are still due.
  */
 async function finishStopped(
   input: UpstreamInput,
@@ -1165,6 +1163,7 @@ async function finishStopped(
   reader: UpstreamReader,
   from: number,
   reason: EvidenceReason,
+  keep?: (part: Part, sides: MemberLookups) => void,
 ): Promise<OptionalStage[][]> {
   const due: OptionalStage[][] = [];
   for (const [offset, part] of research.parts.slice(from).entries()) {
@@ -1172,7 +1171,9 @@ async function finishStopped(
     const sides = members.get(from + offset);
     const isDecided = decidedByMetadata(change, sides);
     due.push(isDecided ? await researchMember(input, research, part, reader, sides) : []);
-    if (!isDecided && !('basis' in change)) rollback(checkpoint(part), reason);
+    if (isDecided || 'basis' in change) continue;
+    if (sides) keep?.(part, sides);
+    rollback(checkpoint(part), reason);
   }
   return due;
 }

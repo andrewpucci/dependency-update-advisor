@@ -2322,8 +2322,9 @@ needed.
    npm's `directory` may start with `./` and end with `/`; both are dropped
    before today's path check. Only the owner, repository, and folder are taken
    from a link. It is never fetched, `git` is the only user name accepted, and a
-   password, port, or query is still refused. Every tag, manifest, and release
-   check is unchanged.
+   password, port, or query is still refused. Links are matched as written,
+   but for space around a web URL. Every tag, manifest, and release check is
+   unchanged.
 
 2. **`unsourced`.** This new disposition doesn't block success. It needs the
    metadata of every side the change has to have been read, and one of these
@@ -2357,7 +2358,8 @@ needed.
    package whose metadata names no repository to read. It sends no request, and
    keeps the identity proofs its vulnerability and malware checks need. Every
    other change the stop kept from being researched stays undecided, so the stop
-   still blocks success. This changes rule 4 of [Required Lookups
+   still blocks success. All are taken in order, so when the packet is nearly full
+   the earlier ones get the room. This changes rule 4 of [Required Lookups
    First](#required-lookups-first-amendment). The maintainer asked for this and
    for the last link forms in rule 1 on 2026-12-29, after the first review.
 6. **Limits.** No default changes. The upstream share still counts removals until

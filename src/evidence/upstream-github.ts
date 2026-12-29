@@ -122,14 +122,15 @@ export async function publicRepository(repository: string, reader: UpstreamReade
  * to another host, or one in a form that isn't accepted (Repository Links Amendment, rule 2).
  */
 class UnsourcedFailure extends UpstreamFailure {}
+// The link patterns have no `u` flag: with it, `i` also reads letters such as the Kelvin sign as `k`.
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
-const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/i;
 /**
  * The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
  * SSH link may have `:` there too, but digits after it are a port.
  */
 const NPM_LINK =
-  /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/iu;
+  /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/i;
 /** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
 function npmRepositoryUrl(value: unknown) {
   if (typeof value !== 'string') return value;
@@ -138,10 +139,10 @@ function npmRepositoryUrl(value: unknown) {
   return short ? 'https://github.com/' + short[1] : link.replace(NPM_LINK, 'https://github.com/');
 }
 /** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
-const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/iu;
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/i;
 /** The lowercase `owner/repo` a web URL names on GitHub. */
 function githubPath(link: string): string {
-  const path = WEB_LINK.exec(link)?.[1]
+  const path = WEB_LINK.exec(link.trim())?.[1]
     .replace(/\.git$/u, '')
     .toLowerCase();
   requireUpstream(path && !/\/\.{0,2}$/u.test(path), 'unsupported');

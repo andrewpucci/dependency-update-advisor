@@ -1192,6 +1192,29 @@ describe('a package its registry metadata alone decides', () => {
     for (const name of ['first', 'last'])
       expect(run.upstream(name)).not.toHaveProperty('disposition');
     expect(run.of('first').identities).toHaveLength(2);
+    expect(run.attempts('elsewhere').at(-1)).toMatchObject({
+      stage: 'changelog',
+      outcome: 'skipped',
+      reasons: ['budget'],
+    });
+  });
+
+  test('keeps its place when a stop and a nearly full packet leave room for one', async () => {
+    const list = [settled[0], wanting('first'), wanting('last')];
+    const normal = await reviewPasses(list, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => /\/last\/1\.0\.0/u.test(url));
+    const kept = new Set<string>();
+    for (let packetBytes = 3_000; packetBytes < 9_000; packetBytes += 100) {
+      const run = await reviewPasses(list, { limits: { maxRequests }, packetBytes }).catch(
+        () => null,
+      );
+      if (!run) continue;
+      const count = (name: string) => run.of(name).identities.length;
+      if (count('first')) expect(count('gone'), String(packetBytes)).toBe(1);
+      kept.add(`${count('gone')} ${count('first')}`);
+    }
+    // The sweep went from no room to room for both.
+    expect([...kept]).toEqual(['0 0', '1 0', '1 2']);
   });
 
   test('stays undecided when the stop came before all its metadata', async () => {

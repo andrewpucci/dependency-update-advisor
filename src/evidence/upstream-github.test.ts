@@ -18,6 +18,7 @@ import {
   collectPackageComparison,
   packageVersionTags,
   resolvePackageVersion,
+  namesNoRepository,
   packageTagCandidates,
   packageTags,
   settleTagExistence,
@@ -1726,6 +1727,10 @@ describe('package tag candidates', () => {
     'git@github.com:fixture/orbit/extra',
     'git@github.com:/fixture/orbit',
     'git@github.com:fixture/..',
+    'https://github.com/\u212Aelvin/orbit',
+    'git@github.com:fixture/\u212Ait',
+    'github:o\u212A/orbit',
+    'http\u017F://github.com/fixture/orbit',
     'git://github.com/../fixture',
     'git://github.com/evil/../fixture/orbit',
     'git@github.com:evil/../fixture/orbit',
@@ -1777,6 +1782,22 @@ describe('package tag candidates', () => {
     reader.close();
     expect(result.unsourced).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  test.each([
+    { repository: ' https://github.com/fixture/orbit\n' },
+    { project_urls: { Source: ' https://github.com/fixture/orbit\n' } },
+  ])('space around a web link is ignored: %j', (metadata) => {
+    expect(candidates(metadata)).toHaveLength(2);
+  });
+
+  test('metadata alone names no repository only when its one link is unreadable', () => {
+    const [github, gitlab] = ['https://github.com/fixture/a', 'https://gitlab.com/fixture/a'];
+    expect(namesNoRepository({})).toBe(true);
+    expect(namesNoRepository({ repository: gitlab })).toBe(true);
+    expect(namesNoRepository({ repository: github })).toBe(false);
+    // Two links that disagree are a failure, not an answer.
+    expect(namesNoRepository({ repository: github, project_urls: { Source: gitlab } })).toBe(false);
   });
 
   test('one unreadable link is an answer, but not beside a different link', async () => {
