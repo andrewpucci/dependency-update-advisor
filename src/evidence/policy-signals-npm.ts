@@ -32,6 +32,8 @@ export type NpmPublishingFacts = {
   license: Observation<string | null>;
 };
 export type NpmPolicyReader = { read: (value: unknown) => Promise<NpmMetadataResult> };
+/** npm has recorded the same configuration both as `<id>` and as `oidc:<id>`. */
+const CONFIGURATION_PREFIX = /^oidc:(?=.)/u;
 function account(data: Record<string, unknown>): Publisher {
   advisoryCheck(isPlainObject(data._npmUser), 'missing');
   const user = data._npmUser;
@@ -39,7 +41,11 @@ function account(data: Record<string, unknown>): Publisher {
     advisoryCheck(isPlainObject(user.trustedPublisher));
     const t = user.trustedPublisher;
     advisoryCheck(advisoryText(t.id) && advisoryText(t.oidcConfigId), 'unsupported');
-    return { kind: 'trusted', provider: t.id, configuration: t.oidcConfigId };
+    return {
+      kind: 'trusted',
+      provider: t.id,
+      configuration: t.oidcConfigId.replace(CONFIGURATION_PREFIX, ''),
+    };
   }
   advisoryCheck(advisoryText(user.name) && /^[a-z\d_.-]+$/iu.test(user.name), 'unsupported');
   return { kind: 'human', name: user.name };

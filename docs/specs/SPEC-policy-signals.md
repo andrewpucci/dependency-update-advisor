@@ -266,6 +266,10 @@ separate namespace from human accounts. Its display name, such as
 human account names, or trusted-publisher provider/configuration IDs. A
 change of kind between the two versions is itself a `publisher` change.
 Retain both kinds in the finding, never a cross-namespace name comparison.
+npm has recorded one configuration ID both with and without an `oidc:` prefix,
+as `bits-ui` 2.19.2 and 2.24.3 show (read 2026-12-29). Drop that prefix before
+comparing or retaining the ID, so the format alone is never a `publisher`
+change; a different ID still is (maintainer, 2026-12-29).
 Losing trusted publishing also feeds the trust comparison above.
 
 The exact version document's `maintainers` array is a publish-time snapshot.

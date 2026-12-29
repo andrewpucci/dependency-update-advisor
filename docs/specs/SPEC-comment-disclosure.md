@@ -241,7 +241,7 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
 1. **Prompt.** The fixed system message gains this paragraph, word for word:
 
    ```text
-   In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action the maintainer can take in the repository or upstream.
+   In prose, name packages, never aliases. Do not use a followup to restate a supplied evidence gap or ask for it to be completed; the comment reports it. Do not ask for a check whose result is supplied. A releaseAges result of passed or exempt needs no followup; for inside, when the verdict is merge_with_followups, give the time the window ends and ask for a re-run then. Do not make a non-blocking followup a condition of merging. Give an action for this repository's maintainer, not a package owner.
    ```
 
    It replaces "Only merge_with_followups has followups and it requires at least
@@ -266,6 +266,12 @@ Collapsing shortens what a reader scrolls. It doesn't shorten the body, so
    the gap sentence covers followups only. A relaxed `recentRelease` leaves a
    `merge` verdict, which can't have a followup, so the re-run sentence names
    the verdict it applies to.
+
+   On 2026-12-29 the maintainer approved replacing the last sentence, which
+   asked for an action "in the repository or upstream". On a live review, the
+   model told the maintainer to change npm publishing settings and rotate
+   credentials for packages they don't own. The new sentence is
+   the same length, so no limit moves.
 
 2. **Alias resolution.** After a reply passes validation, a whole-token unit or
    member alias from that batch's snapshot is replaced in prose with its

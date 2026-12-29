@@ -660,31 +660,31 @@ test('batch identity and request bytes stay pinned for fixed selections', async 
       [a, b, c],
       'fb18d5e24e7bfc3b7915f92a45f5d8a98ac34bcee059946a11c7ad366bf36491',
       55_526,
-      '3c4626a1d05e63bfaf3d6b15fe2a6b5c83714b3a62cde89da92f88121d77b0a3',
+      'cba629ad1b0bf67fb8fe88e37d16ff31ca99d89b4c32620be772e8d310d62a12',
     ],
     [
       [a],
       '3318c3080e8fe68a048ec886a7a9ad358f4783924621e3d17784e8c4746c03e0',
       16_679,
-      '32097d6b32ce85731b8999d2da09144c207c0adeab55baa464fb2c37c05c60ce',
+      '08371f1f1498ee877cf15a1f6fc9ed4b257e4321c5243892331d3a390fafeaf3',
     ],
     [
       [b],
       '03a3f83e3bfd4f6b309f0a780ff15dd7883e9b1907604d1ece0a60cfe91df003',
       35_491,
-      'd59f982878c09538f62fd98a54c8b73b3bd9b647d2f692fec4026486898ad778',
+      'b4cdb0d4f388b8ca985b1017a86389084c4da9eec3adca14caef6c956e1a3012',
     ],
     [
       [c],
       '2f5ef1f2335b1202e1425d83f21cb513a815e3705682a3e3987c3901949bb2d3',
       16_384,
-      '710045eea875ea2265bf0039d1d8cecb6530ba78a5d50bf7a63782946f87520b',
+      '46285b9ff0a659618b82a66f0e2978bb247d82ef02e27b3690a477410adcba57',
     ],
     [
       [a, c],
       '32ac9a0b22bf4a8e465a3b38120b54bf37016398beffac541b5293e96a1cda32',
       26_502,
-      'e9d3c1be7b0150d19e3961e02124a7c7f3c40a444bcaae35c8acacbf461a2edf',
+      'f9990b26679905fa19983890e1609d7272e4b32bbd6b0d3f0006192a5cf3d898',
     ],
   ] as const;
   expect(input.unitIds).toHaveLength(3);

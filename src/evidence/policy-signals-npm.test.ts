@@ -52,6 +52,32 @@ test('trusted publisher uses provider/configuration identity rather than its dis
   expect(f.provenance).toEqual({ kind: 'known', value: false });
 });
 test.each([
+  ['a prefixed ID', 'oidc:e8758b75-3bd6-4ded-84fe-f5b137543944'],
+  ['a bare ID', 'e8758b75-3bd6-4ded-84fe-f5b137543944'],
+])('a trusted publisher configuration reads the same from %s', (_, oidcConfigId) => {
+  // As npm records it for bits-ui 2.19.2 and 2.24.3.
+  const f = npmPublishingFacts({
+    _npmUser: { name: 'GitHub Actions', trustedPublisher: { id: 'github', oidcConfigId } },
+  });
+  expect(f.account).toEqual({
+    kind: 'known',
+    value: {
+      kind: 'trusted',
+      provider: 'github',
+      configuration: 'e8758b75-3bd6-4ded-84fe-f5b137543944',
+    },
+  });
+});
+test.each(['oidc:', 'other:configuration-1'])(
+  'the trusted publisher ID %s stays as written',
+  (oidcConfigId) => {
+    const f = npmPublishingFacts({
+      _npmUser: { trustedPublisher: { id: 'github', oidcConfigId } },
+    });
+    expect(f.account).toMatchObject({ kind: 'known', value: { configuration: oidcConfigId } });
+  },
+);
+test.each([
   { url: 'https://registry.npmjs.org/arbitrary' },
   {
     url: 'https://evil.example/x',
@@ -94,6 +120,8 @@ test.each([
   'maintainer-change',
   'long-maintainers',
   'head-unexposed',
+  'configuration-format',
+  'configuration-change',
 ])('real exact npm metadata preserves %s policy facts and chronology attribution', async (mode) => {
   const f = await upstreamScenario();
   const ur = createUpstreamReader(upstreamTestLimits, { now: () => 0, fetch: f.fetch });
@@ -110,8 +138,14 @@ test.each([
       const trusted =
         mode === 'kind-change'
           ? version === '2.0.0'
-          : ['downgrade', 'base-failed', 'rollback', 'head-unexposed'].includes(mode) &&
-            version === '1.0.0';
+          : mode.startsWith('configuration-') ||
+            (['downgrade', 'base-failed', 'rollback', 'head-unexposed'].includes(mode) &&
+              version === '1.0.0');
+      const configuration =
+        mode === 'configuration-change' && version === '2.0.0'
+          ? 'other-configuration'
+          : (mode.startsWith('configuration-') && version === '1.0.0' ? 'oidc:' : '') +
+            'fixture-configuration';
       const unexposed = mode === 'head-unexposed' && version === '2.0.0';
       return Response.json({
         ...data,
@@ -120,7 +154,7 @@ test.each([
           : trusted
             ? {
                 name: 'GitHub Actions',
-                trustedPublisher: { id: 'github', oidcConfigId: 'fixture-configuration' },
+                trustedPublisher: { id: 'github', oidcConfigId: configuration },
               }
             : {
                 name: mode === 'long-maintainers' && version === '2.0.0' ? 'bob' : 'alice',
@@ -174,9 +208,14 @@ test.each([
   );
   expect(downgrades.length > 0).toBe(mode === 'downgrade');
   expect(out.findings.some((f) => f.kind === 'supplyChainChange' && f.change === 'publisher')).toBe(
-    ['downgrade', 'rollback', 'kind-change', 'maintainer-change', 'long-maintainers'].includes(
-      mode,
-    ),
+    [
+      'downgrade',
+      'rollback',
+      'kind-change',
+      'maintainer-change',
+      'long-maintainers',
+      'configuration-change',
+    ].includes(mode),
   );
   if (mode === 'base-failed')
     expect(
