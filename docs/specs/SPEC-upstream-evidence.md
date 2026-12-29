@@ -2237,6 +2237,9 @@ two.
   package's manifest there also says `1.2.3`. The source names its tag.
 - **Less later context in some reviews.** These lookups come before in-range
   releases and changelogs, so when requests run short some changes lose those.
+- **A sentence that is loose in two rare cases.** When notes were found but
+  didn't fit the packet, or this lookup was stopped, the comment still says the
+  review matched none. The attempts record the reason.
 - **Still missed:** other folders and tag styles, such as `name-v1.2.3`, uv
   packages, and a package in a repository npm doesn't name.
 
