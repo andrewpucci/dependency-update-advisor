@@ -217,7 +217,11 @@ receives `process.env` or a general fetch function.
    gets a few requests per scaled reader, so a runaway reader stops sooner;
    a large group gets more, up to the ceiling, and past it ends incomplete
    with a `budget` reason. The `limit:evidence.envelope.totalTimeoutMs`
-   deadline, not the request count, bounds a very large group. The npm
+   deadline, not the request count, bounds a very large group. The upstream
+   reader's share holds only its optional lookups: required ones can use its
+   ceiling whatever the size of the change ([Required Lookup Requests
+   Amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment),
+   2026-12-30). The npm
    registry reads go to `registry.npmjs.org` and never count against the
    research GitHub quota.
 
@@ -1239,11 +1243,15 @@ credentials, config values, source lines, and raw exception text.
 | Invalid private opt-in or ineligible source paths                 | C2 rules prevent source-content reads; no PR source or flattened symlink can supply a context fact.              |
 | Trusted snapshot moves, fails, or exceeds bounds                  | No mixed revisions, empty-success fallback, or usable partial failure; temporary files are removed on all exits. |
 | Unusable analysis input or renderer failure                       | Fresh owned failure remains status-only; rehearsal records failure and preserves the prior comment.              |
-| Required evidence partial/unavailable                             | No success, unless every gap is an answered upstream lookup; reasons and coverage reach the handoff.             |
+| Required evidence partial/unavailable                             | No success, unless every gap is one of the two kinds below; reasons and coverage reach the handoff.              |
 | Model failure, timeout, or cancellation                           | No success; raw model response/error cannot reach diagnostics.                                                   |
 | Stale before or after collection                                  | No publication-eligible result; sessions close and late results cannot revive it.                                |
 | Duplicate, simultaneous, replacement, abandoned claims            | One owner advances; replaced owner sees `lost`; recovery needs a new eligible attempt.                           |
 | Path/credential probes                                            | Fixed-origin encoded targets; every dependency sees only its assigned capability.                                |
+
+The two kinds of gap that allow success are an answered upstream lookup and an
+unsettled install script on a removed npm package ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 
 The suite must reject the former startup stub, a mutation that omits ownership
 rechecks, a mutation that maps unavailable evidence to empty, a mutation that

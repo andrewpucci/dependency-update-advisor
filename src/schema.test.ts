@@ -432,12 +432,26 @@ describe('the upstream disposition', () => {
   test.each(['npm', 'uv'] as const)('%s keeps each one that fits the status', (ecosystem) => {
     for (const status of ['partial', 'unavailable'])
       for (const disposition of UPSTREAM_DISPOSITIONS) {
+        if (disposition === 'unneeded') continue;
         const f = ecosystem === 'npm' ? npmFixture() : ecosystemFixture('uv');
         Object.assign(entries(f).upstream, { status, disposition });
         expect(valid(f), `${status} ${disposition}`).toBe(disposition !== 'reviewed');
         if (disposition !== 'reviewed')
           expect(accepted(f).changes[0].evidence.upstream.disposition).toBe(disposition);
       }
+  });
+
+  test('only a removal carries unneeded', () => {
+    for (const kind of ['update', 'addition', 'removal']) {
+      const f = npmFixture();
+      const change = f.packet.changes[0] as unknown as Record<string, unknown>;
+      Object.assign(change, { kind });
+      if (kind === 'addition') change.from = null;
+      if (kind === 'removal') change.to = null;
+      expect(valid(f), kind).toBe(true);
+      entries(f).upstream.disposition = 'unneeded';
+      expect(valid(f), kind).toBe(kind === 'removal');
+    }
   });
 
   test('available evidence is reviewed or carries none', () => {
@@ -2250,7 +2264,7 @@ test('the packet floor is the largest required-only packet T4 accepts', FILLED, 
     Math.max(...longest.map((value) => value.length)),
   );
   // uv binds: its extras and groups at the list cap outweigh npm's fourth evidence category.
-  expect(bytes).toEqual({ npm: 5_289_027, actions: 4_189_503, uv: 20_885_508 });
+  expect(bytes).toEqual({ npm: 5_289_187, actions: 4_189_503, uv: 20_885_668 });
   expect(limit('packet.floorBytes')).toBe(bytes.uv);
   // One more change is past the change cap.
   const more = floorPacket(changes + 1, caps);

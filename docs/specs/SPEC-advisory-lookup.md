@@ -1163,3 +1163,173 @@ the bullets below means that room.
   the
   [policy signals spec](SPEC-policy-signals.md#approved-batch-values) keeps
   those lookups per target.
+
+## Shared Advisory Wording Amendment
+
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: M: it
+changes fixed text on a finding, and no verdict, status, or packet field.
+
+### Shared advisory: problem
+
+An active advisory on the proposed version always gets the same remediation: use
+a version outside the affected range, "or keep the current version". On
+2026-12-30 a consumer's live review gave that advice for `markdown-it`, 14.3.0
+to 15.0.1, and two high-severity advisories
+([GHSA-gfr2-rv44-r23c](https://github.com/advisories/GHSA-gfr2-rv44-r23c) and
+[GHSA-r7fv-28h4-cvq7](https://github.com/advisories/GHSA-r7fv-28h4-cvq7)). Both
+also affect 14.3.0, so keeping it doesn't help. The model, which is sent the
+same text, wrote that merging "would introduce" them.
+
+The review had looked up both versions. It says when an update introduces an
+advisory, but not when the current version already has it.
+
+### Shared advisory: decisions for approval
+
+1. **The text follows what each version's lookup shows.** The first row that
+   fits applies:
+
+   | Case                                                                                                                                       | Rationale                                                                 | Remediation                                                                                                                      |
+   | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+   | The advisory is withdrawn on the proposed version                                                                                          | As today                                                                  | As today                                                                                                                         |
+   | A complete check of the proposed version excludes an active advisory found on the current one: the update resolves it                      | As today                                                                  | This advisory needs no further change: the proposed version of `name` is outside its affected range.                             |
+   | The change has no current version: the package is added                                                                                    | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range.                                                                              |
+   | A complete check of the current version excludes it, and nothing else on that side lists it, active or withdrawn: the update introduces it | As today                                                                  | As today: use a version outside the range, or keep the current version                                                           |
+   | It is found, active, on the current version (decision 2)                                                                                   | The current version has this advisory too, so this update doesn't fix it. | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
+   | Anything else: the current version's check doesn't settle it                                                                               | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
+
+   The affected range stays in the remediation wherever it is there today. Each
+   remediation is one list entry, because the comment's next action shows only the
+   first.
+
+2. **What counts as found on the current version.** The same advisory, not
+   withdrawn, on the same package, by the test that already guards "introduces".
+   It counts when the current version's own advisory lookup returned it, even if
+   that lookup was incomplete or the side has an unrelated conflict. When only a
+   PR comparison lists it, it counts only if that lookup was incomplete. If a
+   complete lookup excludes it, it doesn't count.
+3. **The policy result doesn't change.** `highOrCriticalVulnerability` still
+   gives `do_not_merge` when the current version has the advisory too.
+4. **The text stays about one advisory.** It doesn't say that the update is
+   worse, better, or equal overall, and it names no fixed version.
+
+### Shared advisory: what approving this accepts
+
+- **An update that improves things can still be held.** The measured update
+  fixes one advisory on `markdown-it` and adds none, and the recommendation is
+  still "Hold". The owner now learns that waiting doesn't help. Changing the
+  verdict would be a separate amendment to
+  [SPEC-advisory-policy](SPEC-advisory-policy.md).
+- **The model can still get it wrong.** The finding's text is an input to its
+  explanation, not a check on it.
+
+### Text the shared advisory wording supersedes
+
+In [Findings and two-side conclusions](#findings-and-two-side-conclusions), the
+row for a base that is "affected or unknown" now also says which of the two it
+is. Its rule stays: the finding isn't called newly introduced without complete
+base evidence.
+
+### Shared advisory verification
+
+- One test per row of the table, through the enrichment, checks the exact
+  rationale and remediation. Every row but the withdrawn and "introduces" ones
+  fails on the code before this change.
+- An advisory found by an incomplete current-version check says that the current
+  version has it. One that only a PR comparison lists against a complete lookup,
+  or that is withdrawn only on the current side, gets the last row's exact text.
+- A package with one resolved advisory and another still active on the proposed
+  version: the resolved finding speaks only of its own advisory. Text that says
+  the package needs no further change fails.
+- Two copies of one package in a lockfile, with both versions affected, still
+  say that the current version has it. Treating any conflict on that side as
+  disproof fails.
+- An update whose current version's identity is missing uses the last row, not
+  the row for an added package.
+- No finding offers to keep the current version unless a complete check excludes
+  the advisory from it.
+- With both versions affected by a high advisory, the verdict is still
+  `do_not_merge`, and the comment's next action and reason both have the new
+  text and nowhere offer the current version.
+
+## Removed Package Advisory Amendment
+
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: L: it adds
+a finding that approved specs leave out. It changes no verdict, status, or
+packet field.
+
+### Removed advisory: problem
+
+A review checks a removed package at its old version and keeps any advisory it
+finds as a source. No finding mentions it, so the comment lists the package
+under "vulnerability: checked, none found". A local run of the whole pipeline
+on 2026-12-30, with one advisory on a removed package, gave that line, and the
+list of checks named no advisory. By reading the code, a removed version
+reported as malware gets the same line.
+
+Leaving the package off that line alone would hide what the check found. So the
+comment also has to say it.
+
+### Removed advisory: decision
+
+1. **One note for each check.** When a change is a removal and its check finds
+   an active record for the removed version, the collector adds one
+   `informational` finding for that package and check:
+
+   | Check           | Rationale                                      |
+   | --------------- | ---------------------------------------------- |
+   | `vulnerability` | The removed version had a known vulnerability. |
+   | `malware`       | The removed version was reported as malware.   |
+
+   It cites every active record the check found, and the lookup itself when that
+   was complete. One finding holds at most `limit:packet.listEntries`
+   references, so a longer list is split over several findings with the same
+   text. The comment still writes one line. A withdrawn record adds nothing. The
+   note is part of its check's required evidence, so a packet limit never drops
+   it as an optional signal, even for `malware`.
+
+2. **The checked line follows.** The note counts as a finding for its check, so
+   the package leaves "checked, none found" for that check and keeps it for the
+   others. The note shows with the other finding lines, linked to its advisories.
+   Its line names a transitive package, as the comment contract requires for a
+   package with an advisory.
+3. **It claims nothing more.** The note doesn't say that the removal fixes
+   anything, because another copy can remain. Its detail, which the model reads,
+   says so. It isn't `resolved_by_proposed` or `affects_proposed`.
+4. **No effect on the result.** Policy ignores `informational` findings, so the
+   verdict, holds, and status stay the same. A lookup that was incomplete is
+   still a gap, with or without the note.
+5. **Only removals.** An update whose old version has an advisory keeps today's
+   rules, including when its proposed check is incomplete.
+
+### Removed advisory: what approving this accepts
+
+- **One more line on some comments.** Packages with the same note share a line,
+  as other findings do.
+- **The model can mention it.** It reads the note like any other finding, and
+  could write a follow-up about it.
+- **The note gives no severity.** The linked advisory does.
+
+### Text the removed advisory note supersedes
+
+- In [Findings and two-side conclusions](#findings-and-two-side-conclusions),
+  the "Base-only removal" row keeps its rule. The retained observation is now
+  also a finding.
+- [SPEC-policy-signals](SPEC-policy-signals.md), Inputs and Handoff, item 2: a
+  base-side malware match is still a cited observation that claims no
+  resolution. It is now also a finding.
+
+### Removed advisory verification
+
+- Through the pipeline and the renderer, a removed package with an advisory has
+  the note with its link, isn't under "none found" for `vulnerability`, and
+  still is for its other checks. This fails on the code before this change.
+- The same holds for a removed package reported as malware.
+- A removed package with a withdrawn advisory, or none, gets no note and stays
+  under "none found".
+- Two advisories on one removed package give one note that cites both.
+- A list one short of the reference limit, at it, and one past it: every advisory
+  is linked on one line, and no check of any package becomes unavailable.
+- An incomplete lookup that found an advisory gives the note and keeps its gap.
+- The policy result for each case is the same with and without the note.
+- An update whose old version has the advisory gets no such note.
+- Neither note counts as an optional signal record.

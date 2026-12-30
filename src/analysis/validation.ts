@@ -12,6 +12,8 @@ export type ResolvedReference =
       side: 'base' | 'head';
       category: string;
       url: string | null;
+      /** The model named the other side; the comment then says which version the source covers. */
+      sideCorrected?: true;
     }>
   | Readonly<{ kind: 'context'; contextId: string; memberId: string; path: string }>;
 export type Claim = Readonly<{ text: string; references: readonly ResolvedReference[] }>;
@@ -248,13 +250,44 @@ function contextReference(
     path: fact.value.path,
   };
 }
+/** A source reference as named, or on the other side when only that side passes every check. */
+function repairedSource(
+  value: Record<string, unknown>,
+  scope: Scope,
+): Extract<ResolvedReference, { kind: 'source' }> {
+  try {
+    return sourceReference(value, scope);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    if (value.side !== 'base' && value.side !== 'head') throw error;
+    const side = value.side === 'base' ? 'head' : 'base';
+    try {
+      return { ...sourceReference({ ...value, side }, scope), sideCorrected: true };
+    } catch {
+      throw error;
+    }
+  }
+}
+/** Keeps the first of any equal references, marked if any of them had its side corrected. */
+function merged(references: readonly ResolvedReference[]): ResolvedReference[] {
+  const kept = new Map<string, ResolvedReference>();
+  for (const reference of references) {
+    const key = JSON.stringify({ ...reference, sideCorrected: undefined });
+    if (!kept.has(key) || 'sideCorrected' in reference) kept.set(key, reference);
+  }
+  return [...kept.values()];
+}
+/**
+ * One list of references, after the only repairs a reply gets (SPEC-mistral-transport.md, Citation
+ * Repair Amendment): the fields decide `kind`, and a swapped `side` is corrected.
+ */
 function references(value: unknown, scope: Scope): ResolvedReference[] {
-  return unique(
+  return merged(
     list(value, scope.snapshot.limits.references).map((entry) => {
-      check(isPlainObject(entry));
-      if (entry.kind === 'source') return sourceReference(entry, scope);
-      check(entry.kind === 'context', 'reference');
-      return contextReference(entry, scope);
+      check(isPlainObject(entry) && typeof entry.kind === 'string');
+      return Object.hasOwn(entry, 'sourceId')
+        ? repairedSource(entry, scope)
+        : contextReference(entry, scope);
     }),
   );
 }

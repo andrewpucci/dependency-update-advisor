@@ -326,7 +326,7 @@ Synthetic, for a PR with two direct updates. Metadata lines are omitted.
 
 **Recommendation:** Merge with follow-ups.
 **Next action:** You can merge. Then read the release notes for `build-tool`:
-this review found none for the version it checked, or for those of 40 transitive
+this review matched none to the version it checked, or to those of 40 transitive
 updates. See Non-blocking follow-ups.
 Required evidence: Lookups finished, but 41 packages have no reviewed notes.
 
@@ -362,9 +362,9 @@ Generated: 2026-12-27 18:48 UTC
 
 ## Non-blocking follow-ups
 
-- `build-tool` and 40 transitive packages: This review checked the source
-  repository under the usual version tags and found no release notes for the
-  version it checked. Read each project's own notes.
+- `build-tool` and 40 transitive packages: This review matched no release
+  notes to the version it checked, under the tag names it tries. The project may
+  still have some. Read each project's own notes.
 ```
 
 The example leaves out the last `<details>` for length. The plan settles the

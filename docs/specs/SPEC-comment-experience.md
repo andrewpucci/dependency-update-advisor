@@ -104,7 +104,12 @@ reviewed head SHA in machine-readable metadata.
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
    rule 7): an upstream gap that got an answer says which case it is, here and
    in the decision queue. Packages share a line only when their case is the
-   same too.
+   same too. A package whose registry entry names no GitHub repository this
+   review can read says so ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 3).
+   An unsettled install script on a removed package has no next action. It says
+   why there is nothing to do ([Removed Package Script
+   Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 3. Summarize coverage near the top: changed updates, and how many of them were
    assessed and are unresolved. A direct-update group counts each of its
    updates; say that they are assessed together rather than claiming each
@@ -651,6 +656,11 @@ it cannot close #412 by itself.
    say what each link leads to, as §3.2 and O1's descriptive-link rule ask,
    and context stays labeled apart from upstream evidence, as §2.4 asks.
    Changelog context is a `metadata` source, so it reads as metadata.
+   In every section, a line that cites a source with a corrected side puts
+   "(old version)" or "(new version)" after each citation of that source, as
+   decision 3 of the
+   [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
+   says.
 
 3. **Acceptance.** There is no size bar; the checks below fix the structure
    that produces the saving.

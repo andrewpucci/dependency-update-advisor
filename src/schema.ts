@@ -54,7 +54,8 @@ export type Ecosystem = (typeof ECOSYSTEMS)[number];
 export type EvidenceReason = (typeof REASONS)[number];
 /**
  * What the upstream lookups of a change ended as (SPEC-upstream-evidence, Answered Release Lookup
- * Amendment, rule 1). Only `failed` blocks a successful review.
+ * Amendment, rule 1, and Repository Links Amendment, rules 2 and 4). Only `failed` blocks a
+ * successful review, and `unneeded`, which only a removal has, isn't a gap at all.
  */
 export const UPSTREAM_DISPOSITIONS = [
   'reviewed',
@@ -62,6 +63,8 @@ export const UPSTREAM_DISPOSITIONS = [
   'limited',
   'unlinked',
   'none',
+  'unsourced',
+  'unneeded',
   'failed',
 ] as const;
 export type UpstreamDisposition = (typeof UPSTREAM_DISPOSITIONS)[number];
@@ -993,6 +996,8 @@ function change(value: unknown): PacketChange {
     role: choice(r.role, ['direct', 'transitive', 'unknown'], 'changes'),
     evidence: evidence(r.evidence, ecosystem),
   };
+  const isUnneeded = facts.evidence.upstream.disposition === 'unneeded';
+  requireValue(!isUnneeded || facts.kind === 'removal', 'changes', 'coverage');
   requireValue(ecosystem === 'npm' || !Object.hasOwn(r, 'directRoles'), 'changes');
   if (ecosystem === 'actions')
     return { ...facts, ecosystem, ...changeSides(r, facts.kind, actionsSide) };

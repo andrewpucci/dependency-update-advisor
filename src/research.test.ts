@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { upstreamScenario } from '../tests/parity/upstream.js';
 import * as advisoryModule from './evidence/advisories.js';
 import * as npmRegistryModule from './evidence/npm-registry.js';
@@ -139,6 +139,12 @@ async function scenario(options: Parameters<typeof upstreamScenario>[0] = {}) {
   if (!validated.ok) throw new Error(`fixture packet: ${JSON.stringify(validated)}`);
   return { fixture, packet: validated.packet };
 }
+
+/** The optional share each upstream reader opened with, in order; the signals one has none. */
+const optionalRequests = () =>
+  vi
+    .mocked(upstreamReadModule.createUpstreamReader)
+    .mock.calls.map(([, dependencies]) => dependencies.optionalRequests);
 
 function base(
   fixture: Awaited<ReturnType<typeof upstreamScenario>>,
@@ -486,8 +492,9 @@ test('with a research token, a fixture packet is unchanged with fewer REST reque
   const batched = await monorepoRun(true);
   expect(today.result.kind).toBe('ready');
   expect(batched.result).toEqual(today.result);
-  // Every npm package shares one repository, so one query answers all of its absent tags.
-  expect(batched.graphql).toBe(1);
+  // Every npm package shares one repository, so one query answers all of its absent tags, and
+  // another the tags tried once the usual ones have no notes.
+  expect(batched.graphql).toBe(2);
   expect(batched.rest).toBeLessThan(today.rest);
   // The upstream stage and the signals upstream reader share the run's one existence map.
   expect(batched.deps).toHaveLength(2);
@@ -499,8 +506,8 @@ test('with a research token, a fixture packet is unchanged with fewer REST reque
 test('another run does not reuse the existence map: its query reaches the network again', async () => {
   const first = await monorepoRun(true);
   const second = await monorepoRun(true);
-  expect(first.graphql).toBe(1);
-  expect(second.graphql).toBe(1);
+  expect(first.graphql).toBe(2);
+  expect(second.graphql).toBe(2);
   expect(second.rest).toBe(first.rest);
   expect(second.deps[0].existence).not.toBe(first.deps[0].existence);
 });
@@ -532,8 +539,17 @@ test('caps every reader at its share, so the readers together stay inside the en
   // Each reader opens with the register's share for this packet, under its allocation ceiling.
   const shares = researchShares(researchShareUnits(packet.changes));
   const computed = shares.signals.readers;
+  // The upstream stage opens at its request ceiling, for required lookups; its request share holds
+  // the optional ones.
+  const { maxRequests } = evidenceReadAllocation().upstream;
+  expect(optionalRequests()).toEqual([shares.upstream.maxRequests, undefined]);
   const expected = [
-    ['S2 upstream', upstream[0], shares.upstream, evidenceReadAllocation().upstream],
+    [
+      'S2 upstream',
+      upstream[0],
+      { ...shares.upstream, maxRequests },
+      evidenceReadAllocation().upstream,
+    ],
     ['advisory', advisory[0], shares.advisory, evidenceReadAllocation().advisory],
     [
       'malware',
@@ -645,7 +661,11 @@ test('opens each reader with the share scaled from the packet members', async ()
   const first = (mock: unknown, index = 0) =>
     vi.mocked(mock as (value: unknown) => unknown).mock.calls[index]?.[0] as Limits;
   const pick = ({ maxRequests, maxTotalBytes }: Limits) => ({ maxRequests, maxTotalBytes });
-  expect(pick(first(upstreamReadModule.createUpstreamReader))).toEqual(expected.upstream);
+  expect(pick(first(upstreamReadModule.createUpstreamReader))).toEqual({
+    ...expected.upstream,
+    maxRequests: shareParameters.upstream.requests.ceiling,
+  });
+  expect(optionalRequests()).toEqual([expected.upstream.maxRequests, undefined]);
   expect(pick(first(advisoryReadModule.createAdvisoryReader))).toEqual(expected.advisory);
   expect(pick(first(advisoryReadModule.createMalwareReader))).toEqual(
     expected.signals.readers.malware,
@@ -695,7 +715,14 @@ test('opens every research reader with its register limits and the share the reg
   const upstream = calls(upstreamReadModule.createUpstreamReader);
   // Registry calls are [S2 inner, S3 registry, S3 upstream inner]; only the middle one is research's.
   const opened = [
-    ['S2 upstream', upstream[0], shares.upstream],
+    [
+      'S2 upstream',
+      upstream[0],
+      {
+        ...shares.upstream,
+        maxRequests: registered('evidence.allocation.upstream.maxRequests'),
+      },
+    ],
     ['advisory', calls(advisoryReadModule.createAdvisoryReader)[0], shares.advisory],
     ['malware', calls(advisoryReadModule.createMalwareReader)[0], readers.malware],
     ['npm registry', calls(npmRegistryModule.createNpmRegistryReader)[1], readers.registry],
@@ -1601,6 +1628,77 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
   expectStopReason(result, uv, 'budget', { uv: ['publishTime', 'deprecation'] });
 });
 
+test('a stop in the required upstream pass leaves the packages after it their security checks', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // Enough for every package's metadata, and for part of the first change's GitHub reads.
+  const metadata = fixture.requests.length;
+  await runResearch(base(fixture, packet));
+  const upstream = fixture.requests.slice(metadata);
+  const maxRequests = upstream.findIndex((url) => url.startsWith('https://api.github.com/')) + 1;
+  expect(maxRequests).toBeGreaterThan(1);
+  const parameters = researchShareParameters();
+  const shareParameters = {
+    ...parameters,
+    upstream: {
+      ...parameters.upstream,
+      requests: { base: maxRequests, ceiling: maxRequests, rates: {} },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  // It blocks: nothing says every change was decided.
+  expect(result.unavailable).toEqual([{ stage: 'upstream', reason: 'budget' }]);
+  const packages = result.packet.changes.filter(
+    (change) => !('basis' in change) && change.ecosystem !== 'actions',
+  );
+  expect(packages.length).toBeGreaterThan(4);
+  for (const { id, evidence } of packages) {
+    expect(evidence.vulnerability.status, id).toBe('available');
+    expect(evidence.malware.status, id).toBe('available');
+    expect(evidence.upstream.reasons, id).toContain('budget');
+  }
+  // An Action's version comes from GitHub, so it gets neither check.
+  const actions = result.packet.changes.filter((change) => change.ecosystem === 'actions');
+  expect(actions.length).toBeGreaterThan(0);
+  for (const { id, evidence } of actions)
+    for (const { status, reasons } of [evidence.vulnerability, evidence.malware])
+      expect([status, ...reasons], id).toEqual(['unavailable', 'budget']);
+  // The same review at a higher setting has enough, though its share is unchanged.
+  const raised = { base: maxRequests, ceiling: 1000, rates: {} };
+  const longer = await runResearch({
+    ...base(fixture, packet),
+    shareParameters: { ...parameters, upstream: { ...parameters.upstream, requests: raised } },
+  });
+  if (longer.kind !== 'ready') throw new Error('research');
+  expect(longer.unavailable.every((stop) => stop.everyChangeDecided)).toBe(true);
+});
+
+test('a timeout in the required upstream pass still advises rerunning CI', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  let time = 0;
+  const input = base(fixture, packet);
+  const result = await runResearch({
+    ...input,
+    now: () => time,
+    fetch: (url, init) => {
+      // The first change's first GitHub read uses up the research time.
+      if (url.startsWith('https://api.github.com/repos/')) time = input.deadline + 1;
+      return input.fetch(url, init);
+    },
+  });
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'timeout' });
+  const later = result.packet.changes.filter(
+    (change) => change.ecosystem === 'npm' && change.evidence.upstream.status === 'partial',
+  );
+  expect(later.length).toBeGreaterThan(1);
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // The last package was never reached, and nothing else limits its upstream evidence.
+  expect(body).toContain('`child-2`: upstream evidence is partial (timed out). Rerun CI later.');
+});
+
 test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {
   // The direct anchor ranks first, the last child's install script second, the other children
   // last, so research order differs from the packet's.
@@ -2375,6 +2473,278 @@ async function renderResearched(
     signalBinding: result.packet.binding,
   });
 }
+
+test('an advisory on both versions still holds the update, and nowhere offers the current version', async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const input = base(fixture, packet);
+  // The fixture answers orbit@2.0.0; the version it updates from gets the same answer.
+  const fetch: typeof input.fetch = (url, init) =>
+    input.fetch(
+      url.includes('/advisories?') && url.includes('ecosystem=npm')
+        ? url.replace(/orbit(%40|@)1\.0\.0/u, 'orbit$12.0.0')
+        : url,
+      init,
+    );
+  const result = await runResearch({ ...input, fetch });
+  if (result.kind !== 'ready') throw new Error('research');
+  const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+  const { parseReviewConfig } = await import('./config.js');
+  const policy = evaluateUnitPolicy(
+    formDecisionUnits(result.packet),
+    parseReviewConfig(
+      JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+    ),
+    evaluationTime,
+  );
+  if (!policy.ok) throw new Error('policy');
+  expect(policy.units.map((unit) => unit.effectiveCeiling)).toContain('do_not_merge');
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // Once as the next action, and once under the reasons not to merge.
+  expect(body.split("Keeping the current version doesn't avoid this advisory.")).toHaveLength(3);
+  expect(body).toContain('The current version has this advisory too');
+  expect(body).not.toContain('or keep the current version');
+});
+
+/** The checks a comment says found nothing for a package, from its line or the list under it. */
+function checkedNoneFound(body: string, name: string) {
+  const coverage = body.split('## Decision coverage')[1].split('\n## ')[0];
+  const lines =
+    /^- (?:upstream: release evidence read; )?(.*): checked, none found for .*(?:\n\n<details>[^]*?<\/details>)?/gmu;
+  return [...coverage.matchAll(lines)].flatMap(([entry, checks]) =>
+    entry.includes(name) ? [checks] : [],
+  );
+}
+
+test.each([
+  ['current', 'resolved_by_proposed'],
+  ['proposed', 'affects_proposed'],
+  ['proposed, but withdrawn,', 'withdrawn'],
+] as const)(
+  'an advisory on the %s version is not reported as none found',
+  async (_, applicability) => {
+    const { fixture, packet } = await scenario({ vulnerableNpm: true });
+    const input = base(fixture, packet);
+    // The fixture answers orbit@2.0.0, the proposed version, with the advisory, and 1.0.0 with none.
+    const swapped: Record<string, string> = { '1.0.0': '2.0.0', '2.0.0': '1.0.0' };
+    const fetch: typeof input.fetch = async (url, init) => {
+      if (!url.includes('/advisories?') || !url.includes('ecosystem=npm'))
+        return input.fetch(url, init);
+      if (applicability === 'resolved_by_proposed')
+        return input.fetch(
+          url.replace(/(?<=orbit(?:%40|@))[12]\.0\.0/u, (version) => swapped[version]),
+          init,
+        );
+      const response = await input.fetch(url, init);
+      if (applicability !== 'withdrawn') return response;
+      const found = (await response.json()) as object[];
+      return Response.json(found.map((a) => ({ ...a, withdrawn_at: '2026-01-01T00:00:00Z' })));
+    };
+    const result = await runResearch({ ...input, fetch });
+    if (result.kind !== 'ready') throw new Error('research');
+    const found = result.packet.findings.filter(({ kind }) => kind === 'vulnerability');
+    expect(found).toMatchObject([{ applicability }]);
+    // Only a removed package gets a note of its own.
+    expect(JSON.stringify(result.packet.findings)).not.toContain('The removed version');
+    const rendered = await renderResearched(result);
+    if (!rendered.ok) throw new Error('render');
+    const { body } = rendered as unknown as { body: string };
+    // Its other checks found nothing, so it keeps a line for them.
+    expect(checkedNoneFound(body, '`orbit` (npm)')).toEqual([
+      expect.stringContaining('install script'),
+    ]);
+    expect(checkedNoneFound(body, '`orbit` (npm)')[0]).not.toContain('vulnerability');
+    // A package with no advisory still says so.
+    expect(checkedNoneFound(body, '`child-0`')).toEqual([
+      'vulnerability, malware, and install script',
+    ]);
+  },
+);
+
+describe('what a comment says of a removed package', () => {
+  const NOTES = {
+    reviewed: 'The removed version had a known vulnerability.',
+    malware: 'The removed version was reported as malware.',
+  };
+  type Answer = { ids?: string[]; withdrawn?: string[]; failNext?: boolean };
+
+  /** Reviews a PR that removes `removed` 1.0.0, whose `type` check gives `answer`. */
+  async function review(type: keyof typeof NOTES, answer: Answer) {
+    const { ids = [], withdrawn = [], failNext = false } = answer;
+    const { fixture, packet } = await scenario({ vulnerableNpm: true, extras: true });
+    const input = base(fixture, packet);
+    const fetch: typeof input.fetch = async (url, init) => {
+      if (!url.includes('/advisories?') || !url.includes('ecosystem=npm'))
+        return input.fetch(url, init);
+      if (!/removed(?:%40|@)1\.0\.0/u.test(url) || !url.includes(`type=${type}`))
+        return Response.json([]);
+      if (url.includes('after=')) return Response.json({}, { status: 500 });
+      const orbit = url.replace(/affects=[^&]*/u, 'affects=orbit%402.0.0');
+      const text = await (await input.fetch(orbit, init)).text();
+      const [advisory] = JSON.parse(
+        text.replaceAll('"orbit"', '"removed"').replaceAll('>=2.0.0', '<2.0.0'),
+      );
+      const found = ids.map((ghsa_id) => ({
+        ...advisory,
+        type,
+        ghsa_id,
+        html_url: `https://github.com/advisories/${ghsa_id}`,
+        withdrawn_at: withdrawn.includes(ghsa_id) ? '2026-01-01T00:00:00Z' : null,
+      }));
+      return Response.json(found, {
+        headers: failNext ? { link: `<${url}&after=next>; rel="next"` } : {},
+      });
+    };
+    const result = await runResearch({ ...input, fetch });
+    if (result.kind !== 'ready') throw new Error('research');
+    const rendered = await renderResearched(result);
+    if (!rendered.ok) throw new Error('render');
+    const { body } = rendered as unknown as { body: string };
+    const change = result.packet.changes.find(({ kind }) => kind === 'removal')!;
+    const notes = result.packet.findings.filter(({ rationale }) =>
+      Object.values(NOTES).includes(rationale),
+    );
+    return { result, body, change, notes };
+  }
+  const first = 'GHSA-aaaa-bbbb-cccc';
+  const second = 'GHSA-dddd-eeee-ffff';
+  const others = {
+    reviewed: 'malware and install script',
+    malware: 'vulnerability and install script',
+  };
+
+  /** The ids of a note's advisories, and whether it cites the check that found them. */
+  function cited({ result, notes }: Awaited<ReturnType<typeof review>>) {
+    const sources = notes
+      .flatMap(({ references }) => references)
+      .map((ref) => result.packet.sources.find(({ id }) => id === ref)!.provenance);
+    const advisories = sources.map((p) => p.kind === 'upstream' && p.advisoryId);
+    return { ids: advisories.filter(Boolean), checks: advisories.filter((id) => !id).length };
+  }
+
+  test.each(['reviewed', 'malware'] as const)(
+    'names what its %s check found, and not as none found',
+    async (type) => {
+      const reviewed = await review(type, { ids: [first, second] });
+      const { body, change, notes } = reviewed;
+      expect(notes).toMatchObject([
+        {
+          kind: 'informational',
+          memberId: change.id,
+          rationale: NOTES[type],
+          detail: 'This is about the removed copy only. Another copy of the package can remain.',
+        },
+      ]);
+      expect(cited(reviewed)).toEqual({ ids: [first, second], checks: 1 });
+      // An indirect package with an advisory is named, not only counted.
+      const line = body.split('\n').find((text) => text.includes(NOTES[type]))!;
+      expect(line).toMatch(/^- `removed` /u);
+      for (const id of [first, second])
+        expect(line).toContain(`(<https://github.com/advisories/${id}>)`);
+      expect(checkedNoneFound(body, '`removed`')).toEqual([others[type]]);
+      // A packet limit drops optional signals first; the wrong line would come back without it.
+      const { isOptionalSignalRecord } = await import('./evidence/policy-signals-evidence.js');
+      expect(isOptionalSignalRecord(notes[0])).toBe(false);
+    },
+  );
+
+  test.each([-1, 0, 1])(
+    'lists every advisory of an old version with the reference limit %i, and costs no other check',
+    async (over) => {
+      const count = limit('packet.listEntries') + over;
+      const ids = Array.from({ length: count }, (_, i) => `GHSA-aaaa-bbbb-${1000 + i}`);
+      const reviewed = await review('reviewed', { ids });
+      const { result, body } = reviewed;
+      expect(result.unavailable).toEqual([]);
+      for (const { id, evidence } of result.packet.changes)
+        expect([evidence.vulnerability.status, evidence.malware.status], id).toEqual([
+          'available',
+          'available',
+        ]);
+      expect(cited(reviewed)).toEqual({ ids, checks: 1 });
+      const lines = body.split('\n').filter((text) => text.includes(NOTES.reviewed));
+      expect(lines).toHaveLength(1);
+      for (const id of ids) expect(lines[0]).toContain(`/${id}>)`);
+    },
+  );
+
+  test.each([
+    ['reviewed', { [first]: 'withdrawn' }],
+    ['malware', { [first]: 'withdrawn' }],
+    ['reviewed', {}],
+  ] as const)('says nothing of a %s check with no active record: %j', async (type, records) => {
+    const withdrawn = Object.keys(records);
+    const { body, notes } = await review(type, { ids: withdrawn, withdrawn });
+    expect(notes).toEqual([]);
+    expect(checkedNoneFound(body, '`removed`')).toEqual([
+      'vulnerability, malware, and install script',
+    ]);
+  });
+
+  test.each(['reviewed', 'malware'] as const)(
+    'leaves a withdrawn record out of its %s note',
+    async (type) => {
+      const reviewed = await review(type, { ids: [first, second], withdrawn: [first] });
+      expect(cited(reviewed)).toEqual({ ids: [second], checks: 1 });
+    },
+  );
+
+  test.each(['reviewed', 'malware'] as const)(
+    'keeps the gap of a %s check that found a record and then failed',
+    async (type) => {
+      const reviewed = await review(type, { ids: [first], failNext: true });
+      const category = type === 'reviewed' ? 'vulnerability' : 'malware';
+      expect(reviewed.change.evidence[category].status).toBe('partial');
+      expect(reviewed.notes).toMatchObject([{ rationale: NOTES[type] }]);
+      // The failed check has no source to cite.
+      expect(cited(reviewed)).toEqual({ ids: [first], checks: 0 });
+      expect(checkedNoneFound(reviewed.body, '`removed`')).toEqual([others[type]]);
+    },
+  );
+
+  test.each([
+    ['reviewed', false],
+    ['reviewed', true],
+    ['malware', false],
+    ['malware', true],
+  ] as const)(
+    'does not change the policy result of a %s check, failed after a record: %s',
+    async (type, failNext) => {
+      const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+      const { parseReviewConfig } = await import('./config.js');
+      const config = parseReviewConfig(
+        JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+      );
+      const { result, notes } = await review(type, { ids: [first], failNext });
+      expect(notes).toHaveLength(1);
+      const resultOf = (packet: typeof result.packet) => {
+        const policy = evaluateUnitPolicy(formDecisionUnits(packet), config, evaluationTime);
+        if (!policy.ok) throw new Error('policy');
+        return policy.units.map(({ rules, gaps, effectiveCeiling }) => ({
+          rules,
+          gaps,
+          effectiveCeiling,
+        }));
+      };
+      const findings = result.packet.findings.filter((finding) => !notes.includes(finding));
+      expect(resultOf(result.packet)).toEqual(resultOf({ ...result.packet, findings }));
+    },
+  );
+});
+
+test('a package that adds an install script is not reported as having none', async () => {
+  const { fixture, packet } = await scenario({ addedInstallScript: true });
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.packet.findings).toContainEqual(
+    expect.objectContaining({ kind: 'supplyChainChange', change: 'install_script' }),
+  );
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  expect(checkedNoneFound(body, '`orbit` (npm)')).toEqual(['vulnerability and malware']);
+});
 
 test.each(['strip', 'revert'] as const)(
   'after revalidation must %s members over a packet limit, their attempts cite only kept sources and the brief renders',

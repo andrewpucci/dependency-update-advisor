@@ -94,13 +94,15 @@ retained bytes. Package count overstates the first and ignores the second.
    `partial` or `unavailable`. Other members and categories keep their
    results.
 2. When a stage's request, byte, or time share is exhausted, every completed
-   member result is retained. Members not yet researched become
-   `unavailable` with the stage's actual reason, such as `budget` or
-   `timeout`, never a substituted `missing` or `unsupported`. A stop in the
-   upstream stage's optional pass leaves no member unresearched. Each optional
-   stage a stop prevented gets one `skipped` attempt with the stop's reason,
-   and the member's evidence stays as its required lookups left it (rule 6 of
-   the [Required Lookups First
+   member result is retained. Members not yet researched become `unavailable`
+   with the stage's actual reason, such as `budget` or `timeout`, never a
+   substituted `missing` or `unsupported`. A package that its registry metadata
+   alone decides, once read, counts as researched ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 5). A
+   stop in the upstream stage's optional pass leaves no member unresearched.
+   Each optional stage a stop prevented gets one `skipped` attempt with the
+   stop's reason, and the member's evidence stays as its required lookups left
+   it (rule 6 of the [Required Lookups First
    Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)).
 3. Public identity proofs established from npm registry reads are retained
    when the upstream stage stops early, so S1 lookups can run for every
@@ -279,9 +281,16 @@ owns how these states and actions are rendered.
 Amended ([Answered Release Lookup
 Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
 rule 7): an upstream gap whose disposition is `clipped`, `limited`,
-`unlinked`, or `none` doesn't use the table. A rerun gives the same answer, so
-whatever its reasons, it says which case applies and to read the project's own
-notes. An upstream gap that is `failed` or has no disposition uses the table.
+`unlinked`, `none`, or `unsourced` doesn't use the table. A rerun gives the same
+answer, so whatever its reasons, it says which case applies and to read the
+project's own notes. An upstream gap that is `failed` or has no disposition uses
+the table.
+
+Amended ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment),
+decision 5): neither does an unsettled install script on a removed npm package.
+It asks for no manual check, because no script will run from that copy after the
+merge.
 
 ## Demand corpus and measurement tooling
 
@@ -1014,6 +1023,9 @@ but the four cost-sized advisory and malware rates below cite this corpus:
   for each fitted reader (4 to 15 when the member is direct), so a runaway
   reader stops sooner. R1's PR #276 (105 npm members, 2 direct) gets the
   upstream, advisory, malware, and publish-time ceilings.
+  _(For the upstream reader, superseded by the
+  [Required Lookup Requests Amendment](#required-lookup-requests-amendment):
+  its share now holds only optional lookups.)_
 - `limit:research.githubQuota.researchCeiling` stays the sum of the
   research request ceilings, so it is unchanged. An R1-sized change can
   spend the upstream, advisory, and malware ceilings, which together stay
@@ -1237,3 +1249,167 @@ still include it.
 
 None. The retained-byte cap and the advisory ceiling, open in the first
 draft, are settled by U4 and U5 (maintainer, 2026-11-27).
+
+## Required Lookup Requests Amendment
+
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: L, because
+it changes how an allowance applies and amends approved text. A fresh-context
+review found six blocking problems in the first version of this draft and of the
+[Shared Advisory Wording
+Amendment](SPEC-advisory-lookup.md#shared-advisory-wording-amendment). This text
+answers them, and the design below replaces the first one.
+
+### Required requests: problem and evidence
+
+On 2026-12-30 a consumer's live review of a Dependabot PR with 13 npm members, 2
+direct and 11 transitive, ended incomplete. Three members had no upstream,
+vulnerability, or malware evidence, each with the reason `budget`. Two demand
+runs of the same PR that day showed what stopped it:
+
+| Run                          | Upstream requests | Upstream stage            | Vulnerability and malware checks |
+| ---------------------------- | ----------------- | ------------------------- | -------------------------------- |
+| The consumer's live settings | 86                | Stopped, on `maxRequests` | 10 of 13 members                 |
+| `MEASURE_SCALE=10`           | 198               | Finished, in 50 s         | 13 of 13 members                 |
+
+Two separate causes combine:
+
+1. **The share can be too small for the required lookups.** It grows with the
+   number of members ([F2](#f2-request-values)), but what a member needs varies
+   widely with its release history, the size of its comparison, and missing
+   tags. One member alone gets 15 requests. The consumer had raised
+   `limits.githubRequests.upstream`, but that setting is only the share's
+   ceiling, so it had no effect on a PR this small.
+2. **A stop discards proofs that were already read.** The stage reads every
+   member's registry metadata before its first GitHub lookup. If it stops during
+   the required pass, the members it hasn't reached lose that metadata, and with
+   it the identity their vulnerability and malware checks need. Section 1.3 says
+   such proofs are retained. A stop while the metadata itself is being read
+   already keeps them.
+
+After a `budget` stop, rerunning doesn't help.
+
+The 198 is an estimate of what production needs. It includes optional lookups,
+and that run also allowed responses ten times larger, so a page that production
+would read again in smaller pieces counted once.
+
+### Required requests: decisions for approval
+
+1. **Required lookups can use the ceiling.** Until the last required lookup
+   ends, the upstream reader may send up to
+   `limit:evidence.allocation.upstream.maxRequests` requests, whatever the size
+   of the change. That includes registry metadata and the tag existence query,
+   which come first.
+2. **Optional lookups stay inside today's share.** Once the required pass has
+   ended, the reader may send another request only while its total is below the
+   share that [F2](#f2-request-values) gives. If the required lookups already
+   used that much, no optional lookup starts. This is a stop in the optional
+   pass as the [Required Lookups First
+   Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)
+   defines it: it blocks nothing, and each stage it prevented is recorded as
+   `skipped`. The stop is set before the first optional stage begins, and only
+   if one is due. With none due, the stage finishes normally. The page limit,
+   and the reader's check that enough requests are left, follow whichever limit
+   applies.
+3. **No value changes.** The base, the rates, and the ceiling stay as they are,
+   and so do the byte share, the other readers' shares, the quota guard, and the
+   evidence deadline.
+4. **A stop in the required pass keeps the metadata already read** for each npm
+   or uv member it didn't reach, in research order, while it fits in the packet:
+   its sources, its identity proofs, and its `metadata` attempts.
+5. **Such a member still blocks success.** It has no disposition. Its upstream
+   evidence is `partial` with its metadata source when the target's metadata was
+   read, and `unavailable` when it wasn't. Its only reason is the stop's,
+   without `unsupported`, because no lookup was tried and "rerun CI later" must
+   stay the advice after a `timeout`.
+6. **Its vulnerability and malware checks run** when their own stages still can.
+   After a `timeout` they usually can't, because the deadline is shared.
+
+Two other designs were considered. Raising the share itself to the ceiling also
+lets optional lookups spend up to the ceiling, which takes GitHub quota and time
+from the checks that follow. A larger fitted rate doesn't cover one member with
+a long history unless a handful of ordinary members already reach the ceiling.
+
+### Required requests: what approving this accepts
+
+- **Some small PRs use more GitHub quota.** Only a PR whose required lookups
+  don't fit today's share does, and it fails today. At the defaults, about three
+  PRs that each reach `limit:evidence.allocation.upstream.maxRequests` can use
+  most of the hourly quota of a repository's workflow token,
+  `limit:github.token.restRequestsPerHour`. A later one can then end with
+  `rate_limit`, including on its vulnerability and malware checks, until the
+  hour resets. The quota guard limits that risk but doesn't remove it (A2.5).
+- **A runaway required lookup on a small PR stops later**, at the ceiling or the
+  evidence deadline.
+- **Less optional context on some PRs that pass.** A PR whose required lookups
+  use up the share gets no in-range releases or changelogs. Today it fails.
+- **Required lookups can still run short** at the ceiling. The owner can raise
+  the setting, which helps a PR of any size that stops on requests. One that
+  stops on its byte share, which still follows the member count, isn't helped.
+- **Actions gain only from decision 1.** Their version comes from GitHub lookups
+  and not from registry metadata, so an Action the required pass didn't reach
+  still has no vulnerability or malware check.
+
+### Text the required requests supersede
+
+- **Section 3.2**: a small change's share now bounds its optional upstream
+  lookups and not its required ones.
+- **[Fitted share verification](#fitted-share-verification)**, last bullet: the
+  upstream reader opens with its ceiling, and its share bounds the optional
+  pass.
+- **[SPEC-review-orchestration](SPEC-review-orchestration.md)**, the upstream
+  row of the reader table and the paragraph after it: the same.
+- **[Required Lookups
+  First](SPEC-upstream-evidence.md#required-lookups-first-amendment)**: rule 4,
+  for the metadata that a member not yet reached now keeps; and rule 6's
+  "Changes the required pass never reached have no attempts", which now have
+  their `metadata` attempts. Its statement that required lookups can use up the
+  share now means the ceiling.
+- **[Actions Tag List](SPEC-upstream-evidence.md#actions-tag-list-amendment)**:
+  "the share for one update" and the "Large groups" limitation describe the
+  share. The required lookups they concern now have the ceiling.
+- **[F2](#f2-request-values)**, its bullet on one-member shares: a runaway
+  required lookup no longer stops at the share.
+- The Tag List amendment's deferred item on Actions with very long tag lists:
+  the examples it gives now fit the ceiling.
+- The register's `tradeoff` and `effect` text for the setting, from which the
+  budget guide is generated, and the rates' `protects` text.
+
+Existing tests that need a small share to mean anything keep that share as an
+explicit limit. Changing only the numbers they expect would leave them proving
+nothing.
+
+### Required requests verification
+
+Each check must fail on the code before this change or on the named mutation:
+
+- One member whose required lookups need more than 15 requests, and fewer than
+  the ceiling, is decided. So is each of 13 members that together need more than
+  their share. A lowered setting stops them, and a raised one lets a longer case
+  finish.
+- When the required lookups use more than the share, no optional request is
+  sent, each due stage is recorded as `skipped`, and the review can succeed.
+  Letting optional lookups use the ceiling fails, and so does waiting for a
+  refused request before recording the stop. With no optional stage due, no stop
+  is reported.
+- When they use less, the optional pass stops at the same request as before.
+- After a `budget` stop in the required pass, each npm and uv member not reached
+  keeps its identity proofs, and its vulnerability and malware lookups run. The
+  review still ends incomplete. Dropping the metadata fails, and so does marking
+  such a member as decided. A mix with Actions shows that they get neither
+  check.
+- After a `timeout` stop, such a member's only reason is `timeout`, and the
+  comment still says to rerun CI later. Adding `unsupported` fails.
+- A member whose kept metadata doesn't fit loses only its own, and a removal
+  after it is still decided.
+- A stop on the byte share in the required pass keeps the metadata too.
+- A GitHub rate limit in the required pass still ends each affected member with
+  `rate_limit` and sends no further GitHub request. Treating it as a stop fails.
+- Regression check, which passes before and after: a stop during the metadata
+  read, and a run that never stops, give the same result.
+
+**Live check.** One no-write run of the measured PR, at the consumer's settings
+and with a stand-in for the model, must end with no upstream stop before every
+member is decided, no upstream disposition that is `failed` or missing, and
+vulnerability and malware evidence `available` for all 13 members. A stop at the
+share in the optional pass is allowed, and `everyChangeDecided` tells the two
+apart.

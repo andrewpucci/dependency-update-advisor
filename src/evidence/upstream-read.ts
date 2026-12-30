@@ -98,6 +98,8 @@ export type UpstreamLookup = Readonly<{
    * amendment, item 2).
    */
   refusedBy?: ReadLimit;
+  /** Set only when GitHub answered 301: what was asked for has another address, which isn't read. */
+  moved?: true;
 }>;
 /** One exact tag candidate for the batched existence query (S2 Batched Tag Existence Amendment). */
 export type TagCandidate = Readonly<{ repository: string; tag: string }>;
@@ -146,6 +148,13 @@ export type UpstreamReader = Readonly<{
    */
   affords?: (targets: readonly unknown[], after?: number) => boolean;
   /**
+   * Holds later reads to the share for optional lookups, when research gave this reader one. A share
+   * that is already used up stops the reader.
+   */
+  beginOptional?: () => void;
+  /** The pages this reader may still count up to; `limits.maxPages` until `beginOptional`. */
+  pageLimit?: () => number;
+  /**
    * Diagnostics: the cumulative limit whose exhaustion set a `budget` stop, such as `maxWork` or
    * `npm.maxRetainedBytes` for the nested registry reader, or null.
    */
@@ -165,12 +174,16 @@ export type UpstreamDependencies = {
   githubToken?: boolean;
   /** The run's existence map, exposed on the reader for the pre-pass and the ref probe. */
   existence?: TagExistenceMap;
+  /** The total requests past which no optional lookup is sent; without it `maxRequests` applies. */
+  optionalRequests?: number;
 };
 export class UpstreamFailure extends Error {
   constructor(
     readonly reason: EvidenceReason,
     /** The per-read limit behind a `budget` refusal that did not stop the reader, if one did. */
     readonly limit?: ReadLimit,
+    /** Whether the answer was a 301. */
+    readonly moved = false,
   ) {
     super(reason);
   }
@@ -529,6 +542,9 @@ function targetUrl(t: UpstreamTarget) {
 }
 class Reader {
   private requests = 0;
+  /** The request and page limits that apply now; `beginOptional` lowers them. */
+  private maxRequests: number;
+  maxPages: number;
   /** Requests kept for a later read; see `UpstreamReader.hold`. */
   private held = 0;
   private bytes = 0;
@@ -571,6 +587,8 @@ class Reader {
   ) {
     const cache = deps.cache && this.countingHits(deps.cache);
     this.deps = { ...deps, cache };
+    this.maxRequests = limits.maxRequests;
+    this.maxPages = limits.maxPages;
     this.clock = new BoundedClock(limits.totalTimeoutMs, deps);
     // The nested registry reader shares the cache so an npm hit reaches neither reader's charge.
     this.npm = createNpmRegistryReader(limits, {
@@ -678,13 +696,20 @@ class Reader {
     requireUpstream(!this.blocked.has(new URL(url).origin), 'rate_limit');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
   }
+  beginOptional() {
+    const share = this.deps.optionalRequests;
+    if (share === undefined) return;
+    this.maxRequests = Math.min(this.limits.maxRequests, share);
+    this.maxPages = Math.min(this.limits.maxPages, share);
+    if (!this.stopReason() && this.requests >= this.maxRequests) this.exhaust('maxRequests');
+  }
   hold(requests: number) {
-    this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
+    this.held = requests <= this.maxRequests - this.requests ? requests : 0;
   }
   affords(targets: readonly unknown[], after = 0) {
     const live = targets.filter((target) => !this.answeredByRun(target)).length;
     // Cached answers cost nothing, even once fewer requests are left than are held.
-    return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
+    return live === 0 || live + after <= this.maxRequests - this.requests - this.held;
   }
   private answeredByRun(target: unknown) {
     const cache = this.deps.cache;
@@ -695,10 +720,9 @@ class Reader {
     return cache.lookup(cache.key('GET', url, { accept: JSON_ACCEPT })) !== undefined;
   }
   private charge() {
-    if (this.requests >= this.limits.maxRequests) this.exhaust('maxRequests');
+    if (this.requests >= this.maxRequests) this.exhaust('maxRequests');
     requireUpstream(!this.stopped, this.stopped ?? 'budget');
-    if (this.requests + this.held >= this.limits.maxRequests)
-      throw new UpstreamFailure('budget', 'held');
+    if (this.requests + this.held >= this.maxRequests) throw new UpstreamFailure('budget', 'held');
     this.requests++;
   }
   private async body(response: Response, aborted: Promise<never>, cached: boolean) {
@@ -806,7 +830,8 @@ class Reader {
         const immediate = httpReason(response, Buffer.alloc(0));
         if (response.status !== HTTP_STATUS.ok && immediate !== 'unknown') {
           if (immediate === 'rate_limit') this.limitedBy(url, response);
-          throw new UpstreamFailure(immediate);
+          const moved = response.status === HTTP_STATUS.movedPermanently;
+          throw new UpstreamFailure(immediate, undefined, moved);
         }
         const bytes = response.body ? await this.body(response, aborted, cached) : Buffer.alloc(0);
         if (response.status !== HTTP_STATUS.ok) {
@@ -859,7 +884,7 @@ class Reader {
   private async githubData(t: GithubUpstreamTarget, url: string) {
     const cached = t.resource === 'ref' ? null : this.cached(url);
     if (cached) return cached;
-    if (t.page !== undefined && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages)
+    if (t.page !== undefined && !this.answeredByRun(t) && ++this.pages > this.maxPages)
       throw new UpstreamFailure('budget', 'maxPages');
     const response = await this.fetchBounded(url, {});
     const parsed = JSON.parse(
@@ -902,10 +927,11 @@ class Reader {
       error instanceof UpstreamFailure && reason === 'budget' && !this.stopReason()
         ? error.limit
         : undefined;
+    const moved = error instanceof UpstreamFailure && error.moved;
     if (key && !this.failures.has(key) && this.reads > before) {
       try {
         this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-        this.failures.set(key, new UpstreamFailure(reason, refusedBy));
+        this.failures.set(key, new UpstreamFailure(reason, refusedBy, moved));
       } catch {
         reason = 'budget';
         refusedBy = undefined;
@@ -918,6 +944,7 @@ class Reader {
       data: null,
       reasons: [reason],
       ...(refusedBy ? { refusedBy } : {}),
+      ...(moved ? { moved } : {}),
     });
   }
   /**
@@ -1099,6 +1126,8 @@ export function createUpstreamReader(
         stopped: () => reader.stopReason(),
         hold: (requests: number) => reader.hold(requests),
         affords: (targets: readonly unknown[], after?: number) => reader.affords(targets, after),
+        beginOptional: () => reader.beginOptional(),
+        pageLimit: () => reader.maxPages,
         stopLimit: () => reader.stopLimit(),
         ...(deps.existence ? { existence: deps.existence } : {}),
       }),

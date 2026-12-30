@@ -135,7 +135,10 @@ By convention, specs are value-free: they cite a register entry as
   [#650](https://github.com/andrewpucci/dependency-update-advisor/issues/650)
   through
   [#655](https://github.com/andrewpucci/dependency-update-advisor/issues/655):
-  run every change's required lookups before any change's optional ones.
+  run every change's required lookups before any change's optional ones. An
+  [other tag notes
+  amendment](SPEC-upstream-evidence.md#other-tag-notes-amendment), approved
+  2026-12-29, then looks for an npm package's notes under one other tag.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented and merged into `main` in
   [PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).
@@ -154,6 +157,10 @@ By convention, specs are value-free: they cite a register entry as
   [batching reconciliation amendment](SPEC-advisory-lookup.md#batching-reconciliation-amendment)
   that reconciles the two is approved for planning, 2026-11-20
   ([#408](https://github.com/andrewpucci/dependency-update-advisor/issues/408)).
+  A [shared advisory wording amendment](SPEC-advisory-lookup.md#shared-advisory-wording-amendment),
+  approved 2026-12-30, says when the current version has an advisory too.
+  A [removed package advisory amendment](SPEC-advisory-lookup.md#removed-package-advisory-amendment),
+  approved the same day, notes what the checks found on a removed version.
 - [Advisory policy signals](SPEC-policy-signals.md) — implemented and merged
   into `main` in [PR
   #208](https://github.com/andrewpucci/dependency-update-advisor/pull/208);
@@ -264,6 +271,14 @@ By convention, specs are value-free: they cite a register entry as
   its live remeasure passed, with `category` failures from 21 to 0 and units
   rejected as `reference` from 32 to 8
   ([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
+  A [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
+  is approved and implemented, 2026-12-29: two mistakes in a model citation are
+  corrected instead of rejecting the reply. The first run of its live check
+  failed on two rules it does not repair. An
+  [uncitable sources amendment](SPEC-mistral-transport.md#uncitable-sources-amendment)
+  is approved and implemented, 2026-12-29: the request leaves out a failed
+  lookup that an evidence entry already reports. With both amendments, the
+  live check passed the same day.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison
@@ -293,6 +308,9 @@ By convention, specs are value-free: they cite a register entry as
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;
   broader reachability is planned under #93 via a
   [reachability amendment](SPEC-npm-relationships.md#reachability-amendment).
+  A [removed package script
+  amendment](SPEC-npm-relationships.md#removed-package-script-amendment) is
+  approved and implemented, 2026-12-29. Its live check passed the same day.
   [Verification #140](https://github.com/andrewpucci/dependency-update-advisor/issues/140)
   retains downstream research, workflow, publication, adoption, and cutover gates.
 - [GitHub Actions evidence](SPEC-actions-evidence.md) — approved for planning.
@@ -394,6 +412,9 @@ By convention, specs are value-free: they cite a register entry as
   ([#447](https://github.com/andrewpucci/dependency-update-advisor/issues/447)),
   approved for execution 2026-11-26, keeps one guard estimate per GitHub
   quota counter. A
+  [required lookup requests amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment),
+  approved 2026-12-30, lets required upstream lookups use the request ceiling
+  whatever the change's size. A
   [uv share sizing amendment](SPEC-evidence-coverage.md#uv-share-sizing-amendment)
   ([#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)),
   approved by the maintainer 2026-11-27, scales the upstream byte share and

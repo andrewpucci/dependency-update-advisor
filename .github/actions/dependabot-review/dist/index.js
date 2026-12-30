@@ -65,6 +65,7 @@ const HTTP_STATUS = Object.freeze({
 	created: 201,
 	successMax: 299,
 	redirectMin: 300,
+	movedPermanently: 301,
 	clientErrorMin: 400,
 	unauthorized: 401,
 	forbidden: 403,
@@ -810,7 +811,7 @@ function floorParts(changes, caps, shape) {
 		status: "unavailable",
 		reasons: [...FLOOR_EVIDENCE_REASONS],
 		sourceIds: [],
-		...key === "upstream" && shape !== "actions" ? { disposition: "unlinked" } : {}
+		...key === "upstream" && shape !== "actions" ? { disposition: "unsourced" } : {}
 	}]));
 	const registry = {
 		kind: "registry",
@@ -1504,7 +1505,7 @@ function rateBasis(share, unit, rate) {
 	return share.startsWith("signals.") ? FIT_ZERO_STATISTIC.signals : FIT_ZERO_STATISTIC.role;
 }
 const rateAudit = (share, dimension, unit) => ({
-	protects: `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
+	protects: share === "upstream" && dimension === "requests" ? `Grows the upstream requests share, which holds optional lookups, with each ${unit} member, so a larger change gets more optional context and a small one spends less quota on it.` : `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
 	effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base."
 });
 /** A sized base as its register entry: always derived. */
@@ -1592,7 +1593,7 @@ const Q10_RETAINED_INPUTS = [
 ];
 /**
 * The attempts one upstream member records outside the range scan, at most: 2 metadata reads and
-* the metadata fallback record, 2 release tag candidates, the comparison, its dropped file list
+* the metadata fallback record, 2 release tags, the comparison, its dropped file list
 * (#472) and its final recheck, and 3 changelog paths. Pinned by the structural test named on
 * research.maxAttempts.
 */
@@ -2910,12 +2911,12 @@ const DEFINITIONS = [
 	}, "evidence.envelope.maxResponseBytes"),
 	configured("evidence.allocation.upstream.maxRequests", 240, "count", {
 		setting: "limits.githubRequests.upstream",
-		tradeoff: "Raise it when release notes go unchecked on PRs that update many packages together, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.",
+		tradeoff: "Raise it when a review ends incomplete because upstream lookups ran out of requests, on a PR of any size, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.",
 		maximum: "github.token.requestCapMax",
 		joint: true
 	}, "The adopter: upstream research reads are mostly GitHub reads on the adopter's GITHUB_TOKEN quota, and no GitHub latency is recorded, so no time derivation exists. It is section 5's GitHub request cap, which covers research requests (approved 2026-11-17; joint hard maximum L11, Q6(a), #383).", {
 		protects: "Caps upstream research requests (GitHub and registry lookups) that scale with the changed group, so a large group cannot take the shared evidence time or the GitHub rate limit.",
-		effect: "The ceiling of the scaled upstream request share; the upstream reader stops with budget at the share, and the stage keeps the evidence already gathered.",
+		effect: "What the lookups a review requires can use, whatever the size of the change; optional ones stop at the scaled upstream request share, whose ceiling this is. The upstream reader stops with budget at whichever applies, and the stage keeps the evidence already gathered.",
 		test: "src/evidence/upstream-read.test.ts > upstream reader spends exactly its request share and refuses the request past it"
 	}),
 	derived("evidence.allocation.upstream.maxTotalBytes", "bytes", ["evidence.envelope.totalTimeoutMs", "upstream.throughputBytesPerSecond"], (totalMs, throughput) => Math.floor(totalMs / 1e3 * throughput / 2), "Half of what the upstream reader can read in the evidence window at the measured upstream throughput (limit:upstream.throughputBytesPerSecond, 640,000 bytes/s on the #462 uv PRs, reproduced by npm run probe:upstream-throughput): limit:evidence.envelope.totalTimeoutMs ÷ 1,000 × 640,000 ÷ 2 = 240 × 640,000 ÷ 2 = 76,800,000 bytes, rounded down, about 120 s of upstream reads; the halving leaves a margin for slower responses. Research runs upstream, then advisories, then signals, one after another, on the one limit:evidence.envelope.totalTimeoutMs deadline: this ceiling and the advisory ceiling (limit:evidence.allocation.advisory.maxRequests) each take half the window at the measured throughput and latency, so together they use the whole window at worst, and signals relies on neither reaching its ceiling. Signals has no time share of its own: its npm publish-time and registry ceilings (2 × limit:packet.changes each, L11 #383) are counts, not sized to the time left, and its reads run one at a time, so on a large npm change the signals readers can stop at the evidence deadline, refused with budget, before they reach their shares. With the derived base of about 29 MiB, the per-member rate reaches it at 62 members ((76,800,000 − 30,408,704) ÷ 750,000 ≈ 61.9). Approved by the maintainer on 2026-11-27, #467; derived rather than written as a value on review of #468; the throughput became a register input with its probe command on 2026-11-27 (L11, #383). It follows the evidence deadline setting (L11, Q1).", {
@@ -4482,7 +4483,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["packet.changes", "research.maxTagCandidates"],
 			formula: (changes, candidates) => changes * (candidates + 1 + 11),
-			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts); the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
+			description: `The most attempts the members of one packet can record: limit:packet.changes members, each at most limit:research.maxTagCandidates range attempts (one per release the scan reads, src/evidence/upstream-range.ts), 1 range summary or stop, and ${11} fixed attempts outside the scan: 2 metadata reads (base and head) and the metadata fallback record (src/evidence/upstream.ts), 2 release tag candidates (src/evidence/upstream-github.ts, packageTags), the comparison, the record of its dropped file list (compare file-list overflow amendment item 8, #472) and its final tag recheck, and 3 changelog paths (src/evidence/upstream-range.ts). An Actions member records fewer: 2 mappings, 1 release-notes failure, 4 ref rechecks and 1 comparison with its dropped file list. So 160 × (100 + 1 + ${11}) = 17,920 at the defaults; it follows both settings. R1 #276 recorded 594 attempts for 105 members, which the earlier 512 refused. Approved by the maintainer on 2026-11-28 (L11, item 5(a), #383). The L11 proposal estimated 6 fixed attempts (13,696); the structural test counts ${11}. The test drives one path, and it is the worst one because every recording site in src/evidence records at most a fixed number per member on any path, and that path reaches each at its most: metadataAttempt once per side (2) and the fallback record once (upstream.ts); the target release, one per packageTags candidate, which is at most 2, or 1 when the repository fails first (upstream-github.ts), and one more for a tag tried last (otherTag), which makes 3 only for a package whose usual tags are all unproven, and its comparison then records 1 attempt, not 3; the comparison, its exact comparison, the record of its dropped file list and its final recheck (3), or 1 when it fails first; the range scan, one per release read, refused past limit:research.maxTagCandidates, and then its summary or its stop (1, upstream-range.ts); and the changelog, one per path, at most 3, or 1 when the repository fails first. researchAttempts copies each stage's attempts one for one, and skippedStages records only for stages that did not run, so a path that skips a stage records at most as many as one that runs and fails it, and a stop records one skip for a stage it prevented and nothing else for it: 4 skipped stages after missing metadata, 3 after the target release, 2 after the comparison or for a one-sided change, each no more than the attempts those stages record when they run and fail. A rollback only drops the member's own records. The attempts' bytes are still bounded by limit:research.maxRetainedBytes and limit:packet.bytes in the same check, and at the worst-case record size the byte cap binds first: a record with a 768-byte member id, a name@version target, a range, an encoded registry URL, all ten reasons and one source id serializes to 12,089 bytes, so 17,920 of them would need 216,634,880 bytes against the 104,252,928 limit:research.maxRetainedBytes allows, which holds about 8,623 (the count cap would bind only below about 5,817 bytes a record). An overflow fails with budget. This count is therefore a structural ceiling on the attempts one packet can record, and the retained-bytes cap is the binding one. The dropped file list's attempt raised the fixed attempts from 10 to 11 and this cap from 14,208 to 14,336 at the change default of 128; approved by the maintainer on 2026-12-13 in review of PR #534 (#472).`,
 			structuralTest: "src/evidence/upstream.test.ts > a package member records at most research.maxTagCandidates + 1 + the fixed attempts"
 		},
 		test: "src/evidence/upstream.test.ts > upstream bounds keep exactly research.maxAttempts attempts and refuse one more"
@@ -14792,7 +14793,8 @@ const REASONS$1 = [
 const EVIDENCE_REASONS = REASONS$1;
 /**
 * What the upstream lookups of a change ended as (SPEC-upstream-evidence, Answered Release Lookup
-* Amendment, rule 1). Only `failed` blocks a successful review.
+* Amendment, rule 1, and Repository Links Amendment, rules 2 and 4). Only `failed` blocks a
+* successful review, and `unneeded`, which only a removal has, isn't a gap at all.
 */
 const UPSTREAM_DISPOSITIONS = [
 	"reviewed",
@@ -14800,6 +14802,8 @@ const UPSTREAM_DISPOSITIONS = [
 	"limited",
 	"unlinked",
 	"none",
+	"unsourced",
+	"unneeded",
 	"failed"
 ];
 const SOURCE_KINDS = [
@@ -15484,6 +15488,7 @@ function change$1(value) {
 		], "changes"),
 		evidence: evidence(r.evidence, ecosystem)
 	};
+	requireValue$2(!(facts.evidence.upstream.disposition === "unneeded") || facts.kind === "removal", "changes", "coverage");
 	requireValue$2(ecosystem === "npm" || !Object.hasOwn(r, "directRoles"), "changes");
 	if (ecosystem === "actions") return {
 		...facts,
@@ -19377,10 +19382,12 @@ const COMPARE_PAGE_SIZES = Object.freeze(divisorChain$1(limit("upstream.compareP
 var UpstreamFailure = class extends Error {
 	reason;
 	limit;
-	constructor(reason, limit) {
+	moved;
+	constructor(reason, limit, moved = false) {
 		super(reason);
 		this.reason = reason;
 		this.limit = limit;
+		this.moved = moved;
 	}
 };
 function upstreamFailureReason(error) {
@@ -19636,6 +19643,9 @@ function targetUrl(t) {
 var Reader = class {
 	limits;
 	requests = 0;
+	/** The request and page limits that apply now; `beginOptional` lowers them. */
+	maxRequests;
+	maxPages;
 	/** Requests kept for a later read; see `UpstreamReader.hold`. */
 	held = 0;
 	bytes = 0;
@@ -19679,6 +19689,8 @@ var Reader = class {
 			...deps,
 			cache
 		};
+		this.maxRequests = limits.maxRequests;
+		this.maxPages = limits.maxPages;
 		this.clock = new BoundedClock(limits.totalTimeoutMs, deps);
 		this.npm = createNpmRegistryReader(limits, {
 			now: deps.now,
@@ -19777,12 +19789,19 @@ var Reader = class {
 		requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
+	beginOptional() {
+		const share = this.deps.optionalRequests;
+		if (share === void 0) return;
+		this.maxRequests = Math.min(this.limits.maxRequests, share);
+		this.maxPages = Math.min(this.limits.maxPages, share);
+		if (!this.stopReason() && this.requests >= this.maxRequests) this.exhaust("maxRequests");
+	}
 	hold(requests) {
-		this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
+		this.held = requests <= this.maxRequests - this.requests ? requests : 0;
 	}
 	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
-		return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
+		return live === 0 || live + after <= this.maxRequests - this.requests - this.held;
 	}
 	answeredByRun(target) {
 		const cache = this.deps.cache;
@@ -19792,9 +19811,9 @@ var Reader = class {
 		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
 	}
 	charge() {
-		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
+		if (this.requests >= this.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
-		if (this.requests + this.held >= this.limits.maxRequests) throw new UpstreamFailure("budget", "held");
+		if (this.requests + this.held >= this.maxRequests) throw new UpstreamFailure("budget", "held");
 		this.requests++;
 	}
 	async body(response, aborted, cached) {
@@ -19887,7 +19906,8 @@ var Reader = class {
 			const immediate = httpReason$2(response, Buffer.alloc(0));
 			if (response.status !== HTTP_STATUS.ok && immediate !== "unknown") {
 				if (immediate === "rate_limit") this.limitedBy(url, response);
-				throw new UpstreamFailure(immediate);
+				const moved = response.status === HTTP_STATUS.movedPermanently;
+				throw new UpstreamFailure(immediate, void 0, moved);
 			}
 			const bytes = response.body ? await this.body(response, aborted, cached) : Buffer.alloc(0);
 			if (response.status !== HTTP_STATUS.ok) {
@@ -19929,7 +19949,7 @@ var Reader = class {
 	async githubData(t, url) {
 		const cached = t.resource === "ref" ? null : this.cached(url);
 		if (cached) return cached;
-		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
+		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.maxPages) throw new UpstreamFailure("budget", "maxPages");
 		const response = await this.fetchBounded(url, {});
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
@@ -19957,9 +19977,10 @@ var Reader = class {
 	failedLookup(error, before, url, key) {
 		let reason = upstreamFailureReason(error);
 		let refusedBy = error instanceof UpstreamFailure && reason === "budget" && !this.stopReason() ? error.limit : void 0;
+		const moved = error instanceof UpstreamFailure && error.moved;
 		if (key && !this.failures.has(key) && this.reads > before) try {
 			this.reserve(Buffer.byteLength(key) + Buffer.byteLength(reason));
-			this.failures.set(key, new UpstreamFailure(reason, refusedBy));
+			this.failures.set(key, new UpstreamFailure(reason, refusedBy, moved));
 		} catch {
 			reason = "budget";
 			refusedBy = void 0;
@@ -19970,7 +19991,8 @@ var Reader = class {
 			url,
 			data: null,
 			reasons: [reason],
-			...refusedBy ? { refusedBy } : {}
+			...refusedBy ? { refusedBy } : {},
+			...moved ? { moved } : {}
 		});
 	}
 	/**
@@ -20139,6 +20161,8 @@ function createUpstreamReader(value, deps) {
 				stopped: () => reader.stopReason(),
 				hold: (requests) => reader.hold(requests),
 				affords: (targets, after) => reader.affords(targets, after),
+				beginOptional: () => reader.beginOptional(),
+				pageLimit: () => reader.maxPages,
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -20535,7 +20559,24 @@ function source$1(change, side, lookup, record, missing = ["unsupported"]) {
 		provenance: success ? provenance(change, side, lookup, record) : { kind: "unavailable" }
 	};
 }
-function finding$1(change, record, ref) {
+function noteRemoved(change, output, { records }, lookup) {
+	const active = lookup.records.filter((r) => !r.withdrawn).map((r) => records.get(r.id).id);
+	const query = lookup.complete ? source$1(change, "base", lookup).id : null;
+	for (const note of removedNotes(change, "vulnerability", active, query)) {
+		const old = output.findings.find((f) => f.id === note.id);
+		advisoryCheck(!old || isDeepStrictEqual(old, note), "conflict");
+		if (!old) output.findings.push(note);
+	}
+}
+const AFFECTS_TARGET = "The cited reviewed advisory affects the exact proposed target.";
+const RATIONALE = {
+	resolved: "The complete proposed-version check excludes this current-version advisory.",
+	added: AFFECTS_TARGET,
+	introduced: "The update introduces this advisory: the complete current-version check excludes it.",
+	shared: "The current version has this advisory too, so this update doesn't fix it.",
+	unsettled: AFFECTS_TARGET
+};
+function finding$1(change, record, ref, step) {
 	return {
 		id: id([
 			change.id,
@@ -20548,33 +20589,80 @@ function finding$1(change, record, ref) {
 		...record.severity ? { severity: record.severity } : {},
 		...record.range ? { affectedRange: record.range } : {},
 		references: [ref],
-		rationale: record.withdrawn ? "The cited advisory was withdrawn." : "The cited reviewed advisory affects the exact proposed target.",
-		remediation: remediation(change, record),
+		rationale: record.withdrawn ? "The cited advisory was withdrawn." : RATIONALE[step],
+		remediation: remediation(change, record, step),
 		validation: [record.withdrawn ? "Confirm the advisory is still withdrawn when the review is re-run." : "Re-run CI and the advisory lookup on the changed version and confirm this advisory no longer applies."]
 	};
 }
 /** The steps are generic by design: they name the package and range, never a guessed fixed version. */
-function remediation(change, record) {
+function remediation(change, record, step) {
 	const instance = change.to ?? change.from;
 	const name = instance && "name" in instance ? instance.name : instance && "action" in instance ? instance.action : "the dependency";
 	if (record.withdrawn) return [`No change is needed for ${name}; the cited advisory was withdrawn.`];
-	return [`Use a version of ${name} outside the affected range${record.range ? ` (${record.range})` : ""}, or keep the current version.`];
+	const range = record.range ? ` (${record.range})` : "";
+	return [{
+		resolved: `This advisory needs no further change: the proposed version of ${name} is outside its affected range${range}.`,
+		added: `Use a version of ${name} outside the affected range${range}.`,
+		introduced: `Use a version of ${name} outside the affected range${range}, or keep the current version.`,
+		shared: `Use a version of ${name} outside the affected range${range}. Keeping the current version doesn't avoid this advisory.`,
+		unsettled: `Use a version of ${name} outside the affected range${range}. This review couldn't tell whether the current version has this advisory too.`
+	}[step]];
 }
 function samePackage(base, head) {
 	return !!base?.target && !!head?.target && base.target.ecosystem === head.target.ecosystem && base.target.name === head.target.name;
 }
+/**
+* What the current version's side shows about an advisory on the proposed one. Its own lookup
+* outranks the PR comparison: what it finds or excludes counts even when the side conflicts over
+* something else, and a comparison match counts only while that lookup is incomplete. Excluded means
+* that the comparison doesn't list the advisory either.
+*/
+function currentVersion(change, id, base, head) {
+	if (!change.from) return "added";
+	if (!samePackage(base, head) || !base?.own || !base.lookup) return "unsettled";
+	const own = base.own.records.find((r) => r.id === id);
+	if (own) return own.withdrawn ? "unsettled" : "shared";
+	const { ids, readable } = base.compared;
+	if (base.own.complete) return readable && !ids.has(id) ? "introduced" : "unsettled";
+	return base.lookup.records.some((r) => r.id === id) ? "shared" : "unsettled";
+}
+const REMOVED = {
+	vulnerability: "The removed version had a known vulnerability.",
+	malware: "The removed version was reported as malware."
+};
+/**
+* What a check found on a version the change only removes, citing its active advisories and the
+* check itself (`query`, null when it was incomplete, because its source is then unavailable). One
+* finding holds `limit:packet.listEntries` references, so a longer list takes more of them, which
+* the comment writes as one line. The ids aren't signal ids, so a packet limit never drops them as
+* optional signals (SPEC-advisory-lookup, Removed Package Advisory Amendment).
+*/
+function removedNotes(change, check, advisories, query) {
+	if (!advisories.length) return [];
+	const references = [...advisories, ...query === null ? [] : [query]];
+	const size = packetLimits().listEntries;
+	return Array.from({ length: Math.ceil(references.length / size) }, (_, i) => ({
+		id: id([
+			change.id,
+			"removed",
+			check,
+			i
+		]),
+		memberId: change.id,
+		kind: "informational",
+		detail: "This is about the removed copy only. Another copy of the package can remain.",
+		references: references.slice(i * size, (i + 1) * size),
+		rationale: REMOVED[check],
+		remediation: ["No change is needed for the removed copy."],
+		validation: ["Check the proposed files for another copy of the package."]
+	}));
+}
 function attachFindings(change, output, base, head) {
 	for (const record of head?.lookup?.records ?? []) {
-		const claim = finding$1(change, record, head.records.get(record.id).id);
-		if (!record.withdrawn && samePackage(base, head) && base?.lookup?.complete && !base.lookup.records.some((r) => r.id === record.id)) {
-			addFinding(output, {
-				...claim,
-				rationale: "The update introduces this advisory: the complete current-version check excludes it."
-			});
-			continue;
-		}
-		addFinding(output, claim);
+		const step = currentVersion(change, record.id, base, head);
+		addFinding(output, finding$1(change, record, head.records.get(record.id).id, step));
 	}
+	if (!change.to && base?.lookup) noteRemoved(change, output, base, base.lookup);
 	if (!samePackage(base, head) || !head?.lookup?.complete) return;
 	for (const record of base?.lookup?.records ?? []) {
 		if (record.withdrawn || head.lookup.records.some((r) => r.id === record.id)) continue;
@@ -20585,10 +20673,9 @@ function attachFindings(change, output, base, head) {
 		}
 		addSource(output, absent);
 		addFinding(output, {
-			...finding$1(change, record, base.records.get(record.id).id),
+			...finding$1(change, record, base.records.get(record.id).id, "resolved"),
 			applicability: "resolved_by_proposed",
-			references: [base.records.get(record.id).id, absent.id],
-			rationale: "The complete proposed-version check excludes this current-version advisory."
+			references: [base.records.get(record.id).id, absent.id]
 		});
 	}
 }
@@ -21584,7 +21671,7 @@ async function forEachLadderPage(reader, sizes, target, visit, options = {}) {
 	};
 	let requests = 0;
 	for (;;) {
-		requireUpstream(++requests <= reader.limits.maxPages, "budget");
+		requireUpstream(++requests <= (reader.pageLimit?.() ?? reader.limits.maxPages), "budget");
 		const { perPage, offset } = position;
 		const lookup = await reader.read(target(offset / perPage + 1, perPage));
 		if (lookup.status !== "available") {
@@ -21703,7 +21790,7 @@ async function githubData(reader, target, fresh = false) {
 		kind: "github",
 		...target
 	}, fresh);
-	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy);
+	if (result.status !== "available" || !result.data) throw new UpstreamFailure(result.reasons[0] ?? "unknown", result.refusedBy, result.moved);
 	return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -21722,37 +21809,81 @@ async function publicRepository(repository, reader) {
 	});
 	requireUpstream(data.private === false && typeof data.full_name === "string" && data.full_name.toLowerCase() === repository.toLowerCase(), "conflict");
 }
+/**
+* The registry names no repository this review can read, which a rerun would find again: no link, one
+* to another host, or one in a form that isn't accepted (Repository Links Amendment, rule 2).
+*/
+var UnsourcedFailure = class extends UpstreamFailure {};
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
-const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
-function fullRepositoryUrl(value) {
-	const short = typeof value === "string" ? SHORT_REPOSITORY.exec(value) : null;
-	return short ? "https://github.com/" + short[1] : value;
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/i;
+/**
+* The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
+* SSH link may have `:` there too, but digits after it are a port.
+*/
+const NPM_LINK = /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/i;
+/** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
+function npmRepositoryUrl(value) {
+	if (typeof value !== "string") return value;
+	const link = value.replace(/#.*$/su, "");
+	const short = SHORT_REPOSITORY.exec(link);
+	return short ? "https://github.com/" + short[1] : link.replace(NPM_LINK, "https://github.com/");
+}
+/** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/i;
+/** The lowercase `owner/repo` a web URL names on GitHub. */
+function githubPath(link) {
+	const path = WEB_LINK.exec(link.trim())?.[1].replace(/\.git$/u, "").toLowerCase();
+	requireUpstream(path && !/\/\.{0,2}$/u.test(path), "unsupported");
+	return path;
+}
+/**
+* The one repository the links name. A single link that can't be read is an answer; one beside
+* another link is not, because the two may name different repositories.
+*/
+function linkedRepository(links) {
+	const distinct = [...new Set(links)];
+	if (!distinct.length) throw new UnsourcedFailure("unsupported");
+	try {
+		const named = new Set(distinct.map(githubPath));
+		requireUpstream(named.size === 1, "conflict");
+		return [...named][0];
+	} catch (error) {
+		if (distinct.length > 1) throw error;
+		throw new UnsourcedFailure(upstreamFailureReason(error));
+	}
 }
 function repositoryCandidate(metadata) {
 	const repo = metadata.repository;
-	const candidates = [];
-	if (typeof repo === "string") candidates.push(fullRepositoryUrl(repo));
-	if (isPlainObject(repo)) candidates.push(fullRepositoryUrl(repo.url));
+	const links = [npmRepositoryUrl(isPlainObject(repo) ? repo.url : repo)];
 	if (isPlainObject(metadata.project_urls)) {
 		for (const [key, value] of Object.entries(metadata.project_urls)) if ([
 			"source",
 			"source code",
 			"repository"
-		].includes(key.toLowerCase())) candidates.push(value);
+		].includes(key.toLowerCase())) links.push(value);
 	}
-	const normalized = new Set(candidates.filter((v) => typeof v === "string").map((value) => {
-		const url = new URL(value.replace(/^git\+https:/u, "https:"));
-		requireUpstream(url.origin === "https://github.com" && !url.username && !url.password && !url.search && !url.hash, "unsupported");
-		requireUpstream(/^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname), "unsupported");
-		return url.pathname.replace(/^\/|\/$/gu, "").replace(/\.git$/u, "").toLowerCase();
-	}));
-	requireUpstream(normalized.size === 1, normalized.size ? "conflict" : "unsupported");
-	const directory = isPlainObject(repo) && repo.directory !== void 0 ? repo.directory : "";
-	requireUpstream(directory === "" || isEvidencePath(directory), "unsupported");
-	return {
-		repository: [...normalized][0],
-		directory: String(directory)
+	const repository = linkedRepository(links.filter((v) => typeof v === "string"));
+	if (!isPlainObject(repo) || repo.directory === void 0) return {
+		repository,
+		directory: ""
 	};
+	const { directory } = repo;
+	const folder = typeof directory === "string" ? directory.replace(/^\.\//u, "").replace(/(?<=.)\/$/u, "") : directory;
+	if (folder !== "" && !isEvidencePath(folder)) throw new UnsourcedFailure("unsupported");
+	return {
+		repository,
+		directory: String(folder)
+	};
+}
+/** Whether the metadata alone says that no repository can be read, so nothing is asked of GitHub. */
+function namesNoRepository(metadata) {
+	try {
+		repositoryCandidate(metadata);
+		return false;
+	} catch (error) {
+		if (error instanceof UpstreamFailure) return error instanceof UnsourcedFailure;
+		throw error;
+	}
 }
 /** GitHub repository names are case-insensitive; tag names are compared exactly. */
 function existenceKey(repository, tag) {
@@ -21790,17 +21921,13 @@ function packageTagCandidates(target, reader) {
 	try {
 		repo = repositoryCandidate(target.metadata);
 	} catch (error) {
-		if (error instanceof UpstreamFailure || invalidUrl(error)) return [];
+		if (error instanceof UpstreamFailure) return [];
 		throw error;
 	}
 	return packageTags(target, repo).slice(0, reader.limits.maxTagCandidates).map((tag) => ({
 		repository: repo.repository,
 		tag
 	}));
-}
-/** The error `new URL` throws for a string it cannot parse. */
-function invalidUrl(error) {
-	return error instanceof TypeError && error.code === "ERR_INVALID_URL";
 }
 /** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
 async function resolveUpstreamRef(repository, ref, reader, fresh = false) {
@@ -21960,6 +22087,35 @@ async function targetAtTag(target, repo, tag, reader) {
 		resolved
 	};
 }
+function releaseAttempt(target, { repository }, tag, reasons) {
+	return {
+		stage: "release",
+		target: tag,
+		url: "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag),
+		outcome: reasons.length ? "unavailable" : "available",
+		reasons,
+		range: {
+			from: null,
+			to: target.version
+		}
+	};
+}
+/** The notes at a tag proven to be the target's, as a source, with the record of reading them. */
+async function releaseAtTag(target, repo, tag, reader) {
+	const { document, resolved } = await targetAtTag(target, repo, tag, reader);
+	return {
+		source: {
+			...document,
+			text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
+			range: {
+				from: null,
+				to: target.version
+			}
+		},
+		resolved,
+		attempt: releaseAttempt(target, repo, tag, [])
+	};
+}
 async function collectTargetRelease(target, reader) {
 	const tags = [];
 	const result = {
@@ -21974,60 +22130,35 @@ async function collectTargetRelease(target, reader) {
 		await publicRepository(repo.repository, reader);
 		result.repository = repo;
 		const candidates = packageTags(target, repo);
-		for (const [index, tag] of candidates.entries()) {
-			const url = "https://github.com/" + repo.repository + "/releases/tag/" + encodeURIComponent(tag);
-			try {
-				requireUpstream(index < reader.limits.maxTagCandidates, "budget");
-				const { document, resolved } = await targetAtTag(target, repo, tag, reader);
-				result.sources.push({
-					...document,
-					text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-				tags.push({
-					tag,
-					outcome: "notes",
-					sha: resolved.sha
-				});
-				result.head = {
-					sha: resolved.sha,
-					ref: tag
-				};
-				result.status = "available";
-				result.attempts.push({
-					stage: "release",
-					target: tag,
-					url,
-					outcome: "available",
-					reasons: [],
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-				return result;
-			} catch (error) {
-				const reason = upstreamFailureReason(error);
-				tags.push(failedTag(tag, error));
-				result.reasons.push(reason);
-				result.attempts.push({
-					stage: "release",
-					target: tag,
-					url,
-					outcome: index < reader.limits.maxTagCandidates ? "unavailable" : "skipped",
-					reasons: [reason],
-					range: {
-						from: null,
-						to: target.version
-					}
-				});
-			}
+		for (const [index, tag] of candidates.entries()) try {
+			requireUpstream(index < reader.limits.maxTagCandidates, "budget");
+			const { source, resolved, attempt } = await releaseAtTag(target, repo, tag, reader);
+			result.sources.push(source);
+			tags.push({
+				tag,
+				outcome: "notes",
+				sha: resolved.sha
+			});
+			result.head = {
+				sha: resolved.sha,
+				ref: tag
+			};
+			result.status = "available";
+			result.attempts.push(attempt);
+			return result;
+		} catch (error) {
+			const reason = upstreamFailureReason(error);
+			tags.push(failedTag(tag, error));
+			result.reasons.push(reason);
+			result.attempts.push({
+				...releaseAttempt(target, repo, tag, [reason]),
+				outcome: index < reader.limits.maxTagCandidates ? "unavailable" : "skipped"
+			});
 		}
 	} catch (error) {
 		const reason = upstreamFailureReason(error);
+		const isRenamed = error instanceof UpstreamFailure && error.moved;
+		if (error instanceof UnsourcedFailure || isRenamed) result.unsourced = true;
 		result.reasons.push(reason);
 		result.attempts.push({
 			stage: "release",
@@ -22040,6 +22171,43 @@ async function collectTargetRelease(target, reader) {
 	}
 	result.reasons = [...new Set(result.reasons)];
 	return result;
+}
+/**
+* Where else an npm package's notes may be, once `release` found none (Other Tag Notes Amendment,
+* rule 2). The folder is only where to look: the manifest there must still name the package and
+* version. Null when nothing is left to try.
+*/
+function otherTag(target, release, reader) {
+	const { repository: repo, tags = [] } = release;
+	if (target.ecosystem !== "npm" || !repo || tags.length >= reader.limits.maxTagCandidates) return null;
+	if (repo.directory) return {
+		repo,
+		tag: "v" + target.version
+	};
+	if (tags.some((read) => read.outcome === "no_notes")) return null;
+	const directory = "packages/" + target.name.split("/").at(-1);
+	const plain = tags.find((read) => read.outcome === "other_package");
+	return {
+		repo: {
+			...repo,
+			directory
+		},
+		tag: plain?.tag ?? target.name + "@" + target.version
+	};
+}
+/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
+async function collectOtherTagNotes(target, { repo, tag }, reader) {
+	return await releaseAtTag(target, repo, tag, reader).then(({ source, attempt }) => ({
+		status: "available",
+		reasons: [],
+		sources: [source],
+		attempts: [attempt]
+	}), (error) => ({
+		status: "unavailable",
+		reasons: [],
+		sources: [],
+		attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])]
+	}));
 }
 /** Records a problem and whether it leaves the comparison `limited` or `failed`. */
 function problem(state, end, reason) {
@@ -22350,7 +22518,7 @@ function comparable(base, head) {
 		const before = repositoryCandidate(base.metadata);
 		return before.repository === after.repository && before.directory === after.directory;
 	} catch (error) {
-		return !(error instanceof UpstreamFailure || invalidUrl(error));
+		return !(error instanceof UpstreamFailure);
 	}
 }
 /** The proven tag, or a throw that first says whether every tag was answered. */
@@ -25020,11 +25188,13 @@ function moved(release, comparison) {
 * codes (Answered Release Lookup Amendment, rule 3). The first line that applies decides.
 */
 function upstreamDisposition(lookups) {
-	const { available, metadataRead, release, comparison } = lookups;
+	const { available, metadataRead, release, comparison, removed } = lookups;
 	if (available) return "reviewed";
+	if (removed) return "unneeded";
 	const tags = release?.tags ?? [];
 	const has = (outcome) => tags.some((read) => read.outcome === outcome);
 	if (has("notes") || comparison?.comparison === "complete") return "clipped";
+	if (metadataRead && release?.unsourced) return "unsourced";
 	if (!metadataRead || !tags.length || has("failed") || moved(tags, comparison?.tags ?? []) || comparison?.comparison === "failed") return "failed";
 	if (comparison?.comparison === "limited") return "limited";
 	return has("other_package") && !has("no_notes") ? "unlinked" : "none";
@@ -25579,8 +25749,8 @@ function researchSource(input, change, doc, research) {
 		}
 	};
 }
-function researchAttempts(output, change, research) {
-	for (const a of research.attempts) {
+function researchAttempts(output, change, attempts) {
+	for (const a of attempts) {
 		const side = a.side ?? (change.to ? "head" : "base");
 		const linked = output.sources.filter((s) => s.memberIds.includes(change.id) && s.provenance.kind === "upstream" && s.provenance.url === a.url && s.provenance.subjects.some((subject) => subject.memberId === change.id && subject.side === side));
 		output.attempts.push({
@@ -25623,7 +25793,7 @@ function researchReasons(previous, research, added) {
 function attachUpstreamResearch(input, output, change, research) {
 	const added = research.sources.map((doc) => researchSource(input, change, doc, research));
 	for (const source of added) retain(output, source);
-	researchAttempts(output, change, research);
+	researchAttempts(output, change, research.attempts);
 	researchCoverage(change, research, added);
 }
 function upstreamComplete(change) {
@@ -25639,11 +25809,44 @@ function decide(change, lookups, stages = {}) {
 	});
 }
 /** A package's optional stage, which adds partial context. */
-function contextStage(stage, run) {
+function contextStage(name, run) {
 	return {
+		name,
 		run: (part) => run(part, part.changes[0]),
-		skip: (part, reason) => skippedStages(part, part.changes[0], [stage], [reason], "Research stopped before this stage"),
+		skip: (part, reason) => skippedStages(part, part.changes[0], [name], [reason], "Research stopped before this stage"),
 		drop: rollback
+	};
+}
+/**
+* Reads the notes at one more tag, for a package whose usual tags have none. Only notes it finds
+* change the evidence; anything else leaves what the deciding stages found, with an attempt.
+*/
+function otherTagStage(input, target, other, reader) {
+	const record = (part, reason, outcome) => {
+		const attempt = releaseAttempt(target, other.repo, other.tag, [reason]);
+		researchAttempts(part, part.changes[0], [{
+			...attempt,
+			outcome
+		}]);
+	};
+	return {
+		name: "release",
+		tag: {
+			repository: other.repo.repository,
+			tag: other.tag
+		},
+		run: async (part) => {
+			const [change] = part.changes;
+			const research = await collectOtherTagNotes(target, other, reader);
+			if (!research.sources.length) return researchAttempts(part, change, research.attempts);
+			attachUpstreamResearch(input, part, change, research);
+			change.evidence.upstream.disposition = upstreamComplete(change) ? "reviewed" : "clipped";
+		},
+		skip: (part, reason) => record(part, reason, "skipped"),
+		drop: (before, reason) => {
+			restore(before);
+			record(before.part, reason, "unavailable");
+		}
 	};
 }
 /**
@@ -25665,6 +25868,17 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		], lookup?.reasons ?? ["missing"], "No attributable metadata");
 		return [];
 	}
+	if (!change.to) {
+		decide(change, lookups, { removed: true });
+		save();
+		skippedStages(output, change, [
+			"release",
+			"compare",
+			"range",
+			"changelog"
+		], [], "A removed version needs no release evidence");
+		return [];
+	}
 	const research = await collectTargetRelease({
 		ecosystem: change.ecosystem,
 		name: instance.name,
@@ -25684,7 +25898,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 	}
 	const base = lookups.get("base");
 	let compared;
-	if (change.from && change.to && base?.data) {
+	if (change.from && base?.data) {
 		compared = await collectPackageComparison({
 			ecosystem: change.ecosystem,
 			name: change.from.name,
@@ -25713,13 +25927,16 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: instance.version,
 		metadata: lookup.data
 	};
+	const { disposition } = change.evidence.upstream;
+	const other = disposition === "none" || disposition === "unlinked" ? otherTag(target, research, reader) : null;
+	const first = other ? [otherTagStage(input, target, other, reader)] : [];
 	const changelog = contextStage("changelog", async (part, current) => {
 		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
 		metadataFallback(part, current, lookup.url);
 	});
-	if (!change.from || !change.to || !base?.data) {
+	if (!change.from || !base?.data) {
 		skippedStages(output, change, ["compare", "range"], base?.reasons ?? ["unsupported"], "No proven two-side range");
-		return [changelog];
+		return [...first, changelog];
 	}
 	const before = {
 		ecosystem: change.ecosystem,
@@ -25727,7 +25944,12 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		version: change.from.version,
 		metadata: base.data
 	};
-	return [contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader))), changelog];
+	const range = contextStage("range", async (part, current) => attachUpstreamResearch(input, part, current, await collectRangeFallback(before, target, reader)));
+	return [
+		...first,
+		range,
+		changelog
+	];
 }
 /** Records that the metadata read for the change is its last fallback. */
 function metadataFallback(output, change, url) {
@@ -25893,9 +26115,6 @@ function dropToFit(input, research, marks, reason) {
 		}
 	}
 }
-function markUnresearched({ parts }, from, reason) {
-	for (const part of parts.slice(from)) if (!("basis" in part.changes[0])) rollback(checkpoint(part), reason);
-}
 /**
 * Reads every package member's metadata before any member's tags are probed, so the pre-pass sees
 * every candidate (amendment item 1). A side that throws ends its member, as it does in the member
@@ -25906,7 +26125,7 @@ function markUnresearched({ parts }, from, reason) {
 * though the loop still refuses it at the same point. It can be larger, where an earlier member's
 * research rewrote its upstream evidence to something shorter than its metadata coverage; then a
 * side the member loop would have read is left unread and its member ends with `budget`. Reading
-* stops at a reader stop; `stop` names the member whose read it was and the reason.
+* stops at a reader stop, whose reason is `stop`.
 */
 async function prefetchMetadata(input, output, reader, pypiReader) {
 	const members = /* @__PURE__ */ new Map();
@@ -25931,10 +26150,7 @@ async function prefetchMetadata(input, output, reader, pypiReader) {
 		const reason = reader.stopped?.();
 		if (reason) return {
 			members,
-			stop: {
-				index,
-				reason
-			}
+			stop: reason
 		};
 	}
 	return {
@@ -25956,29 +26172,72 @@ function attachMetadata(input, research, part, prefetched) {
 	return lookups;
 }
 /**
-* A reader stop while reading ahead at member `stopAt`: every member up to it keeps the metadata
-* read for it and is then marked stopped exactly as a later member is marked unresearched, with no
-* GitHub stage read. Members after it are unresearched as before.
+* A reader stop while reading ahead: every member keeps the metadata read for it, with the reasons
+* that metadata alone gives, and no GitHub stage is read.
 */
-function stopAfterPrefetch(input, research, members, stopAt, reason) {
-	for (const [index, part] of research.parts.slice(0, stopAt + 1).entries()) {
+async function stopAfterPrefetch(input, research, members, reader, reason) {
+	research.output.stopped = reason;
+	return finishStopped$1(input, research, members, reader, 0, reason, (part, sides) => {
+		keepMetadata(input, research, part, sides);
+	});
+}
+/** Saves what was read ahead for a member, or nothing of it when that fails or doesn't fit. */
+function keepMetadata(input, research, part, sides) {
+	const point = checkpoint(part);
+	try {
+		attachMetadata(input, research, part, sides);
+		return true;
+	} catch (error) {
+		rollback(point, upstreamFailureReason(error));
+		return false;
+	}
+}
+/**
+* Saves the metadata read ahead for a member the required pass didn't reach. No lookup was tried for
+* it, so its evidence keeps the reasons it had, without metadata's own `unsupported`, and the stop's
+* reason is the only one added.
+*/
+function keepUnreached(input, research, part, sides) {
+	const before = priorReasons(part.changes[0].evidence.upstream);
+	if (!keepMetadata(input, research, part, sides)) return;
+	const { upstream } = part.changes[0].evidence;
+	if (upstream.status !== "available") upstream.reasons = before;
+}
+/** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
+function decidedByMetadata(change, sides) {
+	if (change.ecosystem === "actions" || "basis" in change) return false;
+	const data = (side) => sides?.get(side)?.lookup?.data;
+	if (change.from && !data("base")) return false;
+	if (!change.to) return true;
+	const target = data("head");
+	return !!target && namesNoRepository(target);
+}
+/**
+* Ends every member from `from` on, which a stop kept from being researched. One its metadata alone
+* decides is still decided, since that asks nothing more of the reader; any other is marked with the
+* stop's reason, after `keep` has saved what was read for it. All go in order, so an earlier one gets
+* the room that is left. Returns those members' optional stages that are still due.
+*/
+async function finishStopped$1(input, research, members, reader, from, reason, keep) {
+	const due = [];
+	for (const [offset, part] of research.parts.slice(from).entries()) {
 		const [change] = part.changes;
-		if ("basis" in change) continue;
-		const point = checkpoint(part);
-		try {
-			if (change.ecosystem !== "actions") attachMetadata(input, research, part, members.get(index));
-		} catch (error) {
-			rollback(point, upstreamFailureReason(error));
-		}
+		const sides = members.get(from + offset);
+		const isDecided = decidedByMetadata(change, sides);
+		due.push(isDecided ? await researchMember(input, research, part, reader, sides) : []);
+		if (isDecided || "basis" in change) continue;
+		if (sides) keep?.(part, sides);
 		rollback(checkpoint(part), reason);
 	}
-	research.output.stopped = reason;
-	markUnresearched(research, stopAt + 1, reason);
+	return due;
 }
-/** The exact tags the upstream stage may probe for one member: its target and comparison base. */
+/**
+* The exact tags the upstream stage may probe for one member: its target and comparison base. A
+* removal has neither.
+*/
 function memberTagCandidates(change, sides, reader) {
-	if (change.ecosystem === "actions" || "basis" in change) return [];
-	const instance = change.to ?? change.from, lookup = sides.get(change.to ? "head" : "base")?.lookup, base = sides.get("base")?.lookup;
+	if (change.ecosystem === "actions" || "basis" in change || !change.to) return [];
+	const lookup = sides.get("head")?.lookup, base = sides.get("base")?.lookup;
 	const candidates = [];
 	const side = (name, version, data) => candidates.push(...packageTagCandidates({
 		ecosystem: change.ecosystem,
@@ -25986,8 +26245,8 @@ function memberTagCandidates(change, sides, reader) {
 		version,
 		metadata: data
 	}, reader));
-	if (instance && lookup?.data) side(instance.name, instance.version, lookup.data);
-	if (change.from && change.to && base?.data) side(change.from.name, change.from.version, base.data);
+	if (lookup?.data) side(change.to.name, change.to.version, lookup.data);
+	if (change.from && base?.data) side(change.from.name, change.from.version, base.data);
 	return candidates;
 }
 /**
@@ -26018,6 +26277,7 @@ function attachAction(input, start, result) {
 */
 function oldVersionStage(input, start, old) {
 	return {
+		name: "mapping",
 		run: async () => attachAction(input, start, await old.run()),
 		skip: (_, reason) => attachAction(input, start, old.without("skipped", reason)),
 		drop: (_, reason) => attachAction(input, start, old.without("unavailable", reason))
@@ -26044,24 +26304,29 @@ async function enrichChange(input, research, part, reader, prefetched, mark) {
 	requireFit(input, research, part);
 	return due;
 }
+/** Runs one member's required lookups; what fails or doesn't fit goes back to its last saved point. */
+async function researchMember(input, research, part, reader, prefetched) {
+	const marks = [];
+	try {
+		return await enrichChange(input, research, part, reader, prefetched, (p) => marks.push(p));
+	} catch (error) {
+		dropToFit(input, research, marks, upstreamFailureReason(error));
+		return [];
+	}
+}
 /**
 * Runs the required lookups of each member in order, from its read-ahead metadata, until the reader
-* stops. Returns each member's optional stages that are still due; a member not reached has none.
+* stops. Returns each member's optional stages that are still due.
 */
 async function requiredPass(input, research, members, reader) {
 	const { output, parts } = research;
-	const due = parts.map(() => []);
+	const due = [];
 	for (const [index, part] of parts.entries()) {
-		const marks = [];
-		try {
-			due[index] = await enrichChange(input, research, part, reader, members.get(index), (p) => marks.push(p));
-		} catch (error) {
-			dropToFit(input, research, marks, upstreamFailureReason(error));
-		}
+		due.push(await researchMember(input, research, part, reader, members.get(index)));
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
-			markUnresearched(research, index + 1, stopped);
+			due.push(...await finishStopped$1(input, research, members, reader, index + 1, stopped, (rest, sides) => keepUnreached(input, research, rest, sides)));
 			const changes = parts.map((p) => p.changes[0]);
 			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
 			break;
@@ -26076,6 +26341,31 @@ function recordIfFits(input, research, before, record) {
 		requireFit(input, research, before.part);
 	} catch {
 		restore(before);
+	}
+}
+/**
+* Reads each package's notes at one more tag, where that is due, until the reader stops. The tags
+* are asked about together first, so one that doesn't exist costs no request of its own. A package
+* whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
+*/
+async function otherTagPass(input, research, due, reader) {
+	const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tag);
+	await settleTagExistence(reader, waiting.map(([index]) => due[index][0].tag)).catch(() => {});
+	for (const [index, part] of waiting) {
+		if (reader.stopped?.()) return;
+		const stage = due[index].shift();
+		const before = checkpoint(part);
+		try {
+			await stage.run(part);
+			requireFit(input, research, part);
+		} catch (error) {
+			const reason = upstreamFailureReason(error);
+			recordIfFits(input, research, before, () => stage.drop(before, reason));
+		}
+		if (upstreamComplete(part.changes[0])) {
+			const rest = due[index].splice(0).map(({ name }) => name);
+			recordIfFits(input, research, checkpoint(part), () => skippedStages(part, part.changes[0], rest, [], "Target notes satisfied upstream research"));
+		}
 	}
 }
 /**
@@ -26099,12 +26389,18 @@ async function runOptional(input, research, part, due, reader) {
 /**
 * Runs the optional lookups once every required one has ended, so whatever they use up, a change
 * keeps what decides it. Actions come first: an old version costs few requests and can decide a
-* policy rule. A stop here comes after every change was decided.
+* policy rule. Then come packages' notes at other tags, for every package before any package's
+* partial context, which can use up the requests. A stop here comes after every change was decided.
+* The reader's smaller share for optional lookups applies from here, and only when one is due, so a
+* review with nothing left to read isn't reported as stopped.
 */
 async function optionalPass(input, research, due, reader) {
+	if (due.some((stages) => stages.length)) reader.beginOptional?.();
 	const parts = [...research.parts.entries()];
 	const isAction = ([, part]) => part.changes[0].ecosystem === "actions";
-	for (const [index, part] of [...parts.filter(isAction), ...parts.filter((p) => !isAction(p))]) await runOptional(input, research, part, due[index], reader);
+	for (const [index, part] of parts.filter(isAction)) await runOptional(input, research, part, due[index], reader);
+	await otherTagPass(input, research, due, reader);
+	for (const [index, part] of parts.filter((p) => !isAction(p))) await runOptional(input, research, part, due[index], reader);
 	const stopped = reader.stopped?.();
 	if (stopped) Object.assign(research.output, {
 		stopped,
@@ -26150,13 +26446,14 @@ async function enrichUpstream(value, dependencies) {
 		const { reader, pypiReader } = dependencies;
 		const { members, stop } = await prefetchMetadata(input, output, reader, pypiReader);
 		const research = openResearch(output);
-		if (stop) stopAfterPrefetch(input, research, members, stop.index, stop.reason);
+		let due;
+		if (stop) due = await stopAfterPrefetch(input, research, members, reader, stop);
 		else {
 			await tagPrepass(output.changes, members, reader);
-			const due = await requiredPass(input, research, members, reader);
+			due = await requiredPass(input, research, members, reader);
 			if (!output.stopped) await optionalPass(input, research, due, reader);
-			if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		}
+		if (output.stopped) recordPrevented(input, research, due, output.stopped);
 		return freeze$3(assemble$2(research));
 	} catch (error) {
 		return {
@@ -26270,6 +26567,22 @@ function matchingChanges(input, change, side, target, manifest) {
 		return c.ecosystem === change.ecosystem && s && ("name" in s ? s.name : s.action) === target.name && ("version" in s ? s.version : "ref" in s ? s.ref : "") === target.version && comparisonManifest(c, side, manifest);
 	});
 }
+/** The advisories a comparison row lists for a target, with why the rest of it couldn't be read. */
+function rowAdvisories(row, target) {
+	const records = [];
+	try {
+		appendComparisonRecords(row, target, records);
+		return {
+			records,
+			unread: []
+		};
+	} catch (error) {
+		return {
+			records,
+			unread: [error instanceof AdvisoryFailure ? error.reason : "malformed"]
+		};
+	}
+}
 function appendComparisonRecords(row, target, records) {
 	if (row.package_url !== void 0) {
 		advisoryCheck(advisoryText(row.package_url), "conflict");
@@ -26281,22 +26594,28 @@ function appendComparisonRecords(row, target, records) {
 }
 function comparisonRecords(input, change, side, target) {
 	const records = [], reasons = [];
+	const ids = /* @__PURE__ */ new Set();
+	let readable = true;
 	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
 	for (const row of rows) {
 		if (!rowApplies(row, change, side, target)) continue;
+		const found = rowAdvisories(row, target);
+		for (const { id } of found.records) ids.add(id);
+		if (found.unread.length) readable = false;
 		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
 			reasons.push("conflict");
 			continue;
 		}
-		try {
-			appendComparisonRecords(row, target, records);
-		} catch (error) {
-			reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
-		}
+		records.push(...found.records);
+		reasons.push(...found.unread);
 	}
 	return {
 		records,
-		reasons
+		reasons,
+		compared: {
+			ids,
+			readable
+		}
 	};
 }
 function withComparison(input, change, side, target, lookup) {
@@ -26310,16 +26629,24 @@ function withComparison(input, change, side, target, lookup) {
 		...reconciled.reasons
 	])];
 	return {
-		...lookup,
-		records,
-		reasons,
-		complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
-		status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		lookup: {
+			...lookup,
+			records,
+			reasons,
+			complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
+			status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		},
+		compared: compared.compared
 	};
 }
 async function collectSide(input, change, side, output, reader, cache) {
 	const target = resolveAdvisoryTarget(input, change, side);
+	let own = null;
 	let lookup = null;
+	let compared = {
+		ids: /* @__PURE__ */ new Set(),
+		readable: true
+	};
 	if (target) {
 		const key = JSON.stringify(target);
 		let checked = cache.get(key);
@@ -26327,7 +26654,8 @@ async function collectSide(input, change, side, output, reader, cache) {
 			checked = await reader.read(target);
 			cache.set(key, checked);
 		}
-		lookup = withComparison(input, change, side, target, checked);
+		own = checked;
+		({lookup, compared} = withComparison(input, change, side, target, checked));
 	}
 	const missing = unresolvedReasons(input, change, side);
 	const evidence = source$1(change, side, lookup, void 0, missing);
@@ -26351,7 +26679,9 @@ async function collectSide(input, change, side, output, reader, cache) {
 	}
 	return {
 		target,
+		own,
 		lookup,
+		compared,
 		records
 	};
 }
@@ -26768,6 +27098,12 @@ async function collectMemberMalware(input, output, change, reader, cache) {
 	}
 	recordMemberMalware(input, output, change, side, target, lookup);
 }
+function noteRemovedMalware(input, output, change, lookup) {
+	const sourceId = (record) => malwareSource(input, change, "base", lookup, record).id;
+	const active = lookup.records.filter((r) => !r.withdrawn).map((r) => sourceId(r));
+	const query = lookup.complete ? sourceId() : null;
+	for (const note of removedNotes(change, "malware", active, query)) retainSignalFinding(output, note);
+}
 function recordMemberMalware(input, output, change, side, target, lookup) {
 	const priorClaims = priorMalwareClaims(output, change);
 	lookup = checkPriorMalware(lookup, priorClaims);
@@ -26782,6 +27118,7 @@ function recordMemberMalware(input, output, change, side, target, lookup) {
 		if (priorClaims.some(({ advisoryId: p }) => p?.kind === "upstream" && p.advisoryId === record.id)) continue;
 		malwareFinding(input, output, change, record, source);
 	}
+	if (!change.to && lookup) noteRemovedMalware(input, output, change, lookup);
 	change.evidence.malware = {
 		status: lookup?.complete ? "available" : ids.length > 1 ? "partial" : "unavailable",
 		sourceIds: ids,
@@ -28572,7 +28909,7 @@ const GROUPING_ACTIONS = {
 };
 function projectMembers(packet, memberIds) {
 	const changes = memberIds.map((id) => packet.changes.find((c) => c.id === id));
-	const evidenceLinks = changes.flatMap((c) => Object.keys(c.evidence).sort().map((category) => {
+	const evidenceLinks = changes.flatMap((c) => Object.keys(c.evidence).filter((category) => c.evidence[category].disposition !== "unneeded").sort().map((category) => {
 		const entry = c.evidence[category];
 		return {
 			id: JSON.stringify([c.id, category]),
@@ -29001,11 +29338,14 @@ function selectUnits({ inventory, limits }, ids) {
 	requireValue$1(isDeepStrictEqual(selected.map((unit) => unit.id), ids));
 	return selected;
 }
+const shownEvidence = (change) => Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded");
 function makeAliases(input) {
 	const { inventory, selected, policy } = input, packet = inventory.packet;
 	const memberIds = selected.flatMap((unit) => unit.memberIds);
 	const coverageSources = Object.values(packet.coverage).flatMap((entry) => entry.sourceIds);
-	const sources = packet.sources.filter((source) => source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id));
+	const listed = /* @__PURE__ */ new Set([...coverageSources, ...packet.changes.filter((change) => memberIds.includes(change.id)).flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds))]);
+	const omitted = new Set(packet.sources.filter((source) => source.status === "unavailable" && listed.has(source.id)).map((source) => source.id));
+	const sources = packet.sources.filter((source) => !omitted.has(source.id) && (source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id)));
 	const findings = selected.flatMap((unit) => unit.findings);
 	const holds = policy.units.filter((unit) => selected.some((s) => s.id === unit.id)).flatMap((unit) => unit.rules.filter((trace) => trace.effectiveVerdict === "do_not_merge").map((trace) => ({
 		unitId: unit.id,
@@ -29028,6 +29368,7 @@ function makeAliases(input) {
 		units: aliases(selected, "u", (unit) => unit.id),
 		members: aliases(memberIds.map((id) => packet.changes.find((change) => change.id === id)), "m", (change) => change.id),
 		sources: aliases(sources, "s", (source) => source.id),
+		omitted,
 		findings: aliases(findings, "f", (finding) => finding.id),
 		holds: aliases(holds, "h", (hold) => JSON.stringify([
 			hold.unitId,
@@ -29055,16 +29396,17 @@ function wireSide(side, maps) {
 }
 function wireEvidence(entry, maps) {
 	const { disposition: _disposition, ...shown } = entry;
+	const sent = entry.sourceIds.filter((id) => !maps.omitted.has(id));
 	return {
 		...shown,
-		sourceIds: ids(maps.sources, entry.sourceIds)
+		sourceIds: ids(maps.sources, sent)
 	};
 }
 function wireChange(change, alias, maps) {
 	return {
 		...change,
 		id: alias,
-		evidence: Object.fromEntries(Object.entries(change.evidence).map(([category, entry]) => [category, wireEvidence(entry, maps)])),
+		evidence: Object.fromEntries(shownEvidence(change).map(([category, entry]) => [category, wireEvidence(entry, maps)])),
 		from: wireSide(change.from, maps),
 		to: wireSide(change.to, maps)
 	};
@@ -29272,6 +29614,7 @@ function projected(prepare) {
 	try {
 		const input = prepare();
 		const maps = makeAliases(input);
+		const { omitted: _omitted, ...sent } = maps;
 		const projection = wireProjection(input, maps);
 		const request = {
 			model: input.config.config.analysis.model,
@@ -29300,7 +29643,7 @@ function projected(prepare) {
 		})}`;
 		return freeze$3({
 			...batch,
-			...maps,
+			...sent,
 			batchId,
 			request,
 			requestBytes
@@ -29450,12 +29793,47 @@ function contextReference$1(value, scope) {
 		path: fact.value.path
 	};
 }
+/** A source reference as named, or on the other side when only that side passes every check. */
+function repairedSource(value, scope) {
+	try {
+		return sourceReference(value, scope);
+	} catch (error) {
+		if (!(error instanceof ValidationError)) throw error;
+		if (value.side !== "base" && value.side !== "head") throw error;
+		const side = value.side === "base" ? "head" : "base";
+		try {
+			return {
+				...sourceReference({
+					...value,
+					side
+				}, scope),
+				sideCorrected: true
+			};
+		} catch {
+			throw error;
+		}
+	}
+}
+/** Keeps the first of any equal references, marked if any of them had its side corrected. */
+function merged(references) {
+	const kept = /* @__PURE__ */ new Map();
+	for (const reference of references) {
+		const key = JSON.stringify({
+			...reference,
+			sideCorrected: void 0
+		});
+		if (!kept.has(key) || "sideCorrected" in reference) kept.set(key, reference);
+	}
+	return [...kept.values()];
+}
+/**
+* One list of references, after the only repairs a reply gets (SPEC-mistral-transport.md, Citation
+* Repair Amendment): the fields decide `kind`, and a swapped `side` is corrected.
+*/
 function references(value, scope) {
-	return unique(list(value, scope.snapshot.limits.references).map((entry) => {
-		check(isPlainObject(entry));
-		if (entry.kind === "source") return sourceReference(entry, scope);
-		check(entry.kind === "context", "reference");
-		return contextReference$1(entry, scope);
+	return merged(list(value, scope.snapshot.limits.references).map((entry) => {
+		check(isPlainObject(entry) && typeof entry.kind === "string");
+		return Object.hasOwn(entry, "sourceId") ? repairedSource(entry, scope) : contextReference$1(entry, scope);
 	}));
 }
 function claim(value, scope) {
@@ -31482,23 +31860,33 @@ const ANSWERED = [
 	"clipped",
 	"limited",
 	"unlinked",
-	"none"
+	"none",
+	"unsourced"
 ];
 /**
 * Which answered case an evidence gap is, or null for every other gap: another category, an Actions
 * change, a changed declaration, and a lookup that failed or recorded nothing.
 */
 function answeredCase(packet, link) {
-	if (link?.category !== "upstream") return null;
+	if (link?.category !== "upstream" && link?.category !== "installScript") return null;
 	const change = packet.changes.find((entry) => entry.id === link.memberId);
 	if (!change || "basis" in change || change.ecosystem === "actions") return null;
+	if (link.category === "installScript") return change.ecosystem === "npm" && change.kind === "removal" && isUnsettledScript(change.evidence.installScript) ? "removedScript" : null;
 	const { disposition } = change.evidence.upstream;
 	return ANSWERED.includes(disposition) ? disposition : null;
 }
 /**
+* Whether the registry answered for the exact locked package and the script is still unsettled. A
+* failed lookup, or an answer for another name, version, or integrity, is `unavailable` instead.
+*/
+function isUnsettledScript({ status, reasons }) {
+	return status === "partial" && reasons.length === 1 && reasons[0] === "conflict";
+}
+/**
 * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
 * rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
-* answer does not block success, even when it found no usable notes.
+* answer does not block success, even when it found no usable notes, and neither does an unsettled
+* install script on a removed package.
 */
 function requiredEvidence(coverage, unavailableStages) {
 	const { packet, units } = coverage.inventory;
@@ -31709,8 +32097,23 @@ const ANSWERED_CASES = {
 	clipped: "The notes or comparison were read in full, but only a shortened excerpt was kept.",
 	limited: "The comparison with the old version could be read only in part.",
 	unlinked: "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
-	none: "This review checked the source repository under the usual version tags and found no release notes for the version it checked."
+	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.",
+	unsourced: "The registry names no public GitHub repository this review can read, so its release notes weren't looked for."
 };
+/** What an answered gap means, and what to read for it, if anything. */
+function answeredAction(answered, plural) {
+	if (answered !== "removedScript") return `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`;
+	const [version, copy, it] = plural ? [
+		"these versions",
+		"these copies",
+		"them"
+	] : [
+		"this version",
+		"this copy",
+		"it"
+	];
+	return `The lockfile and npm's record don't settle whether ${version} had an install script. This PR removes ${copy}, so no script will run from ${it} after the merge.`;
+}
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
 * the shared actions. Callers pass only links with identical status, reasons, and answered case.
@@ -31719,7 +32122,7 @@ const ANSWERED_CASES = {
 function gapSentence(links, plural, retryAfter, answered) {
 	const [first] = links;
 	const categories = links.map((link) => link.category);
-	const action = answered ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.` : evidenceActions(first.reasons, categories, plural, retryAfter);
+	const action = answered ? answeredAction(answered, plural) : evidenceActions(first.reasons, categories, plural, retryAfter);
 	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${reasonText(first.reasons)}). ${action}`;
 }
 /** Links grouped by `key`, in first-seen order. */
@@ -31789,6 +32192,21 @@ function fileReference(ref, revision, short) {
 	if (revision !== ref.side || ref.url !== null) throw new RenderFailure("reference");
 	if (short) return citationLabel("file", ref.side);
 	return ref.side === "base" ? "Base repository file evidence" : "Proposed repository file evidence";
+}
+/**
+* Which version a citation covers, on every citation of a source that `line`, the references one
+* rendered line shows, cites with a corrected side.
+*/
+function sideNote(sourceId, side, line) {
+	if (!line.some((ref) => ref.kind === "source" && ref.sideCorrected && ref.sourceId === sourceId)) return "";
+	return side === "base" ? " (old version)" : " (new version)";
+}
+/** The model's citations of one claim, as part of `line`. */
+function modelCitations(refs, unit, input, { line = refs, short = false } = {}) {
+	return refs.map((ref) => {
+		const note = ref.kind === "source" ? sideNote(ref.sourceId, ref.side, line) : "";
+		return `${reference(ref, unit, input, short)}${note}`;
+	});
 }
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
 function reference(ref, unit, input, short = false) {
@@ -32038,33 +32456,45 @@ function nextAction(r, opening, firstUnresolved) {
 	if (firstGap) return gapAction(r, firstGap, opening);
 	const [firstStage] = evidence.blockingStages;
 	if (firstStage) return stageAction(firstStage, retryAfter);
-	const [firstAnswered] = evidence.answeredGaps;
-	if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
+	const firstNotes = evidence.answeredGaps.find(({ answered }) => answered !== "removedScript");
+	if (firstNotes) return mergeLead(r, notesAction(r, firstNotes, opening));
 	const [firstFollowups] = unitFollowups(r);
 	if (firstFollowups) return followupAction(r, firstFollowups, opening);
+	if (evidence.answeredGaps.length) return removedScriptNote(r, opening);
 	return "Review the evidence, then merge.";
 }
 /**
-* `action` after "You can merge", which needs complete evidence and no finding that asks for
-* follow-ups: a changed install script or a release inside its window should be looked at first.
+* Whether the next action may say "You can merge", which needs complete evidence and no finding that
+* asks for follow-ups: a changed install script or a release inside its window should be looked at
+* first.
 */
-function mergeLead({ evidence, summary }, action) {
+function canMerge({ evidence, summary }) {
 	const isFindingLimited = summary.units.some(({ rules }) => rules.some((rule) => rule.findingId && rule.effectiveVerdict !== "merge"));
-	return evidence.complete && !isFindingLimited ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+	return evidence.complete && !isFindingLimited;
+}
+function mergeLead(r, action) {
+	return canMerge(r) ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+}
+/** Points to the removed packages' note, which has nothing to do before or after merging. */
+function removedScriptNote(r, opening) {
+	const count = removedScriptNames(r).size;
+	const place = opening === "digest" ? "in the step summary" : "under Non-blocking follow-ups";
+	return `${canMerge(r) ? "You can merge. " : ""}${plural(count, "removed package")} ${count === 1 ? "has" : "have"} a note ${place}.`;
 }
 /**
 * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
-* the words after "this review". A removal's lookup reads its old version, so none of these says
-* which version was checked.
+* the words after "this review". A removed Action's lookup reads its old version, so none of these
+* says which version was checked.
 */
 const ANSWERED_ACTIONS = {
 	clipped: (named, rest) => `kept only a shortened excerpt of the notes or comparison ${forEach(named, rest)}`,
 	limited: (named, rest) => `could read only part of the comparison with the old version ${forEach(named, rest)}`,
 	unlinked: (named, rest) => `couldn't confirm that the matching ${named + rest === 1 ? "tag is the right one" : "tags are the right ones"} ${forEach(named, rest)}`,
 	none: (named, rest) => {
-		const others = rest ? `, or for ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
-		return `found none for the ${named === 1 ? "version" : "versions"} it checked${others}`;
-	}
+		const others = rest ? `, or to ${rest === 1 ? "that" : "those"} of ${plural(rest, "transitive update")}` : "";
+		return `matched none to the ${named === 1 ? "version" : "versions"} it checked${others}`;
+	},
+	unsourced: (named, rest) => `found no GitHub repository it can read ${forEach(named, rest)}`
 };
 function forEach(named, rest) {
 	const others = rest ? ` and for ${plural(rest, "transitive update")}` : "";
@@ -32076,7 +32506,7 @@ function forEach(named, rest) {
 */
 function notesAction(r, { gap }, opening) {
 	const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
-	if (!group?.answered) throw new RenderFailure("reference");
+	if (!group?.answered || group.answered === "removedScript") throw new RenderFailure("reference");
 	const { members, answered } = group;
 	const direct = members.filter((member) => !isTransitive(r, member));
 	const isCounted = opening === "digest" || !direct.length;
@@ -32120,40 +32550,53 @@ function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
 	return [`Reviewed head: [${binding.headSha.slice(0, 7)}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${utcMinute(input.generatedAt)}`];
 }
+const nameKey = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
+/** The member an answered gap belongs to. */
+function answeredMember({ units }, { unitIndex, memberId }) {
+	const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+	if (!member) throw new RenderFailure("reference");
+	return member;
+}
+/** The removed packages whose install script is unsettled, once by name. */
+function removedScriptNames(r) {
+	return new Set(r.evidence.answeredGaps.filter(({ answered }) => answered === "removedScript").map((gap) => nameKey(answeredMember(r, gap))));
+}
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
 * success, but they never read as plain "Complete": their packages are counted, once by name. One
 * with versions in both groups counts as having no reviewed notes, the larger gap. When another of
-* its versions has whole reviewed notes, only the version is said to have none.
+* its versions has whole reviewed notes, only the version is said to have none. An unsettled install
+* script on a removed package is a different gap, so its package counts for it as well.
 */
-function evidenceState({ evidence, units, input }) {
+function evidenceState(r) {
+	const { evidence, input } = r;
 	const { complete, answeredGaps } = evidence;
 	if (!complete) return "Incomplete.";
 	if (!answeredGaps.length) return "Complete.";
 	const partly = /* @__PURE__ */ new Set();
 	const without = /* @__PURE__ */ new Set();
-	const nameOf = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
-	for (const { unitIndex, memberId, answered } of answeredGaps) {
-		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
-		if (!member) throw new RenderFailure("reference");
-		(answered === "clipped" || answered === "limited" ? partly : without).add(nameOf(member));
+	for (const gap of answeredGaps) {
+		if (gap.answered === "removedScript") continue;
+		(gap.answered === "clipped" || gap.answered === "limited" ? partly : without).add(nameKey(answeredMember(r, gap)));
 	}
 	for (const name of without) partly.delete(name);
 	const reviewed = new Set(input.coverage.inventory.packet.changes.flatMap((change) => {
 		if ("basis" in change || change.ecosystem === "actions") return [];
 		const side = change.to ?? change.from;
-		return side && change.evidence.upstream.status === "available" ? [nameOf({
+		return side && change.evidence.upstream.status === "available" ? [nameKey({
 			ecosystem: change.ecosystem,
 			name: side.name
 		})] : [];
 	}));
 	const someVersion = [...without].filter((name) => reviewed.has(name)).length;
 	const noVersion = without.size - someVersion;
+	const scripts = removedScriptNames(r).size;
 	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
 	return `Lookups finished, but ${listOf([
 		...noVersion ? [`${have(noVersion)} no reviewed notes`] : [],
 		...someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : [],
-		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []
+		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : [],
+		...scripts ? [`${have(scripts)} a removed copy with unconfirmed install script details`] : []
 	])}.`;
 }
 function headerLines(r, opening) {
@@ -32176,14 +32619,24 @@ function headerLines(r, opening) {
 		...attributionLines(input, binding)
 	];
 }
-function verifiedLinks({ input }, finding) {
+function verifiedLinks({ input }, finding, line) {
 	const sources = finding.references.map((id) => input.coverage.inventory.packet.sources.find((source) => source.id === id && source.memberIds.includes(finding.memberId)));
 	if (sources.some((source) => !source || source.status === "unavailable")) throw new RenderFailure("reference");
-	return sources.flatMap((source) => source?.provenance.kind === "upstream" ? [vettedLink(source.provenance.title, source.provenance.url)] : []);
+	return sources.flatMap((source) => {
+		if (source?.provenance.kind !== "upstream") return [];
+		const { subjects, title, url } = source.provenance;
+		const notes = subjects.filter(({ memberId }) => memberId === finding.memberId).map(({ side }) => sideNote(source.id, side, line));
+		return [`${vettedLink(title, url)}${notes.join("")}`];
+	});
 }
-function blockerEvidence(r, { unit, blocker }) {
+function blockerReferences({ blocker }) {
+	return blocker.evidence.flatMap((claim) => claim.references);
+}
+/** One blocker's claims and citations, as part of `line`. */
+function blockerEvidence(r, hold, line = blockerReferences(hold)) {
+	const { unit, blocker } = hold;
 	if (!blocker.remediation.length || !blocker.validation.length) throw new RenderFailure("content");
-	return blocker.evidence.map((claim) => `${text(claim.text)} ${claim.references.map((ref) => reference(ref, unit, r.input)).join(" ")}`).join(" ");
+	return blocker.evidence.map((claim) => `${text(claim.text)} ${modelCitations(claim.references, unit, r.input, { line }).join(" ")}`).join(" ");
 }
 function distinctText(values) {
 	return [...new Set(values)].map(text).join(" ");
@@ -32193,8 +32646,9 @@ function findingHoldLine(r, { unit, finding, blockers }) {
 	if (!finding || !finding.remediation.length || !finding.validation.length) throw new RenderFailure("content");
 	const member = unit.members.find((entry) => entry.id === finding.memberId);
 	if (!member) throw new RenderFailure("reference");
-	const links = verifiedLinks(r, finding);
-	const evidence = blockers.map((hold) => blockerEvidence(r, hold)).filter(Boolean);
+	const line = blockers.flatMap(blockerReferences);
+	const links = verifiedLinks(r, finding, line);
+	const evidence = blockers.map((hold) => blockerEvidence(r, hold, line)).filter(Boolean);
 	const impact = blockers.length ? distinctText(blockers.map(({ blocker }) => blocker.impact)) : "this finding requires a hold.";
 	return `- ${displayName(r, member)}: ${text(finding.rationale)} Impact: ${impact}${evidence.length ? ` Evidence: ${evidence.join(" ")}` : ""} Remediation: ${distinctText([...finding.remediation, ...blockers.flatMap(({ blocker }) => blocker.remediation)])} Validation: ${distinctText([...finding.validation, ...blockers.flatMap(({ blocker }) => blocker.validation)])} ${links.join(" ")}`;
 }
@@ -32291,15 +32745,17 @@ const REQUIRED_CATEGORIES = [
 ];
 /**
 * Action-free lines for available required categories with no finding. Each package is named
-* once, on the line for the exact set of categories checked for it.
+* once, on the line for the exact set of categories checked for it. A finding counts
+* against a category when its kind is that category or it cites one of the category's sources. The
+* kind is needed because a vulnerability finding cites its advisory, not the lookup that found it.
 */
 function checkedNoneFoundLines(r) {
-	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => finding.references.map((id) => JSON.stringify([finding.memberId, id])))));
+	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => [finding.kind, ...finding.references].map((key) => JSON.stringify([finding.memberId, key])))));
 	const sets = /* @__PURE__ */ new Map();
 	for (const unit of r.units) for (const member of unit.members) {
 		const categories = REQUIRED_CATEGORIES.filter((category) => {
 			const link = unit.evidenceLinks.find((entry) => entry.memberId === member.id && entry.category === category);
-			return link?.status === "available" && !link.sourceIds.some((id) => attributed.has(JSON.stringify([member.id, id])));
+			return link?.status === "available" && ![category, ...link.sourceIds].some((key) => attributed.has(JSON.stringify([member.id, key])));
 		});
 		if (!categories.length) continue;
 		const key = categories.join();
@@ -32557,13 +33013,14 @@ function findingLine(r, sentence, about, members) {
 	return [`- ${[...groups].map(([citations, group]) => `${group.join(", ")} ${citations}`.trimEnd()).join("; ")}${end}`];
 }
 /**
-* Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
-* rule keeps its unit below `merge`. A release inside its age window is only counted, because a
-* large update can hold a hundred of them. Packages on one line can differ: a license finding
-* limits only an update whose license changed.
+* Whether a finding's package is named even when it is transitive: one that is or cites an
+* advisory, or a finding whose rule keeps its unit below `merge`. A release inside its age window
+* is only counted, because a large update can hold a hundred of them. Packages on one line can
+* differ: a license finding limits only an update whose license changed.
 */
-function isPinned(unit, finding) {
-	return finding.kind === "vulnerability" || finding.kind === "malware" || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
+function isPinned(packet, unit, finding) {
+	const citesAdvisory = () => packet.sources.some(({ id, kind }) => (kind === "advisory" || kind === "malware") && finding.references.includes(id));
+	return finding.kind === "vulnerability" || finding.kind === "malware" || citesAdvisory() || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
 }
 function findingCitations(input, unit, finding) {
 	if (!finding.references.length) throw new RenderFailure("reference");
@@ -32646,7 +33103,7 @@ function findingLines(r) {
 		};
 		const entry = group.members.get(member.id);
 		const all = /* @__PURE__ */ new Set([...entry?.citations ?? [], ...citations]);
-		const pinned = entry?.pinned || isPinned(summary.units[index], finding);
+		const pinned = entry?.pinned || isPinned(input.coverage.inventory.packet, summary.units[index], finding);
 		group.members.set(member.id, {
 			member,
 			name: displayName(r, member),
@@ -32678,9 +33135,10 @@ function assessmentSections({ input, units, summary }) {
 		if (!assessment) continue;
 		const evaluation = summary.units[index];
 		lines.push(...assessedUpdate(input, unit));
-		const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
+		const cited = assessment.reason.references;
+		const citations = modelCitations(cited, unit, input);
 		const upstream = assessmentSource(unit, input);
-		if (upstream && !citations.includes(upstream)) citations.push(upstream);
+		if (upstream && !cited.some((ref) => reference(ref, unit, input) === upstream)) citations.push(upstream);
 		lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
 		lines.push(`  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ""}; evidence: ${evaluation.gaps.length ? "partial" : "complete"}. ${citations.join(" ")}`);
 	}
@@ -32751,7 +33209,7 @@ function allNames(r, members) {
 }
 /** One update's follow-ups after `names`; the model text is unchanged. */
 function followupItem(r, names, { unit, followups }) {
-	const lines = followups.map(({ description, references }) => `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(" ")}`);
+	const lines = followups.map(({ description, references }) => `${text(description)} ${modelCitations(references, unit, r.input, { short: true }).join(" ")}`);
 	if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
 	return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];
 }
@@ -40620,8 +41078,15 @@ function replaceEvidence(progress, evidence) {
 	progress.findings = evidence.findings;
 }
 async function enrichUpstreamStage(input, dependencies, readers, progress, fail, shares, pypiReader) {
-	const limitsForStage = limits(shares.upstream, input);
-	const opened = createUpstreamReader(limitsForStage, dependencies);
+	const { ceiling } = (input.shareParameters ?? researchShareParameters()).upstream.requests;
+	const limitsForStage = limits({
+		...shares.upstream,
+		maxRequests: ceiling
+	}, input);
+	const opened = createUpstreamReader(limitsForStage, {
+		...dependencies,
+		optionalRequests: shares.upstream.maxRequests
+	});
 	if (opened.kind !== "ready") return fail("upstream", "malformed");
 	readers.push(opened.reader);
 	const upstream = await enrichUpstream({

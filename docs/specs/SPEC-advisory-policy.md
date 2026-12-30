@@ -344,7 +344,13 @@ may be stricter than its ceiling, never more permissive.
    was answered ([Answered Release Lookup
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
    It still triggers `incompleteEvidence`; only a failed lookup is evidence
-   that policy can't turn into success.
+   that policy can't turn into success. A removal's `unneeded` upstream evidence
+   isn't a gap and triggers nothing ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment)). An
+   unsettled install script on a removed npm package triggers
+   `incompleteEvidence` but doesn't require failed execution status ([Removed
+   Package Script
+   Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 6. Expose policy ceilings, findings, unchecked signals, and unresolved-unit
    information for downstream consumers; do not infer GitHub execution
    success from them. Local contract tests cover this handoff. Provider
@@ -371,6 +377,10 @@ Default parity records each difference below with its reason under the
    [S3 #53](https://github.com/andrewpucci/dependency-update-advisor/issues/53).
    Until those modules emit the findings, C3 tests use synthetic findings
    only.
+5. An unsettled install script on a removed npm package limits the verdict but
+   doesn't fail the status, because that copy's script won't run after the merge
+   ([Removed Package Script
+   Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 
 ## Code Style
 

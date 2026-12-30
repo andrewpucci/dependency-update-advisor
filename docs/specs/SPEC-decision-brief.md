@@ -67,12 +67,19 @@ accompanies merge advice or an empty inventory.
 | T5 outcome                    | `analysis_unavailable` | Recommendation and next action                                                                       |
 | ----------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
 | advice `merge`                | never                  | Advisory merge recommendation; next action follows any remaining evidence gap.                       |
-| advice `merge_with_followups` | never                  | Merge with follow-ups; next action names the follow-ups.                                             |
+| advice `merge_with_followups` | never                  | Merge with follow-ups; next action names the follow-ups, or the note on removed packages (below).    |
 | advice `do_not_merge`         | absent                 | Hold with its concrete blocker; next action addresses the blocker.                                   |
 | advice `do_not_merge`         | present                | Hold with its concrete blocker and unavailable analysis; also give the analysis recovery action.     |
 | `decision_incomplete`         | absent                 | **No merge recommendation**; next action comes from the decision queue or inventory-gap recovery.    |
 | `decision_incomplete`         | present                | **No merge recommendation**; keep inventory-gap recovery and also give the analysis recovery action. |
 | `empty_inventory`             | never                  | "No dependency changes to review", without a verdict or claim of successful analysis.                |
+
+Amended ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment),
+decision 5): when the only thing left is an unsettled install script on a
+removed package, there is nothing to follow up. The next action says so with
+"You can merge." and points to the note. It comes after every other cause, and
+the evidence line counts those packages instead of saying plain "Complete".
 
 The analysis recovery action follows the M2 failure categories O1 receives.
 For a failure a rerun can clear, such as transport, deadline or `call_budget`,
@@ -109,7 +116,8 @@ is a planning choice.
      every blocking one. When only such gaps remain, the evidence line never
      says plain "Complete". It says the lookups finished, how many packages
      have no reviewed notes, and how many have notes kept or read only in
-     part. A package counts once, by name: one with versions in both groups
+     part. One with no repository to read counts as having no reviewed notes. A
+     package counts once, by name: one with versions in both groups
      counts as having no reviewed notes. If another of its versions has whole
      reviewed notes, the line says instead that the package has a version with
      no reviewed notes. A stop of the upstream reader that left every change

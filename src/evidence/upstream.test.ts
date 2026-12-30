@@ -450,7 +450,7 @@ test("a member's attempt overflow drops only the stage that overflowed", async (
   expect(result).not.toHaveProperty('stopped');
   // Its last optional stage overflows, so what the member had by then is kept.
   const upstream = result.changes[3].evidence.upstream;
-  expect(upstream.disposition).toBe('failed');
+  expect(upstream.disposition).toBe('unsourced');
   expect(upstream.status).toBe('partial');
   expect(upstream.reasons).toEqual(['unsupported', 'budget']);
   expect(upstream.sourceIds).toEqual(normal.changes[3].evidence.upstream.sourceIds);
@@ -643,6 +643,8 @@ function ownRepositoryReader(overrides: Partial<typeof limits>) {
 /** Whether an attempt was made in the optional pass. A stage not needed is recorded before it. */
 const isOptional = ({ stage, target }: { stage: string; target: string }) =>
   target.startsWith('Metadata fallback') ||
+  // These packages have no folder, so a tag with a package's name is the one tried last.
+  (stage === 'release' && target.includes('@')) ||
   (['range', 'changelog'].includes(stage) && !/^No | satisfied /u.test(target));
 test('a share that runs out during GitHub research keeps completed members and their identities', async () => {
   // #441: every other stop test runs out while reading metadata ahead. Here every member's
@@ -704,12 +706,32 @@ test('a share that runs out during GitHub research keeps completed members and t
   expect(identities(result, member.id)).toEqual(identities(normal, member.id));
   const later = result.changes.slice(stopAt + 1);
   expect(later.length).toBeGreaterThan(0);
-  for (const change of later)
-    expect(change.evidence.upstream).toEqual({
-      status: 'unavailable',
-      reasons: ['budget'],
-      sourceIds: [],
-    });
+  // Those the stop kept from being researched keep what was read for them too, still undecided.
+  for (const change of later) {
+    const { sourceIds } = normal.changes.find((c) => c.id === change.id)!.evidence.upstream;
+    expect(change.evidence.upstream).toEqual({ status: 'partial', reasons: ['budget'], sourceIds });
+    expect(identities(result, change.id).length).toBeGreaterThan(0);
+    expect(identities(result, change.id)).toEqual(identities(normal, change.id));
+  }
+});
+
+test('a member a stop kept from being researched keeps the reasons it came with', async () => {
+  const overrides = { maxRequests: 500, maxAttempts: 1000 };
+  const probe = ownRepositoryReader(overrides);
+  await enrichUpstream(await fixture(3, overrides), { reader: probe.reader });
+  probe.reader.close();
+  const bounded = { ...overrides, maxRequests: probe.calls.findIndex(isGitHubApi) };
+  const input = await fixture(3, bounded);
+  const last = input.changes.at(-1)!;
+  last.evidence.upstream = { status: 'unavailable', reasons: ['permission'], sourceIds: [] };
+  const r = ownRepositoryReader(bounded);
+  const result = await enrichUpstream(input, { reader: r.reader });
+  r.reader.close();
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  expect(result.changes.at(-1)!.evidence.upstream).toMatchObject({
+    status: 'partial',
+    reasons: ['permission', 'budget'],
+  });
 });
 
 test('upstream bounds keep exactly research.maxAttempts attempts and refuse one more', async () => {
@@ -1079,10 +1101,13 @@ describe('evidence a change keeps when a later stage stops or does not fit', () 
     }
   });
 
-  test('a stop while metadata is read ahead leaves every change undecided', async () => {
-    const { result } = await enrichOrbit({ ...full, limits: { maxRequests: 2 } });
+  test('a stop while metadata is read ahead decides only what metadata alone can', async () => {
+    const { result, upstream } = await enrichOrbit({ ...full, limits: { maxRequests: 2 } });
     expect(result.stopped).toBe('budget');
-    expect(result.changes.some((c) => c.evidence.upstream.disposition)).toBe(false);
+    expect(upstream).not.toHaveProperty('disposition');
+    // Two added packages' metadata was read, one request each, and names no repository.
+    const dispositions = result.changes.map((c) => c.evidence.upstream.disposition);
+    expect(dispositions.filter(Boolean)).toEqual(['unsourced', 'unsourced']);
     expect(result).not.toHaveProperty('everyChangeDecided');
   });
 });
@@ -1182,16 +1207,19 @@ describe('the disposition of an npm or uv change', () => {
     expect(await disposition({ registryRefuses: 'head', head: [notes, 'missing'] })).toBe('failed');
   });
 
-  test.each<[string, unknown]>([
-    ['missing', undefined],
-    ['on another host', { url: 'https://gitlab.com/fixture/orbit' }],
-    ['in a form that is not read', { url: 'git+ssh://git@github.com/fixture/orbit.git' }],
-  ])('a repository link that is %s is failed', async (_, link) => {
-    const repository = { head: link, base: link };
-    expect(await disposition({ repository, head: [notes, 'missing'] })).toBe('failed');
+  test('only the target needs a readable repository link', async () => {
+    const link = { url: 'https://gitlab.com/fixture/orbit' };
+    const head: Orbit['head'] = [notes, 'missing'];
+    expect(await disposition({ repository: { head: link }, head })).toBe('unsourced');
+    expect(await disposition({ repository: { base: link }, head })).toBe('reviewed');
   });
 
-  test('a PyPI link under a label that is not read is failed', async () => {
+  test('an unreadable link is failed when the old version could not be read', async () => {
+    const repository = { head: undefined };
+    expect(await disposition({ repository, registryRefuses: 'base' })).toBe('failed');
+  });
+
+  test('a PyPI link under a label that is not read is unsourced', async () => {
     const run = async (label: string) => {
       const f = await collectAdvisoryUv();
       const opened = createUpstreamReader(limits, {
@@ -1214,7 +1242,7 @@ describe('the disposition of an npm or uv change', () => {
       if (result.kind !== 'enriched') throw new Error('enrichment');
       return result.changes.map((change) => change.evidence.upstream.disposition);
     };
-    expect(await run('Code')).toEqual(['failed']);
+    expect(await run('Code')).toEqual(['unsourced']);
     expect(await run('Source')).toEqual(['none']);
   });
 
@@ -1311,6 +1339,12 @@ describe('the batched tag existence pre-pass', () => {
     if (opened.kind !== 'ready') throw new Error('reader');
     return { reader: opened.reader, calls, sent, existence };
   }
+  /** The tags one query asked about. */
+  const asked = ({ variables }: { variables: Record<string, string> }) =>
+    Object.keys(variables)
+      .filter((key) => key.startsWith('q'))
+      .map((key) => variables[key].replace('refs/tags/', ''))
+      .sort();
   const restTagProbes = (calls: string[]) =>
     calls.filter((url) => url.includes('/git/ref/')).map((url) => decodeURIComponent(url));
   async function run(r: ReturnType<typeof monorepo>, additions = 1) {
@@ -1377,10 +1411,7 @@ describe('the batched tag existence pre-pass', () => {
       prepass.failFor = null;
     }
     // Only the other member's tag was asked about, and its absent answer replaced its REST probe.
-    expect(batched.sent).toHaveLength(1);
-    expect(Object.values(batched.sent[0].variables).filter((v) => v.startsWith('refs/'))).toEqual([
-      'refs/tags/synthetic-child-0@1.0.0',
-    ]);
+    expect(asked(batched.sent[0])).toEqual(['synthetic-child-0@1.0.0']);
     expect(batched.existence.get(JSON.stringify(['fixture/mono', 'synthetic-child-0@1.0.0']))).toBe(
       'absent',
     );
@@ -1407,15 +1438,11 @@ describe('the batched tag existence pre-pass', () => {
   test('sibling packages in one repository, and both sides of a comparison, share one query', async () => {
     const r = monorepo();
     await run(r);
-    expect(r.sent).toHaveLength(1);
-    const tags = Object.entries(r.sent[0].variables)
-      .filter(([key]) => key.startsWith('q'))
-      .map(([, value]) => value);
-    expect(tags.sort()).toEqual(
-      ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'].map(
-        (tag) => 'refs/tags/' + tag,
-      ),
-    );
+    expect(r.sent.map(asked)).toEqual([
+      ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'],
+      // Then the other tags, once every required lookup has ended.
+      ['v1.0.0', 'v1.1.0'],
+    ]);
   });
 
   test("a missing candidate's attempt cites the release-tag page link, not a REST URL", async () => {
@@ -1438,7 +1465,8 @@ describe('the batched tag existence pre-pass', () => {
     const expected = await run(today);
     const batched = monorepo(graphql);
     expect(await run(batched)).toEqual(expected);
-    expect(batched.sent).toHaveLength(1);
+    // One before the required lookups, and one for the other tags after them.
+    expect(batched.sent).toHaveLength(2);
     expect(restTagProbes(batched.calls)).toEqual(restTagProbes(today.calls));
     for (const tag of [...absentTags, ...present])
       expect(restTagProbes(batched.calls).some((url) => url.endsWith('/tags/' + tag))).toBe(true);

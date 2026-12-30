@@ -78,7 +78,9 @@ reviewer stays active.
    side when one exists and otherwise the base side. Query a removal's base
    resolved version/ref, without inventing a proposed version. A base-side
    match is a cited observation; it never emits `affects_proposed` or
-   claims that the removal resolves malware.
+   claims that the removal resolves malware. The comment notes it ([Removed
+   Package Advisory
+   Amendment](SPEC-advisory-lookup.md#removed-package-advisory-amendment)).
    Collect proposed publish time and deprecation/yank state; collect current
    and proposed publisher, trust, and license facts when those sides exist.
    Retrieve base publish time when needed to prove a trust downgrade.
@@ -462,7 +464,7 @@ existing S1/N2/S2 checks when extending readers. Required cases:
 | Failed license read beside complete upstream evidence                                      | License source stays out of every evidence entry; no `upstream` gap; reason retained for rendering.       |
 | Action owner/repository change, SHA-to-tag/branch/unknown, SHA-to-SHA, subpath-only edit   | Only contracted identity/pinning changes emit findings with both file citations.                          |
 | Each optional signal: missing, 403, 429, timeout, malformed, unsupported, conflict, budget | Explained unchecked signal; no gap or required-status failure caused by it.                               |
-| Same failures for malware, install scripts, or immutable Actions inventory                 | Required gap remains; optional success cannot mask it.                                                    |
+| Same failures for malware, install scripts, or immutable Actions inventory                 | Required gap remains, and only a removed package's unsettled script doesn't block; nothing masks it.      |
 | Private/custom source, aliases, repeated roots, uv variants, unpaired occurrences          | No private-name disclosure, guessed targets, cross-member findings, or grouping changes.                  |
 | Redirect/pagination attacks, body/JSON/work/output limits, abort and rerun                 | Bounds hold, resources close, no silent omission or duplicate/conflicting success.                        |
 
@@ -493,7 +495,10 @@ S3 is complete when all resolved proposed members receive explicit malware
 outcomes, available policy facts produce attributable existing finding types,
 all failed optional signals remain explained and non-failing, and real
 T4/T5/C3 integration proves those distinctions within existing bounds.
-Required install-script and inventory failures stay required. Revision-specific
+Required install-script and inventory failures stay required, except an unsettled
+install script on a removed npm package ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
+Revision-specific
 verification and remaining downstream gates must be recorded before claiming
 implementation completion.
 

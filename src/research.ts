@@ -2,6 +2,7 @@ import {
   evidenceReadEnvelope,
   researchCacheLimits,
   researchShareUnits,
+  researchShareParameters,
   researchShares,
   type ResearchShareParameters,
   type ResearchShares,
@@ -281,8 +282,13 @@ async function enrichUpstreamStage(
   shares: ResearchShares,
   pypiReader?: PolicyMetadataReader,
 ): Promise<void> {
-  const limitsForStage = limits(shares.upstream, input);
-  const opened = createUpstreamReader(limitsForStage, dependencies);
+  // Required lookups may use the ceiling whatever the change's size; its share holds the optional ones.
+  const { ceiling } = (input.shareParameters ?? researchShareParameters()).upstream.requests;
+  const limitsForStage = limits({ ...shares.upstream, maxRequests: ceiling }, input);
+  const opened = createUpstreamReader(limitsForStage, {
+    ...dependencies,
+    optionalRequests: shares.upstream.maxRequests,
+  });
   if (opened.kind !== 'ready') return fail('upstream', 'malformed');
   readers.push(opened.reader);
   const upstream = await enrichUpstream(

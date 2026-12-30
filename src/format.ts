@@ -12,6 +12,7 @@ export const HTTP_STATUS = Object.freeze({
   created: 201,
   successMax: 299,
   redirectMin: 300,
+  movedPermanently: 301,
   clientErrorMin: 400,
   unauthorized: 401,
   forbidden: 403,

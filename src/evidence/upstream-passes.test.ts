@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vite-plus/test';
 import { identityGaps } from './upstream.js';
 import { UPSTREAM_FIXED_ATTEMPTS } from '../limits.js';
+import { createUpstreamReader } from './upstream-read.js';
+import { forEachLadderPage } from './upstream-releases.js';
 import {
   passSha,
   reviewPasses,
@@ -26,11 +29,14 @@ type Review = Awaited<ReturnType<typeof reviewPasses>>;
 const packetPart = ({ result: { changes, sources, findings } }: Review) =>
   Buffer.byteLength(JSON.stringify({ changes, sources, findings }));
 const many = { maxRequests: 500 };
+const isGitHub = (url: string) => new URL(url).hostname === 'api.github.com';
 
 describe('optional package lookups', () => {
   test("don't cost a later package its notes (#591)", async () => {
-    const run = await reviewPasses([wanting('first'), noted('second')]);
-    expect(run.limits.maxRequests).toBe(21);
+    // What two direct updates shared before required lookups could use the ceiling.
+    const run = await reviewPasses([wanting('first'), noted('second')], {
+      limits: { maxRequests: 21 },
+    });
     expect(run.upstream('second')).toMatchObject({ status: 'available', disposition: 'reviewed' });
     expect(run.upstream('first').disposition).toBe('limited');
   });
@@ -147,10 +153,13 @@ describe('optional package stages that never ran or did not fit', () => {
     expect(skips(run, 'second')).toEqual(both);
   });
 
-  test('leave a change the required pass never reached without attempts', async () => {
+  test('leave a change the required pass never reached with its metadata attempts alone', async () => {
     const run = await stopAt((url) => /first\/compare\//u.test(url));
     expect(skips(run, 'first')).toEqual(both);
-    expect(run.attempts('second')).toEqual([]);
+    expect(run.attempts('second').map((a) => [a.stage, a.side, a.outcome])).toEqual([
+      ['metadata', 'base', 'available'],
+      ['metadata', 'head', 'available'],
+    ]);
   });
 
   test("carry the stop's own reason", async () => {
@@ -294,6 +303,316 @@ describe('optional package stages that never ran or did not fit', () => {
   });
 });
 
+/** Packages whose notes the usual lookup misses, as in the live cases the spec names. */
+const LISTED = { repository: 'mono', directory: 'packages/listed', folder: 'packages/listed' };
+const elsewhere: Record<string, PassMember> = {
+  'under a plain tag, with its folder listed': { ...noted('listed'), ...LISTED },
+  'under a plain tag, with no folder listed': { ...noted('plain'), folder: 'packages/plain' },
+  'under a plain tag, for a scoped package with no folder listed': {
+    ...noted('@scope/icons'),
+    repository: 'icons',
+    folder: 'packages/icons',
+  },
+  'under a tag with its name, with no folder listed': {
+    ...noted('named'),
+    folder: 'packages/named',
+    tagged: 'name',
+  },
+};
+/** A read only the extra notes lookup makes: a listed package's plain tag, or a guessed folder. */
+const isExtra = (url: string) =>
+  /\/mono\/git\/ref\/tags\/v|\/contents\/packages\/(?:plain|named)\/|tags\/named%40/u.test(url);
+
+describe('notes under another tag', () => {
+  test.each(Object.entries(elsewhere))('are found %s', async (_, member) => {
+    const run = await reviewPasses([{ ...member, changelog: '# C' }], { limits: many });
+    const { name } = member;
+    const tag = member.tagged ? `${name}@2.0.0` : 'v2.0.0';
+    expect(run.upstream(name)).toMatchObject({
+      status: 'available',
+      reasons: [],
+      disposition: 'reviewed',
+    });
+    const [release, ...others] = run.of(name).sources.filter((s) => s.kind === 'release');
+    expect(others).toEqual([]);
+    expect(run.upstream(name).sourceIds).toEqual([release.id]);
+    expect(release.provenance).toMatchObject({
+      title: tag,
+      excerpt: expect.stringContaining(`Tag ${tag} resolves to`),
+      subjects: [{ side: 'head', value: '2.0.0' }],
+    });
+    // Whole notes leave nothing for the later optional stages to add.
+    expect(run.calls.filter((url) => /\/releases\?|CHANGELOG/u.test(url))).toEqual([]);
+    const skipped = run
+      .attempts(name)
+      .filter((a) => a.stage === 'range' || a.stage === 'changelog');
+    expect(skipped).toMatchObject([
+      { stage: 'range', outcome: 'skipped', reasons: [] },
+      { stage: 'changelog', outcome: 'skipped', reasons: [] },
+    ]);
+  });
+
+  test('that are too long are clipped, and later context is still read', async () => {
+    const long = { ...elsewhere['under a plain tag, with its folder listed'], changelog: '# C' };
+    const run = await reviewPasses([{ ...long, notes: 'x'.repeat(20_000) }], { limits: many });
+    expect(run.upstream('listed')).toMatchObject({ status: 'partial', disposition: 'clipped' });
+    expect(run.upstream('listed').reasons).toContain('truncated');
+    expect(run.calls.some((url) => url.includes('/releases?'))).toBe(true);
+  });
+
+  const { [`under a plain tag, with no folder listed`]: plain } = elsewhere;
+  const at = (path: RegExp, response: () => Response) => (url: URL) =>
+    path.test(url.pathname) ? response() : undefined;
+  const manifest = (value: object) => () => text(JSON.stringify(value));
+  const text = (value: string) => {
+    const bytes = Buffer.from(value);
+    const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    return Response.json({
+      type: 'file',
+      encoding: 'base64',
+      content: bytes.toString('base64'),
+      sha,
+    });
+  };
+  const folder = /\/contents\/packages\/plain\//u;
+  const release = /\/releases\/tags\//u;
+  test.each<[string, (url: URL) => Response | undefined]>([
+    ['no package there', at(folder, () => Response.json({}, { status: 404 }))],
+    ['another name', at(folder, manifest({ name: 'other', version: '2.0.0' }))],
+    ['another version', at(folder, manifest({ name: 'plain', version: '2.0.1' }))],
+    ['no release', at(release, () => Response.json({}, { status: 404 }))],
+    ['a server error', at(release, () => Response.json({}, { status: 500 }))],
+    [
+      'a rate limit',
+      at(release, () =>
+        Response.json({}, { status: 429, headers: { 'x-ratelimit-remaining': '0' } }),
+      ),
+    ],
+  ])('that end in %s leave the change as it was', async (_, answer) => {
+    // Its later context can't be read either way, so what is left is what the required pass found.
+    const run = await reviewPasses([plain], { limits: many, answer });
+    const before = await reviewPasses([plain], {
+      limits: { ...many, maxTagCandidates: 2 },
+      answer,
+    });
+    expect(before.calls.filter(isExtra)).toEqual([]);
+    expect(run.calls.filter(isExtra)).toHaveLength(1);
+    expect(run.upstream('plain').disposition).toBe('unlinked');
+    expect(run.upstream('plain')).toMatchObject({
+      status: before.upstream('plain').status,
+      sourceIds: before.upstream('plain').sourceIds,
+      disposition: before.upstream('plain').disposition,
+    });
+    expect(run.attempts('plain').filter((a) => a.stage === 'release')).toHaveLength(3);
+  });
+
+  test('that end in a tag of no package leave it with none found', async () => {
+    const member: PassMember = { ...noted('named'), folder: 'lib', tagged: 'name' };
+    const run = await reviewPasses([member], { limits: many });
+    expect(run.upstream('named').disposition).toBe('none');
+    // The range and changelog stages add their own reasons; a refused extra lookup adds none.
+    expect(
+      run
+        .attempts('named')
+        .filter((a) => a.stage === 'release')
+        .at(-1),
+    ).toMatchObject({
+      target: 'named@2.0.0',
+      outcome: 'unavailable',
+      reasons: ['missing'],
+    });
+  });
+
+  test.each<[string, PassMember]>([
+    [
+      'a package whose tags could be compared in part',
+      { name: 'none', ecosystem: 'npm', ...LISTED, tagged: 'name' },
+    ],
+    ['a package whose own tag has no notes', { name: 'none', ecosystem: 'npm', complete: true }],
+    ['a package with notes', noted('none')],
+  ])('are never looked for, for %s', async (_, member) => {
+    const run = await reviewPasses([member], { limits: many });
+    const tags = run.attempts('none').filter((a) => a.stage === 'release' && a.url);
+    expect(tags).toHaveLength(member.notes || member.directory ? 1 : 2);
+  });
+
+  test('are never looked for, for a uv package whose tag holds another', async () => {
+    const answer = at(/\/contents\/pyproject/u, () => Response.json({}, { status: 404 }));
+    const run = await reviewPasses([{ ...noted('one', 'uv') }], { limits: many, answer });
+    expect(run.upstream('one').disposition).toBe('unlinked');
+    expect(run.attempts('one').filter((x) => x.stage === 'release')).toHaveLength(2);
+  });
+
+  test("don't rescue a package whose required lookup failed", async () => {
+    const member = elsewhere['under a plain tag, with its folder listed'];
+    const answer = at(/\/tags\/listed(?:@|%40)2/u, () => Response.json({}, { status: 500 }));
+    const run = await reviewPasses([member], { limits: many, answer });
+    expect(run.upstream('listed').disposition).toBe('failed');
+    expect(run.calls.filter((url) => url.includes('/tags/v2.0.0'))).toEqual([]);
+  });
+
+  test('that fail add no reason of their own to the evidence', async () => {
+    // An addition has no comparison or in-range stage to add one either.
+    const member: PassMember = { ...plain, kind: 'addition' };
+    const answer = at(release, () => Response.json({}, { status: 500 }));
+    const run = await reviewPasses([member], { limits: many, answer });
+    const before = await reviewPasses([member], {
+      limits: { ...many, maxTagCandidates: 2 },
+      answer,
+    });
+    expect(run.attempts('plain').some((a) => a.reasons.includes('unknown'))).toBe(true);
+    expect(run.upstream('plain')).toEqual(before.upstream('plain'));
+  });
+
+  test("come after the Actions' old versions", async () => {
+    const members = [plain, action('tool', { pin: 'tag' })];
+    const { calls, asked } = await reviewPasses(members, { limits: many });
+    const old = asked('tool', '/git/ref/tags/v1.0.0');
+    expect(old).toBeGreaterThan(-1);
+    expect(old).toBeLessThan(calls.findIndex(isExtra));
+  });
+
+  test('use the plain tag that comes first when both hold another package', async () => {
+    // The bare tag leads to the same commit, whose root manifest is another package's.
+    const answer = at(/\/git\/ref\/tags\/2\.0\.0$/u, () =>
+      Response.json({
+        ref: 'refs/tags/2.0.0',
+        object: { type: 'commit', sha: passSha('plain', '2.0.0') },
+      }),
+    );
+    const run = await reviewPasses([plain], { limits: many, answer });
+    const releases = run.attempts('plain').filter((a) => a.stage === 'release');
+    expect(releases.map((a) => a.target)).toEqual(['v2.0.0', '2.0.0', 'v2.0.0']);
+  });
+
+  test('never take a package past its fixed attempts', async () => {
+    // No usual tag is proven, so the comparison leaves one record where it could leave three.
+    const run = await reviewPasses([{ ...plain, between: 0, notes: undefined }], { limits: many });
+    const attempts = run.attempts('plain');
+    expect(attempts.filter((a) => a.stage === 'release')).toHaveLength(3);
+    expect(attempts.filter((a) => a.stage === 'compare')).toHaveLength(1);
+    expect(attempts.filter((a) => a.stage !== 'range').length).toBeLessThanOrEqual(
+      UPSTREAM_FIXED_ATTEMPTS,
+    );
+  });
+
+  test('are looked for after every required lookup and before any other package context', async () => {
+    const members = [wanting('first'), ...Object.values(elsewhere), wanting('last')];
+    const { calls } = await reviewPasses(members, { limits: many });
+    const extra = calls.flatMap((url, i) => (isExtra(url) ? [i] : []));
+    const required = calls.flatMap((url, i) => (/\/compare\//u.test(url) ? [i] : []));
+    expect(extra.length).toBeGreaterThanOrEqual(3);
+    expect(required).toHaveLength(2);
+    expect(Math.min(...extra)).toBeGreaterThan(Math.max(...required));
+    expect(Math.max(...extra)).toBeLessThan(calls.findIndex(isOptional));
+  });
+
+  test("aren't lost when an earlier package's context uses up the requests", async () => {
+    const members = [wanting('first'), elsewhere['under a plain tag, with no folder listed']];
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.asked('first', '/releases') + 1;
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.upstream('plain').disposition).toBe('reviewed');
+  });
+
+  test('that a stop prevents are recorded once and change nothing else', async () => {
+    const members = Object.values(elsewhere);
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.calls.findIndex(isExtra);
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+    expect(run.upstream('named')).toMatchObject({ disposition: 'none' });
+    expect(run.upstream('named').reasons).not.toContain('budget');
+    const skipped = run.attempts('named').filter((a) => a.reasons.includes('budget'));
+    expect(skipped.map((a) => [a.stage, a.outcome])).toEqual([
+      ['release', 'skipped'],
+      ['range', 'skipped'],
+      ['changelog', 'skipped'],
+    ]);
+  });
+
+  test("that don't fit the packet leave the change and its other context as they were", async () => {
+    // Its own tag has no release, but the changelog there can still be read.
+    const member: PassMember = {
+      ...noted('listed'),
+      ...LISTED,
+      notes: 'y'.repeat(2000),
+      kind: 'addition',
+    };
+    const named = (url: URL) => {
+      const path = decodeURIComponent(url.pathname);
+      if (path.endsWith('/git/ref/tags/listed@2.0.0'))
+        return Response.json({
+          ref: 'refs/tags/listed@2.0.0',
+          object: { type: 'commit', sha: passSha('mono', '2.0.0') },
+        });
+      return path.endsWith('/contents/packages/listed/CHANGELOG.md') ? text('# C') : undefined;
+    };
+    const without = await reviewPasses([member], {
+      limits: { ...many, maxTagCandidates: 1 },
+      answer: named,
+    });
+    expect(without.of('listed').sources.map((x) => x.kind)).toEqual(['metadata', 'metadata']);
+    const packetBytes = packetPart(without) + 20;
+    const run = await reviewPasses([member], { limits: many, packetBytes, answer: named });
+    expect(run.result.changes).toEqual(without.result.changes);
+    expect(run.result.sources).toEqual(without.result.sources);
+    const dropped = run.attempts('listed').filter((a) => a.target === 'v2.0.0');
+    expect(dropped).toMatchObject([{ outcome: 'unavailable', reasons: ['budget'] }]);
+  });
+
+  test('are first asked about together', async () => {
+    const members = Array.from({ length: 6 }, (_, i): PassMember => ({
+      name: 'p' + i,
+      ecosystem: 'npm',
+      folder: 'lib',
+      tagged: 'v',
+      repository: 'r' + i,
+    })).map((m) => ({ ...m, directory: 'lib/' + m.name }));
+    const run = await reviewPasses(
+      members.map((m) => ({ ...m, tagged: 'name' as const, folder: 'other' })),
+      { limits: many, batched: true },
+    );
+    expect(run.calls.filter((url) => url.endsWith('/graphql'))).toHaveLength(2);
+    expect(run.calls.filter((url) => url.includes('/git/ref/tags/v2.0.0'))).toEqual([]);
+    for (const { name } of members) expect(run.upstream(name).disposition).not.toBe('failed');
+  });
+
+  // PR #682 looked for these tags in the required pass, and its large groups lost required lookups.
+  test.each([0, 15, 20, 30, 40])(
+    'cost a 45-package release and %i other packages nothing they need',
+    async (count) => {
+      const family = Array.from({ length: 45 }, (_, i): PassMember => ({
+        name: 'member-' + i,
+        ecosystem: 'npm',
+        repository: 'mono',
+        directory: 'packages/member-' + i,
+        folder: 'packages/member-' + i,
+        notes: 'z'.repeat(20_000),
+      }));
+      const others = Array.from({ length: count }, (_, i) => noted('other-' + i));
+      const members = [...family, ...others];
+      const run = await reviewPasses(members, { batched: true });
+      // The larger groups run out of requests without the extra lookups too, so what matters is that
+      // nothing is worse than when they find no tag to read.
+      const untagged = members.map((m) => (m.repository ? { ...m, tagged: 'not' as const } : m));
+      const before = await reviewPasses(untagged, { batched: true });
+      expect(run.result.publicIdentities).toEqual(before.result.publicIdentities);
+      for (const { name } of others) expect(run.of(name)).toEqual(before.of(name));
+      for (const { name } of family) {
+        const { disposition } = before.upstream(name);
+        expect([disposition, disposition && 'clipped']).toContain(run.upstream(name).disposition);
+      }
+      const found = family.map(({ name }) => run.upstream(name).disposition);
+      if (!before.result.stopped) expect(found).toContain('clipped');
+      // The share runs out partway through these lookups, so some of the family go without.
+      if (count === 20) expect(found).toContain('none');
+      expect(run.result.everyChangeDecided ?? !run.result.stopped).toBe(count < 30);
+    },
+  );
+});
+
 const action = (name: string, more: Partial<PassMember> = {}): PassMember => ({
   name,
   ecosystem: 'actions',
@@ -312,7 +631,11 @@ describe('old Action versions', () => {
     "don't cost a later Action its proposed one, for a group pinned by %s (#591)",
     async (pin) => {
       const names = Array.from({ length: 20 }, (_, i) => 'action-' + i);
-      const run = await reviewPasses(names.map((name) => action(name, { pin })));
+      // The share of 20 direct updates, which can't cover every old version.
+      const run = await reviewPasses(
+        names.map((name) => action(name, { pin })),
+        { limits: { maxRequests: 127 } },
+      );
       expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
       for (const name of names) {
         expect(sides(run, name)).toContain('head');
@@ -664,4 +987,514 @@ test('with enough budget a mixed review keeps the order of every list and its re
     'ready/git/ref/tags/v2.0.0',
     'ready/releases/tags/v2.0.0',
   ]);
+});
+
+describe('a removed package', () => {
+  const removed = (name: string, over: Partial<PassMember> = {}): PassMember => ({
+    ...noted(name),
+    kind: 'removal',
+    ...over,
+  });
+
+  test.each(['npm', 'uv'] as const)(
+    'from %s reads its metadata and no repository',
+    async (kind) => {
+      const run = await reviewPasses([removed('gone', { ecosystem: kind }), noted('kept')], {
+        limits: many,
+        batched: true,
+      });
+      expect(run.upstream('gone')).toMatchObject({ status: 'partial', disposition: 'unneeded' });
+      expect(run.calls.filter((url) => url.includes('/fixture/gone'))).toEqual([]);
+      expect(run.queries.join()).not.toContain('gone');
+      // The vulnerability and malware checks need this proof.
+      expect(run.of('gone').identities).toMatchObject([{ side: 'base', version: '1.0.0' }]);
+      expect(run.attempts('gone').map((a) => [a.stage, a.outcome])).toEqual([
+        ['metadata', 'available'],
+        ['release', 'skipped'],
+        ['compare', 'skipped'],
+        ['range', 'skipped'],
+        ['changelog', 'skipped'],
+      ]);
+      const alone = await reviewPasses([noted('kept')], { limits: many, batched: true });
+      expect(run.of('kept')).toEqual(alone.of('kept'));
+    },
+  );
+
+  test('whose metadata cannot be read is failed', async () => {
+    const run = await reviewPasses([removed('gone', { unregistered: true })], { limits: many });
+    expect(run.upstream('gone').disposition).toBe('failed');
+  });
+
+  test('needs no repository link', async () => {
+    const run = await reviewPasses([removed('gone', { link: null })], { limits: many });
+    expect(run.upstream('gone').disposition).toBe('unneeded');
+  });
+});
+
+describe('a package whose registry entry names no repository this review can read', () => {
+  const linked = (link: PassMember['link']): PassMember => ({ ...noted('orbit'), link });
+
+  test.each<[string, PassMember['link']]>([
+    ['no link', null],
+    ['a link to GitLab', 'https://gitlab.com/fixture/orbit'],
+    ['a link to Codeberg', 'git+https://codeberg.org/fixture/orbit.git'],
+    [
+      'a link in a form that is not accepted',
+      'https://github.com/fixture/orbit/tree/main/packages',
+    ],
+    ['text that is not a link', 'orbit'],
+  ])('is unsourced with %s, and asks GitHub nothing', async (_, link) => {
+    for (const ecosystem of ['npm', 'uv'] as const) {
+      const run = await reviewPasses([{ ...linked(link), ecosystem }], { limits: many });
+      expect(run.upstream('orbit'), ecosystem).toMatchObject({
+        status: 'partial',
+        disposition: 'unsourced',
+      });
+      expect(run.calls.filter(isGitHub)).toEqual([]);
+      expect(run.of('orbit').identities.length).toBeGreaterThan(0);
+    }
+  });
+
+  const repository = (response: () => Response) => (url: URL) =>
+    url.pathname === '/repos/fixture/orbit' ? response() : undefined;
+  test('is unsourced when GitHub says the repository was renamed, which is not followed', async () => {
+    const location = 'https://api.github.com/repositories/7';
+    const run = await reviewPasses([noted('orbit')], {
+      limits: many,
+      answer: repository(() => Response.json({}, { status: 301, headers: { location } })),
+    });
+    expect(run.upstream('orbit').disposition).toBe('unsourced');
+    expect(run.calls).not.toContain(location);
+  });
+
+  test('is unsourced for every package of one renamed repository, which is asked for once', async () => {
+    const run = await reviewPasses(
+      ['one', 'two'].map((name) => ({ ...noted(name), repository: 'orbit' })),
+      { limits: many, answer: repository(() => Response.json({}, { status: 301 })) },
+    );
+    expect(run.upstream('one').disposition).toBe('unsourced');
+    expect(run.upstream('two').disposition).toBe('unsourced');
+    expect(run.calls.filter((url) => url.includes('/repos/fixture/orbit'))).toHaveLength(1);
+  });
+
+  test.each<[string, () => Response]>([
+    ['is missing', () => Response.json({}, { status: 404 })],
+    ['redirects for now', () => Response.json({}, { status: 302 })],
+    ['is private', () => Response.json({ private: true, full_name: 'fixture/orbit' })],
+    ['answers with another name', () => Response.json({ private: false, full_name: 'fixture/x' })],
+    ['is refused', () => Response.json({}, { status: 403 })],
+    ['is rate limited', () => Response.json({}, { status: 429 })],
+    ['fails', () => Response.json({}, { status: 500 })],
+    ['is malformed', () => new Response('{', { headers: { 'content-type': 'application/json' } })],
+  ])('is still failed when the repository %s', async (_, response) => {
+    const run = await reviewPasses([noted('orbit')], {
+      limits: many,
+      answer: repository(response),
+    });
+    expect(run.upstream('orbit').disposition).toBe('failed');
+  });
+
+  test('is still failed when its requests ran out before the repository was read', async () => {
+    const run = await reviewPasses([noted('orbit')], { limits: { maxRequests: 2 } });
+    expect(run.upstream('orbit').disposition ?? 'failed').toBe('failed');
+  });
+
+  test('is still failed when the repository does not answer in time', async () => {
+    const run = await reviewPasses([noted('orbit')], {
+      limits: { ...many, requestTimeoutMs: 5 },
+      answer: (url) =>
+        url.pathname === '/repos/fixture/orbit' ? new Promise<Response>(() => {}) : undefined,
+    });
+    expect(run.upstream('orbit').reasons).toContain('timeout');
+    expect(run.upstream('orbit').disposition).toBe('failed');
+  });
+
+  test.each(['/git/ref/tags/', '/contents/', '/releases/tags/'])(
+    'is still failed when a 301 answers %s and not the repository',
+    async (part) => {
+      const run = await reviewPasses([noted('orbit')], {
+        limits: many,
+        answer: (url) =>
+          url.pathname.includes('/fixture/orbit' + part)
+            ? Response.json({}, { status: 301 })
+            : undefined,
+      });
+      expect(run.upstream('orbit').disposition).toBe('failed');
+    },
+  );
+});
+
+describe('a package its registry metadata alone decides', () => {
+  const unread = (name: string, over: Partial<PassMember> = {}): PassMember => ({
+    ...noted(name),
+    link: 'https://gitlab.com/fixture/x',
+    ...over,
+  });
+  const settled: PassMember[] = [
+    { ...noted('gone'), kind: 'removal' },
+    { ...noted('gone-uv', 'uv'), kind: 'removal' },
+    unread('elsewhere'),
+    unread('elsewhere-uv', { ecosystem: 'uv' }),
+    unread('unlinked', { link: null, kind: 'addition' }),
+  ];
+  const members = [wanting('first'), ...settled, wanting('last')];
+  /** What a run found for the package, but for the optional stages a stop prevents. */
+  const found = (run: Review, name: string) => ({
+    ...run.of(name),
+    attempts: run
+      .attempts(name)
+      .filter((a) => !['range', 'changelog'].includes(a.stage) && !a.target.startsWith('Metadata')),
+  });
+  const expectSettled = (run: Review, normal: Review) => {
+    for (const { name, kind } of settled) {
+      const expected = kind === 'removal' ? 'unneeded' : 'unsourced';
+      expect(run.upstream(name).disposition, name).toBe(expected);
+      expect(found(run, name), name).toEqual(found(normal, name));
+      expect(run.of(name).identities.length, name).toBeGreaterThan(0);
+    }
+  };
+
+  test('is decided after a stop at an earlier package, with no more requests', async () => {
+    const normal = await reviewPasses(members, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => url.includes('/first/compare/'));
+    const run = await reviewPasses(members, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.calls).toEqual(normal.calls.slice(0, maxRequests));
+    expectSettled(run, normal);
+    // The stop still blocks success: a package that needed GitHub was never reached.
+    expect(run.upstream('last')).not.toHaveProperty('disposition');
+    expect(run.upstream('last').reasons).toContain('budget');
+    expect(run.result).not.toHaveProperty('everyChangeDecided');
+    // The optional stage it was still due says what prevented it.
+    expect(run.attempts('elsewhere').at(-1)).toMatchObject({
+      stage: 'changelog',
+      outcome: 'skipped',
+      reasons: ['budget'],
+    });
+  });
+
+  test('is decided after a timeout too', async () => {
+    let time = 0;
+    const normal = await reviewPasses(members, { limits: many });
+    const run = await reviewPasses(members, {
+      limits: { ...many, totalTimeoutMs: 1000 },
+      now: () => time,
+      answer: (url) => {
+        if (url.pathname.startsWith('/repos/fixture/first/compare/')) time = 2000;
+        return undefined;
+      },
+    });
+    expect(run.result.stopped).toBe('timeout');
+    expectSettled(run, normal);
+  });
+
+  const beforeRead = async (list: PassMember[], path: RegExp) => {
+    const normal = await reviewPasses(list, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => path.test(url));
+    expect(maxRequests).toBeGreaterThan(0);
+    const run = await reviewPasses(list, { limits: { maxRequests } });
+    expect(run.result.stopped).toBe('budget');
+    expect(run.calls.filter(isGitHub)).toEqual([]);
+    return { run, normal };
+  };
+
+  test('is decided after a stop while metadata was still being read', async () => {
+    const { run, normal } = await beforeRead(members, /\/last\/1\.0\.0/u);
+    expectSettled(run, normal);
+    for (const name of ['first', 'last'])
+      expect(run.upstream(name)).not.toHaveProperty('disposition');
+    expect(run.of('first').identities).toHaveLength(2);
+    expect(run.attempts('elsewhere').at(-1)).toMatchObject({
+      stage: 'changelog',
+      outcome: 'skipped',
+      reasons: ['budget'],
+    });
+  });
+
+  test('keeps its place when a stop and a nearly full packet leave room for one', async () => {
+    const list = [settled[0], wanting('first'), wanting('last')];
+    const normal = await reviewPasses(list, { limits: many });
+    const maxRequests = normal.calls.findIndex((url) => /\/last\/1\.0\.0/u.test(url));
+    const kept = new Set<string>();
+    for (let packetBytes = 3_000; packetBytes < 9_000; packetBytes += 100) {
+      const run = await reviewPasses(list, { limits: { maxRequests }, packetBytes }).catch(
+        () => null,
+      );
+      if (!run) continue;
+      const count = (name: string) => run.of(name).identities.length;
+      if (count('first')) expect(count('gone'), String(packetBytes)).toBe(1);
+      kept.add(`${count('gone')} ${count('first')}`);
+    }
+    // The sweep went from no room to room for both.
+    expect([...kept]).toEqual(['0 0', '1 0', '1 2']);
+  });
+
+  test('stays undecided when the stop came before all its metadata', async () => {
+    const list = [wanting('first'), unread('elsewhere'), settled[0]];
+    const { run } = await beforeRead(list, /\/elsewhere\/2\.0\.0/u);
+    for (const name of ['elsewhere', 'gone'])
+      expect(run.upstream(name)).not.toHaveProperty('disposition');
+  });
+});
+
+describe('the share that holds optional lookups', () => {
+  const members = [wanting('first'), wanting('second', 'uv'), noted('third')];
+  /** How many requests the members' required lookups take, and all of them together. */
+  const demand = async () => {
+    const { calls } = await reviewPasses(members, { limits: many });
+    return { required: calls.findIndex(isOptional), all: calls.length };
+  };
+  const stages = (run: Review, name: string) =>
+    run
+      .attempts(name)
+      .filter((a) => ['range', 'changelog'].includes(a.stage))
+      .map((a) => [a.stage, a.outcome, ...a.reasons]);
+
+  test("doesn't hold required ones, which can use the ceiling", async () => {
+    const run = await reviewPasses([wanting('first'), noted('second')], { optionalRequests: 3 });
+    expect(run.limits.maxRequests).toBe(240);
+    expect(run.upstream('first').disposition).toBe('limited');
+    expect(run.upstream('second').disposition).toBe('reviewed');
+    expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+  });
+
+  test.each([
+    ['one package with a long comparison', 1, 15],
+    ['13 packages', 13, 86],
+  ])('is too small for what %s must read, which the ceiling covers', async (_, count, share) => {
+    const names = Array.from({ length: count }, (_unused, i) => 'p' + i);
+    const list = names.map((name) => wanting(name, 'npm', { changelog: undefined }));
+    // One package's comparison comes in single-commit pages; bigger ones are over the response cap.
+    const total = 20;
+    const commit = (i: number) => ({
+      sha: i === total ? passSha('p0', '2.0.0') : passSha('commit', String(i)),
+      commit: { message: 'Change ' + i },
+    });
+    const answer = (url: URL) => {
+      if (count > 1 || !url.pathname.includes('/compare/')) return undefined;
+      const size = Number(url.searchParams.get('per_page')),
+        page = Number(url.searchParams.get('page'));
+      if (size > 1) return new Response('x'.repeat((1 << 20) + 1));
+      const base = { sha: passSha('p0', '1.0.0') };
+      const next = `<${url.origin}${url.pathname}?per_page=1&page=${page + 1}>; rel="next"`;
+      return Response.json(
+        {
+          base_commit: base,
+          merge_base_commit: base,
+          status: 'ahead',
+          ahead_by: total,
+          behind_by: 0,
+          total_commits: total,
+          commits: [commit(page)],
+          files: page === 1 ? [{ filename: 'a.png' }] : [],
+        },
+        { headers: page < total ? { link: next } : {} },
+      );
+    };
+    const run = await reviewPasses(list, { answer });
+    expect(run.limits.maxRequests).toBe(240);
+    expect(run.calls.length).toBeGreaterThan(share);
+    expect(run.calls.filter(isOptional)).toEqual([]);
+    expect(run.result).toMatchObject({ everyChangeDecided: true });
+    for (const name of names) expect(run.upstream(name).disposition, name).toBe('limited');
+    // Mutation "the share holds every lookup", as before: some of them stay undecided or fail.
+    const held = await reviewPasses(list, { answer, limits: { maxRequests: share } });
+    const found = names.map((name) => held.upstream(name).disposition);
+    expect(found.every((disposition) => disposition === 'limited')).toBe(false);
+  });
+
+  test.each(['at', 'over'])(
+    'sends none once the required ones are %s it, and records each as skipped',
+    async (where) => {
+      const { required } = await demand();
+      const run = await reviewPasses(members, {
+        optionalRequests: where === 'at' ? required : required - 1,
+      });
+      // Mutation "the ceiling holds optional lookups too": they are sent.
+      expect(run.calls.filter(isOptional)).toEqual([]);
+      expect(run.calls).toHaveLength(required);
+      expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+      for (const name of ['first', 'second']) {
+        // Mutation "stop at the next refused request": the first stage is `unavailable`.
+        expect(stages(run, name)).toEqual([
+          ['range', 'skipped', 'budget'],
+          ['changelog', 'skipped', 'budget'],
+        ]);
+        expect(run.upstream(name).reasons).not.toContain('budget');
+      }
+    },
+  );
+
+  test('stops them at the same request as a reader limited to it from the start', async () => {
+    const { required, all } = await demand();
+    for (let share = required + 1; share <= all + 1; share++) {
+      const now = await reviewPasses(members, { optionalRequests: share });
+      const before = await reviewPasses(members, { limits: { maxRequests: share } });
+      expect(now.calls, String(share)).toEqual(before.calls);
+      expect(now.result, String(share)).toEqual(before.result);
+    }
+  });
+
+  test('stops nothing when no optional lookup is due', async () => {
+    const run = await reviewPasses([noted('one'), noted('two')], { optionalRequests: 1 });
+    expect(run.result).not.toHaveProperty('stopped');
+    expect(run.upstream('two').disposition).toBe('reviewed');
+  });
+
+  test('also holds the pages they count and the requests they check for', async () => {
+    const reader = createUpstreamReader(
+      (await reviewPasses([noted('one')], { limits: { ...many, maxPages: 9 } })).limits,
+      { now: () => 0, optionalRequests: 2, fetch: async () => Response.json([]) },
+    );
+    if (reader.kind !== 'ready') throw new Error('reader');
+    const { pageLimit, affords, hold, beginOptional, close } = reader.reader;
+    const refs = ['a', 'b', 'c'].map((ref) => ({
+      kind: 'github',
+      repository: 'fixture/one',
+      resource: 'ref',
+      ref: 'tags/' + ref,
+    }));
+    expect([pageLimit!(), affords!(refs)]).toEqual([9, true]);
+    beginOptional!();
+    expect([pageLimit!(), affords!(refs), affords!(refs.slice(1))]).toEqual([2, false, true]);
+    // Only two are left, so three can't be kept, and keeping none lets the next read go.
+    hold!(3);
+    expect(affords!(refs.slice(2))).toBe(true);
+    // A list answered without requests still ends at the lowered page limit.
+    let pages = 0;
+    const listed = {
+      ...reader.reader,
+      read: async () => ({
+        status: 'available' as const,
+        fetched: true,
+        url: null,
+        data: { items: [] },
+        reasons: [],
+        nextPage: true,
+      }),
+    };
+    const walk = forEachLadderPage(
+      listed,
+      [1],
+      (page) =>
+        ({ kind: 'github', repository: 'fixture/one', resource: 'releases', page }) as never,
+      async () => (++pages, 1),
+    );
+    await expect(walk).rejects.toMatchObject({ reason: 'budget' });
+    expect(pages).toBe(2);
+    close();
+  });
+});
+
+describe('a package the required pass never reached', () => {
+  const members = [
+    wanting('first'),
+    noted('later'),
+    noted('python', 'uv'),
+    action('act'),
+    { name: 'gone', ecosystem: 'npm', kind: 'removal' } as const,
+  ];
+  const compare = (url: string) => /first\/compare\//u.test(url);
+  const stopped = async (options: PassOptions = {}) => {
+    const { calls } = await reviewPasses(members, { limits: many });
+    return reviewPasses(members, { limits: { maxRequests: calls.findIndex(compare) }, ...options });
+  };
+  const kept = (run: Review, name: string) => run.of(name).identities.map((p) => p.side);
+
+  test('keeps the identities its security checks need, and stays undecided', async () => {
+    const run = await stopped();
+    expect(run.result.stopped).toBe('budget');
+    expect(run.result).not.toHaveProperty('everyChangeDecided');
+    for (const name of ['later', 'python']) {
+      expect(kept(run, name)).toEqual(['base', 'head']);
+      const upstream = run.upstream(name);
+      expect(upstream).toEqual({
+        status: 'partial',
+        reasons: ['budget'],
+        sourceIds: [expect.any(String)],
+      });
+      expect(gaps(run, name)).toEqual([]);
+    }
+    // An Action's version comes from GitHub, so nothing was read for it.
+    expect(run.of('act').versions).toEqual([]);
+    expect(run.upstream('act').status).toBe('unavailable');
+    expect(gaps(run, 'act')).toEqual([
+      ['base', 'budget'],
+      ['head', 'budget'],
+    ]);
+    expect(run.upstream('gone').disposition).toBeDefined();
+  });
+
+  test('keeps them after a timeout, with that as its only reason', async () => {
+    let time = 0;
+    const run = await reviewPasses(members, {
+      limits: { ...many, totalTimeoutMs: 1000 },
+      now: () => time,
+      answer: (url) => {
+        if (compare(url.href)) time = 2000;
+        return undefined;
+      },
+    });
+    expect(run.result.stopped).toBe('timeout');
+    expect(kept(run, 'later')).toEqual(['base', 'head']);
+    // Mutation "keep metadata's own `unsupported`": the advice turns from a rerun to a manual check.
+    expect(run.upstream('later').reasons).toEqual(['timeout']);
+  });
+
+  test('keeps them after a stop on the byte share', async () => {
+    const run = await reviewPasses(members, {
+      limits: { ...many, maxTotalBytes: 200_000, maxResponseBytes: 200_000 },
+      answer: (url) => (compare(url.href) ? new Response('x'.repeat(200_000)) : undefined),
+    });
+    expect(run.result.stopped).toBe('budget');
+    expect(kept(run, 'later')).toEqual(['base', 'head']);
+    expect(run.upstream('later').reasons).toEqual(['budget']);
+  });
+
+  test('loses only its own when it does not fit, and a removal after it is still decided', async () => {
+    // `later` has metadata far larger than the removal's, so what is left fits the removal alone.
+    const answer = (url: URL) => {
+      const [, name, version] = url.pathname.split('/');
+      if (url.hostname !== 'registry.npmjs.org' || name !== 'later') return undefined;
+      const dist = { integrity: 'sha512-' + Buffer.alloc(64, 7).toString('base64') };
+      const description = 'Long. '.repeat(1000);
+      const repository = { url: 'https://github.com/fixture/later' };
+      const metadata = { name, version, dist, description, repository };
+      return Response.json({ _id: `${name}@${version}`, ...metadata });
+    };
+    const few = [wanting('first'), { ...noted('later') }, members[4]];
+    const { calls } = await reviewPasses(few, { limits: many, answer });
+    const limits = { maxRequests: calls.findIndex(compare) };
+    const whole = await reviewPasses(few, { limits, answer });
+    const removal = whole.of('gone');
+    expect(kept(whole, 'gone')).toEqual(['base']);
+    expect(kept(whole, 'later')).toEqual(['base', 'head']);
+    expect(whole.upstream('later')).not.toHaveProperty('disposition');
+    // The removal comes last, so without its sources `later` just fits; with 1,000 bytes less, not.
+    const room = packetPart(whole) - Buffer.byteLength(JSON.stringify(removal.sources));
+    const run = await reviewPasses(few, { limits, answer, packetBytes: room - 1000 });
+    expect(kept(run, 'later')).toEqual([]);
+    expect(run.upstream('later')).toEqual({
+      status: 'unavailable',
+      reasons: ['budget'],
+      sourceIds: [],
+    });
+    expect(run.of('gone')).toEqual(removal);
+    expect(run.of('first')).toEqual(whole.of('first'));
+  });
+
+  test('still has its repository refused, and not as a stop, by a GitHub rate limit', async () => {
+    const run = await reviewPasses(members, {
+      limits: many,
+      answer: (url) =>
+        compare(url.href)
+          ? Response.json({}, { status: 429, headers: { 'x-ratelimit-remaining': '0' } })
+          : undefined,
+    });
+    expect(run.result).not.toHaveProperty('stopped');
+    expect(run.calls.filter(isGitHub).at(-1)).toMatch(/first\/compare\//u);
+    for (const name of ['later', 'python'])
+      expect(run.upstream(name)).toMatchObject({ disposition: 'failed' });
+    expect(run.upstream('later').reasons).toContain('rate_limit');
+  });
 });
