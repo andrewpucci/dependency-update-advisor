@@ -242,6 +242,17 @@ function matchingChanges(
     );
   });
 }
+/** The advisories a comparison row lists for a target, with why the rest of it couldn't be read. */
+function rowAdvisories(row: GithubComparison['records'][number], target: AdvisoryTarget) {
+  const records: AdvisoryRecord[] = [];
+  try {
+    appendComparisonRecords(row, target, records);
+    return { records, unread: [] };
+  } catch (error) {
+    const unread: EvidenceReason = error instanceof AdvisoryFailure ? error.reason : 'malformed';
+    return { records, unread: [unread] };
+  }
+}
 function appendComparisonRecords(
   row: GithubComparison['records'][number],
   target: AdvisoryTarget,
@@ -268,17 +279,16 @@ function comparisonRecords(
   const rows = (input.comparisons ?? []).flatMap((c) => c.records);
   for (const row of rows) {
     if (!rowApplies(row, change, side, target)) continue;
-    const isOneChange = matchingChanges(input, change, side, target, row.manifest).length === 1;
-    if (!isOneChange) reasons.push('conflict');
-    const found: AdvisoryRecord[] = [];
-    try {
-      appendComparisonRecords(row, target, found);
-    } catch (error) {
-      readable = false;
-      if (isOneChange) reasons.push(error instanceof AdvisoryFailure ? error.reason : 'malformed');
+    const found = rowAdvisories(row, target);
+    for (const { id } of found.records) ids.add(id);
+    if (found.unread.length) readable = false;
+    // A row that may be about another change lists the advisory, but is no evidence for this one.
+    if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
+      reasons.push('conflict');
+      continue;
     }
-    for (const { id } of found) ids.add(id);
-    if (isOneChange) records.push(...found);
+    records.push(...found.records);
+    reasons.push(...found.unread);
   }
   return { records, reasons, compared: { ids, readable } };
 }

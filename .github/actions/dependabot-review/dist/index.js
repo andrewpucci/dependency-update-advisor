@@ -26526,6 +26526,22 @@ function matchingChanges(input, change, side, target, manifest) {
 		return c.ecosystem === change.ecosystem && s && ("name" in s ? s.name : s.action) === target.name && ("version" in s ? s.version : "ref" in s ? s.ref : "") === target.version && comparisonManifest(c, side, manifest);
 	});
 }
+/** The advisories a comparison row lists for a target, with why the rest of it couldn't be read. */
+function rowAdvisories(row, target) {
+	const records = [];
+	try {
+		appendComparisonRecords(row, target, records);
+		return {
+			records,
+			unread: []
+		};
+	} catch (error) {
+		return {
+			records,
+			unread: [error instanceof AdvisoryFailure ? error.reason : "malformed"]
+		};
+	}
+}
 function appendComparisonRecords(row, target, records) {
 	if (row.package_url !== void 0) {
 		advisoryCheck(advisoryText(row.package_url), "conflict");
@@ -26542,17 +26558,15 @@ function comparisonRecords(input, change, side, target) {
 	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
 	for (const row of rows) {
 		if (!rowApplies(row, change, side, target)) continue;
-		const isOneChange = matchingChanges(input, change, side, target, row.manifest).length === 1;
-		if (!isOneChange) reasons.push("conflict");
-		const found = [];
-		try {
-			appendComparisonRecords(row, target, found);
-		} catch (error) {
-			readable = false;
-			if (isOneChange) reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
+		const found = rowAdvisories(row, target);
+		for (const { id } of found.records) ids.add(id);
+		if (found.unread.length) readable = false;
+		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
+			reasons.push("conflict");
+			continue;
 		}
-		for (const { id } of found) ids.add(id);
-		if (isOneChange) records.push(...found);
+		records.push(...found.records);
+		reasons.push(...found.unread);
 	}
 	return {
 		records,
