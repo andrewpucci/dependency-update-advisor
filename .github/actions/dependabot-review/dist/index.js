@@ -32027,16 +32027,23 @@ function fileReference(ref, revision, short) {
 	if (short) return citationLabel("file", ref.side);
 	return ref.side === "base" ? "Base repository file evidence" : "Proposed repository file evidence";
 }
-/** The version a citation covers, when the model named the other one; else nothing. */
-function sideNote(ref) {
-	if (ref.kind !== "source" || !ref.sideCorrected) return "";
-	return ref.side === "base" ? " (old version)" : " (new version)";
+/**
+* Which version a citation covers, on every citation of a source that `line`, the references one
+* rendered line shows, cites with a corrected side.
+*/
+function sideNote(sourceId, side, line) {
+	if (!line.some((ref) => ref.kind === "source" && ref.sideCorrected && ref.sourceId === sourceId)) return "";
+	return side === "base" ? " (old version)" : " (new version)";
+}
+/** The model's citations of one claim, as part of `line`. */
+function modelCitations(refs, unit, input, { line = refs, short = false } = {}) {
+	return refs.map((ref) => {
+		const note = ref.kind === "source" ? sideNote(ref.sourceId, ref.side, line) : "";
+		return `${reference(ref, unit, input, short)}${note}`;
+	});
 }
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
 function reference(ref, unit, input, short = false) {
-	return `${citation(ref, unit, input, short)}${sideNote(ref)}`;
-}
-function citation(ref, unit, input, short) {
 	if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure("reference");
 	const packet = input.coverage.inventory.packet;
 	if (ref.kind === "context") return contextReference(ref, input);
@@ -32422,14 +32429,24 @@ function headerLines(r, opening) {
 		...attributionLines(input, binding)
 	];
 }
-function verifiedLinks({ input }, finding) {
+function verifiedLinks({ input }, finding, line) {
 	const sources = finding.references.map((id) => input.coverage.inventory.packet.sources.find((source) => source.id === id && source.memberIds.includes(finding.memberId)));
 	if (sources.some((source) => !source || source.status === "unavailable")) throw new RenderFailure("reference");
-	return sources.flatMap((source) => source?.provenance.kind === "upstream" ? [vettedLink(source.provenance.title, source.provenance.url)] : []);
+	return sources.flatMap((source) => {
+		if (source?.provenance.kind !== "upstream") return [];
+		const { subjects, title, url } = source.provenance;
+		const notes = subjects.filter(({ memberId }) => memberId === finding.memberId).map(({ side }) => sideNote(source.id, side, line));
+		return [`${vettedLink(title, url)}${notes.join("")}`];
+	});
 }
-function blockerEvidence(r, { unit, blocker }) {
+function blockerReferences({ blocker }) {
+	return blocker.evidence.flatMap((claim) => claim.references);
+}
+/** One blocker's claims and citations, as part of `line`. */
+function blockerEvidence(r, hold, line = blockerReferences(hold)) {
+	const { unit, blocker } = hold;
 	if (!blocker.remediation.length || !blocker.validation.length) throw new RenderFailure("content");
-	return blocker.evidence.map((claim) => `${text(claim.text)} ${claim.references.map((ref) => reference(ref, unit, r.input)).join(" ")}`).join(" ");
+	return blocker.evidence.map((claim) => `${text(claim.text)} ${modelCitations(claim.references, unit, r.input, { line }).join(" ")}`).join(" ");
 }
 function distinctText(values) {
 	return [...new Set(values)].map(text).join(" ");
@@ -32439,8 +32456,9 @@ function findingHoldLine(r, { unit, finding, blockers }) {
 	if (!finding || !finding.remediation.length || !finding.validation.length) throw new RenderFailure("content");
 	const member = unit.members.find((entry) => entry.id === finding.memberId);
 	if (!member) throw new RenderFailure("reference");
-	const links = verifiedLinks(r, finding);
-	const evidence = blockers.map((hold) => blockerEvidence(r, hold)).filter(Boolean);
+	const line = blockers.flatMap(blockerReferences);
+	const links = verifiedLinks(r, finding, line);
+	const evidence = blockers.map((hold) => blockerEvidence(r, hold, line)).filter(Boolean);
 	const impact = blockers.length ? distinctText(blockers.map(({ blocker }) => blocker.impact)) : "this finding requires a hold.";
 	return `- ${displayName(r, member)}: ${text(finding.rationale)} Impact: ${impact}${evidence.length ? ` Evidence: ${evidence.join(" ")}` : ""} Remediation: ${distinctText([...finding.remediation, ...blockers.flatMap(({ blocker }) => blocker.remediation)])} Validation: ${distinctText([...finding.validation, ...blockers.flatMap(({ blocker }) => blocker.validation)])} ${links.join(" ")}`;
 }
@@ -32925,9 +32943,9 @@ function assessmentSections({ input, units, summary }) {
 		const evaluation = summary.units[index];
 		lines.push(...assessedUpdate(input, unit));
 		const cited = assessment.reason.references;
-		const citations = cited.map((ref) => reference(ref, unit, input));
+		const citations = modelCitations(cited, unit, input);
 		const upstream = assessmentSource(unit, input);
-		if (upstream && !cited.some((ref) => citation(ref, unit, input, false) === upstream)) citations.push(upstream);
+		if (upstream && !cited.some((ref) => reference(ref, unit, input) === upstream)) citations.push(upstream);
 		lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
 		lines.push(`  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ""}; evidence: ${evaluation.gaps.length ? "partial" : "complete"}. ${citations.join(" ")}`);
 	}
@@ -32998,7 +33016,7 @@ function allNames(r, members) {
 }
 /** One update's follow-ups after `names`; the model text is unchanged. */
 function followupItem(r, names, { unit, followups }) {
-	const lines = followups.map(({ description, references }) => `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(" ")}`);
+	const lines = followups.map(({ description, references }) => `${text(description)} ${modelCitations(references, unit, r.input, { short: true }).join(" ")}`);
 	if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
 	return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];
 }

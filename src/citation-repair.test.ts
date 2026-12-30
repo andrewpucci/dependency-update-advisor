@@ -207,6 +207,88 @@ test('equal references become one, which keeps the mark, and the list limit stil
   expect(await resolve(batch, Array(references + 1).fill(right))).toBe('schema');
 });
 
+/** security-fix, with the advisory its finding cites also listed as the package's own evidence. */
+async function twoCategoryBatch() {
+  const { input, scenario } = await analysisScenario({ mode: 'security-fix' });
+  const original = input.inventory.packet;
+  const finding = original.findings.find(({ kind }) => kind === 'vulnerability')!;
+  const source = original.sources.find(
+    ({ id, kind }) => kind === 'advisory' && finding.references.includes(id),
+  )!;
+  const packet = {
+    ...original,
+    changes: original.changes.map((change) => {
+      if (change.id !== finding.memberId) return change;
+      const { vulnerability } = change.evidence;
+      const sourceIds = [...vulnerability.sourceIds, source.id];
+      const evidence = { ...change.evidence, vulnerability: { ...vulnerability, sourceIds } };
+      return { ...change, evidence };
+    }),
+  };
+  const accepted = validateReviewPacket(packet, scenario.fixture.expected);
+  if (!accepted.ok) throw new Error(`packet rejected: ${JSON.stringify(accepted.error)}`);
+  const prepared = prepareAnalysisBatch({
+    ...input,
+    inventory: formDecisionUnits(accepted.packet),
+    limits: analysisLimits(),
+  });
+  if (prepared.kind !== 'prepared') throw new Error('preparation');
+  const snapshot = preparedSnapshot(prepared.batch)!;
+  const alias = snapshot.sources.find(({ id }) => id === source.id)!.alias;
+  const right = sourceReferences(snapshot).find(({ sourceId }) => sourceId === alias)!;
+  return { batch: prepared.batch, right, kind: source.kind };
+}
+
+test('references that differ in any one field are both kept', async () => {
+  const clean = (await preparedAnalysis()).batch;
+  const snapshot = preparedSnapshot(clean)!;
+  const all = sourceReferences(snapshot);
+  const differ = (from: Wire, field: string, among: readonly Wire[] = all) =>
+    among.filter((ref) =>
+      Object.keys(ref).every((key) => (ref[key] === from[key]) === (key !== field)),
+    );
+  // Two packages of one group in one lockfile, and two publisher records of one version.
+  const file = all.find((ref) => ref.category === 'file' && differ(ref, 'memberId').length)!;
+  const publisher = all.find((ref) => ref.category === 'publisher')!;
+  const pairs: [PreparedAnalysisBatch, Wire, Wire][] = [
+    [clean, file, differ(file, 'memberId')[0]],
+    [clean, publisher, differ(publisher, 'sourceId')[0]],
+  ];
+  const categories = await twoCategoryBatch();
+  pairs.push([
+    categories.batch,
+    categories.right,
+    { ...categories.right, category: categories.kind },
+  ]);
+  // A finding's source that covers both versions.
+  const supply = (await preparedAnalysis({ mode: 'supply' })).batch;
+  const { sources, members } = preparedSnapshot(supply)!;
+  const [source, memberId] = sources.flatMap(({ alias, value }) => {
+    if (value.kind !== 'trust' || value.provenance.kind !== 'upstream') return [];
+    const { subjects } = value.provenance;
+    if (subjects.length !== 2) return [];
+    return [[alias, members.find(({ id }) => id === subjects[0].memberId)!.alias]];
+  })[0];
+  const both = { kind: 'source', sourceId: source, memberId, category: 'trust' };
+  pairs.push([supply, { ...both, side: 'base' }, { ...both, side: 'head' }]);
+  // One file that two packages of one group use.
+  const context = (await analysisWithContext()).batch;
+  const facts = preparedSnapshot(context)!;
+  const [one, two] = facts.contexts;
+  expect(one.value.path).toBe(two.value.path);
+  const fact = ({ alias, value }: typeof one): Wire => ({
+    kind: 'context',
+    contextId: alias,
+    memberId: facts.members.find(({ id }) => id === value.memberId)!.alias,
+  });
+  pairs.push([context, fact(one), fact(two)]);
+  for (const [batch, first, second] of pairs) {
+    const [a] = (await resolve(batch, [first])) as readonly ResolvedReference[];
+    const [b] = (await resolve(batch, [second])) as readonly ResolvedReference[];
+    expect(await resolve(batch, [first, second, first])).toEqual([a, b]);
+  }
+});
+
 test('repeated finding ids are still rejected', async () => {
   const { batch } = await preparedAnalysis({ mode: 'malware' });
   const snapshot = preparedSnapshot(batch)!;
@@ -379,6 +461,52 @@ test.each([
     }
   },
 );
+
+test('a line that cites one source several times notes its version each time', async () => {
+  // The hold's own source: the blocker must cite it, and the line links it again at its end.
+  const hold = await comment('malware', (_, document) => {
+    const [reference] = document.assessments.flatMap(({ blockers }) =>
+      blockers.flatMap(({ evidence }) => (evidence as { references: Wire[] }[])[0].references),
+    );
+    expect(reference).toMatchObject({ category: 'malware', side: 'head' });
+    reference.side = 'base';
+  });
+  const line = hold
+    .split('## Reasons not to merge')[1]
+    .split('\n')
+    .find((entry) => entry.startsWith('- '))!;
+  expect(line.match(/\[Synthetic malware\]\([^)]*\)/gu)).toHaveLength(2);
+  expect(line.match(/\[Synthetic malware\]\([^)]*\) \(new version\)/gu)).toHaveLength(2);
+
+  // Two claims of one blocker, and two packages of one group in one lockfile.
+  const claims = await comment('malware', (snapshot, document) => {
+    const right = trustReference(snapshot, 'base');
+    cite(snapshot, document, [{ ...right, side: 'head' }], 'blocker');
+    cite(snapshot, document, [right], 'blocker');
+  });
+  expect(claims.match(/\[Exact trust observation\]\([^)]*\) \(old version\)/gu)).toHaveLength(2);
+  for (const place of ['reason', 'followup'] as const) {
+    const body = await comment('clean', (snapshot, document) => {
+      const files = ['child-0', 'orbit'].map((name) => {
+        const { memberId } = trustReference(snapshot, 'base', name);
+        return sourceReferences(snapshot).find(
+          (ref) => ref.memberId === memberId && ref.category === 'file' && ref.side === 'base',
+        )!;
+      });
+      expect(files[0].sourceId).toBe(files[1].sourceId);
+      cite(snapshot, document, [{ ...files[0], side: 'head' }, files[1]], place);
+    });
+    expect(body.match(/ \(old version\)/gu)).toHaveLength(2);
+  }
+});
+
+test('a reason that does not cite the release still links it', async () => {
+  const body = await comment('clean', (snapshot, document) => {
+    cite(snapshot, document, [trustReference(snapshot, 'base')]);
+  });
+  const line = body.split('\n').find((entry) => entry.includes('[Exact trust observation]'))!;
+  expect(line).toMatch(/\[Exact trust observation\]\([^)]*\) \[2\.0\.0 fixture release\]\(/u);
+});
 
 test('a corrected release citation is not listed a second time without its note', async () => {
   const cited = (side: Side) =>

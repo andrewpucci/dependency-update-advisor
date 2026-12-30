@@ -409,10 +409,29 @@ function fileReference(
     : 'Proposed repository file evidence';
 }
 
-/** The version a citation covers, when the model named the other one; else nothing. */
-function sideNote(ref: ResolvedReference): string {
-  if (ref.kind !== 'source' || !ref.sideCorrected) return '';
-  return ref.side === 'base' ? ' (old version)' : ' (new version)';
+/**
+ * Which version a citation covers, on every citation of a source that `line`, the references one
+ * rendered line shows, cites with a corrected side.
+ */
+function sideNote(sourceId: string, side: 'base' | 'head', line: readonly ResolvedReference[]) {
+  const corrected = line.some(
+    (ref) => ref.kind === 'source' && ref.sideCorrected && ref.sourceId === sourceId,
+  );
+  if (!corrected) return '';
+  return side === 'base' ? ' (old version)' : ' (new version)';
+}
+
+/** The model's citations of one claim, as part of `line`. */
+function modelCitations(
+  refs: readonly ResolvedReference[],
+  unit: DecisionUnit,
+  input: DecisionBriefInput,
+  { line = refs, short = false } = {},
+): string[] {
+  return refs.map((ref) => {
+    const note = ref.kind === 'source' ? sideNote(ref.sourceId, ref.side, line) : '';
+    return `${reference(ref, unit, input, short)}${note}`;
+  });
 }
 
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
@@ -421,15 +440,6 @@ function reference(
   unit: DecisionUnit,
   input: DecisionBriefInput,
   short = false,
-): string {
-  return `${citation(ref, unit, input, short)}${sideNote(ref)}`;
-}
-
-function citation(
-  ref: ResolvedReference,
-  unit: DecisionUnit,
-  input: DecisionBriefInput,
-  short: boolean,
 ): string {
   if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure('reference');
   const packet = input.coverage.inventory.packet;
@@ -1048,7 +1058,11 @@ function headerLines(r: Review, opening: Opening): string[] {
   ];
 }
 
-function verifiedLinks({ input }: Review, finding: NonNullable<Hold['finding']>): string[] {
+function verifiedLinks(
+  { input }: Review,
+  finding: NonNullable<Hold['finding']>,
+  line: readonly ResolvedReference[],
+): string[] {
   const sources = finding.references.map((id) =>
     input.coverage.inventory.packet.sources.find(
       (source) => source.id === id && source.memberIds.includes(finding.memberId),
@@ -1056,19 +1070,32 @@ function verifiedLinks({ input }: Review, finding: NonNullable<Hold['finding']>)
   );
   if (sources.some((source) => !source || source.status === 'unavailable'))
     throw new RenderFailure('reference');
-  return sources.flatMap((source) =>
-    source?.provenance.kind === 'upstream'
-      ? [vettedLink(source.provenance.title, source.provenance.url)]
-      : [],
-  );
+  return sources.flatMap((source) => {
+    if (source?.provenance.kind !== 'upstream') return [];
+    const { subjects, title, url } = source.provenance;
+    const notes = subjects
+      .filter(({ memberId }) => memberId === finding.memberId)
+      .map(({ side }) => sideNote(source.id, side, line));
+    return [`${vettedLink(title, url)}${notes.join('')}`];
+  });
 }
 
-function blockerEvidence(r: Review, { unit, blocker }: ModelHold): string {
+function blockerReferences({ blocker }: ModelHold): readonly ResolvedReference[] {
+  return blocker.evidence.flatMap((claim) => claim.references);
+}
+
+/** One blocker's claims and citations, as part of `line`. */
+function blockerEvidence(
+  r: Review,
+  hold: ModelHold,
+  line: readonly ResolvedReference[] = blockerReferences(hold),
+): string {
+  const { unit, blocker } = hold;
   if (!blocker.remediation.length || !blocker.validation.length) throw new RenderFailure('content');
   return blocker.evidence
     .map(
       (claim) =>
-        `${text(claim.text)} ${claim.references.map((ref) => reference(ref, unit, r.input)).join(' ')}`,
+        `${text(claim.text)} ${modelCitations(claim.references, unit, r.input, { line }).join(' ')}`,
     )
     .join(' ');
 }
@@ -1083,8 +1110,9 @@ function findingHoldLine(r: Review, { unit, finding, blockers }: Review['holds']
     throw new RenderFailure('content');
   const member = unit.members.find((entry) => entry.id === finding.memberId);
   if (!member) throw new RenderFailure('reference');
-  const links = verifiedLinks(r, finding);
-  const evidence = blockers.map((hold) => blockerEvidence(r, hold)).filter(Boolean);
+  const line = blockers.flatMap(blockerReferences);
+  const links = verifiedLinks(r, finding, line);
+  const evidence = blockers.map((hold) => blockerEvidence(r, hold, line)).filter(Boolean);
   const impact = blockers.length
     ? distinctText(blockers.map(({ blocker }) => blocker.impact))
     : 'this finding requires a hold.';
@@ -1748,9 +1776,9 @@ function assessmentSections({ input, units, summary }: Review): Section[] {
     const evaluation = summary.units[index];
     lines.push(...assessedUpdate(input, unit));
     const cited = assessment.reason.references;
-    const citations = cited.map((ref) => reference(ref, unit, input));
+    const citations = modelCitations(cited, unit, input);
     const upstream = assessmentSource(unit, input);
-    if (upstream && !cited.some((ref) => citation(ref, unit, input, false) === upstream))
+    if (upstream && !cited.some((ref) => reference(ref, unit, input) === upstream))
       citations.push(upstream);
     lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
     lines.push(
@@ -1838,7 +1866,7 @@ function allNames(r: Review, members: readonly Member[]): string {
 function followupItem(r: Review, names: string, { unit, followups }: UnitFollowups): string[] {
   const lines = followups.map(
     ({ description, references }) =>
-      `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`,
+      `${text(description)} ${modelCitations(references, unit, r.input, { short: true }).join(' ')}`,
   );
   if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
   return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];

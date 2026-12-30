@@ -826,7 +826,8 @@ has not run.** Effort tier: L, because it changes approved validation rules. It
 loosens reference checks, which [Boundaries](#boundaries) here and in the
 [provider contract](SPEC-analysis-providers.md) list under Ask first; the
 approval covers that. One fresh-context review covered the first draft and
-found five blocking problems, which the approved text fixes.
+found five blocking problems, which the approved text fixes. A second reviewed
+the implementation; it led to the last clause of decision 3 and two checks.
 
 ### Repair problem and evidence
 
@@ -885,7 +886,9 @@ and follow-ups.
    version)" for `base` or "(new version)" for `head` after the link. Without
    this, a reader could not tell: reasons and blocker evidence show only a
    source's title, and many sources have the same title for both versions. A
-   source already shown this way is not listed again without the note.
+   source already shown this way is not listed again without the note: every
+   citation of it in the same line has the note, including a link the renderer
+   adds itself.
 4. **Equal references are merged.** After repair, the first of any equal
    references in a list is kept, with the note if any of them was corrected.
    This also accepts a repeat that no repair caused, which is rejected today.
@@ -968,11 +971,15 @@ Write each check first and show it failing on the prior code.
   covers both sides. An invented side still fails.
 - **Every list.** A repaired `kind` and a repaired `side` are each accepted in
   a reason, in blocker evidence and in a follow-up.
+- **Same line.** The note is on every citation of the source in a line: a
+  finding's own source, which the line links again; two claims of one blocker;
+  and two members that cite one file.
 - **Note.** A corrected citation shows the right note in each of those three
-  places, for a source whose two versions have the same title. An uncorrected
-  citation has no note, and its line is unchanged from today.
+  places, for a source whose two versions have the same title. A line with
+  no corrected citation has no note and is unchanged from today.
 - **Repeats.** Equal references, with and without a repair, give one reference,
-  and the note survives in either order. A list over the limit fails even if
+  and the note survives in either order. References that differ in any one field
+  are all kept. A list over the limit fails even if
   merging would shorten it.
 - **Limits of the repair.** An unknown source, a source of another member, an
   unavailable source, a wrong category and a wrong context fact each still
@@ -1290,6 +1297,8 @@ The response root contains only `assessments`. Each assessment contains exactly
 - A claim is `{ text, references }`; each reference is either
   `{ kind: 'source', sourceId, memberId, side, category }` or
   `{ kind: 'context', contextId, memberId }`. All IDs are aliases on the wire.
+  The other fields decide the type: `kind` must be a string, and its value is
+  ignored ([citation repair amendment](#citation-repair-amendment)).
   An explanation of unavailable evidence may have an empty references array;
   that cannot support a verified upstream or usage claim.
 - A blocker is `{ holdId, reason, impact, evidence, remediation, validation }`.
