@@ -124,9 +124,17 @@ GitHub App token.
    merges the shorter comment
    ([progressive disclosure](SPEC-comment-disclosure.md), PRs #674, #675, and
    #676) and the upstream lookup order (PR #659), after local no-write runs of
-   #579 and #590 on that revision each ended `complete`. No re-pin changes the
-   caller's permissions, secrets, or trigger, and only the comment permission
-   re-pin adds to the App token's permissions.
+   #579 and #590 on that revision each ended `complete`. It was then re-pinned to
+   `c689e5e3f4addff20f225162bd701c3c4fd843b2`, the passing `main` revision that
+   fixes the defects the second adopter's trials exposed (PRs #682, #683, #685,
+   #686, #687, #688, and #690), with `create-github-app-token` v3.5.0 (PR #590).
+   Local no-write runs of #689 and #684 on that revision each ended `complete`.
+   #689 had failed on the earlier pin, because the reviewer couldn't read
+   `minimatch`'s repository link. The maintainer waived the gate on 2026-12-30
+   for what those runs did not exercise, listed in the
+   [re-pin gate waiver](#waiver-of-2026-12-30). No re-pin changes the caller's
+   permissions, secrets, or trigger, and only the comment permission re-pin adds
+   to the App token's permissions.
 
 ## Commands
 
@@ -220,6 +228,31 @@ paragraph on 2026-12-26.
 
 [No-write review](../../CONTRIBUTING.md#no-write-review) explains the command and
 its limits.
+
+### Waiver of 2026-12-30
+
+The maintainer accepted the no-write runs of #689 and #684 at
+`c689e5e3f4addff20f225162bd701c3c4fd843b2` and waived the gate, for that re-pin
+only, for the changes neither run showed:
+
+- **#683:** ignoring the `oidc:` prefix when comparing publishers.
+- **#685:** finding release notes under the other tag.
+- **#686:** packages with no readable repository, removed packages, and results
+  after a stop.
+- **#687:** citation repair, failed lookups left out of the model request, and
+  unsettled install scripts on removed packages.
+- **#688:** required lookups past the optional share, and the advice when both
+  versions share an advisory.
+- **#690:** the note on a removed package's advisories.
+- **#682:** a changed license.
+- **#590 and #579:** the app-token action, the build tools, and the shipped
+  bundle, which a no-write run never covers.
+
+Reason: the earlier pin failed #689 and this revision completes it, the
+`dependabot-review` status is advisory, and a rollback to `dc0a4683` needs no
+gate. The second adopter's live reviews on this revision showed the #683 and
+#685 items, the shared-advisory advice of #688, and the action and bundle, but
+they are not an R1 measurement.
 
 ## Rollback
 

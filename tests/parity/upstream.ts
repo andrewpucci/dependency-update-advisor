@@ -56,6 +56,8 @@ type Options = {
   declaration?: boolean;
   missingPyPI?: boolean;
   vulnerableNpm?: boolean;
+  /** Only the proposed `orbit` declares an install script. */
+  addedInstallScript?: boolean;
   uvVariants?: boolean;
   actionsSubpath?: boolean;
   failedAdvisoryChild?: boolean;
@@ -110,7 +112,11 @@ function npmFiles(head: boolean, options: Options) {
   const packages = {
     '': manifest,
     'node_modules/orbit': {
-      ...packageNode('orbit', options.anchorUnchanged ? '1.0.0' : version),
+      ...packageNode(
+        'orbit',
+        options.anchorUnchanged ? '1.0.0' : version,
+        head && options.addedInstallScript,
+      ),
       dependencies: Object.fromEntries(anchored.map((n) => [n, '*'])),
     },
     ...(options.extrasCarrier
@@ -274,7 +280,10 @@ function researchFetch(options: Options, requests: string[]) {
         name,
         version,
         dist: { integrity },
-        scripts: {},
+        scripts:
+          options.addedInstallScript && name === 'orbit' && version === '2.0.0'
+            ? { postinstall: 'node setup.js' }
+            : {},
         description: 'Exact npm version metadata.',
         repository: options.monorepo
           ? { url: 'https://github.com/fixture/npm-monorepo', directory: 'packages/' + name }

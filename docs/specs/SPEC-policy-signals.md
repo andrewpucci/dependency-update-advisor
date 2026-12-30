@@ -78,7 +78,9 @@ reviewer stays active.
    side when one exists and otherwise the base side. Query a removal's base
    resolved version/ref, without inventing a proposed version. A base-side
    match is a cited observation; it never emits `affects_proposed` or
-   claims that the removal resolves malware.
+   claims that the removal resolves malware. The comment notes it ([Removed
+   Package Advisory
+   Amendment](SPEC-advisory-lookup.md#removed-package-advisory-amendment)).
    Collect proposed publish time and deprecation/yank state; collect current
    and proposed publisher, trust, and license facts when those sides exist.
    Retrieve base publish time when needed to prove a trust downgrade.
