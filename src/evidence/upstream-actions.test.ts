@@ -474,7 +474,10 @@ function listPage<T>(url: URL, id: number, items: readonly T[]) {
     headers: page < last ? { link: `${link(page + 1, 'next')}, ${link(last, 'last')}` } : {},
   });
 }
-/** One update of an Action, read as a review does: with its request share and the run's cache. */
+/**
+ * One update of an Action, read with the run's cache, as a review does, and held to its request share
+ * throughout. A review holds only optional lookups to it; the tests keep it to show what fits.
+ */
 function actionReview(options: ReviewOptions = {}) {
   const { listed = {}, refs, annotated = false, direct = 1, answer } = options;
   const tags: Record<string, string> = options.tags ?? bothTags;

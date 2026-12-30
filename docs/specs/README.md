@@ -157,6 +157,8 @@ By convention, specs are value-free: they cite a register entry as
   [batching reconciliation amendment](SPEC-advisory-lookup.md#batching-reconciliation-amendment)
   that reconciles the two is approved for planning, 2026-11-20
   ([#408](https://github.com/andrewpucci/dependency-update-advisor/issues/408)).
+  A [shared advisory wording amendment](SPEC-advisory-lookup.md#shared-advisory-wording-amendment),
+  approved 2026-12-30, says when the current version has an advisory too.
 - [Advisory policy signals](SPEC-policy-signals.md) — implemented and merged
   into `main` in [PR
   #208](https://github.com/andrewpucci/dependency-update-advisor/pull/208);
@@ -408,6 +410,9 @@ By convention, specs are value-free: they cite a register entry as
   ([#447](https://github.com/andrewpucci/dependency-update-advisor/issues/447)),
   approved for execution 2026-11-26, keeps one guard estimate per GitHub
   quota counter. A
+  [required lookup requests amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment),
+  approved 2026-12-30, lets required upstream lookups use the request ceiling
+  whatever the change's size. A
   [uv share sizing amendment](SPEC-evidence-coverage.md#uv-share-sizing-amendment)
   ([#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)),
   approved by the maintainer 2026-11-27, scales the upstream byte share and

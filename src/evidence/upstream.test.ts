@@ -706,12 +706,32 @@ test('a share that runs out during GitHub research keeps completed members and t
   expect(identities(result, member.id)).toEqual(identities(normal, member.id));
   const later = result.changes.slice(stopAt + 1);
   expect(later.length).toBeGreaterThan(0);
-  for (const change of later)
-    expect(change.evidence.upstream).toEqual({
-      status: 'unavailable',
-      reasons: ['budget'],
-      sourceIds: [],
-    });
+  // Those the stop kept from being researched keep what was read for them too, still undecided.
+  for (const change of later) {
+    const { sourceIds } = normal.changes.find((c) => c.id === change.id)!.evidence.upstream;
+    expect(change.evidence.upstream).toEqual({ status: 'partial', reasons: ['budget'], sourceIds });
+    expect(identities(result, change.id).length).toBeGreaterThan(0);
+    expect(identities(result, change.id)).toEqual(identities(normal, change.id));
+  }
+});
+
+test('a member a stop kept from being researched keeps the reasons it came with', async () => {
+  const overrides = { maxRequests: 500, maxAttempts: 1000 };
+  const probe = ownRepositoryReader(overrides);
+  await enrichUpstream(await fixture(3, overrides), { reader: probe.reader });
+  probe.reader.close();
+  const bounded = { ...overrides, maxRequests: probe.calls.findIndex(isGitHubApi) };
+  const input = await fixture(3, bounded);
+  const last = input.changes.at(-1)!;
+  last.evidence.upstream = { status: 'unavailable', reasons: ['permission'], sourceIds: [] };
+  const r = ownRepositoryReader(bounded);
+  const result = await enrichUpstream(input, { reader: r.reader });
+  r.reader.close();
+  if (result.kind !== 'enriched') throw new Error('enrichment');
+  expect(result.changes.at(-1)!.evidence.upstream).toMatchObject({
+    status: 'partial',
+    reasons: ['permission', 'budget'],
+  });
 });
 
 test('upstream bounds keep exactly research.maxAttempts attempts and refuse one more', async () => {

@@ -140,6 +140,12 @@ async function scenario(options: Parameters<typeof upstreamScenario>[0] = {}) {
   return { fixture, packet: validated.packet };
 }
 
+/** The optional share each upstream reader opened with, in order; the signals one has none. */
+const optionalRequests = () =>
+  vi
+    .mocked(upstreamReadModule.createUpstreamReader)
+    .mock.calls.map(([, dependencies]) => dependencies.optionalRequests);
+
 function base(
   fixture: Awaited<ReturnType<typeof upstreamScenario>>,
   packet: Awaited<ReturnType<typeof scenario>>['packet'],
@@ -533,8 +539,17 @@ test('caps every reader at its share, so the readers together stay inside the en
   // Each reader opens with the register's share for this packet, under its allocation ceiling.
   const shares = researchShares(researchShareUnits(packet.changes));
   const computed = shares.signals.readers;
+  // The upstream stage opens at its request ceiling, for required lookups; its request share holds
+  // the optional ones.
+  const { maxRequests } = evidenceReadAllocation().upstream;
+  expect(optionalRequests()).toEqual([shares.upstream.maxRequests, undefined]);
   const expected = [
-    ['S2 upstream', upstream[0], shares.upstream, evidenceReadAllocation().upstream],
+    [
+      'S2 upstream',
+      upstream[0],
+      { ...shares.upstream, maxRequests },
+      evidenceReadAllocation().upstream,
+    ],
     ['advisory', advisory[0], shares.advisory, evidenceReadAllocation().advisory],
     [
       'malware',
@@ -646,7 +661,11 @@ test('opens each reader with the share scaled from the packet members', async ()
   const first = (mock: unknown, index = 0) =>
     vi.mocked(mock as (value: unknown) => unknown).mock.calls[index]?.[0] as Limits;
   const pick = ({ maxRequests, maxTotalBytes }: Limits) => ({ maxRequests, maxTotalBytes });
-  expect(pick(first(upstreamReadModule.createUpstreamReader))).toEqual(expected.upstream);
+  expect(pick(first(upstreamReadModule.createUpstreamReader))).toEqual({
+    ...expected.upstream,
+    maxRequests: shareParameters.upstream.requests.ceiling,
+  });
+  expect(optionalRequests()).toEqual([expected.upstream.maxRequests, undefined]);
   expect(pick(first(advisoryReadModule.createAdvisoryReader))).toEqual(expected.advisory);
   expect(pick(first(advisoryReadModule.createMalwareReader))).toEqual(
     expected.signals.readers.malware,
@@ -696,7 +715,14 @@ test('opens every research reader with its register limits and the share the reg
   const upstream = calls(upstreamReadModule.createUpstreamReader);
   // Registry calls are [S2 inner, S3 registry, S3 upstream inner]; only the middle one is research's.
   const opened = [
-    ['S2 upstream', upstream[0], shares.upstream],
+    [
+      'S2 upstream',
+      upstream[0],
+      {
+        ...shares.upstream,
+        maxRequests: registered('evidence.allocation.upstream.maxRequests'),
+      },
+    ],
     ['advisory', calls(advisoryReadModule.createAdvisoryReader)[0], shares.advisory],
     ['malware', calls(advisoryReadModule.createMalwareReader)[0], readers.malware],
     ['npm registry', calls(npmRegistryModule.createNpmRegistryReader)[1], readers.registry],
@@ -1602,6 +1628,77 @@ test('a PyPI member whose identity proof an exhausted upstream share cut reports
   expectStopReason(result, uv, 'budget', { uv: ['publishTime', 'deprecation'] });
 });
 
+test('a stop in the required upstream pass leaves the packages after it their security checks', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  // Enough for every package's metadata, and for part of the first change's GitHub reads.
+  const metadata = fixture.requests.length;
+  await runResearch(base(fixture, packet));
+  const upstream = fixture.requests.slice(metadata);
+  const maxRequests = upstream.findIndex((url) => url.startsWith('https://api.github.com/')) + 1;
+  expect(maxRequests).toBeGreaterThan(1);
+  const parameters = researchShareParameters();
+  const shareParameters = {
+    ...parameters,
+    upstream: {
+      ...parameters.upstream,
+      requests: { base: maxRequests, ceiling: maxRequests, rates: {} },
+    },
+  };
+  const result = await runResearch({ ...base(fixture, packet), shareParameters });
+  if (result.kind !== 'ready') throw new Error('research');
+  // It blocks: nothing says every change was decided.
+  expect(result.unavailable).toEqual([{ stage: 'upstream', reason: 'budget' }]);
+  const packages = result.packet.changes.filter(
+    (change) => !('basis' in change) && change.ecosystem !== 'actions',
+  );
+  expect(packages.length).toBeGreaterThan(4);
+  for (const { id, evidence } of packages) {
+    expect(evidence.vulnerability.status, id).toBe('available');
+    expect(evidence.malware.status, id).toBe('available');
+    expect(evidence.upstream.reasons, id).toContain('budget');
+  }
+  // An Action's version comes from GitHub, so it gets neither check.
+  const actions = result.packet.changes.filter((change) => change.ecosystem === 'actions');
+  expect(actions.length).toBeGreaterThan(0);
+  for (const { id, evidence } of actions)
+    for (const { status, reasons } of [evidence.vulnerability, evidence.malware])
+      expect([status, ...reasons], id).toEqual(['unavailable', 'budget']);
+  // The same review at a higher setting has enough, though its share is unchanged.
+  const raised = { base: maxRequests, ceiling: 1000, rates: {} };
+  const longer = await runResearch({
+    ...base(fixture, packet),
+    shareParameters: { ...parameters, upstream: { ...parameters.upstream, requests: raised } },
+  });
+  if (longer.kind !== 'ready') throw new Error('research');
+  expect(longer.unavailable.every((stop) => stop.everyChangeDecided)).toBe(true);
+});
+
+test('a timeout in the required upstream pass still advises rerunning CI', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  let time = 0;
+  const input = base(fixture, packet);
+  const result = await runResearch({
+    ...input,
+    now: () => time,
+    fetch: (url, init) => {
+      // The first change's first GitHub read uses up the research time.
+      if (url.startsWith('https://api.github.com/repos/')) time = input.deadline + 1;
+      return input.fetch(url, init);
+    },
+  });
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'timeout' });
+  const later = result.packet.changes.filter(
+    (change) => change.ecosystem === 'npm' && change.evidence.upstream.status === 'partial',
+  );
+  expect(later.length).toBeGreaterThan(1);
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // The last package was never reached, and nothing else limits its upstream evidence.
+  expect(body).toContain('`child-2`: upstream evidence is partial (timed out). Rerun CI later.');
+});
+
 test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {
   // The direct anchor ranks first, the last child's install script second, the other children
   // last, so research order differs from the packet's.
@@ -2376,6 +2473,39 @@ async function renderResearched(
     signalBinding: result.packet.binding,
   });
 }
+
+test('an advisory on both versions still holds the update, and nowhere offers the current version', async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const input = base(fixture, packet);
+  // The fixture answers orbit@2.0.0; the version it updates from gets the same answer.
+  const fetch: typeof input.fetch = (url, init) =>
+    input.fetch(
+      url.includes('/advisories?') && url.includes('ecosystem=npm')
+        ? url.replace(/orbit(%40|@)1\.0\.0/u, 'orbit$12.0.0')
+        : url,
+      init,
+    );
+  const result = await runResearch({ ...input, fetch });
+  if (result.kind !== 'ready') throw new Error('research');
+  const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+  const { parseReviewConfig } = await import('./config.js');
+  const policy = evaluateUnitPolicy(
+    formDecisionUnits(result.packet),
+    parseReviewConfig(
+      JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+    ),
+    evaluationTime,
+  );
+  if (!policy.ok) throw new Error('policy');
+  expect(policy.units.map((unit) => unit.effectiveCeiling)).toContain('do_not_merge');
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // Once as the next action, and once under the reasons not to merge.
+  expect(body.split("Keeping the current version doesn't avoid this advisory.")).toHaveLength(3);
+  expect(body).toContain('The current version has this advisory too');
+  expect(body).not.toContain('or keep the current version');
+});
 
 test.each(['strip', 'revert'] as const)(
   'after revalidation must %s members over a packet limit, their attempts cite only kept sources and the brief renders',

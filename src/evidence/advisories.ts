@@ -3,6 +3,7 @@ import {
   publicRegistry,
   unresolvedReasons,
   attachFindings,
+  type ComparedAdvisories,
   reconcileRecords,
   addSource,
   type SideResult,
@@ -241,6 +242,17 @@ function matchingChanges(
     );
   });
 }
+/** The advisories a comparison row lists for a target, with why the rest of it couldn't be read. */
+function rowAdvisories(row: GithubComparison['records'][number], target: AdvisoryTarget) {
+  const records: AdvisoryRecord[] = [];
+  try {
+    appendComparisonRecords(row, target, records);
+    return { records, unread: [] };
+  } catch (error) {
+    const unread: EvidenceReason = error instanceof AdvisoryFailure ? error.reason : 'malformed';
+    return { records, unread: [unread] };
+  }
+}
 function appendComparisonRecords(
   row: GithubComparison['records'][number],
   target: AdvisoryTarget,
@@ -262,20 +274,23 @@ function comparisonRecords(
 ) {
   const records: AdvisoryRecord[] = [],
     reasons: EvidenceReason[] = [];
+  const ids = new Set<string>();
+  let readable = true;
   const rows = (input.comparisons ?? []).flatMap((c) => c.records);
   for (const row of rows) {
     if (!rowApplies(row, change, side, target)) continue;
+    const found = rowAdvisories(row, target);
+    for (const { id } of found.records) ids.add(id);
+    if (found.unread.length) readable = false;
+    // A row that may be about another change lists the advisory, but is no evidence for this one.
     if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
       reasons.push('conflict');
       continue;
     }
-    try {
-      appendComparisonRecords(row, target, records);
-    } catch (error) {
-      reasons.push(error instanceof AdvisoryFailure ? error.reason : 'malformed');
-    }
+    records.push(...found.records);
+    reasons.push(...found.unread);
   }
-  return { records, reasons };
+  return { records, reasons, compared: { ids, readable } };
 }
 function withComparison(
   input: AdvisoryInput,
@@ -283,7 +298,7 @@ function withComparison(
   side: 'head' | 'base',
   target: AdvisoryTarget,
   lookup: AdvisoryLookup,
-): AdvisoryLookup {
+): { lookup: AdvisoryLookup; compared: ComparedAdvisories } {
   const compared = comparisonRecords(input, change, side, target);
   if (
     lookup.complete &&
@@ -295,13 +310,14 @@ function withComparison(
   const reconciled = reconcileRecords([...lookup.records, ...compared.records]);
   const records = reconciled.records;
   const reasons = [...new Set([...lookup.reasons, ...compared.reasons, ...reconciled.reasons])];
-  return {
+  const merged: AdvisoryLookup = {
     ...lookup,
     records,
     reasons,
     complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
     status: reasons.length ? (records.length ? 'partial' : 'unavailable') : lookup.status,
   };
+  return { lookup: merged, compared: compared.compared };
 }
 async function collectSide(
   input: AdvisoryInput,
@@ -312,7 +328,9 @@ async function collectSide(
   cache: Map<string, AdvisoryLookup>,
 ): Promise<SideResult> {
   const target = resolveAdvisoryTarget(input, change, side);
+  let own: AdvisoryLookup | null = null;
   let lookup: AdvisoryLookup | null = null;
+  let compared: ComparedAdvisories = { ids: new Set(), readable: true };
   if (target) {
     const key = JSON.stringify(target);
     let checked = cache.get(key);
@@ -320,7 +338,8 @@ async function collectSide(
       checked = await reader.read(target);
       cache.set(key, checked);
     }
-    lookup = withComparison(input, change, side, target, checked);
+    own = checked;
+    ({ lookup, compared } = withComparison(input, change, side, target, checked));
   }
   const missing = unresolvedReasons(input, change, side);
   const evidence = source(change, side, lookup, undefined, missing);
@@ -343,7 +362,7 @@ async function collectSide(
     addSource(output, positive);
     records.set(record.id, positive);
   }
-  return { target, lookup, records };
+  return { target, own, lookup, compared, records };
 }
 function instanceKey(instance: NonNullable<ReadonlyData<PacketChange>['from']>) {
   if ('action' in instance)

@@ -260,13 +260,15 @@ own rules, under [Workflow input](#workflow-input).
 - Maximum: `limit:github.token.requestCapMax`, shared with other settings (see
   [Joint maximums](#joint-maximums)): 528 with every other setting at its
   default.
-- Why change it: Raise it when release notes go unchecked on PRs that update
-  many packages together, at the cost of quota and time. Lower it to spend less
-  quota on release notes. It is also the maximum of
+- Why change it: Raise it when a review ends incomplete because upstream lookups
+  ran out of requests, on a PR of any size, at the cost of quota and time. Lower
+  it to spend less quota on release notes. It is also the maximum of
   `limits.coverage.tagCandidates`.
-- What happens when the review reaches it: The ceiling of the scaled upstream
-  request share; the upstream reader stops with budget at the share, and the
-  stage keeps the evidence already gathered.
+- What happens when the review reaches it: What the lookups a review requires
+  can use, whatever the size of the change; optional ones stop at the scaled
+  upstream request share, whose ceiling this is. The upstream reader stops with
+  budget at whichever applies, and the stage keeps the evidence already
+  gathered.
 
 ### `limits.githubRequests.signalsUpstream`
 

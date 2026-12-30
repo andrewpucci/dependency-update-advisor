@@ -2045,7 +2045,10 @@ function rateBasis(share: ScaledShare, unit: ShareUnit, rate: number): string | 
 }
 
 const rateAudit = (share: ScaledShare, dimension: ShareDimension, unit: ShareUnit) => ({
-  protects: `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
+  protects:
+    share === 'upstream' && dimension === 'requests'
+      ? `Grows the upstream requests share, which holds optional lookups, with each ${unit} member, so a larger change gets more optional context and a small one spends less quota on it.`
+      : `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
   effect:
     'Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base.',
 });
@@ -4041,7 +4044,7 @@ export const DEFINITIONS = [
     {
       setting: 'limits.githubRequests.upstream',
       tradeoff:
-        'Raise it when release notes go unchecked on PRs that update many packages together, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.',
+        'Raise it when a review ends incomplete because upstream lookups ran out of requests, on a PR of any size, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.',
       maximum: 'github.token.requestCapMax',
       joint: true,
     },
@@ -4050,7 +4053,7 @@ export const DEFINITIONS = [
       protects:
         'Caps upstream research requests (GitHub and registry lookups) that scale with the changed group, so a large group cannot take the shared evidence time or the GitHub rate limit.',
       effect:
-        'The ceiling of the scaled upstream request share; the upstream reader stops with budget at the share, and the stage keeps the evidence already gathered.',
+        'What the lookups a review requires can use, whatever the size of the change; optional ones stop at the scaled upstream request share, whose ceiling this is. The upstream reader stops with budget at whichever applies, and the stage keeps the evidence already gathered.',
       test: 'src/evidence/upstream-read.test.ts > upstream reader spends exactly its request share and refuses the request past it',
     },
   ),

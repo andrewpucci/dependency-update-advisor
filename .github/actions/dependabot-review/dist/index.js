@@ -1505,7 +1505,7 @@ function rateBasis(share, unit, rate) {
 	return share.startsWith("signals.") ? FIT_ZERO_STATISTIC.signals : FIT_ZERO_STATISTIC.role;
 }
 const rateAudit = (share, dimension, unit) => ({
-	protects: `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
+	protects: share === "upstream" && dimension === "requests" ? `Grows the upstream requests share, which holds optional lookups, with each ${unit} member, so a larger change gets more optional context and a small one spends less quota on it.` : `Grows the ${share} ${dimension} share with each ${unit} member, so a larger change gets more and a small one fails faster.`,
 	effect: "Adds rate times the count to the share, rounded up and capped at the ceiling; zero leaves the share at its base."
 });
 /** A sized base as its register entry: always derived. */
@@ -2911,12 +2911,12 @@ const DEFINITIONS = [
 	}, "evidence.envelope.maxResponseBytes"),
 	configured("evidence.allocation.upstream.maxRequests", 240, "count", {
 		setting: "limits.githubRequests.upstream",
-		tradeoff: "Raise it when release notes go unchecked on PRs that update many packages together, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.",
+		tradeoff: "Raise it when a review ends incomplete because upstream lookups ran out of requests, on a PR of any size, at the cost of quota and time. Lower it to spend less quota on release notes. It is also the maximum of limits.coverage.tagCandidates.",
 		maximum: "github.token.requestCapMax",
 		joint: true
 	}, "The adopter: upstream research reads are mostly GitHub reads on the adopter's GITHUB_TOKEN quota, and no GitHub latency is recorded, so no time derivation exists. It is section 5's GitHub request cap, which covers research requests (approved 2026-11-17; joint hard maximum L11, Q6(a), #383).", {
 		protects: "Caps upstream research requests (GitHub and registry lookups) that scale with the changed group, so a large group cannot take the shared evidence time or the GitHub rate limit.",
-		effect: "The ceiling of the scaled upstream request share; the upstream reader stops with budget at the share, and the stage keeps the evidence already gathered.",
+		effect: "What the lookups a review requires can use, whatever the size of the change; optional ones stop at the scaled upstream request share, whose ceiling this is. The upstream reader stops with budget at whichever applies, and the stage keeps the evidence already gathered.",
 		test: "src/evidence/upstream-read.test.ts > upstream reader spends exactly its request share and refuses the request past it"
 	}),
 	derived("evidence.allocation.upstream.maxTotalBytes", "bytes", ["evidence.envelope.totalTimeoutMs", "upstream.throughputBytesPerSecond"], (totalMs, throughput) => Math.floor(totalMs / 1e3 * throughput / 2), "Half of what the upstream reader can read in the evidence window at the measured upstream throughput (limit:upstream.throughputBytesPerSecond, 640,000 bytes/s on the #462 uv PRs, reproduced by npm run probe:upstream-throughput): limit:evidence.envelope.totalTimeoutMs ÷ 1,000 × 640,000 ÷ 2 = 240 × 640,000 ÷ 2 = 76,800,000 bytes, rounded down, about 120 s of upstream reads; the halving leaves a margin for slower responses. Research runs upstream, then advisories, then signals, one after another, on the one limit:evidence.envelope.totalTimeoutMs deadline: this ceiling and the advisory ceiling (limit:evidence.allocation.advisory.maxRequests) each take half the window at the measured throughput and latency, so together they use the whole window at worst, and signals relies on neither reaching its ceiling. Signals has no time share of its own: its npm publish-time and registry ceilings (2 × limit:packet.changes each, L11 #383) are counts, not sized to the time left, and its reads run one at a time, so on a large npm change the signals readers can stop at the evidence deadline, refused with budget, before they reach their shares. With the derived base of about 29 MiB, the per-member rate reaches it at 62 members ((76,800,000 − 30,408,704) ÷ 750,000 ≈ 61.9). Approved by the maintainer on 2026-11-27, #467; derived rather than written as a value on review of #468; the throughput became a register input with its probe command on 2026-11-27 (L11, #383). It follows the evidence deadline setting (L11, Q1).", {
@@ -19643,6 +19643,9 @@ function targetUrl(t) {
 var Reader = class {
 	limits;
 	requests = 0;
+	/** The request and page limits that apply now; `beginOptional` lowers them. */
+	maxRequests;
+	maxPages;
 	/** Requests kept for a later read; see `UpstreamReader.hold`. */
 	held = 0;
 	bytes = 0;
@@ -19686,6 +19689,8 @@ var Reader = class {
 			...deps,
 			cache
 		};
+		this.maxRequests = limits.maxRequests;
+		this.maxPages = limits.maxPages;
 		this.clock = new BoundedClock(limits.totalTimeoutMs, deps);
 		this.npm = createNpmRegistryReader(limits, {
 			now: deps.now,
@@ -19784,12 +19789,19 @@ var Reader = class {
 		requireUpstream(!this.blocked.has(new URL(url).origin), "rate_limit");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
 	}
+	beginOptional() {
+		const share = this.deps.optionalRequests;
+		if (share === void 0) return;
+		this.maxRequests = Math.min(this.limits.maxRequests, share);
+		this.maxPages = Math.min(this.limits.maxPages, share);
+		if (!this.stopReason() && this.requests >= this.maxRequests) this.exhaust("maxRequests");
+	}
 	hold(requests) {
-		this.held = requests <= this.limits.maxRequests - this.requests ? requests : 0;
+		this.held = requests <= this.maxRequests - this.requests ? requests : 0;
 	}
 	affords(targets, after = 0) {
 		const live = targets.filter((target) => !this.answeredByRun(target)).length;
-		return live === 0 || live + after <= this.limits.maxRequests - this.requests - this.held;
+		return live === 0 || live + after <= this.maxRequests - this.requests - this.held;
 	}
 	answeredByRun(target) {
 		const cache = this.deps.cache;
@@ -19799,9 +19811,9 @@ var Reader = class {
 		return cache.lookup(cache.key("GET", url, { accept: JSON_ACCEPT })) !== void 0;
 	}
 	charge() {
-		if (this.requests >= this.limits.maxRequests) this.exhaust("maxRequests");
+		if (this.requests >= this.maxRequests) this.exhaust("maxRequests");
 		requireUpstream(!this.stopped, this.stopped ?? "budget");
-		if (this.requests + this.held >= this.limits.maxRequests) throw new UpstreamFailure("budget", "held");
+		if (this.requests + this.held >= this.maxRequests) throw new UpstreamFailure("budget", "held");
 		this.requests++;
 	}
 	async body(response, aborted, cached) {
@@ -19937,7 +19949,7 @@ var Reader = class {
 	async githubData(t, url) {
 		const cached = t.resource === "ref" ? null : this.cached(url);
 		if (cached) return cached;
-		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.limits.maxPages) throw new UpstreamFailure("budget", "maxPages");
+		if (t.page !== void 0 && !this.answeredByRun(t) && ++this.pages > this.maxPages) throw new UpstreamFailure("budget", "maxPages");
 		const response = await this.fetchBounded(url, {});
 		const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer()));
 		const data = this.copy(Array.isArray(parsed) ? { items: parsed } : parsed);
@@ -20149,6 +20161,8 @@ function createUpstreamReader(value, deps) {
 				stopped: () => reader.stopReason(),
 				hold: (requests) => reader.hold(requests),
 				affords: (targets, after) => reader.affords(targets, after),
+				beginOptional: () => reader.beginOptional(),
+				pageLimit: () => reader.maxPages,
 				stopLimit: () => reader.stopLimit(),
 				...deps.existence ? { existence: deps.existence } : {}
 			})
@@ -20545,7 +20559,15 @@ function source$1(change, side, lookup, record, missing = ["unsupported"]) {
 		provenance: success ? provenance(change, side, lookup, record) : { kind: "unavailable" }
 	};
 }
-function finding$1(change, record, ref) {
+const AFFECTS_TARGET = "The cited reviewed advisory affects the exact proposed target.";
+const RATIONALE = {
+	resolved: "The complete proposed-version check excludes this current-version advisory.",
+	added: AFFECTS_TARGET,
+	introduced: "The update introduces this advisory: the complete current-version check excludes it.",
+	shared: "The current version has this advisory too, so this update doesn't fix it.",
+	unsettled: AFFECTS_TARGET
+};
+function finding$1(change, record, ref, step) {
 	return {
 		id: id([
 			change.id,
@@ -20558,32 +20580,47 @@ function finding$1(change, record, ref) {
 		...record.severity ? { severity: record.severity } : {},
 		...record.range ? { affectedRange: record.range } : {},
 		references: [ref],
-		rationale: record.withdrawn ? "The cited advisory was withdrawn." : "The cited reviewed advisory affects the exact proposed target.",
-		remediation: remediation(change, record),
+		rationale: record.withdrawn ? "The cited advisory was withdrawn." : RATIONALE[step],
+		remediation: remediation(change, record, step),
 		validation: [record.withdrawn ? "Confirm the advisory is still withdrawn when the review is re-run." : "Re-run CI and the advisory lookup on the changed version and confirm this advisory no longer applies."]
 	};
 }
 /** The steps are generic by design: they name the package and range, never a guessed fixed version. */
-function remediation(change, record) {
+function remediation(change, record, step) {
 	const instance = change.to ?? change.from;
 	const name = instance && "name" in instance ? instance.name : instance && "action" in instance ? instance.action : "the dependency";
 	if (record.withdrawn) return [`No change is needed for ${name}; the cited advisory was withdrawn.`];
-	return [`Use a version of ${name} outside the affected range${record.range ? ` (${record.range})` : ""}, or keep the current version.`];
+	const range = record.range ? ` (${record.range})` : "";
+	return [{
+		resolved: `This advisory needs no further change: the proposed version of ${name} is outside its affected range${range}.`,
+		added: `Use a version of ${name} outside the affected range${range}.`,
+		introduced: `Use a version of ${name} outside the affected range${range}, or keep the current version.`,
+		shared: `Use a version of ${name} outside the affected range${range}. Keeping the current version doesn't avoid this advisory.`,
+		unsettled: `Use a version of ${name} outside the affected range${range}. This review couldn't tell whether the current version has this advisory too.`
+	}[step]];
 }
 function samePackage(base, head) {
 	return !!base?.target && !!head?.target && base.target.ecosystem === head.target.ecosystem && base.target.name === head.target.name;
 }
+/**
+* What the current version's side shows about an advisory on the proposed one. Its own lookup
+* outranks the PR comparison: what it finds or excludes counts even when the side conflicts over
+* something else, and a comparison match counts only while that lookup is incomplete. Excluded means
+* that the comparison doesn't list the advisory either.
+*/
+function currentVersion(change, id, base, head) {
+	if (!change.from) return "added";
+	if (!samePackage(base, head) || !base?.own || !base.lookup) return "unsettled";
+	const own = base.own.records.find((r) => r.id === id);
+	if (own) return own.withdrawn ? "unsettled" : "shared";
+	const { ids, readable } = base.compared;
+	if (base.own.complete) return readable && !ids.has(id) ? "introduced" : "unsettled";
+	return base.lookup.records.some((r) => r.id === id) ? "shared" : "unsettled";
+}
 function attachFindings(change, output, base, head) {
 	for (const record of head?.lookup?.records ?? []) {
-		const claim = finding$1(change, record, head.records.get(record.id).id);
-		if (!record.withdrawn && samePackage(base, head) && base?.lookup?.complete && !base.lookup.records.some((r) => r.id === record.id)) {
-			addFinding(output, {
-				...claim,
-				rationale: "The update introduces this advisory: the complete current-version check excludes it."
-			});
-			continue;
-		}
-		addFinding(output, claim);
+		const step = currentVersion(change, record.id, base, head);
+		addFinding(output, finding$1(change, record, head.records.get(record.id).id, step));
 	}
 	if (!samePackage(base, head) || !head?.lookup?.complete) return;
 	for (const record of base?.lookup?.records ?? []) {
@@ -20595,10 +20632,9 @@ function attachFindings(change, output, base, head) {
 		}
 		addSource(output, absent);
 		addFinding(output, {
-			...finding$1(change, record, base.records.get(record.id).id),
+			...finding$1(change, record, base.records.get(record.id).id, "resolved"),
 			applicability: "resolved_by_proposed",
-			references: [base.records.get(record.id).id, absent.id],
-			rationale: "The complete proposed-version check excludes this current-version advisory."
+			references: [base.records.get(record.id).id, absent.id]
 		});
 	}
 }
@@ -21594,7 +21630,7 @@ async function forEachLadderPage(reader, sizes, target, visit, options = {}) {
 	};
 	let requests = 0;
 	for (;;) {
-		requireUpstream(++requests <= reader.limits.maxPages, "budget");
+		requireUpstream(++requests <= (reader.pageLimit?.() ?? reader.limits.maxPages), "budget");
 		const { perPage, offset } = position;
 		const lookup = await reader.read(target(offset / perPage + 1, perPage));
 		if (lookup.status !== "available") {
@@ -26095,19 +26131,36 @@ function attachMetadata(input, research, part, prefetched) {
 	return lookups;
 }
 /**
-* A reader stop while reading ahead: every member keeps the metadata read for it, and ends as one a
-* later stop didn't reach does, with no GitHub stage read.
+* A reader stop while reading ahead: every member keeps the metadata read for it, with the reasons
+* that metadata alone gives, and no GitHub stage is read.
 */
 async function stopAfterPrefetch(input, research, members, reader, reason) {
 	research.output.stopped = reason;
 	return finishStopped$1(input, research, members, reader, 0, reason, (part, sides) => {
-		const point = checkpoint(part);
-		try {
-			attachMetadata(input, research, part, sides);
-		} catch (error) {
-			rollback(point, upstreamFailureReason(error));
-		}
+		keepMetadata(input, research, part, sides);
 	});
+}
+/** Saves what was read ahead for a member, or nothing of it when that fails or doesn't fit. */
+function keepMetadata(input, research, part, sides) {
+	const point = checkpoint(part);
+	try {
+		attachMetadata(input, research, part, sides);
+		return true;
+	} catch (error) {
+		rollback(point, upstreamFailureReason(error));
+		return false;
+	}
+}
+/**
+* Saves the metadata read ahead for a member the required pass didn't reach. No lookup was tried for
+* it, so its evidence keeps the reasons it had, without metadata's own `unsupported`, and the stop's
+* reason is the only one added.
+*/
+function keepUnreached(input, research, part, sides) {
+	const before = priorReasons(part.changes[0].evidence.upstream);
+	if (!keepMetadata(input, research, part, sides)) return;
+	const { upstream } = part.changes[0].evidence;
+	if (upstream.status !== "available") upstream.reasons = before;
 }
 /** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
 function decidedByMetadata(change, sides) {
@@ -26232,7 +26285,7 @@ async function requiredPass(input, research, members, reader) {
 		const stopped = reader.stopped?.() ?? null;
 		if (stopped) {
 			output.stopped = stopped;
-			due.push(...await finishStopped$1(input, research, members, reader, index + 1, stopped));
+			due.push(...await finishStopped$1(input, research, members, reader, index + 1, stopped, (rest, sides) => keepUnreached(input, research, rest, sides)));
 			const changes = parts.map((p) => p.changes[0]);
 			if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
 			break;
@@ -26297,8 +26350,11 @@ async function runOptional(input, research, part, due, reader) {
 * keeps what decides it. Actions come first: an old version costs few requests and can decide a
 * policy rule. Then come packages' notes at other tags, for every package before any package's
 * partial context, which can use up the requests. A stop here comes after every change was decided.
+* The reader's smaller share for optional lookups applies from here, and only when one is due, so a
+* review with nothing left to read isn't reported as stopped.
 */
 async function optionalPass(input, research, due, reader) {
+	if (due.some((stages) => stages.length)) reader.beginOptional?.();
 	const parts = [...research.parts.entries()];
 	const isAction = ([, part]) => part.changes[0].ecosystem === "actions";
 	for (const [index, part] of parts.filter(isAction)) await runOptional(input, research, part, due[index], reader);
@@ -26470,6 +26526,22 @@ function matchingChanges(input, change, side, target, manifest) {
 		return c.ecosystem === change.ecosystem && s && ("name" in s ? s.name : s.action) === target.name && ("version" in s ? s.version : "ref" in s ? s.ref : "") === target.version && comparisonManifest(c, side, manifest);
 	});
 }
+/** The advisories a comparison row lists for a target, with why the rest of it couldn't be read. */
+function rowAdvisories(row, target) {
+	const records = [];
+	try {
+		appendComparisonRecords(row, target, records);
+		return {
+			records,
+			unread: []
+		};
+	} catch (error) {
+		return {
+			records,
+			unread: [error instanceof AdvisoryFailure ? error.reason : "malformed"]
+		};
+	}
+}
 function appendComparisonRecords(row, target, records) {
 	if (row.package_url !== void 0) {
 		advisoryCheck(advisoryText(row.package_url), "conflict");
@@ -26481,22 +26553,28 @@ function appendComparisonRecords(row, target, records) {
 }
 function comparisonRecords(input, change, side, target) {
 	const records = [], reasons = [];
+	const ids = /* @__PURE__ */ new Set();
+	let readable = true;
 	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
 	for (const row of rows) {
 		if (!rowApplies(row, change, side, target)) continue;
+		const found = rowAdvisories(row, target);
+		for (const { id } of found.records) ids.add(id);
+		if (found.unread.length) readable = false;
 		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
 			reasons.push("conflict");
 			continue;
 		}
-		try {
-			appendComparisonRecords(row, target, records);
-		} catch (error) {
-			reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
-		}
+		records.push(...found.records);
+		reasons.push(...found.unread);
 	}
 	return {
 		records,
-		reasons
+		reasons,
+		compared: {
+			ids,
+			readable
+		}
 	};
 }
 function withComparison(input, change, side, target, lookup) {
@@ -26510,16 +26588,24 @@ function withComparison(input, change, side, target, lookup) {
 		...reconciled.reasons
 	])];
 	return {
-		...lookup,
-		records,
-		reasons,
-		complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
-		status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		lookup: {
+			...lookup,
+			records,
+			reasons,
+			complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
+			status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		},
+		compared: compared.compared
 	};
 }
 async function collectSide(input, change, side, output, reader, cache) {
 	const target = resolveAdvisoryTarget(input, change, side);
+	let own = null;
 	let lookup = null;
+	let compared = {
+		ids: /* @__PURE__ */ new Set(),
+		readable: true
+	};
 	if (target) {
 		const key = JSON.stringify(target);
 		let checked = cache.get(key);
@@ -26527,7 +26613,8 @@ async function collectSide(input, change, side, output, reader, cache) {
 			checked = await reader.read(target);
 			cache.set(key, checked);
 		}
-		lookup = withComparison(input, change, side, target, checked);
+		own = checked;
+		({lookup, compared} = withComparison(input, change, side, target, checked));
 	}
 	const missing = unresolvedReasons(input, change, side);
 	const evidence = source$1(change, side, lookup, void 0, missing);
@@ -26551,7 +26638,9 @@ async function collectSide(input, change, side, output, reader, cache) {
 	}
 	return {
 		target,
+		own,
 		lookup,
+		compared,
 		records
 	};
 }
@@ -40938,8 +41027,15 @@ function replaceEvidence(progress, evidence) {
 	progress.findings = evidence.findings;
 }
 async function enrichUpstreamStage(input, dependencies, readers, progress, fail, shares, pypiReader) {
-	const limitsForStage = limits(shares.upstream, input);
-	const opened = createUpstreamReader(limitsForStage, dependencies);
+	const { ceiling } = (input.shareParameters ?? researchShareParameters()).upstream.requests;
+	const limitsForStage = limits({
+		...shares.upstream,
+		maxRequests: ceiling
+	}, input);
+	const opened = createUpstreamReader(limitsForStage, {
+		...dependencies,
+		optionalRequests: shares.upstream.maxRequests
+	});
 	if (opened.kind !== "ready") return fail("upstream", "malformed");
 	readers.push(opened.reader);
 	const upstream = await enrichUpstream({

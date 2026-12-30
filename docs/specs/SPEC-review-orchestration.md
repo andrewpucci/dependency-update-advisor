@@ -217,7 +217,11 @@ receives `process.env` or a general fetch function.
    gets a few requests per scaled reader, so a runaway reader stops sooner;
    a large group gets more, up to the ceiling, and past it ends incomplete
    with a `budget` reason. The `limit:evidence.envelope.totalTimeoutMs`
-   deadline, not the request count, bounds a very large group. The npm
+   deadline, not the request count, bounds a very large group. The upstream
+   reader's share holds only its optional lookups: required ones can use its
+   ceiling whatever the size of the change ([Required Lookup Requests
+   Amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment),
+   2026-12-30). The npm
    registry reads go to `registry.npmjs.org` and never count against the
    research GitHub quota.
 
