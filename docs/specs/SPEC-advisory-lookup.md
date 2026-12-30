@@ -1188,14 +1188,14 @@ advisory, but not when the current version already has it.
 1. **The text follows what each version's lookup shows.** The first row that
    fits applies:
 
-   | Case                                                                                                                  | Rationale                                                                 | Remediation                                                                                                                      |
-   | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-   | The advisory is withdrawn on the proposed version                                                                     | As today                                                                  | As today                                                                                                                         |
-   | A complete check of the proposed version excludes an active advisory found on the current one: the update resolves it | As today                                                                  | No further change is needed for `name`; the proposed version is outside the affected range.                                      |
-   | The change has no current version: the package is added                                                               | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range.                                                                              |
-   | A complete check of the current version excludes it: the update introduces it                                         | As today                                                                  | As today: use a version outside the range, or keep the current version                                                           |
-   | It is found, active, on the current version (decision 2)                                                              | The current version has this advisory too, so this update doesn't fix it. | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
-   | Anything else: the current version's check doesn't settle it                                                          | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
+   | Case                                                                                                                                       | Rationale                                                                 | Remediation                                                                                                                      |
+   | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+   | The advisory is withdrawn on the proposed version                                                                                          | As today                                                                  | As today                                                                                                                         |
+   | A complete check of the proposed version excludes an active advisory found on the current one: the update resolves it                      | As today                                                                  | This advisory needs no further change: the proposed version of `name` is outside its affected range.                             |
+   | The change has no current version: the package is added                                                                                    | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range.                                                                              |
+   | A complete check of the current version excludes it, and nothing else on that side lists it, active or withdrawn: the update introduces it | As today                                                                  | As today: use a version outside the range, or keep the current version                                                           |
+   | It is found, active, on the current version (decision 2)                                                                                   | The current version has this advisory too, so this update doesn't fix it. | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
+   | Anything else: the current version's check doesn't settle it                                                                               | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
 
    The affected range stays in the remediation wherever it is there today. Each
    remediation is one list entry, because the comment's next action shows only the
@@ -1235,8 +1235,11 @@ base evidence.
   rationale and remediation. Every row but the withdrawn and "introduces" ones
   fails on the code before this change.
 - An advisory found by an incomplete current-version check says that the current
-  version has it. One that conflicts with a complete lookup, or that is
-  withdrawn on the current side, doesn't.
+  version has it. One that only a PR comparison lists against a complete lookup,
+  or that is withdrawn only on the current side, gets the last row's exact text.
+- A package with one resolved advisory and another still active on the proposed
+  version: the resolved finding speaks only of its own advisory. Text that says
+  the package needs no further change fails.
 - Two copies of one package in a lockfile, with both versions affected, still
   say that the current version has it. Treating any conflict on that side as
   disproof fails.
