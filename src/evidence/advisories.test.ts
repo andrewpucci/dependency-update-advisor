@@ -1172,7 +1172,7 @@ describe('what a vulnerability finding says about the current version', () => {
           records: records.map(({ id, withdrawn = false, severity = 'high' }) => ({
             id,
             url: `https://github.com/advisories/${id}`,
-            summary: 'Synthetic vulnerability',
+            title: 'Synthetic vulnerability',
             severity,
             range: '>=1.1.0',
             withdrawn,
@@ -1238,7 +1238,9 @@ describe('what a vulnerability finding says about the current version', () => {
       { reader },
     );
     if (output.kind !== 'enriched') throw new Error(`enrichment: ${JSON.stringify(output)}`);
-    return output.findings.filter((finding) => finding.memberId === anchor.id);
+    return output.findings.flatMap((finding) =>
+      finding.kind === 'vulnerability' && finding.memberId === anchor.id ? [finding] : [],
+    );
   }
 
   test.each([

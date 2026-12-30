@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { researchShareUnits, researchShares } from '../../src/budget.js';
+import { researchShareParameters, researchShareUnits, researchShares } from '../../src/budget.js';
 import { createResearchCache } from '../../src/evidence/research-cache.js';
 import { createUpstreamReader, type UpstreamLimits } from '../../src/evidence/upstream-read.js';
 import { enrichUpstream, type UpstreamEnrichment } from '../../src/evidence/upstream.js';
@@ -35,6 +35,8 @@ export type PassMember = {
 };
 export type PassOptions = {
   limits?: Partial<UpstreamLimits>;
+  /** The share optional lookups are held to; a review's own unless this or a request limit is given. */
+  optionalRequests?: number;
   packetBytes?: number;
   /** Whether the run's cache answers repeated reads, as in a review; true unless given. */
   cached?: boolean;
@@ -274,10 +276,12 @@ export async function passInput(members: readonly PassMember[]) {
   };
 }
 
-/** Researches the members in order, with the request share a review of them gets unless limited. */
+/** Researches the members in order, with the request limits a review of them gets unless given. */
 export async function reviewPasses(members: readonly PassMember[], options: PassOptions = {}) {
   const input = await passInput(members);
-  const { maxRequests } = researchShares(researchShareUnits(input.changes)).upstream;
+  const share = researchShares(researchShareUnits(input.changes)).upstream.maxRequests;
+  const maxRequests = researchShareParameters().upstream.requests.ceiling;
+  const optionalRequests = options.optionalRequests ?? (options.limits?.maxRequests ? null : share);
   const limits: UpstreamLimits = {
     maxRequests,
     maxPages: options.limits?.maxRequests ?? maxRequests,
@@ -299,6 +303,7 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
   const opened = createUpstreamReader(limits, {
     now: options.now ?? (() => 0),
+    ...(optionalRequests === null ? {} : { optionalRequests }),
     ...(options.cached === false ? {} : { cache }),
     ...(options.batched ? { githubToken: true, existence: new Map() } : {}),
     fetch: async (value, init) => {

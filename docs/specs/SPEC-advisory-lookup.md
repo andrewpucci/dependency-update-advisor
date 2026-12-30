@@ -1166,7 +1166,7 @@ the bullets below means that room.
 
 ## Shared Advisory Wording Amendment
 
-**Status: draft, awaiting the maintainer's approval.** Effort tier: M: it
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: M: it
 changes fixed text on a finding, and no verdict, status, or packet field.
 
 ### Shared advisory: problem

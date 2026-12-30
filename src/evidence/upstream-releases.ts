@@ -84,7 +84,7 @@ export async function forEachLadderPage(
   let position: LadderPosition = { perPage: sizes[0], offset: 0 };
   let requests = 0;
   for (;;) {
-    requireUpstream(++requests <= reader.limits.maxPages, 'budget');
+    requireUpstream(++requests <= (reader.pageLimit?.() ?? reader.limits.maxPages), 'budget');
     const { perPage, offset } = position;
     const lookup = await reader.read(target(offset / perPage + 1, perPage));
     if (lookup.status !== 'available') {

@@ -1133,13 +1133,35 @@ async function stopAfterPrefetch(
 ) {
   research.output.stopped = reason;
   return finishStopped(input, research, members, reader, 0, reason, (part, sides) => {
-    const point = checkpoint(part);
-    try {
-      attachMetadata(input, research, part, sides);
-    } catch (error) {
-      rollback(point, upstreamFailureReason(error));
-    }
+    keepMetadata(input, research, part, sides);
   });
+}
+/** Saves what was read ahead for a member, or nothing of it when that fails or doesn't fit. */
+function keepMetadata(
+  input: UpstreamInput,
+  research: Research,
+  part: Part,
+  sides: MemberLookups,
+): boolean {
+  const point = checkpoint(part);
+  try {
+    attachMetadata(input, research, part, sides);
+    return true;
+  } catch (error) {
+    rollback(point, upstreamFailureReason(error));
+    return false;
+  }
+}
+/**
+ * Saves the metadata read ahead for a member the required pass didn't reach. No lookup was tried for
+ * it, so its evidence keeps the reasons it had, without metadata's own `unsupported`, and the stop's
+ * reason is the only one added.
+ */
+function keepUnreached(input: UpstreamInput, research: Research, part: Part, sides: MemberLookups) {
+  const before = priorReasons(part.changes[0].evidence.upstream);
+  if (!keepMetadata(input, research, part, sides)) return;
+  const { upstream } = part.changes[0].evidence;
+  if (upstream.status !== 'available') upstream.reasons = before;
 }
 /** Whether a package's metadata was read and alone decides it: a removal, or no repository to read. */
 function decidedByMetadata(change: PacketChange, sides: MemberLookups | undefined): boolean {
@@ -1312,7 +1334,17 @@ async function requiredPass(
     const stopped = reader.stopped?.() ?? null;
     if (stopped) {
       output.stopped = stopped;
-      due.push(...(await finishStopped(input, research, members, reader, index + 1, stopped)));
+      due.push(
+        ...(await finishStopped(
+          input,
+          research,
+          members,
+          reader,
+          index + 1,
+          stopped,
+          (rest, sides) => keepUnreached(input, research, rest, sides),
+        )),
+      );
       const changes = parts.map((p) => p.changes[0]);
       if (everyChangeDecided(changes, index)) output.everyChangeDecided = true;
       break;
@@ -1400,6 +1432,8 @@ async function runOptional(
  * keeps what decides it. Actions come first: an old version costs few requests and can decide a
  * policy rule. Then come packages' notes at other tags, for every package before any package's
  * partial context, which can use up the requests. A stop here comes after every change was decided.
+ * The reader's smaller share for optional lookups applies from here, and only when one is due, so a
+ * review with nothing left to read isn't reported as stopped.
  */
 async function optionalPass(
   input: UpstreamInput,
@@ -1407,6 +1441,7 @@ async function optionalPass(
   due: readonly OptionalStage[][],
   reader: UpstreamReader,
 ) {
+  if (due.some((stages) => stages.length)) reader.beginOptional?.();
   const parts = [...research.parts.entries()];
   const isAction = ([, part]: (typeof parts)[number]) => part.changes[0].ecosystem === 'actions';
   for (const [index, part] of parts.filter(isAction))

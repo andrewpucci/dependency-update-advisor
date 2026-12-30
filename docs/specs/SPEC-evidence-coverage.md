@@ -1023,6 +1023,9 @@ but the four cost-sized advisory and malware rates below cite this corpus:
   for each fitted reader (4 to 15 when the member is direct), so a runaway
   reader stops sooner. R1's PR #276 (105 npm members, 2 direct) gets the
   upstream, advisory, malware, and publish-time ceilings.
+  _(For the upstream reader, superseded by the
+  [Required Lookup Requests Amendment](#required-lookup-requests-amendment):
+  its share now holds only optional lookups.)_
 - `limit:research.githubQuota.researchCeiling` stays the sum of the
   research request ceilings, so it is unchanged. An R1-sized change can
   spend the upstream, advisory, and malware ceilings, which together stay
@@ -1249,7 +1252,7 @@ draft, are settled by U4 and U5 (maintainer, 2026-11-27).
 
 ## Required Lookup Requests Amendment
 
-**Status: draft, awaiting the maintainer's approval.** Effort tier: L, because
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: L, because
 it changes how an allowance applies and amends approved text. A fresh-context
 review found six blocking problems in the first version of this draft and of the
 [Shared Advisory Wording

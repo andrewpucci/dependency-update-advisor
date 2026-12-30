@@ -706,12 +706,13 @@ test('a share that runs out during GitHub research keeps completed members and t
   expect(identities(result, member.id)).toEqual(identities(normal, member.id));
   const later = result.changes.slice(stopAt + 1);
   expect(later.length).toBeGreaterThan(0);
-  for (const change of later)
-    expect(change.evidence.upstream).toEqual({
-      status: 'unavailable',
-      reasons: ['budget'],
-      sourceIds: [],
-    });
+  // Those the stop kept from being researched keep what was read for them too, still undecided.
+  for (const change of later) {
+    const { sourceIds } = normal.changes.find((c) => c.id === change.id)!.evidence.upstream;
+    expect(change.evidence.upstream).toEqual({ status: 'partial', reasons: ['budget'], sourceIds });
+    expect(identities(result, change.id).length).toBeGreaterThan(0);
+    expect(identities(result, change.id)).toEqual(identities(normal, change.id));
+  }
 });
 
 test('upstream bounds keep exactly research.maxAttempts attempts and refuse one more', async () => {

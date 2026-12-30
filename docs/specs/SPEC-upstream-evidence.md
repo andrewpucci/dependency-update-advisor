@@ -1926,6 +1926,9 @@ although GitHub would have answered. Rerunning doesn't help.
    - A stage that had begun records what it does today. The changelog of a
      change whose in-range stage stopped hadn't begun.
    - Changes the required pass never reached have no attempts, as today.
+     _(Superseded by the [Required Lookup Requests
+     Amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment):
+     they keep their `metadata` attempts.)_
    - A stage that wasn't needed, that a one-sided change can't have, or that
      missing registry metadata rules out keeps today's record, made in the
      required pass. The record of the metadata fallback is written only after
