@@ -1019,6 +1019,130 @@ not enough, and the next step needs its own decision.
    continued. Recommendation: decide after the live check, as a separate
    change, because it also changes M1's result type and the log line.
 
+## Uncitable Sources Amendment
+
+**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
+the approved M1 request.
+
+### Uncitable problem and evidence
+
+A failed lookup leaves a source with the status `unavailable`. The request
+lists that source under the member's evidence key, like any other. The prompt
+says to use the evidence key "whose sourceIds list the source". The validator
+then rejects the citation, because an unavailable source supports no claim. So
+a model that follows the prompt can lose its whole batch, and nothing in the
+prompt warns it.
+
+- **Live.** On 2026-12-29 the first live check of the [citation repair
+  amendment](#citation-repair-amendment), a no-write run at `214e942d` on one
+  consumer PR with 164 changes, assessed 157 of 165 units. One batch of 8 was
+  rejected twice: first as `policy`, because follow-ups did not match the
+  verdict, and then as `reference`, for 6 citations of unavailable sources. The
+  diagnostic found no other failure in the second reply, and no reply in the
+  run needed a repair.
+- **Offline.** In 20 variants of the analysis fixtures, all 718 listings of an
+  available source under an evidence key can be cited on some side, and none of
+  the 198 listings of an unavailable source can.
+
+Not known: how often this caused earlier rejections, whose rule was not
+recorded.
+
+### Uncitable decisions
+
+1. **The request leaves out unavailable sources.** A source with the status
+   `unavailable` is not in `sources` and gets no alias. No `sourceIds` list
+   names it: not a member's evidence, a unit's evidence, a policy rule, gap or
+   unchecked signal, or an ecosystem's coverage.
+2. **The gap stays visible.** Every evidence and coverage entry keeps its
+   `status` and `reasons`, also when its `sourceIds` list becomes empty.
+   Ceilings, rules, gaps and holds are unchanged.
+3. **Only an unavailable source is left out.** Partial sources stay. An ID that
+   is not in the packet still fails projection.
+4. **Validation is unchanged.** The check that a source is not unavailable
+   stays as defense in depth. A model that names a source it was not shown is
+   rejected as an unknown alias.
+5. **The prompt and configured limits are unchanged.** Requests get smaller, so
+   a batch may hold more, up to its existing limits. Aliases, request bytes and
+   batch identities change for any batch that had such a source.
+
+**What the model no longer sees:** the kind and the separate reasons of each
+failed lookup. An unavailable source has no URL, title, text, version or side.
+In every fixture the evidence entry already has all the reasons of its
+unavailable sources.
+
+**Remaining risk.** The model may cite an available source that does not fit a
+claim about missing evidence. That is possible today too, and validation still
+checks every citation.
+
+### Uncitable options compared
+
+| Option                                      | Removes the trap       | Cost or risk                                                       |
+| ------------------------------------------- | ---------------------- | ------------------------------------------------------------------ |
+| **Leave out unavailable sources**           | Yes, for every listing | Changes the request; smaller requests                              |
+| Add a prompt rule against citing them       | Perhaps                | Relies on the model obeying; a larger prompt lowers derived limits |
+| Leave them in `sources`, out of `sourceIds` | Mostly                 | The model still sees an alias it can never use                     |
+| Accept the citation                         | Yes                    | A failed lookup would support a claim                              |
+| Drop the bad citation, keep the claim       | Yes                    | A claim could lose its only evidence without anyone noticing       |
+
+### Uncitable supersession
+
+When implemented, this amendment changes:
+
+- **[Single-Batch Input and Projection](#single-batch-input-and-projection)**
+  items 3 and 5: relevant sources, and the retained source status and reasons,
+  mean sources that are not unavailable.
+- **`src/analysis/projection.ts`** and the built action.
+- **Tests that state the old request:**
+  - `src/analysis/contract.test.ts`: the pinned identities and request sizes of
+    batches that had an unavailable source.
+  - `src/analysis/reference-category.test.ts`: the pinned `outOfScope` count
+    falls, because it counted unavailable sources. The other counts do not
+    change.
+  - `src/citation-repair.test.ts`: the unavailable-source case has no alias to
+    cite. It moves to a check of the validator with a source made unavailable
+    after projection.
+- **The [spec index](README.md)** entry for this spec.
+
+### Uncitable checks
+
+Write each check first and show it failing on the prior code.
+
+- **No dead ends.** For every fixture mode, plus added, removed and declared
+  packages and failed lookups: every source listed under a member's evidence
+  key is accepted by the validator under that key, on some side. The set must
+  include members with unavailable sources in the packet.
+- **Nothing dangles.** Every ID in every `sourceIds` list of the request names
+  a source in `sources`, and no source there is unavailable.
+- **Gaps survive.** For every member, unit link, policy gap, unchecked signal
+  and ecosystem, the `status` and `reasons` in the request equal those in the
+  packet. This includes an entry whose sources are all unavailable, and one
+  that keeps some.
+- **Reasons survive.** The reasons of every left-out source are in the entry
+  that listed it.
+- **Partial sources stay.** A partial source is still listed and can be cited.
+- **Validator.** A citation of an unavailable source is still rejected.
+- **Unknown IDs.** A `sourceIds` entry with no source in the packet still fails
+  projection.
+
+Named mutations that must each fail a check: leave out partial sources; leave
+the ID in one kind of list; drop an entry whose list is empty; turn an entry
+with an empty list into `available`; ignore an ID that is not in the packet;
+remove the validator's check.
+
+**Live check.** It joins the citation repair's live check: before a consumer
+re-pins, two no-write runs on the PR above, with both amendments, must each
+assess every unit. Record, for each run, every rejected reply by rule, and
+whether follow-ups were missing or came with a `merge` verdict. The `policy`
+rejection above is not addressed here. If it stops a run, it needs its own
+decision.
+
+### Uncitable boundaries
+
+- **Always:** keep the status and reasons of every gap in the request.
+- **Ask first:** leave out any other source; change the prompt; change a
+  verdict or follow-up rule.
+- **Never:** present missing evidence as complete.
+
 ## Outcomes, Budgets, and Diagnostics
 
 The single-batch result distinguishes validated success, length truncation,
