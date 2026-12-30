@@ -811,6 +811,199 @@ Write each check first and show it failing on the prior code.
   at most 5 (a quarter of 21) and fewer than 32 units are rejected as
   `reference`; a second replay is run only if the first misses.
 
+## Citation Repair Amendment
+
+**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
+approved validation rules. It loosens reference checks, which
+[Boundaries](#boundaries) here and in the [provider
+contract](SPEC-analysis-providers.md) list under Ask first, so approving this
+amendment is that approval. One fresh-context review covered the first draft
+and found five blocking problems. The fixes have not been independently
+reviewed.
+
+### Repair problem and evidence
+
+One bad citation rejects a whole batch, and M2 retries a rejected batch once. A
+small PR rarely meets this. A large PR needs many replies, and it fails if any
+batch is rejected twice.
+
+Observed on 2026-12-29, on one consumer PR with 164 changes, at `67819285`.
+Each run made 21 first-pass calls before any split:
+
+| Run            | First replies rejected | Result                                     |
+| -------------- | ---------------------- | ------------------------------------------ |
+| Live, first    | 1, as `reference`      | Its retry ran out of time; 8 units lost    |
+| Live, second   | 4, as `reference`      | 3 retries accepted, 1 rejected; 8 lost     |
+| Local no-write | 1, as `reference`      | Its retry was accepted; all units assessed |
+
+Only the local run used a diagnostic that names the broken rule. Two mistakes
+are known:
+
+- **Wrong `kind`.** In the local run, all 24 references in the rejected reply
+  had a `kind` that was neither `source` nor `context`. The diagnostic checks
+  nothing else in such a reference, so whether these would pass with the right
+  `kind` is not known.
+- **Wrong `side`.** In two earlier runs, on two other PRs, the only failures
+  were references that named the wrong `side` of an upstream source ([#413
+  record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786),
+  [retry amendment
+  status](SPEC-analysis-batches.md#rejected-reply-retry-amendment)).
+
+Not known: which rule the live rejections broke. These runs are too few to give
+a rejection rate. The local run also ended `incomplete-evidence` with every
+unit assessed. Its cause was not recorded, and this amendment does not address
+it.
+
+Both fields repeat what the rest of the reference already says. The two
+reference types have different fields, so the fields give the `kind`. A source
+often covers one side of a member, so the source and member give the `side`.
+
+### Repair decisions
+
+These rules apply to every reference list: assessment reasons, blocker evidence
+and follow-ups.
+
+1. **`kind` comes from the fields.** A reference with exactly the fields
+   `kind`, `sourceId`, `memberId`, `side` and `category` is a source reference.
+   One with exactly `kind`, `contextId` and `memberId` is a context reference.
+   The value of `kind` must be a string and is otherwise ignored. A missing or
+   non-string `kind`, or any other set of fields, is rejected as `schema`.
+2. **A swapped `side` is corrected only when the other side is right.** `side`
+   must be `base` or `head`; any other value is rejected as `reference`, as
+   today. If the reference passes every check with the side it names, it is
+   unchanged. If it fails, and the same reference with the other side passes
+   every check, it gets the other side. Otherwise the reply is rejected.
+3. **A corrected side is visible.** The validated reference records that its
+   side was corrected. Wherever the comment shows that citation, it adds "(old
+   version)" for `base` or "(new version)" for `head` after the link. Without
+   this, a reader could not tell: reasons and blocker evidence show only a
+   source's title, and many sources have the same title for both versions. A
+   source already shown this way is not listed again without the note.
+4. **Equal references are merged.** After repair, the first of any equal
+   references in a list is kept, with the note if any of them was corrected.
+   This also accepts a repeat that no repair caused, which is rejected today.
+   The limit on the list's length applies to the list as received.
+5. **Nothing else is repaired.** The source, member, context fact and category
+   must still pass every check as the model gave them. A repair never picks
+   another source, member, fact or category, and never changes a verdict,
+   finding, hold or text. One reference that cannot be repaired still rejects
+   the whole batch.
+6. **Capability advice is not repaired.** Its source is always checked as
+   `head`, so notes for the old version still cannot support a new capability.
+7. **The prompt, retry rule and limits are unchanged.** A reply is retried only
+   if it is still rejected after repair.
+
+**Accepted risk.** A swapped side can mean that the model described one version
+and picked evidence for the other. Today that rejects the batch. After this
+change the claim is shown, and the note tells the reader which version the
+evidence covers. The claim cannot hide a finding or relax the policy, because
+both come from the evidence and not from the model. A finding-backed blocker
+must still cite its finding's own source.
+
+### Repair options compared
+
+| Option                                            | Fixes the known mistakes | Cost or risk                                                                      |
+| ------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| **Repair `kind` and `side`, with a visible note** | Both                     | Accepts some replies that are rejected today; a small renderer change             |
+| Repair `kind` only                                | One                      | No reader-facing risk; swapped sides still cost a retry, or the review            |
+| Prompt change                                     | Perhaps                  | Changes the request size and derived limits; the prompt already states both rules |
+| Retry with the error named                        | Perhaps                  | A second prompt, and another paid call for each rejection                         |
+| More retries                                      | Perhaps                  | More calls and time; the same request can fail the same way                       |
+| Drop a bad citation, keep the claim               | Both                     | A claim could lose its only evidence without anyone noticing                      |
+| Keep valid rows, reject the rest                  | No                       | The review still fails, because some units stay unassessed                        |
+
+### Repair supersession
+
+When implemented, this amendment changes:
+
+- **This spec:**
+  - the intro of [Provider-Neutral Assessment
+    Contract](#provider-neutral-assessment-contract), which rejects unsupported
+    enum values: a reference's `kind` is the exception;
+  - [Identity, references, and policy](#identity-references-and-policy) item 2:
+    the side and the reference type are resolved by the rules above;
+  - the [closed wire fields](#exported-operations-and-closed-wire-fields):
+    `kind` is derived from the fields;
+  - the test table row that says invalid references are never "silently
+    repaired success": these repairs are the exception; and
+  - the [reference category revision](#reference-category-revision-413):
+    decision 2 and "Never: accept a citation the validator rejects today"
+    describe that revision only, and get a pointer here.
+- **[Retry amendment](SPEC-analysis-batches.md#retry-success-criteria)**
+  criterion 1: its rejected reply has a citation on the wrong side. It becomes
+  a citation with a wrong category.
+- **[Comment experience](SPEC-comment-experience.md)**, link and finding
+  compaction revision, item 2: citations gain the note in decision 3.
+- **The [spec index](README.md)** entry for this spec.
+- **Code:** `src/analysis/validation.ts`, `src/reporting.ts` and the built
+  action.
+- **Tests that state the old rule:**
+  - `src/analysis/contract.test.ts`: the attribution test's `side: 'base'` case
+    is now accepted as `head`. Its other four cases still fail.
+  - `src/analysis/reference-category.test.ts`: the rule is compared on the side
+    the validator resolves, and its pinned counts change.
+  - `src/assessment.test.ts`: the `citing` helper uses a wrong side to get a
+    reply rejected. It uses a wrong category instead.
+
+### Repair checks
+
+Write each check first and show it failing on the prior code.
+
+- **Kind.** Every source and context reference in the analysis fixtures is
+  accepted with an invented `kind`, and with the other type's `kind`. Its
+  result equals the result with the right `kind`. A missing or non-string
+  `kind`, a missing field and an extra field each fail as `schema`.
+- **Side.** For every member and source in the fixtures, and for both sides,
+  the result matches an independent rule written in the test: the named side if
+  it passes, else the other side if that passes, else rejection. Add fixtures
+  where none exist: an added package, a removed package, and a source that
+  covers both sides. An invented side still fails.
+- **Every list.** A repaired `kind` and a repaired `side` are each accepted in
+  a reason, in blocker evidence and in a follow-up.
+- **Note.** A corrected citation shows the right note in each of those three
+  places, for a source whose two versions have the same title. An uncorrected
+  citation has no note, and its line is unchanged from today.
+- **Repeats.** Equal references, with and without a repair, give one reference,
+  and the note survives in either order. A list over the limit fails even if
+  merging would shorten it.
+- **Limits of the repair.** An unknown source, a source of another member, an
+  unavailable source, a wrong category and a wrong context fact each still
+  fail, with a right or a wrong `kind` and `side`.
+- **Capability.** Add a fixture whose anchor lists a source covering only
+  `base` under its `upstream` evidence. A capability that cites it fails, with
+  everything else valid.
+- **Whole batch.** A reply with one repairable and one unrepairable reference
+  is rejected, and M2 retries it once.
+
+Named mutations that must each fail a check: skip the category check on a
+repaired reference; swap a side that already passes; repair a capability's
+side; repair only reasons; omit the note; drop the note when merging; ignore an
+extra field when deriving `kind`.
+
+**Live check.** No offline test shows how often the model makes these mistakes.
+Before a consumer re-pins, two no-write runs review the PR above with the
+diagnostic. They pass when both runs assess every unit. Record, for each run,
+the repairs by field, every rejected reply by rule, and the reason if a run
+ends `incomplete-evidence`. If a run fails on another rule, this amendment was
+not enough, and the next step needs its own decision.
+
+### Repair boundaries
+
+- **Always:** run every existing check on the repaired reference; reject what
+  these rules do not allow.
+- **Ask first:** repair any other field; drop a citation; accept part of a
+  reply; change the prompt or the retry rule.
+- **Never:** repair a citation without the note when its side changed; record
+  model text, aliases, URLs or payloads from a run.
+
+### Repair open questions
+
+1. **Should the log name the broken rule?** On 2026-12-26 the maintainer chose
+   the category only, and to add the rule [if `reference` rejections
+   continue](SPEC-analysis-batches.md#retry-resolved-questions). They have
+   continued. Recommendation: decide after the live check, as a separate
+   change, because it also changes M1's result type and the log line.
+
 ## Outcomes, Budgets, and Diagnostics
 
 The single-batch result distinguishes validated success, length truncation,
