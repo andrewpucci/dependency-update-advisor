@@ -29207,8 +29207,8 @@ function makeAliases(input) {
 	const memberIds = selected.flatMap((unit) => unit.memberIds);
 	const coverageSources = Object.values(packet.coverage).flatMap((entry) => entry.sourceIds);
 	const listed = /* @__PURE__ */ new Set([...coverageSources, ...packet.changes.filter((change) => memberIds.includes(change.id)).flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds))]);
-	const omitted = packet.sources.filter((source) => source.status === "unavailable" && listed.has(source.id)).map((source) => source.id);
-	const sources = packet.sources.filter((source) => !omitted.includes(source.id) && (source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id)));
+	const omitted = new Set(packet.sources.filter((source) => source.status === "unavailable" && listed.has(source.id)).map((source) => source.id));
+	const sources = packet.sources.filter((source) => !omitted.has(source.id) && (source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id)));
 	const findings = selected.flatMap((unit) => unit.findings);
 	const holds = policy.units.filter((unit) => selected.some((s) => s.id === unit.id)).flatMap((unit) => unit.rules.filter((trace) => trace.effectiveVerdict === "do_not_merge").map((trace) => ({
 		unitId: unit.id,
@@ -29259,7 +29259,7 @@ function wireSide(side, maps) {
 }
 function wireEvidence(entry, maps) {
 	const { disposition: _disposition, ...shown } = entry;
-	const sent = entry.sourceIds.filter((id) => !maps.omitted.includes(id));
+	const sent = entry.sourceIds.filter((id) => !maps.omitted.has(id));
 	return {
 		...shown,
 		sourceIds: ids(maps.sources, sent)
@@ -29477,6 +29477,7 @@ function projected(prepare) {
 	try {
 		const input = prepare();
 		const maps = makeAliases(input);
+		const { omitted: _omitted, ...sent } = maps;
 		const projection = wireProjection(input, maps);
 		const request = {
 			model: input.config.config.analysis.model,
@@ -29505,7 +29506,7 @@ function projected(prepare) {
 		})}`;
 		return freeze$3({
 			...batch,
-			...maps,
+			...sent,
 			batchId,
 			request,
 			requestBytes

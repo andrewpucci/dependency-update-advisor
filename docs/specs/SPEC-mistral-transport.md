@@ -930,7 +930,7 @@ must still cite its finding's own source.
 
 ### Repair supersession
 
-When implemented, this amendment changes:
+This amendment changes:
 
 - **This spec:**
   - the intro of [Provider-Neutral Assessment
@@ -1034,12 +1034,12 @@ Effort tier: L, because it changes the approved M1 request.
 
 ### Uncitable problem and evidence
 
-A failed lookup leaves a source with the status `unavailable`. The request
-lists that source under the member's evidence key, like any other. The prompt
-says to use the evidence key "whose sourceIds list the source". The validator
-then rejects the citation, because an unavailable source supports no claim. So
-a model that follows the prompt can lose its whole batch, and nothing in the
-prompt warns it.
+A failed lookup leaves a source with the status `unavailable`. Before this
+amendment, the request listed that source under the member's evidence key, like
+any other. The prompt says to use the evidence key "whose sourceIds list the
+source". The validator then rejected the citation, because an unavailable
+source supports no claim. So a model that followed the prompt could lose its
+whole batch, and nothing in the prompt warned it.
 
 - **Live.** On 2026-12-29 the first live check of the [citation repair
   amendment](#citation-repair-amendment), a no-write run at `214e942d` on one
@@ -1110,7 +1110,7 @@ still checks every citation.
 
 ### Uncitable supersession
 
-When implemented, this amendment changes:
+This amendment changes:
 
 - **[Single-Batch Input and Projection](#single-batch-input-and-projection)**
   items 3 and 5: relevant sources, and the retained source status and reasons,

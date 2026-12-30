@@ -331,6 +331,21 @@ test('a wrong source, member, category or fact is never repaired', async () => {
   expect(await resolve(batch, [swapped, wrong[2]])).toBe('reference');
 });
 
+test('a citation of a failed lookup that is still sent is never repaired', async () => {
+  const { batch } = await preparedAnalysis({ mode: 'optional-failed' });
+  const { sources, members } = preparedSnapshot(batch)!;
+  const failed = sources.filter(({ value }) => value.status === 'unavailable');
+  expect(failed.length).toBeGreaterThan(0);
+  for (const { alias: sourceId, value } of failed) {
+    const { alias: memberId } = members.find(({ id }) => value.memberIds.includes(id))!;
+    for (const side of ['base', 'head'])
+      for (const kind of ['source', 'invented'])
+        expect(
+          await resolve(batch, [{ kind, sourceId, memberId, side, category: value.kind }]),
+        ).toBe('reference');
+  }
+});
+
 test('a capability cannot rest on a source that covers only the old version', async () => {
   const { input, scenario } = await analysisScenario();
   const original = input.inventory.packet;

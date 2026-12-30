@@ -228,6 +228,8 @@ describe.each(VARIANTS)('the request for %j', (options) => {
           )
           .map(([category]) => ({ member: aliasOf(members, change.id), category })),
       );
+      if (source.memberIds.length > 0)
+        expect(alias !== undefined || listedBy.length > 0).toBe(true);
       if (alias !== undefined)
         expect(wire.sources.find(({ id }) => id === alias)).toMatchObject(facts(source));
       for (const { member, category } of listedBy) {
@@ -306,20 +308,63 @@ test('a listing by a member outside the batch does not hide a failed lookup', as
   expect(wireOf(batch).sources.find(({ id }) => id === alias)).toMatchObject({
     status: 'unavailable',
   });
-  const own = preparedSnapshot(prepared(scenario, packet, [unit.id]))!;
-  expect(aliasOf(own.sources, source.id)).toBeUndefined();
+  // In a batch with the member that lists it, that one listing is enough.
+  const both = scenario.input.unitIds.filter((id) => [unit.id, outside.id].includes(id));
+  for (const unitIds of [[unit.id], both]) {
+    const { sources } = preparedSnapshot(prepared(scenario, packet, unitIds))!;
+    expect(aliasOf(sources, source.id)).toBeUndefined();
+  }
+});
+
+test('a listing in evidence the request does not show does not hide a failed lookup', async () => {
+  const scenario = await analysisScenario({ inventory: { extras: true } });
+  const { packet: original } = scenario.input.inventory;
+  const removal = original.changes.find((change) => change.kind === 'removal')!;
+  const lookup: DeepWritable<Source> = {
+    id: 'removed-release',
+    kind: 'release',
+    ecosystems: [removal.ecosystem],
+    memberIds: [removal.id],
+    status: 'unavailable',
+    reasons: ['timeout'],
+    provenance: { kind: 'unavailable' },
+  };
+  const packet = edited(scenario, ({ changes, sources }) => {
+    sources.push(lookup);
+    changes.find(({ id }) => id === removal.id)!.evidence.upstream = {
+      status: 'partial',
+      reasons: ['unsupported'],
+      sourceIds: [lookup.id],
+      disposition: 'unneeded',
+    };
+  });
+  const batch = prepared(scenario, packet);
+  const alias = aliasOf(preparedSnapshot(batch)!.sources, lookup.id);
+  expect(wireOf(batch).sources.find(({ id }) => id === alias)).toMatchObject(facts(lookup));
 });
 
 test('a failed lookup that ecosystem coverage lists is left out, and the gap is kept', async () => {
   const scenario = await analysisScenario();
   const { packet: original } = scenario.input.inventory;
-  const lookup = original.sources.find(
-    (source) =>
-      source.ecosystems.includes('npm') &&
-      source.status === 'unavailable' &&
-      listing(original, source.id).length === 0,
-  )!;
-  const packet = edited(scenario, ({ coverage }) => {
+  // As collection.ts records configured roots that it could not read.
+  const { repository, baseSha, headSha } = original.binding;
+  const lookup: DeepWritable<Source> = {
+    id: 'npm-roots-gap',
+    kind: 'file-list',
+    ecosystems: ['npm'],
+    memberIds: [],
+    status: 'unavailable',
+    reasons: ['permission'],
+    provenance: {
+      kind: 'inventory',
+      repository: { ...repository },
+      baseSha,
+      headSha,
+      absentEcosystems: [],
+    },
+  };
+  const packet = edited(scenario, ({ coverage, sources }) => {
+    sources.push(lookup);
     coverage.npm = { status: 'partial', reasons: [...lookup.reasons], sourceIds: [lookup.id] };
   });
   const batch = prepared(scenario, packet);
@@ -364,7 +409,7 @@ async function citation(edit?: (source: DeepWritable<Source>, entry: Entry) => v
   const member = wireOf(batch)
     .units.flatMap((entry) => entry.members)
     .find(({ id }) => id === memberId)!;
-  return { alias, snapshot, document, listed: member.evidence[category].sourceIds };
+  return { alias, snapshot, document, change, listed: member.evidence[category].sourceIds };
 }
 
 test('a partial source is still listed and can be cited', async () => {
@@ -378,17 +423,34 @@ test('a partial source is still listed and can be cited', async () => {
 });
 
 test('the validator still rejects a source whose only fault is its status', async () => {
-  const { alias, snapshot, document } = await citation();
-  expect(parseAssessments(document, snapshot).kind).toBe('validated');
-  const sources = snapshot.sources.map((entry) =>
-    entry.alias === alias
-      ? { ...entry, value: { ...entry.value, status: 'unavailable' as const } }
-      : entry,
-  );
-  expect(parseAssessments(document, { ...snapshot, sources })).toMatchObject({
-    kind: 'failed',
-    category: 'reference',
+  const { alias, snapshot, document, change } = await citation();
+  // The source covers both versions, so neither side is wrong and no repair can hide the status.
+  const subjects = [change.from, change.to].map((record, i) => ({
+    memberId: change.id,
+    side: (['base', 'head'] as const)[i],
+    value: record && 'version' in record ? record.version : '',
+  }));
+  const withStatus = (status: 'available' | 'unavailable') => ({
+    ...snapshot,
+    sources: snapshot.sources.map((entry) =>
+      entry.alias === alias && entry.value.provenance.kind === 'upstream'
+        ? {
+            ...entry,
+            value: { ...entry.value, status, provenance: { ...entry.value.provenance, subjects } },
+          }
+        : entry,
+    ),
   });
+  const [reference] = document.assessments.flatMap((row) => row.reason.references) as object[];
+  for (const side of ['base', 'head'])
+    for (const kind of ['source', 'invented']) {
+      Object.assign(reference, { side, kind });
+      expect(parseAssessments(document, withStatus('available')).kind).toBe('validated');
+      expect(parseAssessments(document, withStatus('unavailable'))).toMatchObject({
+        kind: 'failed',
+        category: 'reference',
+      });
+    }
 });
 
 test('an evidence entry that names any other unsent source still fails projection', async () => {

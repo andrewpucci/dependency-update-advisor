@@ -251,12 +251,14 @@ function makeAliases(input: ReturnType<typeof preparedInput>) {
       .flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds)),
   ]);
   // The entry that lists a failed lookup reports it. Sent as a source, it would look citable.
-  const omitted = packet.sources
-    .filter((source) => source.status === 'unavailable' && listed.has(source.id))
-    .map((source) => source.id);
+  const omitted = new Set(
+    packet.sources
+      .filter((source) => source.status === 'unavailable' && listed.has(source.id))
+      .map((source) => source.id),
+  );
   const sources = packet.sources.filter(
     (source) =>
-      !omitted.includes(source.id) &&
+      !omitted.has(source.id) &&
       (source.memberIds.some((id) => memberIds.includes(id)) ||
         coverageSources.includes(source.id)),
   );
@@ -323,7 +325,7 @@ function wireEvidence<
   T extends Readonly<{ sourceIds: readonly string[]; disposition?: UpstreamDisposition }>,
 >(entry: T, maps: Aliases) {
   const { disposition: _disposition, ...shown } = entry;
-  const sent = entry.sourceIds.filter((id) => !maps.omitted.includes(id));
+  const sent = entry.sourceIds.filter((id) => !maps.omitted.has(id));
   return { ...shown, sourceIds: ids(maps.sources, sent) };
 }
 function wireChange(change: Packet['changes'][number], alias: string, maps: Aliases) {
@@ -594,6 +596,7 @@ function projected(
   try {
     const input = prepare();
     const maps = makeAliases(input);
+    const { omitted: _omitted, ...sent } = maps;
     const projection = wireProjection(input, maps);
     const request: AnalysisRequest = {
       model: input.config.config.analysis!.model,
@@ -617,7 +620,7 @@ function projected(
       selected: batch.selected,
       projection,
     })}`;
-    return freeze({ ...batch, ...maps, batchId, request, requestBytes });
+    return freeze({ ...batch, ...sent, batchId, request, requestBytes });
   } catch (error) {
     return analysisFailure(error);
   }
