@@ -2377,6 +2377,38 @@ async function renderResearched(
   });
 }
 
+test('an advisory on both versions still holds the update, and nowhere offers the current version', async () => {
+  const { fixture, packet } = await scenario({ vulnerableNpm: true });
+  const input = base(fixture, packet);
+  // The fixture answers orbit@2.0.0; the version it updates from gets the same answer.
+  const fetch: typeof input.fetch = (url, init) =>
+    input.fetch(
+      url.includes('/advisories?') && url.includes('ecosystem=npm')
+        ? url.replace(/orbit(%40|@)1\.0\.0/u, 'orbit$12.0.0')
+        : url,
+      init,
+    );
+  const result = await runResearch({ ...input, fetch });
+  if (result.kind !== 'ready') throw new Error('research');
+  const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+  const { parseReviewConfig } = await import('./config.js');
+  const policy = evaluateUnitPolicy(
+    formDecisionUnits(result.packet),
+    parseReviewConfig(
+      JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+    ),
+    evaluationTime,
+  );
+  expect(policy.units.map((unit) => unit.effectiveCeiling)).toContain('do_not_merge');
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // Once as the next action, and once under the reasons not to merge.
+  expect(body.split("Keeping the current version doesn't avoid this advisory.")).toHaveLength(3);
+  expect(body).toContain('The current version has this advisory too');
+  expect(body).not.toContain('or keep the current version');
+});
+
 test.each(['strip', 'revert'] as const)(
   'after revalidation must %s members over a packet limit, their attempts cite only kept sources and the brief renders',
   async (mode) => {

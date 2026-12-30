@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import * as limitsModule from '../limits.js';
 import {
   AdvisoryFailure,
@@ -1114,3 +1114,256 @@ test.each([0, -1, 1.5, '1', limit('packet.bytes') + 1])(
     }
   },
 );
+
+describe('what a vulnerability finding says about the current version', () => {
+  const KEEP = 'keep the current version';
+  const RANGE = ' (>=1.1.0)';
+  const AFFECTS = 'The cited reviewed advisory affects the exact proposed target.';
+  const UNSETTLED = {
+    rationale: AFFECTS,
+    remediation: [
+      `Use a version of fixture-anchor outside the affected range${RANGE}. This review couldn't tell whether the current version has this advisory too.`,
+    ],
+  };
+  const SHARED = {
+    rationale: "The current version has this advisory too, so this update doesn't fix it.",
+    remediation: [
+      `Use a version of fixture-anchor outside the affected range${RANGE}. Keeping the current version doesn't avoid this advisory.`,
+    ],
+  };
+  const RESOLVED = {
+    applicability: 'resolved_by_proposed',
+    rationale: 'The complete proposed-version check excludes this current-version advisory.',
+    remediation: [
+      `This advisory needs no further change: the proposed version of fixture-anchor is outside its affected range${RANGE}.`,
+    ],
+  };
+  type Row = { id: string; withdrawn?: boolean; severity?: 'high' | 'low' };
+  type Side = { records?: Row[]; complete?: boolean };
+  const other = 'GHSA-dddd-eeee-ffff';
+  const hit: Side = { records: [{ id: advisory.ghsa_id }] };
+
+  /** Runs the enrichment with exactly these lookups of `fixture-anchor` 1.0.0 and 1.1.0. */
+  async function findings(
+    sides: { base: Side; head: Side },
+    options: {
+      compared?: 'base' | 'both';
+      emptyRows?: boolean;
+      copies?: boolean;
+      noBaseProof?: boolean;
+    } = {},
+  ) {
+    const { input, f } = await fixture(true);
+    const anchor = input.changes[0];
+    if (!anchor.from || !anchor.to) throw new Error('update');
+    const reader: AdvisoryReader = {
+      close: () => {},
+      read: async (value) => {
+        const target = value as AdvisoryTarget;
+        const isAnchor = target.name === 'fixture-anchor';
+        const side = !isAnchor ? {} : target.version === '1.0.0' ? sides.base : sides.head;
+        const { records = [], complete = true } = side;
+        return {
+          target,
+          url: 'https://api.github.com/advisories',
+          status: complete ? 'available' : records.length ? 'partial' : 'unavailable',
+          complete,
+          reasons: complete ? [] : ['budget'],
+          records: records.map(({ id, withdrawn = false, severity = 'high' }) => ({
+            id,
+            url: `https://github.com/advisories/${id}`,
+            summary: 'Synthetic vulnerability',
+            severity,
+            range: '>=1.1.0',
+            withdrawn,
+          })),
+        };
+      },
+    };
+    const row = (change_type: 'added' | 'removed', version: string) => ({
+      manifest: 'package-lock.json',
+      ecosystem: 'npm',
+      name: 'fixture-anchor',
+      version,
+      change_type,
+      vulnerabilities: options.emptyRows
+        ? []
+        : [
+            {
+              severity: 'high',
+              advisory_ghsa_id: advisory.ghsa_id,
+              advisory_url: advisory.html_url,
+              advisory_summary: advisory.summary,
+            },
+          ],
+    });
+    const rows = [
+      row('removed', '1.0.0'),
+      ...(options.compared === 'both' ? [row('added', '1.1.0')] : []),
+    ];
+    const copy = structuredClone(anchor) as typeof anchor;
+    if (options.copies) {
+      copy.id += ':copy';
+      for (const side of [copy.from, copy.to]) (side as { lockPath: string }).lockPath += '/copy';
+    }
+    const output = await enrichAdvisories(
+      {
+        ...input,
+        changes: options.copies ? [...input.changes, copy] : input.changes,
+        sources: options.copies
+          ? input.sources.map((s) =>
+              s.memberIds.includes(anchor.id) ? { ...s, memberIds: [...s.memberIds, copy.id] } : s,
+            )
+          : input.sources,
+        publicIdentities: options.noBaseProof
+          ? input.publicIdentities.filter((p) => p.side === 'head')
+          : input.publicIdentities,
+        ...(options.compared
+          ? {
+              comparisons: [
+                {
+                  kind: 'available' as const,
+                  repository: f.binding.repository,
+                  headRepository: f.binding.headRepository,
+                  baseSha: f.binding.baseSha,
+                  headSha: f.binding.headSha,
+                  mergeBaseSha: f.binding.mergeBaseSha,
+                  reasons: [],
+                  records: rows,
+                },
+              ],
+            }
+          : {}),
+      },
+      { reader },
+    );
+    if (output.kind !== 'enriched') throw new Error(`enrichment: ${JSON.stringify(output)}`);
+    return output.findings.filter((finding) => finding.memberId === anchor.id);
+  }
+
+  test.each([
+    [
+      'withdrawn on the proposed version',
+      { base: hit, head: { records: [{ id: advisory.ghsa_id, withdrawn: true }] } },
+      {
+        applicability: 'withdrawn',
+        rationale: 'The cited advisory was withdrawn.',
+        remediation: ['No change is needed for fixture-anchor; the cited advisory was withdrawn.'],
+      },
+    ],
+    ['resolved by the update', { base: hit, head: {} }, RESOLVED],
+    [
+      'introduced by the update',
+      { base: {}, head: hit },
+      {
+        rationale:
+          'The update introduces this advisory: the complete current-version check excludes it.',
+        remediation: [
+          `Use a version of fixture-anchor outside the affected range${RANGE}, or ${KEEP}.`,
+        ],
+      },
+    ],
+    ['on both versions', { base: hit, head: hit }, SHARED],
+    [
+      'found by an incomplete check of the current version',
+      { base: { ...hit, complete: false }, head: hit },
+      SHARED,
+    ],
+    [
+      'not found by an incomplete check of the current version',
+      { base: { complete: false }, head: hit },
+      UNSETTLED,
+    ],
+    [
+      'withdrawn only on the current version',
+      { base: { records: [{ id: advisory.ghsa_id, withdrawn: true }] }, head: hit },
+      UNSETTLED,
+    ],
+  ] as [string, { base: Side; head: Side }, object][])('%s', async (_, sides, expected) => {
+    const found = await findings(sides);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(expected);
+  });
+
+  test('a resolved advisory speaks only of itself when another is still active', async () => {
+    // Mutation "no further change is needed for the package": it contradicts the other finding.
+    const found = await findings({
+      base: { records: [{ id: advisory.ghsa_id }, { id: other }] },
+      head: { records: [{ id: other }] },
+    });
+    expect(found).toHaveLength(2);
+    expect(found.find((f) => f.applicability === 'affects_proposed')).toMatchObject(SHARED);
+    expect(found.find((f) => f.applicability === 'resolved_by_proposed')).toMatchObject(RESOLVED);
+  });
+
+  test('a comparison match counts only while the current version has no complete check', async () => {
+    const incomplete = await findings(
+      { base: { complete: false }, head: hit },
+      { compared: 'base' },
+    );
+    expect(incomplete[0].remediation[0]).toContain("Keeping the current version doesn't avoid");
+    // A complete lookup that excludes it wins, and the disagreement settles nothing.
+    const excluded = await findings({ base: {}, head: hit }, { compared: 'base' });
+    expect(excluded).toHaveLength(1);
+    expect(excluded[0]).toMatchObject(UNSETTLED);
+  });
+
+  test('two copies of one package still say the current version has the advisory', async () => {
+    // The comparison can't say which copy its row is, so both sides are marked as conflicting.
+    // Mutation "any conflict on that side disproves it" gives the last row.
+    const found = await findings(
+      { base: hit, head: hit },
+      { compared: 'both', emptyRows: true, copies: true },
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(SHARED);
+  });
+
+  test('a comparison that disagrees on severity does not undo what the lookup found', async () => {
+    const found = await findings(
+      { base: { records: [{ id: advisory.ghsa_id, severity: 'low' }] }, head: hit },
+      { compared: 'base' },
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(SHARED);
+  });
+
+  test('an update whose current identity is missing is not treated as an addition', async () => {
+    const found = await findings({ base: hit, head: hit }, { noBaseProof: true });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(UNSETTLED);
+  });
+
+  test('an added package has no current version to mention', async () => {
+    const { input } = await fixture(true);
+    const added = input.changes.find((c) => !('basis' in c) && c.kind === 'addition');
+    if (!added?.to || !('name' in added.to)) throw new Error('addition');
+    const { name, version } = added.to as { name: string; version: string };
+    const opened = createAdvisoryReader(advisoryLimits, {
+      now: () => 0,
+      fetch: async (url) =>
+        Response.json(
+          affects(url, `${name}@${version}`)
+            ? [
+                {
+                  ...advisory,
+                  vulnerabilities: [
+                    { package: { ecosystem: 'npm', name }, vulnerable_version_range: '<9' },
+                  ],
+                },
+              ]
+            : [],
+        ),
+    });
+    if (opened.kind !== 'ready') throw new Error('reader');
+    const output = await enrichAdvisories(input, { reader: opened });
+    opened.close();
+    if (output.kind !== 'enriched') throw new Error('enrichment');
+    expect(output.findings).toHaveLength(1);
+    expect(output.findings[0]).toMatchObject({
+      memberId: added.id,
+      rationale: AFFECTS,
+      remediation: [`Use a version of ${name} outside the affected range (<9).`],
+    });
+  });
+});

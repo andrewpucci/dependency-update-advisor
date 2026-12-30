@@ -150,10 +150,23 @@ export function source(
     provenance: success ? provenance(change, side, lookup!, record) : { kind: 'unavailable' },
   };
 }
+/** What the two versions' lookups show about one active advisory, which decides its advice. */
+type Step = 'resolved' | CurrentVersion;
+type CurrentVersion = 'added' | 'introduced' | 'shared' | 'unsettled';
+const AFFECTS_TARGET = 'The cited reviewed advisory affects the exact proposed target.';
+const RATIONALE: Readonly<Record<Step, string>> = {
+  resolved: 'The complete proposed-version check excludes this current-version advisory.',
+  added: AFFECTS_TARGET,
+  introduced:
+    'The update introduces this advisory: the complete current-version check excludes it.',
+  shared: "The current version has this advisory too, so this update doesn't fix it.",
+  unsettled: AFFECTS_TARGET,
+};
 function finding(
   change: PacketChange,
   record: AdvisoryRecord,
   ref: string,
+  step: Step,
 ): Extract<Finding, { kind: 'vulnerability' }> {
   return {
     id: id([change.id, record.id, 'finding']),
@@ -163,10 +176,8 @@ function finding(
     ...(record.severity ? { severity: record.severity } : {}),
     ...(record.range ? { affectedRange: record.range } : {}),
     references: [ref],
-    rationale: record.withdrawn
-      ? 'The cited advisory was withdrawn.'
-      : 'The cited reviewed advisory affects the exact proposed target.',
-    remediation: remediation(change, record),
+    rationale: record.withdrawn ? 'The cited advisory was withdrawn.' : RATIONALE[step],
+    remediation: remediation(change, record, step),
     validation: [
       record.withdrawn
         ? 'Confirm the advisory is still withdrawn when the review is re-run.'
@@ -175,7 +186,7 @@ function finding(
   };
 }
 /** The steps are generic by design: they name the package and range, never a guessed fixed version. */
-function remediation(change: PacketChange, record: AdvisoryRecord): string[] {
+function remediation(change: PacketChange, record: AdvisoryRecord, step: Step): string[] {
   const instance = change.to ?? change.from;
   const name =
     instance && 'name' in instance
@@ -187,11 +198,19 @@ function remediation(change: PacketChange, record: AdvisoryRecord): string[] {
     return [`No change is needed for ${name}; the cited advisory was withdrawn.`];
   const range = record.range ? ` (${record.range})` : '';
   return [
-    `Use a version of ${name} outside the affected range${range}, or keep the current version.`,
+    {
+      resolved: `This advisory needs no further change: the proposed version of ${name} is outside its affected range${range}.`,
+      added: `Use a version of ${name} outside the affected range${range}.`,
+      introduced: `Use a version of ${name} outside the affected range${range}, or keep the current version.`,
+      shared: `Use a version of ${name} outside the affected range${range}. Keeping the current version doesn't avoid this advisory.`,
+      unsettled: `Use a version of ${name} outside the affected range${range}. This review couldn't tell whether the current version has this advisory too.`,
+    }[step],
   ];
 }
 export type SideResult = {
   target: AdvisoryTarget | null;
+  /** The target's own lookup, before the PR comparison was merged into `lookup`. */
+  own: AdvisoryLookup | null;
   lookup: AdvisoryLookup | null;
   records: Map<string, PacketSource>;
 };
@@ -203,6 +222,25 @@ function samePackage(base: SideResult | null, head: SideResult | null) {
     base.target.name === head.target.name
   );
 }
+/**
+ * What the current version's side shows about an advisory on the proposed one. Its own lookup
+ * outranks the PR comparison: a match there counts even when the side is incomplete or conflicts
+ * over something else, and a comparison match counts only while that lookup is incomplete.
+ */
+function currentVersion(
+  change: PacketChange,
+  id: string,
+  base: SideResult | null,
+  head: SideResult | null,
+): CurrentVersion {
+  if (!change.from) return 'added';
+  if (!samePackage(base, head) || !base?.own || !base.lookup) return 'unsettled';
+  const own = base.own.records.find((r) => r.id === id);
+  const merged = base.lookup.records.find((r) => r.id === id);
+  if (own) return own.withdrawn ? 'unsettled' : 'shared';
+  if (base.lookup.complete && !merged) return 'introduced';
+  return !base.own.complete && merged && !merged.withdrawn ? 'shared' : 'unsettled';
+}
 export function attachFindings(
   change: PacketChange,
   output: AdvisoryEnrichment,
@@ -210,21 +248,8 @@ export function attachFindings(
   head: SideResult | null,
 ) {
   for (const record of head?.lookup?.records ?? []) {
-    const claim = finding(change, record, head!.records.get(record.id)!.id);
-    if (
-      !record.withdrawn &&
-      samePackage(base, head) &&
-      base?.lookup?.complete &&
-      !base.lookup.records.some((r) => r.id === record.id)
-    ) {
-      addFinding(output, {
-        ...claim,
-        rationale:
-          'The update introduces this advisory: the complete current-version check excludes it.',
-      });
-      continue;
-    }
-    addFinding(output, claim);
+    const step = currentVersion(change, record.id, base, head);
+    addFinding(output, finding(change, record, head!.records.get(record.id)!.id, step));
   }
   if (!samePackage(base, head) || !head?.lookup?.complete) return;
   for (const record of base?.lookup?.records ?? []) {
@@ -239,10 +264,9 @@ export function attachFindings(
     }
     addSource(output, absent);
     addFinding(output, {
-      ...finding(change, record, base!.records.get(record.id)!.id),
+      ...finding(change, record, base!.records.get(record.id)!.id, 'resolved'),
       applicability: 'resolved_by_proposed',
       references: [base!.records.get(record.id)!.id, absent.id],
-      rationale: 'The complete proposed-version check excludes this current-version advisory.',
     });
   }
 }

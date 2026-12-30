@@ -312,6 +312,7 @@ async function collectSide(
   cache: Map<string, AdvisoryLookup>,
 ): Promise<SideResult> {
   const target = resolveAdvisoryTarget(input, change, side);
+  let own: AdvisoryLookup | null = null;
   let lookup: AdvisoryLookup | null = null;
   if (target) {
     const key = JSON.stringify(target);
@@ -320,6 +321,7 @@ async function collectSide(
       checked = await reader.read(target);
       cache.set(key, checked);
     }
+    own = checked;
     lookup = withComparison(input, change, side, target, checked);
   }
   const missing = unresolvedReasons(input, change, side);
@@ -343,7 +345,7 @@ async function collectSide(
     addSource(output, positive);
     records.set(record.id, positive);
   }
-  return { target, lookup, records };
+  return { target, own, lookup, records };
 }
 function instanceKey(instance: NonNullable<ReadonlyData<PacketChange>['from']>) {
   if ('action' in instance)
