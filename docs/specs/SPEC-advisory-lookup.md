@@ -1281,13 +1281,17 @@ comment also has to say it.
    | `malware`       | The removed version was reported as malware.   |
 
    It cites every active record the check found, and the lookup itself when that
-   was complete. A withdrawn record adds nothing. The note is part of its
-   check's required evidence, so a packet limit never drops it as an optional
-   signal, even for `malware`.
+   was complete. One finding holds at most `limit:packet.listEntries`
+   references, so a longer list is split over several findings with the same
+   text. The comment still writes one line. A withdrawn record adds nothing. The
+   note is part of its check's required evidence, so a packet limit never drops
+   it as an optional signal, even for `malware`.
 
 2. **The checked line follows.** The note counts as a finding for its check, so
    the package leaves "checked, none found" for that check and keeps it for the
    others. The note shows with the other finding lines, linked to its advisories.
+   Its line names a transitive package, as the comment contract requires for a
+   package with an advisory.
 3. **It claims nothing more.** The note doesn't say that the removal fixes
    anything, because another copy can remain. Its detail, which the model reads,
    says so. It isn't `resolved_by_proposed` or `affects_proposed`.
@@ -1323,6 +1327,8 @@ comment also has to say it.
 - A removed package with a withdrawn advisory, or none, gets no note and stays
   under "none found".
 - Two advisories on one removed package give one note that cites both.
+- A list one short of the reference limit, at it, and one past it: every advisory
+  is linked on one line, and no check of any package becomes unavailable.
 - An incomplete lookup that found an advisory gives the note and keeps its gap.
 - The policy result for each case is the same with and without the note.
 - An update whose old version has the advisory gets no such note.

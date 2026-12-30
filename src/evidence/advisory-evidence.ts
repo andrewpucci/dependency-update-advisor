@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { PacketChange, PacketSource, EvidenceReason } from '../schema.js';
+import {
+  packetLimits,
+  type PacketChange,
+  type PacketSource,
+  type EvidenceReason,
+} from '../schema.js';
 import type { Finding } from '../policy.js';
 import {
   advisoryCheck,
@@ -157,13 +162,12 @@ function noteRemoved(
   lookup: AdvisoryLookup,
 ) {
   const active = lookup.records.filter((r) => !r.withdrawn).map((r) => records.get(r.id)!.id);
-  if (!active.length) return;
-  // An incomplete lookup's own source is unavailable, so nothing can cite it.
-  const query = lookup.complete ? [source(change, 'base', lookup).id] : [];
-  const note = removedNote(change, 'vulnerability', [...active, ...query]);
-  const old = output.findings.find((f) => f.id === note.id);
-  advisoryCheck(!old || isDeepStrictEqual(old, note), 'conflict');
-  if (!old) output.findings.push(note);
+  const query = lookup.complete ? source(change, 'base', lookup).id : null;
+  for (const note of removedNotes(change, 'vulnerability', active, query)) {
+    const old = output.findings.find((f) => f.id === note.id);
+    advisoryCheck(!old || isDeepStrictEqual(old, note), 'conflict');
+    if (!old) output.findings.push(note);
+  }
 }
 /** What the two versions' lookups show about one active advisory, which decides its advice. */
 type Step = 'resolved' | CurrentVersion;
@@ -269,25 +273,31 @@ const REMOVED = {
   malware: 'The removed version was reported as malware.',
 };
 /**
- * What a check found on a version the change only removes. Its id isn't a signal id, so a packet
- * limit never drops it as an optional signal (SPEC-advisory-lookup, Removed Package Advisory
- * Amendment).
+ * What a check found on a version the change only removes, citing its active advisories and the
+ * check itself (`query`, null when it was incomplete, because its source is then unavailable). One
+ * finding holds `limit:packet.listEntries` references, so a longer list takes more of them, which
+ * the comment writes as one line. The ids aren't signal ids, so a packet limit never drops them as
+ * optional signals (SPEC-advisory-lookup, Removed Package Advisory Amendment).
  */
-export function removedNote(
+export function removedNotes(
   change: PacketChange,
   check: keyof typeof REMOVED,
-  references: readonly string[],
-): Finding {
-  return {
-    id: id([change.id, 'removed', check]),
+  advisories: readonly string[],
+  query: string | null,
+): Finding[] {
+  if (!advisories.length) return [];
+  const references = [...advisories, ...(query === null ? [] : [query])];
+  const size = packetLimits().listEntries;
+  return Array.from({ length: Math.ceil(references.length / size) }, (_, i) => ({
+    id: id([change.id, 'removed', check, i]),
     memberId: change.id,
     kind: 'informational',
     detail: 'This is about the removed copy only. Another copy of the package can remain.',
-    references,
+    references: references.slice(i * size, (i + 1) * size),
     rationale: REMOVED[check],
     remediation: ['No change is needed for the removed copy.'],
     validation: ['Check the proposed files for another copy of the package.'],
-  };
+  }));
 }
 export function attachFindings(
   change: PacketChange,

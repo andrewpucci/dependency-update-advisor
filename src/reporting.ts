@@ -1648,15 +1648,25 @@ function findingLine(
 }
 
 /**
- * Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
- * rule keeps its unit below `merge`. A release inside its age window is only counted, because a
- * large update can hold a hundred of them. Packages on one line can differ: a license finding
- * limits only an update whose license changed.
+ * Whether a finding's package is named even when it is transitive: one that is or cites an
+ * advisory, or a finding whose rule keeps its unit below `merge`. A release inside its age window
+ * is only counted, because a large update can hold a hundred of them. Packages on one line can
+ * differ: a license finding limits only an update whose license changed.
  */
-function isPinned(unit: Summary['units'][number], finding: DecisionUnit['findings'][number]) {
+function isPinned(
+  packet: Packet,
+  unit: Summary['units'][number],
+  finding: DecisionUnit['findings'][number],
+) {
+  const citesAdvisory = () =>
+    packet.sources.some(
+      ({ id, kind }) =>
+        (kind === 'advisory' || kind === 'malware') && finding.references.includes(id),
+    );
   return (
     finding.kind === 'vulnerability' ||
     finding.kind === 'malware' ||
+    citesAdvisory() ||
     unit.rules.some(
       (rule) =>
         rule.findingId === finding.id &&
@@ -1778,7 +1788,8 @@ function findingLines(r: Review): string[][] {
       const group = groups.get(sentence) ?? { finding, members: new Map() };
       const entry = group.members.get(member.id);
       const all = new Set([...(entry?.citations ?? []), ...citations]);
-      const pinned = entry?.pinned || isPinned(summary.units[index], finding);
+      const pinned =
+        entry?.pinned || isPinned(input.coverage.inventory.packet, summary.units[index], finding);
       group.members.set(member.id, {
         member,
         name: displayName(r, member),

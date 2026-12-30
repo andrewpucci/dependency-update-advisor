@@ -2567,11 +2567,11 @@ describe('what a comment says of a removed package', () => {
     reviewed: 'The removed version had a known vulnerability.',
     malware: 'The removed version was reported as malware.',
   };
-  type Answer = { ids?: string[]; withdrawn?: boolean; failNext?: boolean };
+  type Answer = { ids?: string[]; withdrawn?: string[]; failNext?: boolean };
 
   /** Reviews a PR that removes `removed` 1.0.0, whose `type` check gives `answer`. */
   async function review(type: keyof typeof NOTES, answer: Answer) {
-    const { ids = [], withdrawn = false, failNext = false } = answer;
+    const { ids = [], withdrawn = [], failNext = false } = answer;
     const { fixture, packet } = await scenario({ vulnerableNpm: true, extras: true });
     const input = base(fixture, packet);
     const fetch: typeof input.fetch = async (url, init) => {
@@ -2590,7 +2590,7 @@ describe('what a comment says of a removed package', () => {
         type,
         ghsa_id,
         html_url: `https://github.com/advisories/${ghsa_id}`,
-        withdrawn_at: withdrawn ? '2026-01-01T00:00:00Z' : null,
+        withdrawn_at: withdrawn.includes(ghsa_id) ? '2026-01-01T00:00:00Z' : null,
       }));
       return Response.json(found, {
         headers: failNext ? { link: `<${url}&after=next>; rel="next"` } : {},
@@ -2614,14 +2614,32 @@ describe('what a comment says of a removed package', () => {
     malware: 'vulnerability and install script',
   };
 
+  /** The ids of a note's advisories, and whether it cites the check that found them. */
+  function cited({ result, notes }: Awaited<ReturnType<typeof review>>) {
+    const sources = notes
+      .flatMap(({ references }) => references)
+      .map((ref) => result.packet.sources.find(({ id }) => id === ref)!.provenance);
+    const advisories = sources.map((p) => p.kind === 'upstream' && p.advisoryId);
+    return { ids: advisories.filter(Boolean), checks: advisories.filter((id) => !id).length };
+  }
+
   test.each(['reviewed', 'malware'] as const)(
     'names what its %s check found, and not as none found',
     async (type) => {
-      const { body, change, notes } = await review(type, { ids: [first, second] });
+      const reviewed = await review(type, { ids: [first, second] });
+      const { body, change, notes } = reviewed;
       expect(notes).toMatchObject([
-        { kind: 'informational', memberId: change.id, rationale: NOTES[type] },
+        {
+          kind: 'informational',
+          memberId: change.id,
+          rationale: NOTES[type],
+          detail: 'This is about the removed copy only. Another copy of the package can remain.',
+        },
       ]);
+      expect(cited(reviewed)).toEqual({ ids: [first, second], checks: 1 });
+      // An indirect package with an advisory is named, not only counted.
       const line = body.split('\n').find((text) => text.includes(NOTES[type]))!;
+      expect(line).toMatch(/^- `removed` /u);
       for (const id of [first, second])
         expect(line).toContain(`(<https://github.com/advisories/${id}>)`);
       expect(checkedNoneFound(body, '`removed`')).toEqual([others[type]]);
@@ -2631,12 +2649,33 @@ describe('what a comment says of a removed package', () => {
     },
   );
 
+  test.each([-1, 0, 1])(
+    'lists every advisory of an old version with the reference limit %i, and costs no other check',
+    async (over) => {
+      const count = limit('packet.listEntries') + over;
+      const ids = Array.from({ length: count }, (_, i) => `GHSA-aaaa-bbbb-${1000 + i}`);
+      const reviewed = await review('reviewed', { ids });
+      const { result, body } = reviewed;
+      expect(result.unavailable).toEqual([]);
+      for (const { id, evidence } of result.packet.changes)
+        expect([evidence.vulnerability.status, evidence.malware.status], id).toEqual([
+          'available',
+          'available',
+        ]);
+      expect(cited(reviewed)).toEqual({ ids, checks: 1 });
+      const lines = body.split('\n').filter((text) => text.includes(NOTES.reviewed));
+      expect(lines).toHaveLength(1);
+      for (const id of ids) expect(lines[0]).toContain(`/${id}>)`);
+    },
+  );
+
   test.each([
-    ['reviewed', { ids: [first], withdrawn: true }],
-    ['malware', { ids: [first], withdrawn: true }],
+    ['reviewed', { [first]: 'withdrawn' }],
+    ['malware', { [first]: 'withdrawn' }],
     ['reviewed', {}],
-  ] as const)('says nothing of a %s check with no active record: %j', async (type, answer) => {
-    const { body, notes } = await review(type, { ...answer } as Answer);
+  ] as const)('says nothing of a %s check with no active record: %j', async (type, records) => {
+    const withdrawn = Object.keys(records);
+    const { body, notes } = await review(type, { ids: withdrawn, withdrawn });
     expect(notes).toEqual([]);
     expect(checkedNoneFound(body, '`removed`')).toEqual([
       'vulnerability, malware, and install script',
@@ -2644,28 +2683,54 @@ describe('what a comment says of a removed package', () => {
   });
 
   test.each(['reviewed', 'malware'] as const)(
-    'keeps the gap of a %s check that found a record and then failed',
+    'leaves a withdrawn record out of its %s note',
     async (type) => {
-      const { body, change, notes } = await review(type, { ids: [first], failNext: true });
-      const category = type === 'reviewed' ? 'vulnerability' : 'malware';
-      expect(change.evidence[category].status).toBe('partial');
-      expect(notes).toMatchObject([{ rationale: NOTES[type] }]);
-      expect(checkedNoneFound(body, '`removed`')).toEqual([others[type]]);
+      const reviewed = await review(type, { ids: [first, second], withdrawn: [first] });
+      expect(cited(reviewed)).toEqual({ ids: [second], checks: 1 });
     },
   );
 
-  test('does not change the policy result', async () => {
-    const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
-    const { parseReviewConfig } = await import('./config.js');
-    const config = parseReviewConfig(
-      JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
-    );
-    const { result, change } = await review('malware', { ids: [first] });
-    const policy = evaluateUnitPolicy(formDecisionUnits(result.packet), config, evaluationTime);
-    if (!policy.ok) throw new Error('policy');
-    const unit = policy.units.find(({ members }) => members.some(({ id }) => id === change.id))!;
-    expect(unit.rules).toEqual([]);
-  });
+  test.each(['reviewed', 'malware'] as const)(
+    'keeps the gap of a %s check that found a record and then failed',
+    async (type) => {
+      const reviewed = await review(type, { ids: [first], failNext: true });
+      const category = type === 'reviewed' ? 'vulnerability' : 'malware';
+      expect(reviewed.change.evidence[category].status).toBe('partial');
+      expect(reviewed.notes).toMatchObject([{ rationale: NOTES[type] }]);
+      // The failed check has no source to cite.
+      expect(cited(reviewed)).toEqual({ ids: [first], checks: 0 });
+      expect(checkedNoneFound(reviewed.body, '`removed`')).toEqual([others[type]]);
+    },
+  );
+
+  test.each([
+    ['reviewed', false],
+    ['reviewed', true],
+    ['malware', false],
+    ['malware', true],
+  ] as const)(
+    'does not change the policy result of a %s check, failed after a record: %s',
+    async (type, failNext) => {
+      const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+      const { parseReviewConfig } = await import('./config.js');
+      const config = parseReviewConfig(
+        JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+      );
+      const { result, notes } = await review(type, { ids: [first], failNext });
+      expect(notes).toHaveLength(1);
+      const resultOf = (packet: typeof result.packet) => {
+        const policy = evaluateUnitPolicy(formDecisionUnits(packet), config, evaluationTime);
+        if (!policy.ok) throw new Error('policy');
+        return policy.units.map(({ rules, gaps, effectiveCeiling }) => ({
+          rules,
+          gaps,
+          effectiveCeiling,
+        }));
+      };
+      const findings = result.packet.findings.filter((finding) => !notes.includes(finding));
+      expect(resultOf(result.packet)).toEqual(resultOf({ ...result.packet, findings }));
+    },
+  );
 });
 
 test('a package that adds an install script is not reported as having none', async () => {

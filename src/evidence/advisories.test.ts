@@ -1,3 +1,4 @@
+import { attachFindings } from './advisory-evidence.js';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import * as limitsModule from '../limits.js';
 import {
@@ -1114,6 +1115,26 @@ test.each([0, -1, 1.5, '1', limit('packet.bytes') + 1])(
     }
   },
 );
+
+test.each([
+  ['npm', { root: '.', lockPath: 'node_modules/gone', name: 'gone', version: '1.0.0' }],
+  ['uv', { root: '.', name: 'gone', version: '1.0.0' }],
+  ['actions', { action: 'fixture/gone', ref: 'v1', refKind: 'tag' }],
+])('a removed %s dependency gets a note of its advisory', (ecosystem, from) => {
+  const change = { id: 'gone', ecosystem, kind: 'removal', from, to: null } as never;
+  const record = { id: advisory.ghsa_id, url: advisory.html_url, title: 'T', withdrawn: false };
+  const lookup = { records: [record], reasons: [], complete: true, url: 'https://api.github.com' };
+  const records = new Map([[record.id, { id: 'cited' }]]);
+  const output = { sources: [], findings: [] as { rationale: string; references: string[] }[] };
+  attachFindings(change, output as never, { lookup, own: lookup, records } as never, null);
+  expect(output.findings).toMatchObject([
+    {
+      kind: 'informational',
+      rationale: 'The removed version had a known vulnerability.',
+      references: ['cited', expect.stringMatching(/^advisory:/u)],
+    },
+  ]);
+});
 
 describe('what a vulnerability finding says about the current version', () => {
   const KEEP = 'keep the current version';
