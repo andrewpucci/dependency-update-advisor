@@ -1253,7 +1253,7 @@ base evidence.
 
 ## Removed Package Advisory Amendment
 
-**Status: draft, awaiting the maintainer's approval.** Effort tier: L: it adds
+**Status: approved by the maintainer on 2026-12-30.** Effort tier: L: it adds
 a finding that approved specs leave out. It changes no verdict, status, or
 packet field.
 
@@ -1281,7 +1281,9 @@ comment also has to say it.
    | `malware`       | The removed version was reported as malware.   |
 
    It cites every active record the check found, and the lookup itself when that
-   was complete. A withdrawn record adds nothing.
+   was complete. A withdrawn record adds nothing. The note is part of its
+   check's required evidence, so a packet limit never drops it as an optional
+   signal, even for `malware`.
 
 2. **The checked line follows.** The note counts as a finding for its check, so
    the package leaves "checked, none found" for that check and keeps it for the
@@ -1324,3 +1326,4 @@ comment also has to say it.
 - An incomplete lookup that found an advisory gives the note and keeps its gap.
 - The policy result for each case is the same with and without the note.
 - An update whose old version has the advisory gets no such note.
+- Neither note counts as an optional signal record.

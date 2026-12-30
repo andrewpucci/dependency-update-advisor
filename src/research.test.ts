@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { upstreamScenario } from '../tests/parity/upstream.js';
 import * as advisoryModule from './evidence/advisories.js';
 import * as npmRegistryModule from './evidence/npm-registry.js';
@@ -2545,6 +2545,8 @@ test.each([
     if (result.kind !== 'ready') throw new Error('research');
     const found = result.packet.findings.filter(({ kind }) => kind === 'vulnerability');
     expect(found).toMatchObject([{ applicability }]);
+    // Only a removed package gets a note of its own.
+    expect(JSON.stringify(result.packet.findings)).not.toContain('The removed version');
     const rendered = await renderResearched(result);
     if (!rendered.ok) throw new Error('render');
     const { body } = rendered as unknown as { body: string };
@@ -2559,6 +2561,112 @@ test.each([
     ]);
   },
 );
+
+describe('what a comment says of a removed package', () => {
+  const NOTES = {
+    reviewed: 'The removed version had a known vulnerability.',
+    malware: 'The removed version was reported as malware.',
+  };
+  type Answer = { ids?: string[]; withdrawn?: boolean; failNext?: boolean };
+
+  /** Reviews a PR that removes `removed` 1.0.0, whose `type` check gives `answer`. */
+  async function review(type: keyof typeof NOTES, answer: Answer) {
+    const { ids = [], withdrawn = false, failNext = false } = answer;
+    const { fixture, packet } = await scenario({ vulnerableNpm: true, extras: true });
+    const input = base(fixture, packet);
+    const fetch: typeof input.fetch = async (url, init) => {
+      if (!url.includes('/advisories?') || !url.includes('ecosystem=npm'))
+        return input.fetch(url, init);
+      if (!/removed(?:%40|@)1\.0\.0/u.test(url) || !url.includes(`type=${type}`))
+        return Response.json([]);
+      if (url.includes('after=')) return Response.json({}, { status: 500 });
+      const orbit = url.replace(/affects=[^&]*/u, 'affects=orbit%402.0.0');
+      const text = await (await input.fetch(orbit, init)).text();
+      const [advisory] = JSON.parse(
+        text.replaceAll('"orbit"', '"removed"').replaceAll('>=2.0.0', '<2.0.0'),
+      );
+      const found = ids.map((ghsa_id) => ({
+        ...advisory,
+        type,
+        ghsa_id,
+        html_url: `https://github.com/advisories/${ghsa_id}`,
+        withdrawn_at: withdrawn ? '2026-01-01T00:00:00Z' : null,
+      }));
+      return Response.json(found, {
+        headers: failNext ? { link: `<${url}&after=next>; rel="next"` } : {},
+      });
+    };
+    const result = await runResearch({ ...input, fetch });
+    if (result.kind !== 'ready') throw new Error('research');
+    const rendered = await renderResearched(result);
+    if (!rendered.ok) throw new Error('render');
+    const { body } = rendered as unknown as { body: string };
+    const change = result.packet.changes.find(({ kind }) => kind === 'removal')!;
+    const notes = result.packet.findings.filter(({ rationale }) =>
+      Object.values(NOTES).includes(rationale),
+    );
+    return { result, body, change, notes };
+  }
+  const first = 'GHSA-aaaa-bbbb-cccc';
+  const second = 'GHSA-dddd-eeee-ffff';
+  const others = {
+    reviewed: 'malware and install script',
+    malware: 'vulnerability and install script',
+  };
+
+  test.each(['reviewed', 'malware'] as const)(
+    'names what its %s check found, and not as none found',
+    async (type) => {
+      const { body, change, notes } = await review(type, { ids: [first, second] });
+      expect(notes).toMatchObject([
+        { kind: 'informational', memberId: change.id, rationale: NOTES[type] },
+      ]);
+      const line = body.split('\n').find((text) => text.includes(NOTES[type]))!;
+      for (const id of [first, second])
+        expect(line).toContain(`(<https://github.com/advisories/${id}>)`);
+      expect(checkedNoneFound(body, '`removed`')).toEqual([others[type]]);
+      // A packet limit drops optional signals first; the wrong line would come back without it.
+      const { isOptionalSignalRecord } = await import('./evidence/policy-signals-evidence.js');
+      expect(isOptionalSignalRecord(notes[0])).toBe(false);
+    },
+  );
+
+  test.each([
+    ['reviewed', { ids: [first], withdrawn: true }],
+    ['malware', { ids: [first], withdrawn: true }],
+    ['reviewed', {}],
+  ] as const)('says nothing of a %s check with no active record: %j', async (type, answer) => {
+    const { body, notes } = await review(type, { ...answer } as Answer);
+    expect(notes).toEqual([]);
+    expect(checkedNoneFound(body, '`removed`')).toEqual([
+      'vulnerability, malware, and install script',
+    ]);
+  });
+
+  test.each(['reviewed', 'malware'] as const)(
+    'keeps the gap of a %s check that found a record and then failed',
+    async (type) => {
+      const { body, change, notes } = await review(type, { ids: [first], failNext: true });
+      const category = type === 'reviewed' ? 'vulnerability' : 'malware';
+      expect(change.evidence[category].status).toBe('partial');
+      expect(notes).toMatchObject([{ rationale: NOTES[type] }]);
+      expect(checkedNoneFound(body, '`removed`')).toEqual([others[type]]);
+    },
+  );
+
+  test('does not change the policy result', async () => {
+    const { formDecisionUnits, evaluateUnitPolicy } = await import('./units.js');
+    const { parseReviewConfig } = await import('./config.js');
+    const config = parseReviewConfig(
+      JSON.stringify({ version: 1, analysis: { provider: 'mistral', model: 'synthetic-model' } }),
+    );
+    const { result, change } = await review('malware', { ids: [first] });
+    const policy = evaluateUnitPolicy(formDecisionUnits(result.packet), config, evaluationTime);
+    if (!policy.ok) throw new Error('policy');
+    const unit = policy.units.find(({ members }) => members.some(({ id }) => id === change.id))!;
+    expect(unit.rules).toEqual([]);
+  });
+});
 
 test('a package that adds an install script is not reported as having none', async () => {
   const { fixture, packet } = await scenario({ addedInstallScript: true });

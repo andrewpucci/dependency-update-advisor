@@ -150,6 +150,21 @@ export function source(
     provenance: success ? provenance(change, side, lookup!, record) : { kind: 'unavailable' },
   };
 }
+function noteRemoved(
+  change: PacketChange,
+  output: AdvisoryEnrichment,
+  { records }: SideResult,
+  lookup: AdvisoryLookup,
+) {
+  const active = lookup.records.filter((r) => !r.withdrawn).map((r) => records.get(r.id)!.id);
+  if (!active.length) return;
+  // An incomplete lookup's own source is unavailable, so nothing can cite it.
+  const query = lookup.complete ? [source(change, 'base', lookup).id] : [];
+  const note = removedNote(change, 'vulnerability', [...active, ...query]);
+  const old = output.findings.find((f) => f.id === note.id);
+  advisoryCheck(!old || isDeepStrictEqual(old, note), 'conflict');
+  if (!old) output.findings.push(note);
+}
 /** What the two versions' lookups show about one active advisory, which decides its advice. */
 type Step = 'resolved' | CurrentVersion;
 type CurrentVersion = 'added' | 'introduced' | 'shared' | 'unsettled';
@@ -249,6 +264,31 @@ function currentVersion(
   if (base.own.complete) return readable && !ids.has(id) ? 'introduced' : 'unsettled';
   return base.lookup.records.some((r) => r.id === id) ? 'shared' : 'unsettled';
 }
+const REMOVED = {
+  vulnerability: 'The removed version had a known vulnerability.',
+  malware: 'The removed version was reported as malware.',
+};
+/**
+ * What a check found on a version the change only removes. Its id isn't a signal id, so a packet
+ * limit never drops it as an optional signal (SPEC-advisory-lookup, Removed Package Advisory
+ * Amendment).
+ */
+export function removedNote(
+  change: PacketChange,
+  check: keyof typeof REMOVED,
+  references: readonly string[],
+): Finding {
+  return {
+    id: id([change.id, 'removed', check]),
+    memberId: change.id,
+    kind: 'informational',
+    detail: 'This is about the removed copy only. Another copy of the package can remain.',
+    references,
+    rationale: REMOVED[check],
+    remediation: ['No change is needed for the removed copy.'],
+    validation: ['Check the proposed files for another copy of the package.'],
+  };
+}
 export function attachFindings(
   change: PacketChange,
   output: AdvisoryEnrichment,
@@ -259,6 +299,7 @@ export function attachFindings(
     const step = currentVersion(change, record.id, base, head);
     addFinding(output, finding(change, record, head!.records.get(record.id)!.id, step));
   }
+  if (!change.to && base?.lookup) noteRemoved(change, output, base, base.lookup);
   if (!samePackage(base, head) || !head?.lookup?.complete) return;
   for (const record of base?.lookup?.records ?? []) {
     if (record.withdrawn || head.lookup.records.some((r) => r.id === record.id)) continue;

@@ -159,6 +159,8 @@ By convention, specs are value-free: they cite a register entry as
   ([#408](https://github.com/andrewpucci/dependency-update-advisor/issues/408)).
   A [shared advisory wording amendment](SPEC-advisory-lookup.md#shared-advisory-wording-amendment),
   approved 2026-12-30, says when the current version has an advisory too.
+  A [removed package advisory amendment](SPEC-advisory-lookup.md#removed-package-advisory-amendment),
+  approved the same day, notes what the checks found on a removed version.
 - [Advisory policy signals](SPEC-policy-signals.md) — implemented and merged
   into `main` in [PR
   #208](https://github.com/andrewpucci/dependency-update-advisor/pull/208);

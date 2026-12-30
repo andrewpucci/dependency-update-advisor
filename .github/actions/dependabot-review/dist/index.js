@@ -20559,6 +20559,15 @@ function source$1(change, side, lookup, record, missing = ["unsupported"]) {
 		provenance: success ? provenance(change, side, lookup, record) : { kind: "unavailable" }
 	};
 }
+function noteRemoved(change, output, { records }, lookup) {
+	const active = lookup.records.filter((r) => !r.withdrawn).map((r) => records.get(r.id).id);
+	if (!active.length) return;
+	const query = lookup.complete ? [source$1(change, "base", lookup).id] : [];
+	const note = removedNote(change, "vulnerability", [...active, ...query]);
+	const old = output.findings.find((f) => f.id === note.id);
+	advisoryCheck(!old || isDeepStrictEqual(old, note), "conflict");
+	if (!old) output.findings.push(note);
+}
 const AFFECTS_TARGET = "The cited reviewed advisory affects the exact proposed target.";
 const RATIONALE = {
 	resolved: "The complete proposed-version check excludes this current-version advisory.",
@@ -20617,11 +20626,37 @@ function currentVersion(change, id, base, head) {
 	if (base.own.complete) return readable && !ids.has(id) ? "introduced" : "unsettled";
 	return base.lookup.records.some((r) => r.id === id) ? "shared" : "unsettled";
 }
+const REMOVED = {
+	vulnerability: "The removed version had a known vulnerability.",
+	malware: "The removed version was reported as malware."
+};
+/**
+* What a check found on a version the change only removes. Its id isn't a signal id, so a packet
+* limit never drops it as an optional signal (SPEC-advisory-lookup, Removed Package Advisory
+* Amendment).
+*/
+function removedNote(change, check, references) {
+	return {
+		id: id([
+			change.id,
+			"removed",
+			check
+		]),
+		memberId: change.id,
+		kind: "informational",
+		detail: "This is about the removed copy only. Another copy of the package can remain.",
+		references,
+		rationale: REMOVED[check],
+		remediation: ["No change is needed for the removed copy."],
+		validation: ["Check the proposed files for another copy of the package."]
+	};
+}
 function attachFindings(change, output, base, head) {
 	for (const record of head?.lookup?.records ?? []) {
 		const step = currentVersion(change, record.id, base, head);
 		addFinding(output, finding$1(change, record, head.records.get(record.id).id, step));
 	}
+	if (!change.to && base?.lookup) noteRemoved(change, output, base, base.lookup);
 	if (!samePackage(base, head) || !head?.lookup?.complete) return;
 	for (const record of base?.lookup?.records ?? []) {
 		if (record.withdrawn || head.lookup.records.some((r) => r.id === record.id)) continue;
@@ -27063,13 +27098,22 @@ function recordMemberMalware(input, output, change, side, target, lookup) {
 	const query = malwareSource(input, change, side, lookup);
 	retainSignalSource(output, query);
 	const ids = [query.id];
+	const removed = [];
 	for (const record of lookup?.records ?? []) {
 		const source = malwareSource(input, change, side, lookup, record);
 		retainSignalSource(output, source);
 		ids.push(source.id);
-		if (!change.to || record.withdrawn) continue;
+		if (record.withdrawn) continue;
+		if (!change.to) {
+			removed.push(source.id);
+			continue;
+		}
 		if (priorClaims.some(({ advisoryId: p }) => p?.kind === "upstream" && p.advisoryId === record.id)) continue;
 		malwareFinding(input, output, change, record, source);
+	}
+	if (removed.length) {
+		const references = lookup?.complete ? [...removed, query.id] : removed;
+		retainSignalFinding(output, removedNote(change, "malware", references));
 	}
 	change.evidence.malware = {
 		status: lookup?.complete ? "available" : ids.length > 1 ? "partial" : "unavailable",
