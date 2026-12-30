@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vite-plus/test';
 import { identityGaps } from './upstream.js';
 import { UPSTREAM_FIXED_ATTEMPTS } from '../limits.js';
+import { createUpstreamReader } from './upstream-read.js';
+import { forEachLadderPage } from './upstream-releases.js';
 import {
   passSha,
   reviewPasses,
@@ -1340,12 +1342,12 @@ describe('the share that holds optional lookups', () => {
   });
 
   test('also holds the pages they count and the requests they check for', async () => {
-    const reader = (await import('./upstream-read.js')).createUpstreamReader(
+    const reader = createUpstreamReader(
       (await reviewPasses([noted('one')], { limits: { ...many, maxPages: 9 } })).limits,
       { now: () => 0, optionalRequests: 2, fetch: async () => Response.json([]) },
     );
     if (reader.kind !== 'ready') throw new Error('reader');
-    const { pageLimit, affords, beginOptional, close } = reader.reader;
+    const { pageLimit, affords, hold, beginOptional, close } = reader.reader;
     const refs = ['a', 'b', 'c'].map((ref) => ({
       kind: 'github',
       repository: 'fixture/one',
@@ -1355,6 +1357,31 @@ describe('the share that holds optional lookups', () => {
     expect([pageLimit!(), affords!(refs)]).toEqual([9, true]);
     beginOptional!();
     expect([pageLimit!(), affords!(refs), affords!(refs.slice(1))]).toEqual([2, false, true]);
+    // Only two are left, so three can't be kept, and keeping none lets the next read go.
+    hold!(3);
+    expect(affords!(refs.slice(2))).toBe(true);
+    // A list answered without requests still ends at the lowered page limit.
+    let pages = 0;
+    const listed = {
+      ...reader.reader,
+      read: async () => ({
+        status: 'available' as const,
+        fetched: true,
+        url: null,
+        data: { items: [] },
+        reasons: [],
+        nextPage: true,
+      }),
+    };
+    const walk = forEachLadderPage(
+      listed,
+      [1],
+      (page) =>
+        ({ kind: 'github', repository: 'fixture/one', resource: 'releases', page }) as never,
+      async () => (++pages, 1),
+    );
+    await expect(walk).rejects.toMatchObject({ reason: 'budget' });
+    expect(pages).toBe(2);
     close();
   });
 });
