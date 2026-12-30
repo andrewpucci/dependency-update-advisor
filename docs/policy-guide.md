@@ -63,7 +63,9 @@ to replace the default verdict of any rule above with `merge`,
   also report success for packages whose release notes nobody read. That
   happens when the lookup got an answer but found no notes it could use. The
   comment says how many packages that covers and names each one. A lookup that
-  failed still makes the review fail.
+  failed still makes the review fail. The same goes for a removed npm package
+  when the lockfile and npm's record don't settle whether it had an install
+  script.
 - Malware holds cannot be overridden.
 
 To see which settings your repository uses, read its own

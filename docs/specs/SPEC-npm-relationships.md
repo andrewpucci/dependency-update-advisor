@@ -216,6 +216,11 @@ without explicit commands, or wrong-version, abbreviated, malformed,
 truncated, or contradictory metadata. No script is run, evaluated, fetched
 from a tarball, or classified as safe by its text.
 
+Amended ([Removed Package Script
+Amendment](#removed-package-script-amendment)): on a removed package, a side
+left unresolved by metadata that matches the lock entry stays a visible gap but
+doesn't block success.
+
 Compare established commands exactly, preserving meaningful command text.
 A new or changed proposed install command, supported by the immutable signal
 and exact applicable metadata, yields existing `supplyChainChange` with
@@ -329,30 +334,30 @@ must exercise actual collector and validator exports rather than reproducing
 the implementation in a test helper. Assert exact identities, proof edges,
 unit membership/counts, findings, and visible gaps.
 
-| Scenario                                                                                  | Required result                                                                                    |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| One changed direct anchor with nested and hoisted transitive updates                      | Exact supported head paths group once; unchanged intermediate nodes remain in proofs.              |
-| Transitive addition/removal; direct addition/removal                                      | Correct null sides and head/base proofs; wrong-side anchors cannot group.                          |
-| Duplicate names, versions, scoped names, alias slots, separate roots                      | Only the resolved installed instance is linked; no name-only collapse or cross-root proof.         |
-| Nearer duplicate or unresolved slot shadows a farther package                             | Use the nearest proven slot or leave unresolved; never skip the nearer blocker.                    |
-| Installed optional dependency; same key in `dependencies` and optional map                | The installed optional edge proves; the optional entry wins the duplicate key.                     |
-| Affirmatively absent optional dependency; unresolved position on its chain                | Absent adds no edge; an unresolved chain position leaves the edge unresolved.                      |
-| Multiple changed direct dependencies, including removal plus update                       | T5 keeps transitive members standalone even with only one supplied positive path.                  |
-| Sharing with unchanged direct dependencies                                                | Eligible grouping remains possible; observed sharing survives without a causation claim.           |
-| Orphan, unknown role, unsupported peer/link/workspace edge                                | Standalone unit and attributable reason; no fabricated absence or proof.                           |
-| Cycles, diamonds, repeated paths, reordered maps                                          | Termination, canonical supported path, no duplicate proof or changed output.                       |
-| Partial npm inventory; snapshot retention exhaustion                                      | Existing gaps survive and grouping is suppressed; no silent successful empty graph.                |
-| Declaration-only or declaration plus resolved group                                       | Declarations remain standalone and do not alter resolved-anchor counts or acquire research claims. |
-| New/changed explicit script; unchanged true flag with changed commands                    | Exact-version evidence produces a member-specific install-script finding even inside a group.      |
-| Unchanged scripts, removed commands, added/removed package                                | Correct existing-side coverage, no invented version or proposed-risk claim.                        |
-| Missing or `false` flag; valid full metadata with no lifecycle command or `gypfile`       | That side's evidence is complete; implicit behavior appears as a note, not a gap.                  |
-| Missing flag with a metadata command; `true` flag unexplained; `gypfile` without commands | Unresolved conflict for that side; no supply-chain finding is inferred.                            |
-| Wrong name/version, integrity mismatch, abbreviated metadata, lookup failure              | Unresolved lifecycle evidence; failure is never a verified supply-chain finding.                   |
-| Same-instance metadata-only delta                                                         | Existing inventory gap remains visible; no equal-version update is invented.                       |
-| Redirect, private/custom source, credentials, malformed/oversized response                | No unsafe request, disclosure, or raw diagnostics; bounded explicit failure/gap.                   |
-| Graph/request/time/retention exhaustion and cancellation                                  | Stop bounded work; retain identifiable changes and limits or return explicit failure.              |
-| Overlong proof, source splitting, packet overflow                                         | Never truncate a proof or bypass T4 ceilings; genuine T4 acceptance/rejection is asserted.         |
-| Empty/unavailable comparison; mixed npm/Actions packet                                    | Immutable npm evidence survives and each ecosystem retains its own coverage.                       |
+| Scenario                                                                                  | Required result                                                                                                  |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| One changed direct anchor with nested and hoisted transitive updates                      | Exact supported head paths group once; unchanged intermediate nodes remain in proofs.                            |
+| Transitive addition/removal; direct addition/removal                                      | Correct null sides and head/base proofs; wrong-side anchors cannot group.                                        |
+| Duplicate names, versions, scoped names, alias slots, separate roots                      | Only the resolved installed instance is linked; no name-only collapse or cross-root proof.                       |
+| Nearer duplicate or unresolved slot shadows a farther package                             | Use the nearest proven slot or leave unresolved; never skip the nearer blocker.                                  |
+| Installed optional dependency; same key in `dependencies` and optional map                | The installed optional edge proves; the optional entry wins the duplicate key.                                   |
+| Affirmatively absent optional dependency; unresolved position on its chain                | Absent adds no edge; an unresolved chain position leaves the edge unresolved.                                    |
+| Multiple changed direct dependencies, including removal plus update                       | T5 keeps transitive members standalone even with only one supplied positive path.                                |
+| Sharing with unchanged direct dependencies                                                | Eligible grouping remains possible; observed sharing survives without a causation claim.                         |
+| Orphan, unknown role, unsupported peer/link/workspace edge                                | Standalone unit and attributable reason; no fabricated absence or proof.                                         |
+| Cycles, diamonds, repeated paths, reordered maps                                          | Termination, canonical supported path, no duplicate proof or changed output.                                     |
+| Partial npm inventory; snapshot retention exhaustion                                      | Existing gaps survive and grouping is suppressed; no silent successful empty graph.                              |
+| Declaration-only or declaration plus resolved group                                       | Declarations remain standalone and do not alter resolved-anchor counts or acquire research claims.               |
+| New/changed explicit script; unchanged true flag with changed commands                    | Exact-version evidence produces a member-specific install-script finding even inside a group.                    |
+| Unchanged scripts, removed commands, added/removed package                                | Correct existing-side coverage, no invented version or proposed-risk claim.                                      |
+| Missing or `false` flag; valid full metadata with no lifecycle command or `gypfile`       | That side's evidence is complete; implicit behavior appears as a note, not a gap.                                |
+| Missing flag with a metadata command; `true` flag unexplained; `gypfile` without commands | Unresolved conflict for that side; no supply-chain finding is inferred. It blocks unless the package is removed. |
+| Wrong name/version, integrity mismatch, abbreviated metadata, lookup failure              | Unresolved lifecycle evidence; failure is never a verified supply-chain finding.                                 |
+| Same-instance metadata-only delta                                                         | Existing inventory gap remains visible; no equal-version update is invented.                                     |
+| Redirect, private/custom source, credentials, malformed/oversized response                | No unsafe request, disclosure, or raw diagnostics; bounded explicit failure/gap.                                 |
+| Graph/request/time/retention exhaustion and cancellation                                  | Stop bounded work; retain identifiable changes and limits or return explicit failure.                            |
+| Overlong proof, source splitting, packet overflow                                         | Never truncate a proof or bypass T4 ceilings; genuine T4 acceptance/rejection is asserted.                       |
+| Empty/unavailable comparison; mixed npm/Actions packet                                    | Immutable npm evidence survives and each ecosystem retains its own coverage.                                     |
 
 Integration fixtures must pass real N1 output through N2 and T4 into T5,
 asserting that the union of unit members equals every input change exactly
@@ -434,7 +439,8 @@ Eligibility items 1 and 4 above describe the initial single-anchor rule; with
 
 ## Removed Package Script Amendment
 
-**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
+**Status: approved by the maintainer, 2026-12-29. Implemented. The live check has
+not run.** Effort tier: L, because it changes
 which gaps block a successful review and what several approved
 specs say about them. One fresh-context review covered the first draft and
 found five blocking problems, which this text fixes.

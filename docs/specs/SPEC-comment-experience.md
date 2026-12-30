@@ -107,6 +107,9 @@ reviewed head SHA in machine-readable metadata.
    same too. A package whose registry entry names no GitHub repository this
    review can read says so ([Repository Links
    Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 3).
+   An unsettled install script on a removed package has no next action. It says
+   why there is nothing to do ([Removed Package Script
+   Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 3. Summarize coverage near the top: changed updates, and how many of them were
    assessed and are unresolved. A direct-update group counts each of its
    updates; say that they are assessed together rather than claiming each

@@ -6,6 +6,7 @@ import type { GithubReadSession } from '../github-read.js';
 import { npmScenario } from '../../tests/parity/npm-inventory.js';
 import { proveNpmRelationships, enrichNpmEvidence } from './npm-graph.js';
 import { limit as registerLimit } from '../limits.js';
+import { answeredCase } from '../required-evidence.js';
 import { w2EvidenceLimits } from '../collection.js';
 import { atSettings } from '../../tests/support/settings.js';
 
@@ -439,6 +440,116 @@ test('one immutable N2 handoff composes proven paths and lifecycle evidence with
   );
   expect(Object.isFrozen(result.changes[0].evidence)).toBe(true);
   expect(calls).toHaveLength(4);
+});
+
+/**
+ * Removed Package Script Amendment: which real lockfile and registry answers on the package `gone`
+ * end as the case that doesn't block. `document` changes the registry's answer for `gone` only.
+ */
+async function goneCases(
+  packages: { base?: Record<string, unknown>; head?: Record<string, unknown> },
+  document: Record<string, unknown> | Response | (() => never),
+) {
+  const input = await graphFixture(packages.head, packages.base);
+  const respond = registryFetch([]);
+  const result = await enrichNpmEvidence(
+    { ...input, limits: { ...input.limits, ...registryLimits } },
+    {
+      now: () => 0,
+      fetch: async (url: string) => {
+        const response = await respond(url);
+        if (!url.includes('/gone/')) return response;
+        if (typeof document === 'function') return document();
+        if (document instanceof Response) return document.clone();
+        return Response.json({ ...((await response.json()) as object), ...document });
+      },
+    },
+  );
+  if (result.kind !== 'inventory') throw new Error('expected enriched result');
+  return Object.fromEntries(
+    result.changes
+      .filter((change) => JSON.stringify([change.from, change.to]).includes('"gone"'))
+      .map((change) => [
+        change.kind,
+        {
+          answered: answeredCase({ changes: result.changes } as never, {
+            memberId: change.id,
+            category: 'installScript',
+          }),
+          status: change.evidence.installScript.status,
+        },
+      ]),
+  );
+}
+const GONE = 'node_modules/gone';
+const unsettledAnswers = [
+  ['no flag, but a command', {}, { scripts: { install: 'node-gyp rebuild' } }],
+  ['no flag or command, but gypfile', {}, { gypfile: true }],
+  ['a true flag, but no command', { hasInstallScript: true }, {}],
+  ['a true flag and gypfile, but no command', { hasInstallScript: true }, { gypfile: true }],
+] as const;
+
+test.each(unsettledAnswers)(
+  '%s: a removal has the non-blocking case, an update and an addition do not',
+  async (_label, flag, document) => {
+    const old = { [GONE]: pkg('1.0.0', flag) };
+    const next = { [GONE]: pkg('1.1.0', flag) };
+    const unsettled = { status: 'partial', answered: null };
+    expect(await goneCases({ base: old }, document)).toEqual({
+      removal: { status: 'partial', answered: 'removedScript' },
+    });
+    expect(await goneCases({ base: old, head: next }, document)).toEqual({ update: unsettled });
+    expect(await goneCases({ head: next }, document)).toEqual({ addition: unsettled });
+  },
+);
+
+test.each<[string, Record<string, unknown> | Response | (() => never)]>([
+  ['another name', { name: 'other' }],
+  ['another version', { version: '9.9.9' }],
+  [
+    'another integrity',
+    { dist: { integrity: 'sha512-' + Buffer.alloc(64, 8).toString('base64') } },
+  ],
+  ['a 404', new Response('{}', { status: 404 })],
+  ['a rate limit', new Response('{}', { status: 429 })],
+  ['a refusal', new Response('{}', { status: 403 })],
+  ['text that is not JSON', new Response('{', { headers: { 'content-type': 'application/json' } })],
+  [
+    'a failed request',
+    () => {
+      throw new Error('network');
+    },
+  ],
+])('a removal whose registry answer is %s keeps blocking', async (_label, document) => {
+  // Without a flag, a command would be the mismatch: only the failed lookup keeps this blocking.
+  const answer =
+    typeof document === 'function' || document instanceof Response
+      ? document
+      : { scripts: { install: 'node-gyp rebuild' }, ...document };
+  expect(await goneCases({ base: { [GONE]: pkg('1.0.0') } }, answer)).toEqual({
+    removal: { status: 'unavailable', answered: null },
+  });
+});
+
+test('a package that moves has the case for the old path only', async () => {
+  const moved = {
+    base: { [GONE]: pkg('1.0.0') },
+    head: { 'node_modules/anchor/node_modules/gone': pkg('1.0.0') },
+  };
+  expect(await goneCases(moved, { scripts: { install: 'node-gyp rebuild' } })).toEqual({
+    removal: { status: 'partial', answered: 'removedScript' },
+    addition: { status: 'partial', answered: null },
+  });
+  const flagged = {
+    base: moved.base,
+    head: {
+      'node_modules/anchor/node_modules/gone': pkg('1.0.0', { hasInstallScript: true }),
+    },
+  };
+  expect(await goneCases(flagged, { scripts: { install: 'node-gyp rebuild' } })).toEqual({
+    removal: { status: 'partial', answered: 'removedScript' },
+    addition: { status: 'available', answered: null },
+  });
 });
 
 test('a shared request budget leaves explicit lifecycle gaps without losing inventory', async () => {

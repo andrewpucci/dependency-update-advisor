@@ -1383,6 +1383,11 @@ Nothing else relaxes. Vulnerability, malware, install-script, and inventory
 gaps, unresolved units, and every Actions gap block success as before. So does
 an upstream gap on a change that only edits a declaration, if it blocks today.
 
+Amended ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment),
+2026-12-29): an install-script gap on a removed npm package doesn't block when
+the registry answered for the locked package but the script is still unsettled.
+
 ### What approving this accepts
 
 This spec says never to "imply an unavailable source was reviewed, or lower

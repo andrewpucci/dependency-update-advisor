@@ -31731,16 +31731,25 @@ const ANSWERED = [
 * change, a changed declaration, and a lookup that failed or recorded nothing.
 */
 function answeredCase(packet, link) {
-	if (link?.category !== "upstream") return null;
+	if (link?.category !== "upstream" && link?.category !== "installScript") return null;
 	const change = packet.changes.find((entry) => entry.id === link.memberId);
 	if (!change || "basis" in change || change.ecosystem === "actions") return null;
+	if (link.category === "installScript") return change.ecosystem === "npm" && change.kind === "removal" && isUnsettledScript(change.evidence.installScript) ? "removedScript" : null;
 	const { disposition } = change.evidence.upstream;
 	return ANSWERED.includes(disposition) ? disposition : null;
 }
 /**
+* Whether the registry answered for the exact locked package and the script is still unsettled. A
+* failed lookup, or an answer for another name, version, or integrity, is `unavailable` instead.
+*/
+function isUnsettledScript({ status, reasons }) {
+	return status === "partial" && reasons.length === 1 && reasons[0] === "conflict";
+}
+/**
 * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
 * rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
-* answer does not block success, even when it found no usable notes.
+* answer does not block success, even when it found no usable notes, and neither does an unsettled
+* install script on a removed package.
 */
 function requiredEvidence(coverage, unavailableStages) {
 	const { packet, units } = coverage.inventory;
@@ -31954,6 +31963,20 @@ const ANSWERED_CASES = {
 	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.",
 	unsourced: "The registry names no public GitHub repository this review can read, so its release notes weren't looked for."
 };
+/** What an answered gap means, and what to read for it, if anything. */
+function answeredAction(answered, plural) {
+	if (answered !== "removedScript") return `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`;
+	const [version, copy, it] = plural ? [
+		"these versions",
+		"these copies",
+		"them"
+	] : [
+		"this version",
+		"this copy",
+		"it"
+	];
+	return `The lockfile and npm's record don't settle whether ${version} had an install script. This PR removes ${copy}, so no script will run from ${it} after the merge.`;
+}
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
 * the shared actions. Callers pass only links with identical status, reasons, and answered case.
@@ -31962,7 +31985,7 @@ const ANSWERED_CASES = {
 function gapSentence(links, plural, retryAfter, answered) {
 	const [first] = links;
 	const categories = links.map((link) => link.category);
-	const action = answered ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.` : evidenceActions(first.reasons, categories, plural, retryAfter);
+	const action = answered ? answeredAction(answered, plural) : evidenceActions(first.reasons, categories, plural, retryAfter);
 	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${reasonText(first.reasons)}). ${action}`;
 }
 /** Links grouped by `key`, in first-seen order. */
@@ -32296,19 +32319,30 @@ function nextAction(r, opening, firstUnresolved) {
 	if (firstGap) return gapAction(r, firstGap, opening);
 	const [firstStage] = evidence.blockingStages;
 	if (firstStage) return stageAction(firstStage, retryAfter);
-	const [firstAnswered] = evidence.answeredGaps;
-	if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
+	const firstNotes = evidence.answeredGaps.find(({ answered }) => answered !== "removedScript");
+	if (firstNotes) return mergeLead(r, notesAction(r, firstNotes, opening));
 	const [firstFollowups] = unitFollowups(r);
 	if (firstFollowups) return followupAction(r, firstFollowups, opening);
+	if (evidence.answeredGaps.length) return removedScriptNote(r, opening);
 	return "Review the evidence, then merge.";
 }
 /**
-* `action` after "You can merge", which needs complete evidence and no finding that asks for
-* follow-ups: a changed install script or a release inside its window should be looked at first.
+* Whether the next action may say "You can merge", which needs complete evidence and no finding that
+* asks for follow-ups: a changed install script or a release inside its window should be looked at
+* first.
 */
-function mergeLead({ evidence, summary }, action) {
+function canMerge({ evidence, summary }) {
 	const isFindingLimited = summary.units.some(({ rules }) => rules.some((rule) => rule.findingId && rule.effectiveVerdict !== "merge"));
-	return evidence.complete && !isFindingLimited ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+	return evidence.complete && !isFindingLimited;
+}
+function mergeLead(r, action) {
+	return canMerge(r) ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+}
+/** Points to the removed packages' note, which has nothing to do before or after merging. */
+function removedScriptNote(r, opening) {
+	const count = removedScriptNames(r).size;
+	const place = opening === "digest" ? "in the step summary" : "under Non-blocking follow-ups";
+	return `${canMerge(r) ? "You can merge. " : ""}${plural(count, "removed package")} ${count === 1 ? "has" : "have"} a note ${place}.`;
 }
 /**
 * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
@@ -32335,7 +32369,7 @@ function forEach(named, rest) {
 */
 function notesAction(r, { gap }, opening) {
 	const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
-	if (!group?.answered) throw new RenderFailure("reference");
+	if (!group?.answered || group.answered === "removedScript") throw new RenderFailure("reference");
 	const { members, answered } = group;
 	const direct = members.filter((member) => !isTransitive(r, member));
 	const isCounted = opening === "digest" || !direct.length;
@@ -32379,40 +32413,53 @@ function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
 	return [`Reviewed head: [${binding.headSha.slice(0, 7)}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${utcMinute(input.generatedAt)}`];
 }
+const nameKey = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
+/** The member an answered gap belongs to. */
+function answeredMember({ units }, { unitIndex, memberId }) {
+	const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+	if (!member) throw new RenderFailure("reference");
+	return member;
+}
+/** The removed packages whose install script is unsettled, once by name. */
+function removedScriptNames(r) {
+	return new Set(r.evidence.answeredGaps.filter(({ answered }) => answered === "removedScript").map((gap) => nameKey(answeredMember(r, gap))));
+}
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
 * success, but they never read as plain "Complete": their packages are counted, once by name. One
 * with versions in both groups counts as having no reviewed notes, the larger gap. When another of
-* its versions has whole reviewed notes, only the version is said to have none.
+* its versions has whole reviewed notes, only the version is said to have none. An unsettled install
+* script on a removed package is a different gap, so its package counts for it as well.
 */
-function evidenceState({ evidence, units, input }) {
+function evidenceState(r) {
+	const { evidence, input } = r;
 	const { complete, answeredGaps } = evidence;
 	if (!complete) return "Incomplete.";
 	if (!answeredGaps.length) return "Complete.";
 	const partly = /* @__PURE__ */ new Set();
 	const without = /* @__PURE__ */ new Set();
-	const nameOf = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
-	for (const { unitIndex, memberId, answered } of answeredGaps) {
-		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
-		if (!member) throw new RenderFailure("reference");
-		(answered === "clipped" || answered === "limited" ? partly : without).add(nameOf(member));
+	for (const gap of answeredGaps) {
+		if (gap.answered === "removedScript") continue;
+		(gap.answered === "clipped" || gap.answered === "limited" ? partly : without).add(nameKey(answeredMember(r, gap)));
 	}
 	for (const name of without) partly.delete(name);
 	const reviewed = new Set(input.coverage.inventory.packet.changes.flatMap((change) => {
 		if ("basis" in change || change.ecosystem === "actions") return [];
 		const side = change.to ?? change.from;
-		return side && change.evidence.upstream.status === "available" ? [nameOf({
+		return side && change.evidence.upstream.status === "available" ? [nameKey({
 			ecosystem: change.ecosystem,
 			name: side.name
 		})] : [];
 	}));
 	const someVersion = [...without].filter((name) => reviewed.has(name)).length;
 	const noVersion = without.size - someVersion;
+	const scripts = removedScriptNames(r).size;
 	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
 	return `Lookups finished, but ${listOf([
 		...noVersion ? [`${have(noVersion)} no reviewed notes`] : [],
 		...someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : [],
-		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []
+		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : [],
+		...scripts ? [`${have(scripts)} a removed copy with unconfirmed install script details`] : []
 	])}.`;
 }
 function headerLines(r, opening) {

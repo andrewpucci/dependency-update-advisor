@@ -286,6 +286,12 @@ answer, so whatever its reasons, it says which case applies and to read the
 project's own notes. An upstream gap that is `failed` or has no disposition uses
 the table.
 
+Amended ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment),
+decision 5): neither does an unsettled install script on a removed npm package.
+It asks for no manual check, because no script will run from that copy after the
+merge.
+
 ## Demand corpus and measurement tooling
 
 1. Add a research-only measurement entry point that takes a repository, base

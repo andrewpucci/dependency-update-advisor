@@ -1239,7 +1239,7 @@ credentials, config values, source lines, and raw exception text.
 | Invalid private opt-in or ineligible source paths                 | C2 rules prevent source-content reads; no PR source or flattened symlink can supply a context fact.              |
 | Trusted snapshot moves, fails, or exceeds bounds                  | No mixed revisions, empty-success fallback, or usable partial failure; temporary files are removed on all exits. |
 | Unusable analysis input or renderer failure                       | Fresh owned failure remains status-only; rehearsal records failure and preserves the prior comment.              |
-| Required evidence partial/unavailable                             | No success, unless every gap is an answered upstream lookup; reasons and coverage reach the handoff.             |
+| Required evidence partial/unavailable                             | No success, unless each gap is answered or a removed package's unsettled script; reasons and coverage kept.      |
 | Model failure, timeout, or cancellation                           | No success; raw model response/error cannot reach diagnostics.                                                   |
 | Stale before or after collection                                  | No publication-eligible result; sessions close and late results cannot revive it.                                |
 | Duplicate, simultaneous, replacement, abandoned claims            | One owner advances; replaced owner sees `lost`; recovery needs a new eligible attempt.                           |
