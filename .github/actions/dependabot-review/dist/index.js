@@ -20559,6 +20559,15 @@ function source$1(change, side, lookup, record, missing = ["unsupported"]) {
 		provenance: success ? provenance(change, side, lookup, record) : { kind: "unavailable" }
 	};
 }
+function noteRemoved(change, output, { records }, lookup) {
+	const active = lookup.records.filter((r) => !r.withdrawn).map((r) => records.get(r.id).id);
+	const query = lookup.complete ? source$1(change, "base", lookup).id : null;
+	for (const note of removedNotes(change, "vulnerability", active, query)) {
+		const old = output.findings.find((f) => f.id === note.id);
+		advisoryCheck(!old || isDeepStrictEqual(old, note), "conflict");
+		if (!old) output.findings.push(note);
+	}
+}
 const AFFECTS_TARGET = "The cited reviewed advisory affects the exact proposed target.";
 const RATIONALE = {
 	resolved: "The complete proposed-version check excludes this current-version advisory.",
@@ -20617,11 +20626,43 @@ function currentVersion(change, id, base, head) {
 	if (base.own.complete) return readable && !ids.has(id) ? "introduced" : "unsettled";
 	return base.lookup.records.some((r) => r.id === id) ? "shared" : "unsettled";
 }
+const REMOVED = {
+	vulnerability: "The removed version had a known vulnerability.",
+	malware: "The removed version was reported as malware."
+};
+/**
+* What a check found on a version the change only removes, citing its active advisories and the
+* check itself (`query`, null when it was incomplete, because its source is then unavailable). One
+* finding holds `limit:packet.listEntries` references, so a longer list takes more of them, which
+* the comment writes as one line. The ids aren't signal ids, so a packet limit never drops them as
+* optional signals (SPEC-advisory-lookup, Removed Package Advisory Amendment).
+*/
+function removedNotes(change, check, advisories, query) {
+	if (!advisories.length) return [];
+	const references = [...advisories, ...query === null ? [] : [query]];
+	const size = packetLimits().listEntries;
+	return Array.from({ length: Math.ceil(references.length / size) }, (_, i) => ({
+		id: id([
+			change.id,
+			"removed",
+			check,
+			i
+		]),
+		memberId: change.id,
+		kind: "informational",
+		detail: "This is about the removed copy only. Another copy of the package can remain.",
+		references: references.slice(i * size, (i + 1) * size),
+		rationale: REMOVED[check],
+		remediation: ["No change is needed for the removed copy."],
+		validation: ["Check the proposed files for another copy of the package."]
+	}));
+}
 function attachFindings(change, output, base, head) {
 	for (const record of head?.lookup?.records ?? []) {
 		const step = currentVersion(change, record.id, base, head);
 		addFinding(output, finding$1(change, record, head.records.get(record.id).id, step));
 	}
+	if (!change.to && base?.lookup) noteRemoved(change, output, base, base.lookup);
 	if (!samePackage(base, head) || !head?.lookup?.complete) return;
 	for (const record of base?.lookup?.records ?? []) {
 		if (record.withdrawn || head.lookup.records.some((r) => r.id === record.id)) continue;
@@ -27057,6 +27098,12 @@ async function collectMemberMalware(input, output, change, reader, cache) {
 	}
 	recordMemberMalware(input, output, change, side, target, lookup);
 }
+function noteRemovedMalware(input, output, change, lookup) {
+	const sourceId = (record) => malwareSource(input, change, "base", lookup, record).id;
+	const active = lookup.records.filter((r) => !r.withdrawn).map((r) => sourceId(r));
+	const query = lookup.complete ? sourceId() : null;
+	for (const note of removedNotes(change, "malware", active, query)) retainSignalFinding(output, note);
+}
 function recordMemberMalware(input, output, change, side, target, lookup) {
 	const priorClaims = priorMalwareClaims(output, change);
 	lookup = checkPriorMalware(lookup, priorClaims);
@@ -27071,6 +27118,7 @@ function recordMemberMalware(input, output, change, side, target, lookup) {
 		if (priorClaims.some(({ advisoryId: p }) => p?.kind === "upstream" && p.advisoryId === record.id)) continue;
 		malwareFinding(input, output, change, record, source);
 	}
+	if (!change.to && lookup) noteRemovedMalware(input, output, change, lookup);
 	change.evidence.malware = {
 		status: lookup?.complete ? "available" : ids.length > 1 ? "partial" : "unavailable",
 		sourceIds: ids,
@@ -32697,15 +32745,17 @@ const REQUIRED_CATEGORIES = [
 ];
 /**
 * Action-free lines for available required categories with no finding. Each package is named
-* once, on the line for the exact set of categories checked for it.
+* once, on the line for the exact set of categories checked for it. A finding counts
+* against a category when its kind is that category or it cites one of the category's sources. The
+* kind is needed because a vulnerability finding cites its advisory, not the lookup that found it.
 */
 function checkedNoneFoundLines(r) {
-	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => finding.references.map((id) => JSON.stringify([finding.memberId, id])))));
+	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => [finding.kind, ...finding.references].map((key) => JSON.stringify([finding.memberId, key])))));
 	const sets = /* @__PURE__ */ new Map();
 	for (const unit of r.units) for (const member of unit.members) {
 		const categories = REQUIRED_CATEGORIES.filter((category) => {
 			const link = unit.evidenceLinks.find((entry) => entry.memberId === member.id && entry.category === category);
-			return link?.status === "available" && !link.sourceIds.some((id) => attributed.has(JSON.stringify([member.id, id])));
+			return link?.status === "available" && ![category, ...link.sourceIds].some((key) => attributed.has(JSON.stringify([member.id, key])));
 		});
 		if (!categories.length) continue;
 		const key = categories.join();
@@ -32963,13 +33013,14 @@ function findingLine(r, sentence, about, members) {
 	return [`- ${[...groups].map(([citations, group]) => `${group.join(", ")} ${citations}`.trimEnd()).join("; ")}${end}`];
 }
 /**
-* Whether a finding's package is named even when it is transitive: an advisory, or a finding whose
-* rule keeps its unit below `merge`. A release inside its age window is only counted, because a
-* large update can hold a hundred of them. Packages on one line can differ: a license finding
-* limits only an update whose license changed.
+* Whether a finding's package is named even when it is transitive: one that is or cites an
+* advisory, or a finding whose rule keeps its unit below `merge`. A release inside its age window
+* is only counted, because a large update can hold a hundred of them. Packages on one line can
+* differ: a license finding limits only an update whose license changed.
 */
-function isPinned(unit, finding) {
-	return finding.kind === "vulnerability" || finding.kind === "malware" || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
+function isPinned(packet, unit, finding) {
+	const citesAdvisory = () => packet.sources.some(({ id, kind }) => (kind === "advisory" || kind === "malware") && finding.references.includes(id));
+	return finding.kind === "vulnerability" || finding.kind === "malware" || citesAdvisory() || unit.rules.some((rule) => rule.findingId === finding.id && rule.rule !== "recentRelease" && rule.effectiveVerdict !== "merge");
 }
 function findingCitations(input, unit, finding) {
 	if (!finding.references.length) throw new RenderFailure("reference");
@@ -33052,7 +33103,7 @@ function findingLines(r) {
 		};
 		const entry = group.members.get(member.id);
 		const all = /* @__PURE__ */ new Set([...entry?.citations ?? [], ...citations]);
-		const pinned = entry?.pinned || isPinned(summary.units[index], finding);
+		const pinned = entry?.pinned || isPinned(input.coverage.inventory.packet, summary.units[index], finding);
 		group.members.set(member.id, {
 			member,
 			name: displayName(r, member),

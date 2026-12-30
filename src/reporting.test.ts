@@ -4978,7 +4978,8 @@ function expectedCheckedNoneFound(render: LargeRender, category: string) {
         other.findings.some(
           (finding) =>
             finding.memberId === member.id &&
-            finding.references.some((id) => link.sourceIds.includes(id)),
+            (finding.kind === category ||
+              finding.references.some((id) => link.sourceIds.includes(id))),
         ),
       );
     }),
