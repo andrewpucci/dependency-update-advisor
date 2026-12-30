@@ -17,7 +17,8 @@ import {
 } from './analysis/contract.js';
 import { analyzeMistralBatch } from './analysis/mistral.js';
 import { reviewPacket } from './assessment.js';
-import { validateReviewPacket } from './schema.js';
+import { parseReviewConfig } from './config.js';
+import { validateReviewPacket, type ReviewPacket } from './schema.js';
 import { formDecisionUnits } from './units.js';
 
 /*
@@ -398,12 +399,21 @@ test('a capability cannot rest on a source that covers only the old version', as
 });
 
 /** The comment for one raw model reply, through the real transport, validator, and renderer. */
-async function comment(mode: 'clean' | 'malware', edit: (s: Snapshot, d: Document) => void) {
+async function comment(
+  mode: 'clean' | 'malware' | 'recent',
+  edit: (s: Snapshot, d: Document) => void,
+  { change = (packet: ReviewPacket) => packet, verdicts = {} } = {},
+) {
   const { scenario, input } = await analysisScenario({ mode });
-  if (!scenario.packet.ok) throw new Error('fixture packet');
+  const packet = validateReviewPacket(
+    change(structuredClone(input.inventory.packet) as ReviewPacket),
+    scenario.fixture.expected,
+  );
+  if (!packet.ok) throw new Error(`packet rejected: ${JSON.stringify(packet.error)}`);
+  const analysis = { provider: 'mistral', model: 'synthetic-model' };
   const result = await reviewPacket({
-    packet: scenario.packet.packet,
-    config: input.config,
+    packet: packet.packet,
+    config: parseReviewConfig(JSON.stringify({ version: 1, analysis, policy: { verdicts } })),
     apiKey: 'test',
     unavailableStages: [],
     evaluatedAt: input.evaluatedAt,
@@ -471,10 +481,7 @@ test('a line that cites one source several times notes its version each time', a
     expect(reference).toMatchObject({ category: 'malware', side: 'head' });
     reference.side = 'base';
   });
-  const line = hold
-    .split('## Reasons not to merge')[1]
-    .split('\n')
-    .find((entry) => entry.startsWith('- '))!;
+  const line = holdLine(hold);
   expect(line.match(/\[Synthetic malware\]\([^)]*\)/gu)).toHaveLength(2);
   expect(line.match(/\[Synthetic malware\]\([^)]*\) \(new version\)/gu)).toHaveLength(2);
 
@@ -498,6 +505,83 @@ test('a line that cites one source several times notes its version each time', a
     });
     expect(body.match(/ \(old version\)/gu)).toHaveLength(2);
   }
+});
+
+/** The first Reasons-not-to-merge line. */
+function holdLine(body: string) {
+  const [, section] = body.split('## Reasons not to merge');
+  return section.split('\n').find((line) => line.startsWith('- '))!;
+}
+
+test.each([0, 1])(
+  'two rules hold one finding, and a side corrected in blocker %i is noted across the line',
+  async (swapped) => {
+    const deprecated = (packet: ReviewPacket): ReviewPacket => ({
+      ...packet,
+      findings: packet.findings.map((finding) => {
+        if (finding.kind !== 'releaseMetadata') return finding;
+        const change = packet.changes.find(({ id }) => id === finding.memberId)!;
+        if (!change.to || !('lockPath' in change.to) || change.to.name !== 'orbit') return finding;
+        const references = [...finding.references, ...change.evidence.deprecation.sourceIds];
+        return { ...finding, deprecated: { marker: 'deprecated' as const }, references };
+      }),
+    });
+    const body = await comment(
+      'recent',
+      (snapshot, document) => {
+        const [first, second] = snapshot.holds.filter(({ value }) => value.trace.findingId);
+        expect(second.value.trace.findingId).toBe(first.value.trace.findingId);
+        const unit = snapshot.units.find(({ id }) => id === first.value.unitId)!;
+        const row = document.assessments.find(({ unitId }) => unitId === unit.alias)!;
+        const [blocker] = row.blockers;
+        row.blockers = [first, second].map(({ alias }, index) => {
+          const [claim] = structuredClone(blocker.evidence) as { references: Wire[] }[];
+          expect(claim.references).toMatchObject([{ side: 'head' }]);
+          if (index === swapped) claim.references[0].side = 'base';
+          return { ...blocker, holdId: alias, evidence: [claim] };
+        });
+      },
+      {
+        change: deprecated,
+        verdicts: { recentRelease: 'do_not_merge', deprecatedRelease: 'do_not_merge' },
+      },
+    );
+    // Both blockers and the finding's own link cite the one source; its other source has no note.
+    const links = holdLine(body).match(/\]\([^)]*\)(?: \((?:old|new) version\))?/gu)!;
+    expect(links.filter((link) => link.endsWith(' (new version)'))).toHaveLength(3);
+    expect(links.filter((link) => !link.endsWith('version)'))).toHaveLength(1);
+  },
+);
+
+test("a finding's own link is noted for its package only, when another shares the source", async () => {
+  const shared = (packet: ReviewPacket): ReviewPacket => {
+    const finding = packet.findings.find(({ kind }) => kind === 'malware')!;
+    const other = packet.changes.find(
+      ({ id, to }) => id !== finding.memberId && to && 'lockPath' in to,
+    )!;
+    return {
+      ...packet,
+      sources: packet.sources.map((source) => {
+        if (!finding.references.includes(source.id) || source.provenance.kind !== 'upstream')
+          return source;
+        const subject = { memberId: other.id, side: 'head' as const, value: '2.0.0' };
+        const subjects = [...source.provenance.subjects, subject];
+        const memberIds = [...source.memberIds, other.id];
+        return { ...source, memberIds, provenance: { ...source.provenance, subjects } };
+      }),
+    };
+  };
+  const body = await comment(
+    'malware',
+    (_, document) => {
+      const [claim] = document.assessments.flatMap(({ blockers }) =>
+        blockers.flatMap(({ evidence }) => evidence as { references: Wire[] }[]),
+      );
+      claim.references[0].side = 'base';
+    },
+    { change: shared },
+  );
+  expect(holdLine(body).match(/\((?:old|new) version\)/gu)).toHaveLength(2);
 });
 
 test('a reason that does not cite the release still links it', async () => {
