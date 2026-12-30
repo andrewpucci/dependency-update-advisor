@@ -1250,3 +1250,77 @@ base evidence.
 - With both versions affected by a high advisory, the verdict is still
   `do_not_merge`, and the comment's next action and reason both have the new
   text and nowhere offer the current version.
+
+## Removed Package Advisory Amendment
+
+**Status: draft, awaiting the maintainer's approval.** Effort tier: L: it adds
+a finding that approved specs leave out. It changes no verdict, status, or
+packet field.
+
+### Removed advisory: problem
+
+A review checks a removed package at its old version and keeps any advisory it
+finds as a source. No finding mentions it, so the comment lists the package
+under "vulnerability: checked, none found". A local run of the whole pipeline
+on 2026-12-30, with one advisory on a removed package, gave that line, and the
+list of checks named no advisory. By reading the code, a removed version
+reported as malware gets the same line.
+
+Leaving the package off that line alone would hide what the check found. So the
+comment also has to say it.
+
+### Removed advisory: decision
+
+1. **One note for each check.** When a change is a removal and its check finds
+   an active record for the removed version, the collector adds one
+   `informational` finding for that package and check:
+
+   | Check           | Rationale                                      |
+   | --------------- | ---------------------------------------------- |
+   | `vulnerability` | The removed version had a known vulnerability. |
+   | `malware`       | The removed version was reported as malware.   |
+
+   It cites every active record the check found, and the lookup itself when that
+   was complete. A withdrawn record adds nothing.
+
+2. **The checked line follows.** The note counts as a finding for its check, so
+   the package leaves "checked, none found" for that check and keeps it for the
+   others. The note shows with the other finding lines, linked to its advisories.
+3. **It claims nothing more.** The note doesn't say that the removal fixes
+   anything, because another copy can remain. Its detail, which the model reads,
+   says so. It isn't `resolved_by_proposed` or `affects_proposed`.
+4. **No effect on the result.** Policy ignores `informational` findings, so the
+   verdict, holds, and status stay the same. A lookup that was incomplete is
+   still a gap, with or without the note.
+5. **Only removals.** An update whose old version has an advisory keeps today's
+   rules, including when its proposed check is incomplete.
+
+### Removed advisory: what approving this accepts
+
+- **One more line on some comments.** Packages with the same note share a line,
+  as other findings do.
+- **The model can mention it.** It reads the note like any other finding, and
+  could write a follow-up about it.
+- **The note gives no severity.** The linked advisory does.
+
+### Text the removed advisory note supersedes
+
+- In [Findings and two-side conclusions](#findings-and-two-side-conclusions),
+  the "Base-only removal" row keeps its rule. The retained observation is now
+  also a finding.
+- [SPEC-policy-signals](SPEC-policy-signals.md), Inputs and Handoff, item 2: a
+  base-side malware match is still a cited observation that claims no
+  resolution. It is now also a finding.
+
+### Removed advisory verification
+
+- Through the pipeline and the renderer, a removed package with an advisory has
+  the note with its link, isn't under "none found" for `vulnerability`, and
+  still is for its other checks. This fails on the code before this change.
+- The same holds for a removed package reported as malware.
+- A removed package with a withdrawn advisory, or none, gets no note and stays
+  under "none found".
+- Two advisories on one removed package give one note that cites both.
+- An incomplete lookup that found an advisory gives the note and keeps its gap.
+- The policy result for each case is the same with and without the note.
+- An update whose old version has the advisory gets no such note.
