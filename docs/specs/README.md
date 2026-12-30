@@ -304,6 +304,9 @@ By convention, specs are value-free: they cite a register entry as
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;
   broader reachability is planned under #93 via a
   [reachability amendment](SPEC-npm-relationships.md#reachability-amendment).
+  A [removed package script
+  amendment](SPEC-npm-relationships.md#removed-package-script-amendment) is a
+  draft.
   [Verification #140](https://github.com/andrewpucci/dependency-update-advisor/issues/140)
   retains downstream research, workflow, publication, adoption, and cutover gates.
 - [GitHub Actions evidence](SPEC-actions-evidence.md) — approved for planning.

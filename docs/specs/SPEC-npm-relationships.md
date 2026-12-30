@@ -432,6 +432,123 @@ Eligibility items 1 and 4 above describe the initial single-anchor rule; with
 - returns that evidence tagged as optional, so `packetBounds` no longer fails
   the whole result for it; the packet assembler owns the drop order.
 
+## Removed Package Script Amendment
+
+**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
+which gaps block a successful review, in three modules and several approved
+specs.
+
+### Removed script problem and evidence
+
+The [lifecycle contract](#lifecycle-evidence-contract) leaves a side
+unresolved when the lockfile and the registry disagree about an install
+script. That is right for a version the PR installs. For a version the PR only
+removes, the script won't run from that copy after the merge, yet the
+disagreement still makes the status fail, on every rerun.
+
+On 2026-12-29 a no-write run at `c9a6d41f` on one consumer PR with 164 changes
+assessed all 165 units and still ended `incomplete-evidence`. The first
+blocking gap its comment names is one removed `fsevents@2.3.2`:
+
+- The registry's exact-version metadata has `install: node-gyp rebuild` and
+  `gypfile: true`.
+- The lockfile entry has no `hasInstallScript`. Another entry in the same
+  lockfile, `fsevents@2.3.3`, has none either.
+
+Not known: why npm left the flag out, how many lockfiles have the same
+mismatch, and whether a stopped research stage also blocked that run. The
+comment names only the first cause, and the diagnostic didn't record the rest.
+
+### Removed script decision
+
+1. An `installScript` gap doesn't block success when all of these hold:
+   - the change is a resolved npm `removal`;
+   - the evidence status is `partial`; and
+   - its only reason is `conflict`.
+
+   The lifecycle interpreter gives that combination only when the registry
+   answered with metadata that matches the locked name, version, and integrity,
+   and the disagreement is between the flag and the commands or `gypfile`.
+
+2. Every other `installScript` gap blocks as before. That includes any update
+   or addition, and a removal whose lookup failed, was refused, hit a limit, or
+   returned another name, version, or integrity.
+3. The gap stays a gap. It keeps its status, reason, and source, it still
+   triggers `incompleteEvidence`, and the model still sees it. No
+   supply-chain finding is inferred from it.
+4. The one check in `src/required-evidence.ts` decides this, so the status and
+   the comment can't disagree. It reads the packet; no field is added to it.
+5. The comment:
+   - lists the gap under Non-blocking follow-ups as: "npm's record and the
+     lockfile disagree about its install script. This PR removes this copy, so
+     the script won't run from it after the merge." The current text asks for a
+     manual review;
+   - never says plain "Complete" when such a gap exists. It counts the
+     packages: "1 package has a removed copy with unconfirmed install script
+     details", joined to the existing counts; and
+   - doesn't pick the gap as the next action, because there is nothing to do.
+     The next cause in the existing order is used.
+
+A package that moves to another path is a removal and an addition. The addition
+has its own evidence, so a mismatch there still blocks.
+
+### Removed script alternatives
+
+- **Drop the evidence for removals**, as `unneeded` does for release notes.
+  Simpler, and it saves a registry request, but it hides a real disagreement
+  and drops the observation that a script was removed.
+- **Believe the registry when the flag is missing.** This would also cover
+  updates, but it changes what counts as proof for code the PR installs.
+- **Let failed lookups pass for removals.** A rerun can fix those, so they
+  don't have this problem.
+
+### Removed script approval
+
+Approving this accepts that a review can succeed without knowing whether a
+removed copy had an install script. It narrows one sentence of the [Answered
+Release Lookup
+Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment), which
+says install-script gaps block success as before. The specs that repeat that
+rule get a pointer here with the implementation: decision units, decision
+brief, comment experience, execution status, shared review, and advisory
+policy.
+
+**Known limit.** An update of a package with this mismatch still fails on every
+rerun.
+
+### Removed script checks
+
+| Case                                                      | Required result                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------- |
+| Removal; no flag; registry has an `install` command       | Doesn't block. Fails on the current code.                           |
+| Removal; no flag; no command, but `gypfile: true`         | Doesn't block.                                                      |
+| Removal; `true` flag; registry has no command             | Doesn't block.                                                      |
+| The same three on an update and on an addition            | Block.                                                              |
+| Removal; integrity, name, or version mismatch             | Blocks.                                                             |
+| Removal; timeout, 404, rate limit, or budget              | Blocks.                                                             |
+| Removal; `partial` with `conflict` and a second reason    | Blocks.                                                             |
+| Removal with this gap and a vulnerability or malware gap  | Blocks on the other gap.                                            |
+| The same package removed at one path and added at another | Blocks on the addition.                                             |
+| Only this gap; every unit assessed                        | `complete`; status `success`; verdict still `merge_with_followups`. |
+| This gap beside an upstream gap, or a follow-up           | The next action names the other one; the evidence line counts both. |
+| Actions, uv, and declaration changes                      | Unchanged.                                                          |
+
+The first six rows run the real registry reader and interpreter, so a change to
+their reasons can't silently widen the rule. The analysis request stays
+byte-identical for every existing fixture. Each new check must fail on a
+plausible wrong rule: any removal, any `conflict`, or any `partial`.
+
+**Live check.** A no-write run on the PR above must end `complete`. If it
+doesn't, the run must record what still blocks it, and that needs its own
+decision.
+
+### Removed script boundaries
+
+- **Always:** show the gap; keep blocking on code the PR installs.
+- **Ask first:** extend this to updates, additions, failed lookups, or another
+  category.
+- **Never:** say an unconfirmed script was checked.
+
 ## Commands
 
 For documentation-only planning changes:
