@@ -1055,7 +1055,9 @@ whose rule was not recorded.
    an ecosystem's coverage entry, lists. It is not in `sources` and gets no
    alias. No `sourceIds` list names it: not a member's or a unit's evidence, a
    policy rule, gap or unchecked signal, or coverage. An `upstream` entry that
-   is `unneeded` does not count, because the request does not show it.
+   is `unneeded` does not count, because the request does not show it. If a
+   source belongs to several batch members, one listing is enough to leave it
+   out; collectors give each failed lookup one member.
 2. **The gap stays visible.** Every evidence and coverage entry keeps its
    `status` and `reasons`, also when its `sourceIds` list becomes empty.
    Ceilings, rules, gaps and holds are unchanged.
@@ -1078,8 +1080,8 @@ whose rule was not recorded.
 **What the model no longer sees:** the kind and the separate reasons of each
 listed failed lookup. In every fixture, each entry that lists such a source
 already has all its reasons. A failed lookup has no URL, title, text, version
-or side. The coverage source for unread npm roots does have a repository and
-commits, and its reason is in the coverage entry.
+or side. The coverage source for unread npm or uv roots does have a repository
+and commits, and its reason is in the coverage entry.
 
 **Remaining risks.** The model can still cite an unlisted unavailable source,
 against the prompt, and lose the batch. The fixtures have 53 of these, against
@@ -1112,15 +1114,17 @@ When implemented, this amendment changes:
   - `src/analysis/contract.test.ts`: the pinned identities and request sizes of
     batches that had an unavailable source.
   - `src/analysis/reference-category.test.ts`: the pinned `outOfScope` count
-    falls, because it counted unavailable sources. The other counts do not
-    change.
+    falls, because it counted listed unavailable sources. The other counts do
+    not change.
   - `src/citation-repair.test.ts`: the unavailable-source case has no alias to
     cite. The Validator check below replaces it.
 - **The [spec index](README.md)** entry for this spec.
 
 ### Uncitable checks
 
-Write each check first and show it failing on the prior code.
+Write each check first. Show "No dead ends" and "Nothing dangles" failing on
+the prior code. The others already pass there, so show each failing on its
+named mutation.
 
 - **No dead ends.** For every fixture mode, plus added, removed and declared
   packages and failed lookups: every source listed under a member's evidence
@@ -1135,8 +1139,10 @@ Write each check first and show it failing on the prior code.
 - **Reasons survive.** The reasons of every unavailable source that today's
   request shows are in every entry that listed it or, if none did, in
   `sources`. Include a failed base-side advisory lookup and a failed license
-  read.
+  read. Also include a source shared by two members and listed only by the one
+  outside the batch: it stays in `sources`.
 - **Partial sources stay.** A partial source is still listed and can be cited.
+  No analysis fixture mode has one, so add one.
 - **Validator.** Take a citation that passes. In a copy of the snapshot, change
   only its source's `status` to `unavailable`, keeping its provenance and
   alias. The same reply now fails as `reference`. A real failed lookup is not
@@ -1145,10 +1151,11 @@ Write each check first and show it failing on the prior code.
   in the packet, and when it names an available source outside the batch.
 
 Named mutations that must each fail a check: leave out partial sources; leave
-out unlisted unavailable sources; leave the ID in one kind of list; drop an
-entry, or a rule's evidence, whose list is empty; turn an entry with an empty
-list into `available`; ignore an ID that is not in the packet; ignore an ID
-outside the batch; remove the validator's check.
+out unlisted unavailable sources; count a listing by a member outside the
+batch; drop a left-out source's reasons from its entry; leave the ID in one
+kind of list; drop an entry, or a rule's evidence, whose list is empty; turn an
+entry with an empty list into `available`; ignore an ID that is not in the
+packet; ignore an ID outside the batch; remove the validator's check.
 
 **Live check.** It joins the citation repair's live check: before a consumer
 re-pins, two no-write runs on the PR above, with both amendments, must each
