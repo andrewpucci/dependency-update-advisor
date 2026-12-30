@@ -272,13 +272,17 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
    eligible context. Retain declaration-only npm changes, additions/removals,
    Actions occurrences, uv variants, and null absent sides. Proven grouping
    reduces assessment count, not member identity or evidence obligations.
+   A failed lookup that an evidence entry lists is not a relevant source
+   ([Uncitable Sources Amendment](#uncitable-sources-amendment)).
 4. Preserve all three ecosystem inventory statuses and packet-wide coverage
    limits even when a batch contains one ecosystem. An unrelated ecosystem's
    complete evidence cannot conceal an inventory gap. Do not project unrelated
    source text or unrelated units merely because they share a source URL.
 5. For sources cited by a batch member, retain source IDs, vetted URLs,
    titles, exact subjects/ranges, source status/reasons, and existing
-   truncation flags. A coverage-only source keeps its ID, vetted URL, and
+   truncation flags. The sources that the
+   [Uncitable Sources Amendment](#uncitable-sources-amendment) leaves out are
+   the exception. A coverage-only source keeps its ID, vetted URL, and
    status/reasons, with its text and ranges withheld and marked truncated.
    Shorten only eligible text fields with explicit truncation metadata.
    Never shorten or drop identity, source destinations, findings, required
@@ -340,7 +344,9 @@ identity; the batch binding is local. It carries no PR-level verdict, new
 evidence, replacement inventory, or replacement policy. Require all
 documented fields, explicit empty arrays, and `null` for absent nullable
 values. Reject unknown keys, coercions,
-unsupported enum values, over-limit strings/lists, and non-object roots.
+unsupported enum values, over-limit strings/lists, and non-object roots. A
+reference's `kind` and `side` are the exceptions the
+[citation repair amendment](#citation-repair-amendment) lists.
 
 Each assessment contains these logical fields; planning locks their exact
 TypeScript shape and named limits without weakening these semantics:
@@ -369,7 +375,10 @@ TypeScript shape and named limits without weakening these semantics:
    elsewhere in the packet does not authorize a claim for this member.
    File/context references must resolve to projected facts of that member
    at the trusted context revision. Missing or unavailable sources cannot
-   support a verified upstream claim.
+   support a verified upstream claim. The
+   [citation repair amendment](#citation-repair-amendment)
+   says how the reference type and a swapped side are resolved, and that equal
+   references in one list are merged.
 3. Use source and context aliases in reference fields; resolve destinations from
    the projection rather than accepting model-supplied URLs or paths. Reject
    unsupported reference fields and destinations. Model prose remains plain
@@ -725,7 +734,9 @@ spec.
    `malware` are both finding kinds and evidence keys, and a finding-backed
    blocker must cite its source under the key that lists it.
 
-2. **Validation unchanged.** `src/analysis/validation.ts`, the reference checks
+2. **Validation unchanged by this revision;** the
+   [citation repair amendment](#citation-repair-amendment)
+   later changed it. `src/analysis/validation.ts`, the reference checks
    in [Identity, references, and policy](#identity-references-and-policy), and
    whole-batch rejection stay as they are, so no citation that fails today can
    pass after this revision.
@@ -793,8 +804,9 @@ Write each check first and show it failing on the prior code.
 - **Ask first:** add a per-source category to the projection; change any
   reference check; reject per unit or drop citations; change a configured
   limit.
-- **Never:** accept a citation the validator rejects today; record model text,
-  aliases, URLs, or payloads from a replay.
+- **Never:** accept a citation the validator rejects today, which the
+  [citation repair amendment](#citation-repair-amendment) later allowed for two
+  mistakes; record model text, aliases, URLs, or payloads from a replay.
 
 ### Open Questions (#413)
 
@@ -810,6 +822,377 @@ Write each check first and show it failing on the prior code.
   replay passes when its `category` failures total
   at most 5 (a quarter of 21) and fewer than 32 units are rejected as
   `reference`; a second replay is run only if the first misses.
+
+## Citation Repair Amendment
+
+**Status: approved by the maintainer, 2026-12-29. Implemented. The first
+run of its live check failed on two rules it does not repair; see the
+[Uncitable Sources Amendment](#uncitable-sources-amendment). With both
+amendments, two runs passed the same day.** Effort tier: L,
+because it changes approved validation rules. It
+loosens reference checks, which [Boundaries](#boundaries) here and in the
+[provider contract](SPEC-analysis-providers.md) list under Ask first; the
+approval covers that. One fresh-context review covered the first draft and
+found five blocking problems, which the approved text fixes. A second reviewed
+the implementation; it led to the last clause of decision 3 and two checks.
+
+### Repair problem and evidence
+
+One bad citation rejects a whole batch, and M2 retries a rejected batch once. A
+small PR rarely meets this. A large PR needs many replies, and it fails if any
+batch is rejected twice.
+
+Observed on 2026-12-29, on one consumer PR with 164 changes, at `67819285`.
+Each run made 21 first-pass calls before any split:
+
+| Run            | First replies rejected | Result                                     |
+| -------------- | ---------------------- | ------------------------------------------ |
+| Live, first    | 1, as `reference`      | Its retry ran out of time; 8 units lost    |
+| Live, second   | 4, as `reference`      | 3 retries accepted, 1 rejected; 8 lost     |
+| Local no-write | 1, as `reference`      | Its retry was accepted; all units assessed |
+
+Only the local run used a diagnostic that names the broken rule. Two mistakes
+are known:
+
+- **Wrong `kind`.** In the local run, all 24 references in the rejected reply
+  had a `kind` that was neither `source` nor `context`. The diagnostic checks
+  nothing else in such a reference, so whether these would pass with the right
+  `kind` is not known.
+- **Wrong `side`.** In two earlier runs, on two other PRs, the only failures
+  were references that named the wrong `side` of an upstream source ([#413
+  record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786),
+  [retry amendment
+  status](SPEC-analysis-batches.md#rejected-reply-retry-amendment)).
+
+Not known: which rule the live rejections broke. These runs are too few to give
+a rejection rate. The local run also ended `incomplete-evidence` with every
+unit assessed. Its cause was not recorded, and this amendment does not address
+it.
+
+Both fields repeat what the rest of the reference already says. The two
+reference types have different fields, so the fields give the `kind`. A source
+often covers one side of a member, so the source and member give the `side`.
+
+### Repair decisions
+
+These rules apply to every reference list: assessment reasons, blocker evidence
+and follow-ups.
+
+1. **`kind` comes from the fields.** A reference with exactly the fields
+   `kind`, `sourceId`, `memberId`, `side` and `category` is a source reference.
+   One with exactly `kind`, `contextId` and `memberId` is a context reference.
+   The value of `kind` must be a string and is otherwise ignored. A missing or
+   non-string `kind`, or any other set of fields, is rejected as `schema`.
+2. **A swapped `side` is corrected only when the other side is right.** `side`
+   must be `base` or `head`; any other value is rejected as `reference`, as
+   today. If the reference passes every check with the side it names, it is
+   unchanged. If it fails, and the same reference with the other side passes
+   every check, it gets the other side. Otherwise the reply is rejected.
+3. **A corrected side is visible.** The validated reference records that its
+   side was corrected. Wherever the comment shows that citation, it adds "(old
+   version)" for `base` or "(new version)" for `head` after the link. Without
+   this, a reader could not tell: reasons and blocker evidence show only a
+   source's title, and many sources have the same title for both versions. A
+   source already shown this way is not listed again without the note: every
+   citation of it in the same line has the note, including a link the renderer
+   adds itself.
+4. **Equal references are merged.** After repair, the first of any equal
+   references in a list is kept, with the note if any of them was corrected.
+   This also accepts a repeat that no repair caused, which is rejected today.
+   The limit on the list's length applies to the list as received.
+5. **Nothing else is repaired.** The source, member, context fact and category
+   must still pass every check as the model gave them. A repair never picks
+   another source, member, fact or category, and never changes a verdict,
+   finding, hold or text. One reference that cannot be repaired still rejects
+   the whole batch.
+6. **Capability advice is not repaired.** Its source is always checked as
+   `head`, so notes for the old version still cannot support a new capability.
+7. **The prompt, retry rule and limits are unchanged.** A reply is retried only
+   if it is still rejected after repair.
+
+**Accepted risk.** A swapped side can mean that the model described one version
+and picked evidence for the other. Today that rejects the batch. After this
+change the claim is shown, and the note tells the reader which version the
+evidence covers. The claim cannot hide a finding or relax the policy, because
+both come from the evidence and not from the model. A finding-backed blocker
+must still cite its finding's own source.
+
+### Repair options compared
+
+| Option                                            | Fixes the known mistakes | Cost or risk                                                                      |
+| ------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| **Repair `kind` and `side`, with a visible note** | Both                     | Accepts some replies that are rejected today; a small renderer change             |
+| Repair `kind` only                                | One                      | No reader-facing risk; swapped sides still cost a retry, or the review            |
+| Prompt change                                     | Perhaps                  | Changes the request size and derived limits; the prompt already states both rules |
+| Retry with the error named                        | Perhaps                  | A second prompt, and another paid call for each rejection                         |
+| More retries                                      | Perhaps                  | More calls and time; the same request can fail the same way                       |
+| Drop a bad citation, keep the claim               | Both                     | A claim could lose its only evidence without anyone noticing                      |
+| Keep valid rows, reject the rest                  | No                       | The review still fails, because some units stay unassessed                        |
+
+### Repair supersession
+
+This amendment changes:
+
+- **This spec:**
+  - the intro of [Provider-Neutral Assessment
+    Contract](#provider-neutral-assessment-contract), which rejects unsupported
+    enum values: a reference's `kind` is the exception;
+  - [Identity, references, and policy](#identity-references-and-policy) item 2:
+    the side and the reference type are resolved by the rules above;
+  - the [closed wire fields](#exported-operations-and-closed-wire-fields):
+    `kind` is derived from the fields;
+  - the test table row that says invalid references are never "silently
+    repaired success": these repairs are the exception; and
+  - the [reference category revision](#reference-category-revision-413):
+    decision 2 and "Never: accept a citation the validator rejects today"
+    describe that revision only, and get a pointer here.
+- **[Retry amendment](SPEC-analysis-batches.md#retry-success-criteria)**
+  criterion 1: its rejected reply has a citation on the wrong side. It becomes
+  a citation with a wrong category.
+- **[Comment experience](SPEC-comment-experience.md)**, link and finding
+  compaction revision, item 2: citations gain the note in decision 3.
+- **The [spec index](README.md)** entry for this spec.
+- **Code:** `src/analysis/validation.ts`, `src/reporting.ts` and the built
+  action.
+- **Tests that state the old rule:**
+  - `src/analysis/contract.test.ts`: the attribution test's `side: 'base'` case
+    is now accepted as `head`. Its other four cases still fail.
+  - `src/analysis/reference-category.test.ts`: the rule is compared on the side
+    as named, and a corrected side is checked against it. Its pinned counts do
+    not change, which shows that nothing else is newly accepted.
+  - `src/assessment.test.ts`: the `citing` helper uses a wrong side to get a
+    reply rejected. It uses a wrong category instead.
+
+### Repair checks
+
+Write each check first and show it failing on the prior code.
+
+- **Kind.** Every source and context reference in the analysis fixtures is
+  accepted with an invented `kind`, and with the other type's `kind`. Its
+  result equals the result with the right `kind`. A missing or non-string
+  `kind`, a missing field and an extra field each fail as `schema`.
+- **Side.** For every member and source in the fixtures, and for both sides,
+  the result matches an independent rule written in the test: the named side if
+  it passes, else the other side if that passes, else rejection. Add fixtures
+  where none exist: an added package, a removed package, and a source that
+  covers both sides. An invented side still fails.
+- **Every list.** A repaired `kind` and a repaired `side` are each accepted in
+  a reason, in blocker evidence and in a follow-up.
+- **Same line.** The note is on every citation of the source in a line: a
+  finding's own source, which the line links again; two claims of one blocker;
+  and two members that cite one file.
+- **Note.** A corrected citation shows the right note in each of those three
+  places, for a source whose two versions have the same title. A line with
+  no corrected citation has no note and is unchanged from today.
+- **Repeats.** Equal references, with and without a repair, give one reference,
+  and the note survives in either order. References that differ in any one field
+  are all kept. A list over the limit fails even if
+  merging would shorten it.
+- **Limits of the repair.** An unknown source, a source of another member, an
+  unavailable source, a wrong category and a wrong context fact each still
+  fail, with a right or a wrong `kind` and `side`. The
+  [Uncitable Sources Amendment](#uncitable-sources-amendment) tests the
+  unavailable source in the validator, because most are no longer sent.
+- **Capability.** Add a fixture whose anchor lists a source covering only
+  `base` under its `upstream` evidence. A capability that cites it fails, with
+  everything else valid.
+- **Whole batch.** A reply with one repairable and one unrepairable reference
+  is rejected, and M2 retries it once.
+
+Named mutations that must each fail a check: skip the category check on a
+repaired reference; swap a side that already passes; repair a capability's
+side; repair only reasons; omit the note; drop the note when merging; ignore an
+extra field when deriving `kind`.
+
+**Live check.** No offline test shows how often the model makes these mistakes.
+Before a consumer re-pins, two no-write runs review the PR above with the
+diagnostic. They pass when both runs assess every unit. Record, for each run,
+the repairs by field, every rejected reply by rule, and the reason if a run
+ends `incomplete-evidence`. If a run fails on another rule, this amendment was
+not enough, and the next step needs its own decision.
+
+### Repair boundaries
+
+- **Always:** run every existing check on the repaired reference; reject what
+  these rules do not allow.
+- **Ask first:** repair any other field; drop a citation; accept part of a
+  reply; change the prompt or the retry rule.
+- **Never:** repair a citation without the note when its side changed; record
+  model text, aliases, URLs or payloads from a run.
+
+### Repair open questions
+
+1. **Should the log name the broken rule?** On 2026-12-26 the maintainer chose
+   the category only, and to add the rule [if `reference` rejections
+   continue](SPEC-analysis-batches.md#retry-resolved-questions). They have
+   continued. Recommendation: decide after the live check, as a separate
+   change, because it also changes M1's result type and the log line.
+
+## Uncitable Sources Amendment
+
+**Status: approved 2026-12-29, implemented. The live check passed the same day.**
+Effort tier: L, because it changes the approved M1 request.
+
+### Uncitable problem and evidence
+
+A failed lookup leaves a source with the status `unavailable`. Before this
+amendment, the request listed that source under the member's evidence key, like
+any other. The prompt says to use the evidence key "whose sourceIds list the
+source". The validator then rejected the citation, because an unavailable
+source supports no claim. So a model that followed the prompt could lose its
+whole batch, and nothing in the prompt warned it.
+
+- **Live.** On 2026-12-29 the first live check of the [citation repair
+  amendment](#citation-repair-amendment), a no-write run at `214e942d` on one
+  consumer PR with 164 changes, assessed 157 of 165 units. One batch of 8 was
+  rejected twice: first as `policy`, because follow-ups did not match the
+  verdict, and then as `reference`, for 6 citations of unavailable sources. The
+  diagnostic found no other failure in the second reply, and no reply in the
+  run needed a repair.
+- **Offline.** In 20 variants of the analysis fixtures, all 718 listings of an
+  available source under an evidence key can be cited on some side, and none of
+  the 198 listings of an unavailable source can.
+
+Not known: whether the 6 live citations were of listed sources, because the
+diagnostic did not record it, and how often this caused earlier rejections,
+whose rule was not recorded.
+
+### Uncitable decisions
+
+1. **The request leaves out listed unavailable sources.** This means a source
+   with the status `unavailable` that an evidence entry of a batch member, or
+   an ecosystem's coverage entry, lists. It is not in `sources` and gets no
+   alias. No `sourceIds` list names it: not a member's or a unit's evidence, a
+   policy rule, gap or unchecked signal, or coverage. An `upstream` entry that
+   is `unneeded` does not count, because the request does not show it. If a
+   source belongs to several batch members, one listing is enough to leave it
+   out; collectors give each failed lookup one member.
+2. **The gap stays visible.** Every evidence and coverage entry keeps its
+   `status` and `reasons`, also when its `sourceIds` list becomes empty.
+   Ceilings, rules, gaps and holds are unchanged.
+3. **An unlisted unavailable source stays in `sources`, with its reasons.**
+   Nothing else in the request reports it. Examples are a failed base-side
+   advisory lookup, where the `vulnerability` entry covers only the proposed
+   version, and a failed license read. The prompt already forbids citing one,
+   because no category fits it.
+4. **Nothing else is left out.** Partial sources stay. Any other ID without an
+   alias, whether it is missing from the packet or belongs to a source outside
+   the batch, still fails projection.
+5. **Validation is unchanged.** The check that a source is not unavailable
+   stays as defense in depth. A model that names a source it was not shown is
+   rejected as an unknown alias.
+6. **The prompt and configured limits are unchanged.** Aliases, request bytes
+   and batch identities change for any batch that had such a source. Smaller
+   requests can only mean fewer splits for size. `IDENTITY_VERSION` stays as it
+   is, because the identity already hashes the projection.
+
+**What the model no longer sees:** the kind and the separate reasons of each
+listed failed lookup. In every fixture, each entry that lists such a source
+already has all its reasons. A failed lookup has no URL, title, text, version
+or side. The coverage source for unread npm or uv roots does have a repository
+and commits, and its reason is in the coverage entry.
+
+**Remaining risks.** The model can still cite an unlisted unavailable source,
+against the prompt, and lose the batch. The fixtures have 53 of these, against
+198 listings removed. The model may also cite an available source that does not
+fit a claim about missing evidence. That is possible today too, and validation
+still checks every citation.
+
+### Uncitable options compared
+
+| Option                                      | Removes the trap       | Cost or risk                                                             |
+| ------------------------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| **Leave out listed unavailable sources**    | Yes, for every listing | Changes the request; unlisted ones can still be cited against the prompt |
+| Leave out every unavailable source          | Yes                    | Hides failures that no evidence entry reports                            |
+| Add a prompt rule against citing them       | Perhaps                | Relies on the model obeying; a larger prompt lowers derived limits       |
+| Leave them in `sources`, out of `sourceIds` | Mostly                 | The model still sees an alias it can never use                           |
+| Accept the citation                         | Yes                    | A failed lookup would support a claim                                    |
+| Drop the bad citation, keep the claim       | Yes                    | A claim could lose its only evidence without anyone noticing             |
+
+### Uncitable supersession
+
+This amendment changes:
+
+- **[Single-Batch Input and Projection](#single-batch-input-and-projection)**
+  items 3 and 5: relevant sources, and the retained source status and reasons,
+  no longer include a listed unavailable source.
+- **[Citation Repair Amendment](#citation-repair-amendment)**, "Limits of the
+  repair": its unavailable-source case is tested in the validator, as below.
+- **`src/analysis/projection.ts`** and the built action.
+- **Tests that state the old request:**
+  - `src/analysis/contract.test.ts`: the pinned identities and request sizes of
+    batches that had an unavailable source.
+  - `src/analysis/reference-category.test.ts`: the pinned `outOfScope` count
+    falls, because it counted listed unavailable sources. The other counts do
+    not change.
+  - `src/citation-repair.test.ts`: the unavailable-source case has no alias to
+    cite. The Validator check below replaces it.
+- **The [spec index](README.md)** entry for this spec.
+
+### Uncitable checks
+
+Write each check first. Show "No dead ends" and "Nothing dangles" failing on
+the prior code. The others already pass there, so show each failing on its
+named mutation.
+
+- **No dead ends.** For every fixture mode, plus added, removed and declared
+  packages and failed lookups: every source listed under a member's evidence
+  key is accepted by the validator under that key, on some side. The set must
+  include members with unavailable sources in the packet.
+- **Nothing dangles.** Every ID in every `sourceIds` list of the request names
+  a source in `sources`, and no named source is unavailable.
+- **Gaps survive.** For every member, unit link, policy rule, policy gap,
+  unchecked signal and ecosystem, the `status` and `reasons` in the request
+  equal those of today's request. This includes an entry whose sources are all
+  unavailable, and one that keeps some.
+- **Reasons survive.** The reasons of every unavailable source that today's
+  request shows are in every entry that listed it or, if none did, in
+  `sources`. Include a failed base-side advisory lookup and a failed license
+  read. Also include a source shared by two members and listed only by the one
+  outside the batch: it stays in `sources`.
+- **Partial sources stay.** A partial source is still listed and can be cited.
+  No analysis fixture mode has one, so add one.
+- **Validator.** Take a citation that passes. In a copy of the snapshot, change
+  only its source's `status` to `unavailable`, keeping its provenance and
+  alias. The same reply now fails as `reference`. A real failed lookup is not
+  enough here, because it has no provenance and a later check also rejects it.
+- **Unknown IDs.** A `sourceIds` entry fails projection when it names no source
+  in the packet, and when it names an available source outside the batch.
+
+Named mutations that must each fail a check: leave out partial sources; leave
+out unlisted unavailable sources; count a listing by a member outside the
+batch; drop a left-out source's reasons from its entry; leave the ID in one
+kind of list; drop an entry, or a rule's evidence, whose list is empty; turn an
+entry with an empty list into `available`; ignore an ID that is not in the
+packet; ignore an ID outside the batch; remove the validator's check.
+
+**Live check.** It joins the citation repair's live check: before a consumer
+re-pins, two no-write runs on the PR above, with both amendments, must each
+assess every unit. Record, for each run, every rejected reply by rule, whether
+a cited unavailable source was listed, and whether follow-ups were missing or
+came with a `merge` verdict. The `policy` rejection above is not addressed
+here. If it stops a run, it needs its own decision.
+
+**Live result.** On 2026-12-29 two no-write runs at `c9a6d41f` on that PR each
+assessed all 165 units:
+
+| Run    | Calls | Rejected replies | Citation repairs | Time  |
+| ------ | ----- | ---------------- | ---------------- | ----- |
+| First  | 21    | 0                | 0                | 692 s |
+| Second | 21    | 0                | 0                | 703 s |
+
+No reply cited an unavailable source or broke the follow-up rule. No reply
+needed a citation repair, so these runs don't show that repair working live.
+Nothing prevents another follow-up mismatch. Both runs still ended
+`incomplete-evidence`; the first blocking gap their comments name is an install
+script mismatch on a removed package, which neither amendment covers.
+
+### Uncitable boundaries
+
+- **Always:** keep the status and reasons of every gap in the request.
+- **Ask first:** leave out any other source, including an unlisted unavailable
+  one; change the prompt; change a verdict or follow-up rule.
+- **Never:** present missing evidence as complete.
 
 ## Outcomes, Budgets, and Diagnostics
 
@@ -902,34 +1285,34 @@ HTTP/streams and clocks; default tests require no key, live API, paid call,
 consumer checkout, dependency installation from PR content, or external write.
 Behavior changes must leave checks that would catch their intended defect.
 
-| Required scenario                                                                 | Observable acceptance                                                                                                       |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Missing/invalid config, model, or credential                                      | No request, no fallback, safe classified failure.                                                                           |
-| Explicit configured model and named credential                                    | Exactly one POST to the fixed endpoint; the actual request uses only that model/key and fixed headers/options.              |
-| Redirects, including to a hostile host                                            | No follow-up request or credential forwarding.                                                                              |
-| C2 opt-out and failed preparation                                                 | Actual serialized request contains no source sentinel under opt-out; failures prevent I/O.                                  |
-| Real C1/C2/T4/T5/C3 handoff                                                       | A mixed npm/Actions/uv packet forms and projects real units/policy; a mocked valid response returns exactly those units.    |
-| Grouped unit, standalone unit, additions/removals, declarations, uv variants      | Member/side/root/occurrence identities and gaps survive; group-backed evidence cannot support individual transitive advice. |
-| Same URL/path for different members                                               | Wrong attribution is rejected, including a context fact for the wrong dependency in the same file.                          |
-| Response validated against another snapshot, or after inputs change               | Binding check fails; aliases never resolve to another batch's units, even with equal alias counts.                          |
-| Long T5/member/source IDs                                                         | The request carries only aliases; a valid aliased response maps back to the exact original IDs.                             |
-| Missing/duplicate/unknown assessments or fields                                   | Whole batch fails without exposing a partial assessment set.                                                                |
-| Policy violation or invented finding/blocker                                      | Rejected; deterministic findings and holds remain independently available.                                                  |
-| `do_not_merge` with empty, duplicate, or non-hold blockers                        | Rejected without clamping; a unit with no effective hold cannot receive `do_not_merge`.                                     |
-| Caller-supplied policy evaluation or ceilings                                     | Not accepted; M1's internal C3 evaluation at the supplied time is the only policy binding.                                  |
-| `use_now`, `consider_later`, and `not_relevant`                                   | Valid source/context/action combinations pass; unsupported classifications and missing/wrong member context fail.           |
-| ASCII/multibyte text and JSON escaping at limits                                  | Exact UTF-8 source/unit/request/response boundaries pass; overflow fails before unbounded retention or I/O as appropriate.  |
-| Projection truncation versus required-structure overflow                          | Text shortening is explicit; identity/findings/gaps/ceilings survive, or projection fails intact.                           |
-| 401/403, 429, 5xx, network failure, cancellation, timeout                         | One attempt at most, no repair call or sleep, no usable assessment, timers/readers released.                                |
-| Wrong/missing content type, SSE, invalid UTF-8, oversized/missing-length streams  | Classified failure; observed bytes and body time remain bounded.                                                            |
-| Valid `stop`, `length`, unknown finish, tools/refusal, wrong choice count/content | Only `stop` plus valid inner content succeeds; only valid `length` reports truncation.                                      |
-| Maximum-size valid `stop` reply at the completion-token limit                     | Passes the response-byte limit.                                                                                             |
-| `not_relevant` under disabled, partial, or unmatched context                      | Result retains the member's context status; it is not represented as proven non-use.                                        |
-| Headers arrive then body stalls; transport ignores cancellation; late response    | Invocation settles within its effective budget and never accepts late output.                                               |
-| Malformed/fenced JSON or invalid schema/references                                | Ordinary failure, never a length-split signal or silently repaired success.                                                 |
-| Blocker plus a failed independent call                                            | Feeding M1 results to real T5/C3 retains the hold and unresolved unit; no PR-level success is inferred.                     |
-| Hostile evidence instructions and secret/source/model sentinels                   | Cannot alter endpoint, model, schema, references, or policy; no sentinel leaks into diagnostics/errors/logs.                |
-| Mutation of caller inputs or returned values                                      | Projection/validation remains bound to its original immutable snapshot.                                                     |
+| Required scenario                                                                 | Observable acceptance                                                                                                                                          |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Missing/invalid config, model, or credential                                      | No request, no fallback, safe classified failure.                                                                                                              |
+| Explicit configured model and named credential                                    | Exactly one POST to the fixed endpoint; the actual request uses only that model/key and fixed headers/options.                                                 |
+| Redirects, including to a hostile host                                            | No follow-up request or credential forwarding.                                                                                                                 |
+| C2 opt-out and failed preparation                                                 | Actual serialized request contains no source sentinel under opt-out; failures prevent I/O.                                                                     |
+| Real C1/C2/T4/T5/C3 handoff                                                       | A mixed npm/Actions/uv packet forms and projects real units/policy; a mocked valid response returns exactly those units.                                       |
+| Grouped unit, standalone unit, additions/removals, declarations, uv variants      | Member/side/root/occurrence identities and gaps survive; group-backed evidence cannot support individual transitive advice.                                    |
+| Same URL/path for different members                                               | Wrong attribution is rejected, including a context fact for the wrong dependency in the same file.                                                             |
+| Response validated against another snapshot, or after inputs change               | Binding check fails; aliases never resolve to another batch's units, even with equal alias counts.                                                             |
+| Long T5/member/source IDs                                                         | The request carries only aliases; a valid aliased response maps back to the exact original IDs.                                                                |
+| Missing/duplicate/unknown assessments or fields                                   | Whole batch fails without exposing a partial assessment set.                                                                                                   |
+| Policy violation or invented finding/blocker                                      | Rejected; deterministic findings and holds remain independently available.                                                                                     |
+| `do_not_merge` with empty, duplicate, or non-hold blockers                        | Rejected without clamping; a unit with no effective hold cannot receive `do_not_merge`.                                                                        |
+| Caller-supplied policy evaluation or ceilings                                     | Not accepted; M1's internal C3 evaluation at the supplied time is the only policy binding.                                                                     |
+| `use_now`, `consider_later`, and `not_relevant`                                   | Valid source/context/action combinations pass; unsupported classifications and missing/wrong member context fail.                                              |
+| ASCII/multibyte text and JSON escaping at limits                                  | Exact UTF-8 source/unit/request/response boundaries pass; overflow fails before unbounded retention or I/O as appropriate.                                     |
+| Projection truncation versus required-structure overflow                          | Text shortening is explicit; identity/findings/gaps/ceilings survive, or projection fails intact.                                                              |
+| 401/403, 429, 5xx, network failure, cancellation, timeout                         | One attempt at most, no repair call or sleep, no usable assessment, timers/readers released.                                                                   |
+| Wrong/missing content type, SSE, invalid UTF-8, oversized/missing-length streams  | Classified failure; observed bytes and body time remain bounded.                                                                                               |
+| Valid `stop`, `length`, unknown finish, tools/refusal, wrong choice count/content | Only `stop` plus valid inner content succeeds; only valid `length` reports truncation.                                                                         |
+| Maximum-size valid `stop` reply at the completion-token limit                     | Passes the response-byte limit.                                                                                                                                |
+| `not_relevant` under disabled, partial, or unmatched context                      | Result retains the member's context status; it is not represented as proven non-use.                                                                           |
+| Headers arrive then body stalls; transport ignores cancellation; late response    | Invocation settles within its effective budget and never accepts late output.                                                                                  |
+| Malformed/fenced JSON or invalid schema/references                                | Ordinary failure, never a length-split signal or silently repaired success, except the repairs in the [citation repair amendment](#citation-repair-amendment). |
+| Blocker plus a failed independent call                                            | Feeding M1 results to real T5/C3 retains the hold and unresolved unit; no PR-level success is inferred.                                                        |
+| Hostile evidence instructions and secret/source/model sentinels                   | Cannot alter endpoint, model, schema, references, or policy; no sentinel leaks into diagnostics/errors/logs.                                                   |
+| Mutation of caller inputs or returned values                                      | Projection/validation remains bound to its original immutable snapshot.                                                                                        |
 
 The integration fixture exercises M1 and existing exports directly; it does
 not implement M2 to claim scheduling/splitting coverage. M2 must separately
@@ -1089,6 +1472,8 @@ The response root contains only `assessments`. Each assessment contains exactly
 - A claim is `{ text, references }`; each reference is either
   `{ kind: 'source', sourceId, memberId, side, category }` or
   `{ kind: 'context', contextId, memberId }`. All IDs are aliases on the wire.
+  The other fields decide the type: `kind` must be a string, and its value is
+  ignored ([citation repair amendment](#citation-repair-amendment)).
   An explanation of unavailable evidence may have an empty references array;
   that cannot support a verified upstream or usage claim.
 - A blocker is `{ holdId, reason, impact, evidence, remediation, validation }`.

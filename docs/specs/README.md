@@ -267,6 +267,14 @@ By convention, specs are value-free: they cite a register entry as
   its live remeasure passed, with `category` failures from 21 to 0 and units
   rejected as `reference` from 32 to 8
   ([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
+  A [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
+  is approved and implemented, 2026-12-29: two mistakes in a model citation are
+  corrected instead of rejecting the reply. The first run of its live check
+  failed on two rules it does not repair. An
+  [uncitable sources amendment](SPEC-mistral-transport.md#uncitable-sources-amendment)
+  is approved and implemented, 2026-12-29: the request leaves out a failed
+  lookup that an evidence entry already reports. With both amendments, the
+  live check passed the same day.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison
@@ -296,6 +304,9 @@ By convention, specs are value-free: they cite a register entry as
   Preserves T5 single-anchor grouping and exact per-member lifecycle evidence;
   broader reachability is planned under #93 via a
   [reachability amendment](SPEC-npm-relationships.md#reachability-amendment).
+  A [removed package script
+  amendment](SPEC-npm-relationships.md#removed-package-script-amendment) is
+  approved and implemented, 2026-12-29. Its live check passed the same day.
   [Verification #140](https://github.com/andrewpucci/dependency-update-advisor/issues/140)
   retains downstream research, workflow, publication, adoption, and cutover gates.
 - [GitHub Actions evidence](SPEC-actions-evidence.md) — approved for planning.

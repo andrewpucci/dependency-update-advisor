@@ -296,6 +296,9 @@ Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
 A removal whose upstream evidence is `unneeded` has no upstream entry in its
 unit, so it has no such gap ([Repository Links
 Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 4).
+An unsettled install script on a removed npm package is a gap that doesn't block
+execution success ([Removed Package Script
+Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
 Optional unchecked signals alone do not fail execution. T2/W2 decide and
 publish execution status; T5 returns facts, not write authority or success.
 

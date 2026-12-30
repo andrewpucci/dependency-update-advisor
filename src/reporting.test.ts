@@ -6973,9 +6973,9 @@ test('the decision digest at the change cap fits the comment beside the largest 
       action.replace('6 updates', `${changes} updates`).length - prefix.length,
     ).toBeLessThanOrEqual(nextAction);
   }
-  // No evidence line is longer than one with every change counted in all three groups.
+  // No evidence line is longer than one with every change counted in all four groups.
   const evidence = head.split('\n').find((line) => line.startsWith('Required evidence: ')) ?? '';
-  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes, ${changes} packages have a version with no reviewed notes, and ${changes} packages have notes kept or read only in part.`;
+  const longestEvidence = `Required evidence: Lookups finished, but ${changes} packages have no reviewed notes, ${changes} packages have a version with no reviewed notes, ${changes} packages have notes kept or read only in part, and ${changes} packages have a removed copy with unconfirmed install script details.`;
   expect(evidence.length).toBeGreaterThan(0);
   // The widest line the digest can hold: the last position, the most blockers (every packet
   // finding and every model blocker) and follow-ups (every evidence category of every member, and

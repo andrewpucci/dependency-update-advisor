@@ -23,6 +23,8 @@ import {
   answeredCase,
   requiredEvidence,
   type AnsweredCase,
+  type AnsweredGap,
+  type AnsweredNotes,
   type RequiredEvidence,
   type RequiredGap,
 } from './required-evidence.js';
@@ -280,7 +282,7 @@ function stageAction({ stage, reason }: UnavailableStage, retryAfter: string | n
 type EvidenceLink = DecisionUnit['evidenceLinks'][number];
 
 /** What an answered lookup found. None of these says the project published no notes. */
-const ANSWERED_CASES: Record<AnsweredCase, string> = {
+const ANSWERED_CASES: Record<AnsweredNotes, string> = {
   clipped: 'The notes or comparison were read in full, but only a shortened excerpt was kept.',
   limited: 'The comparison with the old version could be read only in part.',
   unlinked:
@@ -289,6 +291,16 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   unsourced:
     "The registry names no public GitHub repository this review can read, so its release notes weren't looked for.",
 };
+
+/** What an answered gap means, and what to read for it, if anything. */
+function answeredAction(answered: AnsweredCase, plural: boolean): string {
+  if (answered !== 'removedScript')
+    return `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`;
+  const [version, copy, it] = plural
+    ? ['these versions', 'these copies', 'them']
+    : ['this version', 'this copy', 'it'];
+  return `The lockfile and npm's record don't settle whether ${version} had an install script. This PR removes ${copy}, so no script will run from ${it} after the merge.`;
+}
 
 /**
  * One sentence for gaps that share a status and reasons: the categories are listed once, then
@@ -304,7 +316,7 @@ export function gapSentence(
   const [first] = links;
   const categories = links.map((link) => link.category);
   const action = answered
-    ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`
+    ? answeredAction(answered, plural)
     : evidenceActions(first.reasons, categories, plural, retryAfter);
   return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${reasonText(first.reasons)}). ${action}`;
 }
@@ -407,6 +419,31 @@ function fileReference(
   return ref.side === 'base'
     ? 'Base repository file evidence'
     : 'Proposed repository file evidence';
+}
+
+/**
+ * Which version a citation covers, on every citation of a source that `line`, the references one
+ * rendered line shows, cites with a corrected side.
+ */
+function sideNote(sourceId: string, side: 'base' | 'head', line: readonly ResolvedReference[]) {
+  const corrected = line.some(
+    (ref) => ref.kind === 'source' && ref.sideCorrected && ref.sourceId === sourceId,
+  );
+  if (!corrected) return '';
+  return side === 'base' ? ' (old version)' : ' (new version)';
+}
+
+/** The model's citations of one claim, as part of `line`. */
+function modelCitations(
+  refs: readonly ResolvedReference[],
+  unit: DecisionUnit,
+  input: DecisionBriefInput,
+  { line = refs, short = false } = {},
+): string[] {
+  return refs.map((ref) => {
+    const note = ref.kind === 'source' ? sideNote(ref.sourceId, ref.side, line) : '';
+    return `${reference(ref, unit, input, short)}${note}`;
+  });
 }
 
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
@@ -854,24 +891,38 @@ function nextAction(r: Review, opening: Opening, firstUnresolved?: UnitRecord): 
   if (firstGap) return gapAction(r, firstGap, opening);
   const [firstStage] = evidence.blockingStages;
   if (firstStage) return stageAction(firstStage, retryAfter);
-  const [firstAnswered] = evidence.answeredGaps;
-  if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
+  const firstNotes = evidence.answeredGaps.find(({ answered }) => answered !== 'removedScript');
+  if (firstNotes) return mergeLead(r, notesAction(r, firstNotes, opening));
   const [firstFollowups] = unitFollowups(r);
   if (firstFollowups) return followupAction(r, firstFollowups, opening);
+  // Only removed packages' unsettled install scripts are left, which ask for nothing.
+  if (evidence.answeredGaps.length) return removedScriptNote(r, opening);
   return 'Review the evidence, then merge.';
 }
 
 /**
- * `action` after "You can merge", which needs complete evidence and no finding that asks for
- * follow-ups: a changed install script or a release inside its window should be looked at first.
+ * Whether the next action may say "You can merge", which needs complete evidence and no finding that
+ * asks for follow-ups: a changed install script or a release inside its window should be looked at
+ * first.
  */
-function mergeLead({ evidence, summary }: Review, action: string): string {
+function canMerge({ evidence, summary }: Review): boolean {
   const isFindingLimited = summary.units.some(({ rules }) =>
     rules.some((rule) => rule.findingId && rule.effectiveVerdict !== 'merge'),
   );
-  return evidence.complete && !isFindingLimited
+  return evidence.complete && !isFindingLimited;
+}
+
+function mergeLead(r: Review, action: string): string {
+  return canMerge(r)
     ? `You can merge. Then ${action}`
     : `${action[0].toUpperCase()}${action.slice(1)}`;
+}
+
+/** Points to the removed packages' note, which has nothing to do before or after merging. */
+function removedScriptNote(r: Review, opening: Opening): string {
+  const count = removedScriptNames(r).size;
+  const place = opening === 'digest' ? 'in the step summary' : 'under Non-blocking follow-ups';
+  return `${canMerge(r) ? 'You can merge. ' : ''}${plural(count, 'removed package')} ${count === 1 ? 'has' : 'have'} a note ${place}.`;
 }
 
 /**
@@ -879,7 +930,7 @@ function mergeLead({ evidence, summary }: Review, action: string): string {
  * the words after "this review". A removed Action's lookup reads its old version, so none of these
  * says which version was checked.
  */
-const ANSWERED_ACTIONS: Record<AnsweredCase, (named: number, rest: number) => string> = {
+const ANSWERED_ACTIONS: Record<AnsweredNotes, (named: number, rest: number) => string> = {
   clipped: (named, rest) =>
     `kept only a shortened excerpt of the notes or comparison ${forEach(named, rest)}`,
   limited: (named, rest) =>
@@ -906,7 +957,7 @@ function forEach(named: number, rest: number): string {
  */
 function notesAction(r: Review, { gap }: RequiredGap, opening: Opening): string {
   const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
-  if (!group?.answered) throw new RenderFailure('reference');
+  if (!group?.answered || group.answered === 'removedScript') throw new RenderFailure('reference');
   const { members, answered } = group;
   const direct = members.filter((member) => !isTransitive(r, member));
   const isCounted = opening === 'digest' || !direct.length;
@@ -971,25 +1022,43 @@ function attributionLines(input: DecisionBriefInput, binding: ReviewBinding): st
   ];
 }
 
+const nameKey = (entry: { ecosystem: string; name: string }) =>
+  JSON.stringify([entry.ecosystem, entry.name]);
+
+/** The member an answered gap belongs to. */
+function answeredMember({ units }: Review, { unitIndex, memberId }: AnsweredGap): Member {
+  const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+  if (!member) throw new RenderFailure('reference');
+  return member;
+}
+
+/** The removed packages whose install script is unsettled, once by name. */
+function removedScriptNames(r: Review): Set<string> {
+  return new Set(
+    r.evidence.answeredGaps
+      .filter(({ answered }) => answered === 'removedScript')
+      .map((gap) => nameKey(answeredMember(r, gap))),
+  );
+}
+
 /**
  * How complete the required evidence is. Answered lookups that found nothing usable do not block
  * success, but they never read as plain "Complete": their packages are counted, once by name. One
  * with versions in both groups counts as having no reviewed notes, the larger gap. When another of
- * its versions has whole reviewed notes, only the version is said to have none.
+ * its versions has whole reviewed notes, only the version is said to have none. An unsettled install
+ * script on a removed package is a different gap, so its package counts for it as well.
  */
-function evidenceState({ evidence, units, input }: Review): string {
+function evidenceState(r: Review): string {
+  const { evidence, input } = r;
   const { complete, answeredGaps } = evidence;
   if (!complete) return 'Incomplete.';
   if (!answeredGaps.length) return 'Complete.';
   const partly = new Set<string>();
   const without = new Set<string>();
-  const nameOf = (entry: { ecosystem: string; name: string }) =>
-    JSON.stringify([entry.ecosystem, entry.name]);
-  for (const { unitIndex, memberId, answered } of answeredGaps) {
-    const member = units[unitIndex].members.find((entry) => entry.id === memberId);
-    if (!member) throw new RenderFailure('reference');
-    const kept = answered === 'clipped' || answered === 'limited';
-    (kept ? partly : without).add(nameOf(member));
+  for (const gap of answeredGaps) {
+    if (gap.answered === 'removedScript') continue;
+    const kept = gap.answered === 'clipped' || gap.answered === 'limited';
+    (kept ? partly : without).add(nameKey(answeredMember(r, gap)));
   }
   for (const name of without) partly.delete(name);
   const reviewed = new Set(
@@ -997,17 +1066,19 @@ function evidenceState({ evidence, units, input }: Review): string {
       if ('basis' in change || change.ecosystem === 'actions') return [];
       const side = change.to ?? change.from;
       return side && change.evidence.upstream.status === 'available'
-        ? [nameOf({ ecosystem: change.ecosystem, name: side.name })]
+        ? [nameKey({ ecosystem: change.ecosystem, name: side.name })]
         : [];
     }),
   );
   const someVersion = [...without].filter((name) => reviewed.has(name)).length;
   const noVersion = without.size - someVersion;
+  const scripts = removedScriptNames(r).size;
   const have = (count: number) => `${plural(count, 'package')} ${count === 1 ? 'has' : 'have'}`;
   const counts = [
     ...(noVersion ? [`${have(noVersion)} no reviewed notes`] : []),
     ...(someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : []),
     ...(partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []),
+    ...(scripts ? [`${have(scripts)} a removed copy with unconfirmed install script details`] : []),
   ];
   return `Lookups finished, but ${listOf(counts)}.`;
 }
@@ -1033,7 +1104,11 @@ function headerLines(r: Review, opening: Opening): string[] {
   ];
 }
 
-function verifiedLinks({ input }: Review, finding: NonNullable<Hold['finding']>): string[] {
+function verifiedLinks(
+  { input }: Review,
+  finding: NonNullable<Hold['finding']>,
+  line: readonly ResolvedReference[],
+): string[] {
   const sources = finding.references.map((id) =>
     input.coverage.inventory.packet.sources.find(
       (source) => source.id === id && source.memberIds.includes(finding.memberId),
@@ -1041,19 +1116,32 @@ function verifiedLinks({ input }: Review, finding: NonNullable<Hold['finding']>)
   );
   if (sources.some((source) => !source || source.status === 'unavailable'))
     throw new RenderFailure('reference');
-  return sources.flatMap((source) =>
-    source?.provenance.kind === 'upstream'
-      ? [vettedLink(source.provenance.title, source.provenance.url)]
-      : [],
-  );
+  return sources.flatMap((source) => {
+    if (source?.provenance.kind !== 'upstream') return [];
+    const { subjects, title, url } = source.provenance;
+    const notes = subjects
+      .filter(({ memberId }) => memberId === finding.memberId)
+      .map(({ side }) => sideNote(source.id, side, line));
+    return [`${vettedLink(title, url)}${notes.join('')}`];
+  });
 }
 
-function blockerEvidence(r: Review, { unit, blocker }: ModelHold): string {
+function blockerReferences({ blocker }: ModelHold): readonly ResolvedReference[] {
+  return blocker.evidence.flatMap((claim) => claim.references);
+}
+
+/** One blocker's claims and citations, as part of `line`. */
+function blockerEvidence(
+  r: Review,
+  hold: ModelHold,
+  line: readonly ResolvedReference[] = blockerReferences(hold),
+): string {
+  const { unit, blocker } = hold;
   if (!blocker.remediation.length || !blocker.validation.length) throw new RenderFailure('content');
   return blocker.evidence
     .map(
       (claim) =>
-        `${text(claim.text)} ${claim.references.map((ref) => reference(ref, unit, r.input)).join(' ')}`,
+        `${text(claim.text)} ${modelCitations(claim.references, unit, r.input, { line }).join(' ')}`,
     )
     .join(' ');
 }
@@ -1068,8 +1156,9 @@ function findingHoldLine(r: Review, { unit, finding, blockers }: Review['holds']
     throw new RenderFailure('content');
   const member = unit.members.find((entry) => entry.id === finding.memberId);
   if (!member) throw new RenderFailure('reference');
-  const links = verifiedLinks(r, finding);
-  const evidence = blockers.map((hold) => blockerEvidence(r, hold)).filter(Boolean);
+  const line = blockers.flatMap(blockerReferences);
+  const links = verifiedLinks(r, finding, line);
+  const evidence = blockers.map((hold) => blockerEvidence(r, hold, line)).filter(Boolean);
   const impact = blockers.length
     ? distinctText(blockers.map(({ blocker }) => blocker.impact))
     : 'this finding requires a hold.';
@@ -1732,9 +1821,11 @@ function assessmentSections({ input, units, summary }: Review): Section[] {
     if (!assessment) continue;
     const evaluation = summary.units[index];
     lines.push(...assessedUpdate(input, unit));
-    const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
+    const cited = assessment.reason.references;
+    const citations = modelCitations(cited, unit, input);
     const upstream = assessmentSource(unit, input);
-    if (upstream && !citations.includes(upstream)) citations.push(upstream);
+    if (upstream && !cited.some((ref) => reference(ref, unit, input) === upstream))
+      citations.push(upstream);
     lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
     lines.push(
       `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ''}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,
@@ -1821,7 +1912,7 @@ function allNames(r: Review, members: readonly Member[]): string {
 function followupItem(r: Review, names: string, { unit, followups }: UnitFollowups): string[] {
   const lines = followups.map(
     ({ description, references }) =>
-      `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(' ')}`,
+      `${text(description)} ${modelCitations(references, unit, r.input, { short: true }).join(' ')}`,
   );
   if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
   return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];

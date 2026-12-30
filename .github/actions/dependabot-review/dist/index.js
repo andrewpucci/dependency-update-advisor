@@ -29201,11 +29201,14 @@ function selectUnits({ inventory, limits }, ids) {
 	requireValue$1(isDeepStrictEqual(selected.map((unit) => unit.id), ids));
 	return selected;
 }
+const shownEvidence = (change) => Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded");
 function makeAliases(input) {
 	const { inventory, selected, policy } = input, packet = inventory.packet;
 	const memberIds = selected.flatMap((unit) => unit.memberIds);
 	const coverageSources = Object.values(packet.coverage).flatMap((entry) => entry.sourceIds);
-	const sources = packet.sources.filter((source) => source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id));
+	const listed = /* @__PURE__ */ new Set([...coverageSources, ...packet.changes.filter((change) => memberIds.includes(change.id)).flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds))]);
+	const omitted = new Set(packet.sources.filter((source) => source.status === "unavailable" && listed.has(source.id)).map((source) => source.id));
+	const sources = packet.sources.filter((source) => !omitted.has(source.id) && (source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id)));
 	const findings = selected.flatMap((unit) => unit.findings);
 	const holds = policy.units.filter((unit) => selected.some((s) => s.id === unit.id)).flatMap((unit) => unit.rules.filter((trace) => trace.effectiveVerdict === "do_not_merge").map((trace) => ({
 		unitId: unit.id,
@@ -29228,6 +29231,7 @@ function makeAliases(input) {
 		units: aliases(selected, "u", (unit) => unit.id),
 		members: aliases(memberIds.map((id) => packet.changes.find((change) => change.id === id)), "m", (change) => change.id),
 		sources: aliases(sources, "s", (source) => source.id),
+		omitted,
 		findings: aliases(findings, "f", (finding) => finding.id),
 		holds: aliases(holds, "h", (hold) => JSON.stringify([
 			hold.unitId,
@@ -29255,16 +29259,17 @@ function wireSide(side, maps) {
 }
 function wireEvidence(entry, maps) {
 	const { disposition: _disposition, ...shown } = entry;
+	const sent = entry.sourceIds.filter((id) => !maps.omitted.has(id));
 	return {
 		...shown,
-		sourceIds: ids(maps.sources, entry.sourceIds)
+		sourceIds: ids(maps.sources, sent)
 	};
 }
 function wireChange(change, alias, maps) {
 	return {
 		...change,
 		id: alias,
-		evidence: Object.fromEntries(Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded").map(([category, entry]) => [category, wireEvidence(entry, maps)])),
+		evidence: Object.fromEntries(shownEvidence(change).map(([category, entry]) => [category, wireEvidence(entry, maps)])),
 		from: wireSide(change.from, maps),
 		to: wireSide(change.to, maps)
 	};
@@ -29472,6 +29477,7 @@ function projected(prepare) {
 	try {
 		const input = prepare();
 		const maps = makeAliases(input);
+		const { omitted: _omitted, ...sent } = maps;
 		const projection = wireProjection(input, maps);
 		const request = {
 			model: input.config.config.analysis.model,
@@ -29500,7 +29506,7 @@ function projected(prepare) {
 		})}`;
 		return freeze$3({
 			...batch,
-			...maps,
+			...sent,
 			batchId,
 			request,
 			requestBytes
@@ -29650,12 +29656,47 @@ function contextReference$1(value, scope) {
 		path: fact.value.path
 	};
 }
+/** A source reference as named, or on the other side when only that side passes every check. */
+function repairedSource(value, scope) {
+	try {
+		return sourceReference(value, scope);
+	} catch (error) {
+		if (!(error instanceof ValidationError)) throw error;
+		if (value.side !== "base" && value.side !== "head") throw error;
+		const side = value.side === "base" ? "head" : "base";
+		try {
+			return {
+				...sourceReference({
+					...value,
+					side
+				}, scope),
+				sideCorrected: true
+			};
+		} catch {
+			throw error;
+		}
+	}
+}
+/** Keeps the first of any equal references, marked if any of them had its side corrected. */
+function merged(references) {
+	const kept = /* @__PURE__ */ new Map();
+	for (const reference of references) {
+		const key = JSON.stringify({
+			...reference,
+			sideCorrected: void 0
+		});
+		if (!kept.has(key) || "sideCorrected" in reference) kept.set(key, reference);
+	}
+	return [...kept.values()];
+}
+/**
+* One list of references, after the only repairs a reply gets (SPEC-mistral-transport.md, Citation
+* Repair Amendment): the fields decide `kind`, and a swapped `side` is corrected.
+*/
 function references(value, scope) {
-	return unique(list(value, scope.snapshot.limits.references).map((entry) => {
-		check(isPlainObject(entry));
-		if (entry.kind === "source") return sourceReference(entry, scope);
-		check(entry.kind === "context", "reference");
-		return contextReference$1(entry, scope);
+	return merged(list(value, scope.snapshot.limits.references).map((entry) => {
+		check(isPlainObject(entry) && typeof entry.kind === "string");
+		return Object.hasOwn(entry, "sourceId") ? repairedSource(entry, scope) : contextReference$1(entry, scope);
 	}));
 }
 function claim(value, scope) {
@@ -31690,16 +31731,25 @@ const ANSWERED = [
 * change, a changed declaration, and a lookup that failed or recorded nothing.
 */
 function answeredCase(packet, link) {
-	if (link?.category !== "upstream") return null;
+	if (link?.category !== "upstream" && link?.category !== "installScript") return null;
 	const change = packet.changes.find((entry) => entry.id === link.memberId);
 	if (!change || "basis" in change || change.ecosystem === "actions") return null;
+	if (link.category === "installScript") return change.ecosystem === "npm" && change.kind === "removal" && isUnsettledScript(change.evidence.installScript) ? "removedScript" : null;
 	const { disposition } = change.evidence.upstream;
 	return ANSWERED.includes(disposition) ? disposition : null;
 }
 /**
+* Whether the registry answered for the exact locked package and the script is still unsettled. A
+* failed lookup, or an answer for another name, version, or integrity, is `unavailable` instead.
+*/
+function isUnsettledScript({ status, reasons }) {
+	return status === "partial" && reasons.length === 1 && reasons[0] === "conflict";
+}
+/**
 * The one check of whether required evidence is complete (Answered Release Lookup Amendment,
 * rule 8). The status and the comment both use it, so they cannot disagree. A lookup that got an
-* answer does not block success, even when it found no usable notes.
+* answer does not block success, even when it found no usable notes, and neither does an unsettled
+* install script on a removed package.
 */
 function requiredEvidence(coverage, unavailableStages) {
 	const { packet, units } = coverage.inventory;
@@ -31913,6 +31963,20 @@ const ANSWERED_CASES = {
 	none: "This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.",
 	unsourced: "The registry names no public GitHub repository this review can read, so its release notes weren't looked for."
 };
+/** What an answered gap means, and what to read for it, if anything. */
+function answeredAction(answered, plural) {
+	if (answered !== "removedScript") return `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.`;
+	const [version, copy, it] = plural ? [
+		"these versions",
+		"these copies",
+		"them"
+	] : [
+		"this version",
+		"this copy",
+		"it"
+	];
+	return `The lockfile and npm's record don't settle whether ${version} had an install script. This PR removes ${copy}, so no script will run from ${it} after the merge.`;
+}
 /**
 * One sentence for gaps that share a status and reasons: the categories are listed once, then
 * the shared actions. Callers pass only links with identical status, reasons, and answered case.
@@ -31921,7 +31985,7 @@ const ANSWERED_CASES = {
 function gapSentence(links, plural, retryAfter, answered) {
 	const [first] = links;
 	const categories = links.map((link) => link.category);
-	const action = answered ? `${ANSWERED_CASES[answered]} Read ${plural ? "each project's" : "the project's"} own notes.` : evidenceActions(first.reasons, categories, plural, retryAfter);
+	const action = answered ? answeredAction(answered, plural) : evidenceActions(first.reasons, categories, plural, retryAfter);
 	return `${listOf(categories.map(readableLabel))} evidence is ${readableLabel(first.status)} (${reasonText(first.reasons)}). ${action}`;
 }
 /** Links grouped by `key`, in first-seen order. */
@@ -31991,6 +32055,21 @@ function fileReference(ref, revision, short) {
 	if (revision !== ref.side || ref.url !== null) throw new RenderFailure("reference");
 	if (short) return citationLabel("file", ref.side);
 	return ref.side === "base" ? "Base repository file evidence" : "Proposed repository file evidence";
+}
+/**
+* Which version a citation covers, on every citation of a source that `line`, the references one
+* rendered line shows, cites with a corrected side.
+*/
+function sideNote(sourceId, side, line) {
+	if (!line.some((ref) => ref.kind === "source" && ref.sideCorrected && ref.sourceId === sourceId)) return "";
+	return side === "base" ? " (old version)" : " (new version)";
+}
+/** The model's citations of one claim, as part of `line`. */
+function modelCitations(refs, unit, input, { line = refs, short = false } = {}) {
+	return refs.map((ref) => {
+		const note = ref.kind === "source" ? sideNote(ref.sourceId, ref.side, line) : "";
+		return `${reference(ref, unit, input, short)}${note}`;
+	});
 }
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
 function reference(ref, unit, input, short = false) {
@@ -32240,19 +32319,30 @@ function nextAction(r, opening, firstUnresolved) {
 	if (firstGap) return gapAction(r, firstGap, opening);
 	const [firstStage] = evidence.blockingStages;
 	if (firstStage) return stageAction(firstStage, retryAfter);
-	const [firstAnswered] = evidence.answeredGaps;
-	if (firstAnswered) return mergeLead(r, notesAction(r, firstAnswered, opening));
+	const firstNotes = evidence.answeredGaps.find(({ answered }) => answered !== "removedScript");
+	if (firstNotes) return mergeLead(r, notesAction(r, firstNotes, opening));
 	const [firstFollowups] = unitFollowups(r);
 	if (firstFollowups) return followupAction(r, firstFollowups, opening);
+	if (evidence.answeredGaps.length) return removedScriptNote(r, opening);
 	return "Review the evidence, then merge.";
 }
 /**
-* `action` after "You can merge", which needs complete evidence and no finding that asks for
-* follow-ups: a changed install script or a release inside its window should be looked at first.
+* Whether the next action may say "You can merge", which needs complete evidence and no finding that
+* asks for follow-ups: a changed install script or a release inside its window should be looked at
+* first.
 */
-function mergeLead({ evidence, summary }, action) {
+function canMerge({ evidence, summary }) {
 	const isFindingLimited = summary.units.some(({ rules }) => rules.some((rule) => rule.findingId && rule.effectiveVerdict !== "merge"));
-	return evidence.complete && !isFindingLimited ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+	return evidence.complete && !isFindingLimited;
+}
+function mergeLead(r, action) {
+	return canMerge(r) ? `You can merge. Then ${action}` : `${action[0].toUpperCase()}${action.slice(1)}`;
+}
+/** Points to the removed packages' note, which has nothing to do before or after merging. */
+function removedScriptNote(r, opening) {
+	const count = removedScriptNames(r).size;
+	const place = opening === "digest" ? "in the step summary" : "under Non-blocking follow-ups";
+	return `${canMerge(r) ? "You can merge. " : ""}${plural(count, "removed package")} ${count === 1 ? "has" : "have"} a note ${place}.`;
 }
 /**
 * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
@@ -32279,7 +32369,7 @@ function forEach(named, rest) {
 */
 function notesAction(r, { gap }, opening) {
 	const group = gapGroups(r).find(({ link }) => link.id === gap.sourceId);
-	if (!group?.answered) throw new RenderFailure("reference");
+	if (!group?.answered || group.answered === "removedScript") throw new RenderFailure("reference");
 	const { members, answered } = group;
 	const direct = members.filter((member) => !isTransitive(r, member));
 	const isCounted = opening === "digest" || !direct.length;
@@ -32323,40 +32413,53 @@ function attributionLines(input, binding) {
 	const { owner, name } = binding.repository;
 	return [`Reviewed head: [${binding.headSha.slice(0, 7)}](https://github.com/${owner}/${name}/commit/${binding.headSha})`, `Generated: ${utcMinute(input.generatedAt)}`];
 }
+const nameKey = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
+/** The member an answered gap belongs to. */
+function answeredMember({ units }, { unitIndex, memberId }) {
+	const member = units[unitIndex].members.find((entry) => entry.id === memberId);
+	if (!member) throw new RenderFailure("reference");
+	return member;
+}
+/** The removed packages whose install script is unsettled, once by name. */
+function removedScriptNames(r) {
+	return new Set(r.evidence.answeredGaps.filter(({ answered }) => answered === "removedScript").map((gap) => nameKey(answeredMember(r, gap))));
+}
 /**
 * How complete the required evidence is. Answered lookups that found nothing usable do not block
 * success, but they never read as plain "Complete": their packages are counted, once by name. One
 * with versions in both groups counts as having no reviewed notes, the larger gap. When another of
-* its versions has whole reviewed notes, only the version is said to have none.
+* its versions has whole reviewed notes, only the version is said to have none. An unsettled install
+* script on a removed package is a different gap, so its package counts for it as well.
 */
-function evidenceState({ evidence, units, input }) {
+function evidenceState(r) {
+	const { evidence, input } = r;
 	const { complete, answeredGaps } = evidence;
 	if (!complete) return "Incomplete.";
 	if (!answeredGaps.length) return "Complete.";
 	const partly = /* @__PURE__ */ new Set();
 	const without = /* @__PURE__ */ new Set();
-	const nameOf = (entry) => JSON.stringify([entry.ecosystem, entry.name]);
-	for (const { unitIndex, memberId, answered } of answeredGaps) {
-		const member = units[unitIndex].members.find((entry) => entry.id === memberId);
-		if (!member) throw new RenderFailure("reference");
-		(answered === "clipped" || answered === "limited" ? partly : without).add(nameOf(member));
+	for (const gap of answeredGaps) {
+		if (gap.answered === "removedScript") continue;
+		(gap.answered === "clipped" || gap.answered === "limited" ? partly : without).add(nameKey(answeredMember(r, gap)));
 	}
 	for (const name of without) partly.delete(name);
 	const reviewed = new Set(input.coverage.inventory.packet.changes.flatMap((change) => {
 		if ("basis" in change || change.ecosystem === "actions") return [];
 		const side = change.to ?? change.from;
-		return side && change.evidence.upstream.status === "available" ? [nameOf({
+		return side && change.evidence.upstream.status === "available" ? [nameKey({
 			ecosystem: change.ecosystem,
 			name: side.name
 		})] : [];
 	}));
 	const someVersion = [...without].filter((name) => reviewed.has(name)).length;
 	const noVersion = without.size - someVersion;
+	const scripts = removedScriptNames(r).size;
 	const have = (count) => `${plural(count, "package")} ${count === 1 ? "has" : "have"}`;
 	return `Lookups finished, but ${listOf([
 		...noVersion ? [`${have(noVersion)} no reviewed notes`] : [],
 		...someVersion ? [`${have(someVersion)} a version with no reviewed notes`] : [],
-		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : []
+		...partly.size ? [`${have(partly.size)} notes kept or read only in part`] : [],
+		...scripts ? [`${have(scripts)} a removed copy with unconfirmed install script details`] : []
 	])}.`;
 }
 function headerLines(r, opening) {
@@ -32379,14 +32482,24 @@ function headerLines(r, opening) {
 		...attributionLines(input, binding)
 	];
 }
-function verifiedLinks({ input }, finding) {
+function verifiedLinks({ input }, finding, line) {
 	const sources = finding.references.map((id) => input.coverage.inventory.packet.sources.find((source) => source.id === id && source.memberIds.includes(finding.memberId)));
 	if (sources.some((source) => !source || source.status === "unavailable")) throw new RenderFailure("reference");
-	return sources.flatMap((source) => source?.provenance.kind === "upstream" ? [vettedLink(source.provenance.title, source.provenance.url)] : []);
+	return sources.flatMap((source) => {
+		if (source?.provenance.kind !== "upstream") return [];
+		const { subjects, title, url } = source.provenance;
+		const notes = subjects.filter(({ memberId }) => memberId === finding.memberId).map(({ side }) => sideNote(source.id, side, line));
+		return [`${vettedLink(title, url)}${notes.join("")}`];
+	});
 }
-function blockerEvidence(r, { unit, blocker }) {
+function blockerReferences({ blocker }) {
+	return blocker.evidence.flatMap((claim) => claim.references);
+}
+/** One blocker's claims and citations, as part of `line`. */
+function blockerEvidence(r, hold, line = blockerReferences(hold)) {
+	const { unit, blocker } = hold;
 	if (!blocker.remediation.length || !blocker.validation.length) throw new RenderFailure("content");
-	return blocker.evidence.map((claim) => `${text(claim.text)} ${claim.references.map((ref) => reference(ref, unit, r.input)).join(" ")}`).join(" ");
+	return blocker.evidence.map((claim) => `${text(claim.text)} ${modelCitations(claim.references, unit, r.input, { line }).join(" ")}`).join(" ");
 }
 function distinctText(values) {
 	return [...new Set(values)].map(text).join(" ");
@@ -32396,8 +32509,9 @@ function findingHoldLine(r, { unit, finding, blockers }) {
 	if (!finding || !finding.remediation.length || !finding.validation.length) throw new RenderFailure("content");
 	const member = unit.members.find((entry) => entry.id === finding.memberId);
 	if (!member) throw new RenderFailure("reference");
-	const links = verifiedLinks(r, finding);
-	const evidence = blockers.map((hold) => blockerEvidence(r, hold)).filter(Boolean);
+	const line = blockers.flatMap(blockerReferences);
+	const links = verifiedLinks(r, finding, line);
+	const evidence = blockers.map((hold) => blockerEvidence(r, hold, line)).filter(Boolean);
 	const impact = blockers.length ? distinctText(blockers.map(({ blocker }) => blocker.impact)) : "this finding requires a hold.";
 	return `- ${displayName(r, member)}: ${text(finding.rationale)} Impact: ${impact}${evidence.length ? ` Evidence: ${evidence.join(" ")}` : ""} Remediation: ${distinctText([...finding.remediation, ...blockers.flatMap(({ blocker }) => blocker.remediation)])} Validation: ${distinctText([...finding.validation, ...blockers.flatMap(({ blocker }) => blocker.validation)])} ${links.join(" ")}`;
 }
@@ -32881,9 +32995,10 @@ function assessmentSections({ input, units, summary }) {
 		if (!assessment) continue;
 		const evaluation = summary.units[index];
 		lines.push(...assessedUpdate(input, unit));
-		const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
+		const cited = assessment.reason.references;
+		const citations = modelCitations(cited, unit, input);
 		const upstream = assessmentSource(unit, input);
-		if (upstream && !citations.includes(upstream)) citations.push(upstream);
+		if (upstream && !cited.some((ref) => reference(ref, unit, input) === upstream)) citations.push(upstream);
 		lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
 		lines.push(`  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ""}; evidence: ${evaluation.gaps.length ? "partial" : "complete"}. ${citations.join(" ")}`);
 	}
@@ -32954,7 +33069,7 @@ function allNames(r, members) {
 }
 /** One update's follow-ups after `names`; the model text is unchanged. */
 function followupItem(r, names, { unit, followups }) {
-	const lines = followups.map(({ description, references }) => `${text(description)} ${references.map((ref) => reference(ref, unit, r.input, true)).join(" ")}`);
+	const lines = followups.map(({ description, references }) => `${text(description)} ${modelCitations(references, unit, r.input, { short: true }).join(" ")}`);
 	if (lines.length === 1) return [`- ${names}: ${lines[0]}`];
 	return [`- ${names}:`, ...lines.map((line) => `  - ${lineStart(line)}`)];
 }

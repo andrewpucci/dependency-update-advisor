@@ -147,6 +147,9 @@ Never load the action from a moving branch or from a PR checkout.
    found no usable notes doesn't make required evidence incomplete here; a
    failed one does ([Answered Release Lookup
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment)).
+   Neither does an unsettled install script on a removed npm package ([Removed
+   Package Script
+   Amendment](SPEC-npm-relationships.md#removed-package-script-amendment)).
    A current but incomplete comment may
    still be published alongside the failed status. The status description
    and target URL point to the run and state, when applicable, that an older

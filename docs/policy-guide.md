@@ -62,8 +62,10 @@ to replace the default verdict of any rule above with `merge`,
 - With `incompleteEvidence` set to `merge`, a review can recommend merging and
   also report success for packages whose release notes nobody read. That
   happens when the lookup got an answer but found no notes it could use. The
-  comment says how many packages that covers and names each one. A lookup that
-  failed still makes the review fail.
+  comment says how many packages that covers and names each one. It can also
+  report success when the lockfile and npm's record don't settle whether a
+  removed npm package had an install script, and the comment counts those too. A
+  lookup that failed still makes the review fail.
 - Malware holds cannot be overridden.
 
 To see which settings your repository uses, read its own

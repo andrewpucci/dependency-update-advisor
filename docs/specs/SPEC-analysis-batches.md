@@ -624,7 +624,7 @@ failing on the prior code or a named mutation. Those marked M1 go through the
 real M1 validator with an injected `fetch`.
 
 1. **Recovery (M1).** In a run of several batches, one reply has one row with
-   an upstream citation on the wrong side, and the second reply to that batch
+   an upstream citation under a wrong category, and the second reply to that batch
    is valid. Every unit is `assessed`, each unit has one record in inventory
    order, one extra call is made, and the assessment outcome is `complete`.
 2. **Same request (M1).** The two request bodies for the retried batch are

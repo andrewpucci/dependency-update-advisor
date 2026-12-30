@@ -216,6 +216,11 @@ without explicit commands, or wrong-version, abbreviated, malformed,
 truncated, or contradictory metadata. No script is run, evaluated, fetched
 from a tarball, or classified as safe by its text.
 
+Amended ([Removed Package Script
+Amendment](#removed-package-script-amendment)): on a removed package, a side
+left unresolved by metadata that matches the lock entry stays a visible gap but
+doesn't block success.
+
 Compare established commands exactly, preserving meaningful command text.
 A new or changed proposed install command, supported by the immutable signal
 and exact applicable metadata, yields existing `supplyChainChange` with
@@ -329,30 +334,30 @@ must exercise actual collector and validator exports rather than reproducing
 the implementation in a test helper. Assert exact identities, proof edges,
 unit membership/counts, findings, and visible gaps.
 
-| Scenario                                                                                  | Required result                                                                                    |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| One changed direct anchor with nested and hoisted transitive updates                      | Exact supported head paths group once; unchanged intermediate nodes remain in proofs.              |
-| Transitive addition/removal; direct addition/removal                                      | Correct null sides and head/base proofs; wrong-side anchors cannot group.                          |
-| Duplicate names, versions, scoped names, alias slots, separate roots                      | Only the resolved installed instance is linked; no name-only collapse or cross-root proof.         |
-| Nearer duplicate or unresolved slot shadows a farther package                             | Use the nearest proven slot or leave unresolved; never skip the nearer blocker.                    |
-| Installed optional dependency; same key in `dependencies` and optional map                | The installed optional edge proves; the optional entry wins the duplicate key.                     |
-| Affirmatively absent optional dependency; unresolved position on its chain                | Absent adds no edge; an unresolved chain position leaves the edge unresolved.                      |
-| Multiple changed direct dependencies, including removal plus update                       | T5 keeps transitive members standalone even with only one supplied positive path.                  |
-| Sharing with unchanged direct dependencies                                                | Eligible grouping remains possible; observed sharing survives without a causation claim.           |
-| Orphan, unknown role, unsupported peer/link/workspace edge                                | Standalone unit and attributable reason; no fabricated absence or proof.                           |
-| Cycles, diamonds, repeated paths, reordered maps                                          | Termination, canonical supported path, no duplicate proof or changed output.                       |
-| Partial npm inventory; snapshot retention exhaustion                                      | Existing gaps survive and grouping is suppressed; no silent successful empty graph.                |
-| Declaration-only or declaration plus resolved group                                       | Declarations remain standalone and do not alter resolved-anchor counts or acquire research claims. |
-| New/changed explicit script; unchanged true flag with changed commands                    | Exact-version evidence produces a member-specific install-script finding even inside a group.      |
-| Unchanged scripts, removed commands, added/removed package                                | Correct existing-side coverage, no invented version or proposed-risk claim.                        |
-| Missing or `false` flag; valid full metadata with no lifecycle command or `gypfile`       | That side's evidence is complete; implicit behavior appears as a note, not a gap.                  |
-| Missing flag with a metadata command; `true` flag unexplained; `gypfile` without commands | Unresolved conflict for that side; no supply-chain finding is inferred.                            |
-| Wrong name/version, integrity mismatch, abbreviated metadata, lookup failure              | Unresolved lifecycle evidence; failure is never a verified supply-chain finding.                   |
-| Same-instance metadata-only delta                                                         | Existing inventory gap remains visible; no equal-version update is invented.                       |
-| Redirect, private/custom source, credentials, malformed/oversized response                | No unsafe request, disclosure, or raw diagnostics; bounded explicit failure/gap.                   |
-| Graph/request/time/retention exhaustion and cancellation                                  | Stop bounded work; retain identifiable changes and limits or return explicit failure.              |
-| Overlong proof, source splitting, packet overflow                                         | Never truncate a proof or bypass T4 ceilings; genuine T4 acceptance/rejection is asserted.         |
-| Empty/unavailable comparison; mixed npm/Actions packet                                    | Immutable npm evidence survives and each ecosystem retains its own coverage.                       |
+| Scenario                                                                                  | Required result                                                                                                  |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| One changed direct anchor with nested and hoisted transitive updates                      | Exact supported head paths group once; unchanged intermediate nodes remain in proofs.                            |
+| Transitive addition/removal; direct addition/removal                                      | Correct null sides and head/base proofs; wrong-side anchors cannot group.                                        |
+| Duplicate names, versions, scoped names, alias slots, separate roots                      | Only the resolved installed instance is linked; no name-only collapse or cross-root proof.                       |
+| Nearer duplicate or unresolved slot shadows a farther package                             | Use the nearest proven slot or leave unresolved; never skip the nearer blocker.                                  |
+| Installed optional dependency; same key in `dependencies` and optional map                | The installed optional edge proves; the optional entry wins the duplicate key.                                   |
+| Affirmatively absent optional dependency; unresolved position on its chain                | Absent adds no edge; an unresolved chain position leaves the edge unresolved.                                    |
+| Multiple changed direct dependencies, including removal plus update                       | T5 keeps transitive members standalone even with only one supplied positive path.                                |
+| Sharing with unchanged direct dependencies                                                | Eligible grouping remains possible; observed sharing survives without a causation claim.                         |
+| Orphan, unknown role, unsupported peer/link/workspace edge                                | Standalone unit and attributable reason; no fabricated absence or proof.                                         |
+| Cycles, diamonds, repeated paths, reordered maps                                          | Termination, canonical supported path, no duplicate proof or changed output.                                     |
+| Partial npm inventory; snapshot retention exhaustion                                      | Existing gaps survive and grouping is suppressed; no silent successful empty graph.                              |
+| Declaration-only or declaration plus resolved group                                       | Declarations remain standalone and do not alter resolved-anchor counts or acquire research claims.               |
+| New/changed explicit script; unchanged true flag with changed commands                    | Exact-version evidence produces a member-specific install-script finding even inside a group.                    |
+| Unchanged scripts, removed commands, added/removed package                                | Correct existing-side coverage, no invented version or proposed-risk claim.                                      |
+| Missing or `false` flag; valid full metadata with no lifecycle command or `gypfile`       | That side's evidence is complete; implicit behavior appears as a note, not a gap.                                |
+| Missing flag with a metadata command; `true` flag unexplained; `gypfile` without commands | Unresolved conflict for that side; no supply-chain finding is inferred. It blocks unless the package is removed. |
+| Wrong name/version, integrity mismatch, abbreviated metadata, lookup failure              | Unresolved lifecycle evidence; failure is never a verified supply-chain finding.                                 |
+| Same-instance metadata-only delta                                                         | Existing inventory gap remains visible; no equal-version update is invented.                                     |
+| Redirect, private/custom source, credentials, malformed/oversized response                | No unsafe request, disclosure, or raw diagnostics; bounded explicit failure/gap.                                 |
+| Graph/request/time/retention exhaustion and cancellation                                  | Stop bounded work; retain identifiable changes and limits or return explicit failure.                            |
+| Overlong proof, source splitting, packet overflow                                         | Never truncate a proof or bypass T4 ceilings; genuine T4 acceptance/rejection is asserted.                       |
+| Empty/unavailable comparison; mixed npm/Actions packet                                    | Immutable npm evidence survives and each ecosystem retains its own coverage.                                     |
 
 Integration fixtures must pass real N1 output through N2 and T4 into T5,
 asserting that the union of unit members equals every input change exactly
@@ -431,6 +436,159 @@ Eligibility items 1 and 4 above describe the initial single-anchor rule; with
   unfinished anchor and side;
 - returns that evidence tagged as optional, so `packetBounds` no longer fails
   the whole result for it; the packet assembler owns the drop order.
+
+## Removed Package Script Amendment
+
+**Status: approved by the maintainer, 2026-12-29. Implemented. The live check
+passed the same day.** Effort tier: L, because it changes
+which gaps block a successful review and what several approved
+specs say about them. One fresh-context review covered the first draft and
+found five blocking problems, which this text fixes.
+
+### Removed script problem and evidence
+
+The [lifecycle contract](#lifecycle-evidence-contract) leaves a side
+unresolved when the lockfile and the registry disagree about an install
+script. That is right for a version the PR installs. For a version the PR only
+removes, the script won't run from that copy after the merge, yet the
+disagreement still makes the status fail, on every rerun.
+
+On 2026-12-29 a no-write run at `c9a6d41f` on one consumer PR with 164 changes
+assessed all 165 units and still ended `incomplete-evidence`. The first
+blocking gap its comment names is one removed `fsevents@2.3.2`:
+
+- The registry's exact-version metadata has `install: node-gyp rebuild` and
+  `gypfile: true`.
+- The lockfile entry has no `hasInstallScript`. Another entry in the same
+  lockfile, `fsevents@2.3.3`, has none either.
+
+Not known: why npm left the flag out, how many lockfiles have the same
+mismatch, and whether a stopped research stage also blocked that run. The
+comment names only the first cause, and the diagnostic didn't record the rest.
+
+### Removed script decision
+
+1. An `installScript` gap doesn't block success when all of these hold:
+   - the change is a resolved npm `removal`;
+   - the evidence status is `partial`; and
+   - its only reason is `conflict`.
+
+   The registry reader and the lifecycle interpreter together give that
+   combination only when the registry answered with metadata that matches the
+   locked name, version, and integrity, and that metadata and the flag don't
+   settle the script question. The reader turns an identity mismatch into
+   `unavailable`. Usually the two disagree. With a `true` flag, `gypfile: true`,
+   and no commands they agree, but the commands are unknown.
+
+2. Every other `installScript` gap blocks as before. That includes any update
+   or addition, and a removal whose lookup failed, was refused, hit a limit, or
+   returned another name, version, or integrity.
+3. The gap stays a gap. It keeps its status, reason, and source, it still
+   triggers `incompleteEvidence`, and the model still sees it. No
+   supply-chain finding is inferred from it.
+4. `src/required-evidence.ts` classifies the gap, for the status and the
+   comment alike. `src/reporting.ts` renders that classification in the next
+   action, the evidence line, the gap lines, and the decision queue. Both read
+   the packet; no field is added to it.
+5. The comment:
+   - lists the gap under Non-blocking follow-ups, in its own group, as: "The
+     lockfile and npm's record don't settle whether this version had an install
+     script. This PR removes this copy, so no script will run from it after the
+     merge." The decision queue uses the same text. Neither asks for a manual
+     review or sends the reader to the project's notes;
+   - never says plain "Complete" when such a gap exists. It counts the
+     packages: "1 package has a removed copy with unconfirmed install script
+     details", joined to the existing counts. A package can count here and in a
+     release-notes count, because they are different gaps; and
+   - picks the gap as the next action only when nothing else is left: after
+     every blocking cause, answered release lookup, and follow-up. It then says
+     "You can merge. 1 removed package has a note under Non-blocking
+     follow-ups." The digest ends "has a note in the step summary." instead.
+     "You can merge." is left out when a finding limits the verdict, as today.
+6. The verdict setting for `incompleteEvidence` applies as it does to an
+   answered release lookup. With `do_not_merge` the gap is the hold, so the
+   existing hold text comes first. With `merge` a review can say plain merge and
+   succeed.
+
+A package that moves to another path is a removal and an addition. The addition
+has its own evidence, so it blocks if its own script question isn't settled. An
+unchanged copy elsewhere can still run its script, but this PR doesn't change
+that, which is why the text says "from it".
+
+### Removed script alternatives
+
+- **Drop the evidence for removals**, as `unneeded` does for release notes.
+  Simpler, and it saves a registry request, but it hides a real disagreement
+  and drops the observation that a script was removed.
+- **Believe the registry when the flag is missing.** This would also cover
+  updates, but it changes what counts as proof for code the PR installs.
+- **Let failed lookups pass for removals.** A rerun can fix those, so they
+  don't have this problem.
+
+### Removed script approval
+
+Approving this accepts that a review can succeed without knowing whether a
+removed copy had an install script. It narrows one sentence of the [Answered
+Release Lookup
+Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment), which
+says install-script gaps block success as before. It also adds a next action to
+the decision brief's opening table and to section 2.2 of the comment experience
+spec. The implementation adds a pointer
+here to every place that repeats the old rule: the contract and test table
+above, decision units, decision brief, comment experience, execution status,
+shared review, advisory policy, review orchestration, policy signals, evidence
+coverage, and `docs/policy-guide.md`. It records the difference from the source
+reviewer under the [parity contract](SPEC-parity-cutover.md).
+
+**Known limit.** An update of a package with this mismatch still fails on every
+rerun.
+
+### Removed script checks
+
+| Case                                                                         | Required result                                                                                                 |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Removal; no flag; registry has an `install` command                          | Doesn't block. Fails on the current code.                                                                       |
+| Removal; no flag; no command, but `gypfile: true`                            | Doesn't block.                                                                                                  |
+| Removal; `true` flag; registry has no command                                | Doesn't block.                                                                                                  |
+| Removal; `true` flag; no command, but `gypfile: true`                        | Doesn't block.                                                                                                  |
+| The same four on an update and on an addition                                | Block.                                                                                                          |
+| Removal; integrity, name, or version mismatch                                | Blocks.                                                                                                         |
+| Removal; timeout, 404, rate limit, or budget                                 | Blocks.                                                                                                         |
+| Removal; `partial` with `conflict` and a second reason (built by hand)       | Blocks.                                                                                                         |
+| Removal; a vulnerability or malware gap that is `partial` with `conflict`    | Blocks.                                                                                                         |
+| Removed at one path and added at another, both unsettled                     | Blocks, and the next action names the addition.                                                                 |
+| Removed at one path and added at another, the addition settled               | Doesn't block.                                                                                                  |
+| Only this gap; every unit assessed; no follow-ups                            | `complete`, `success`, and `merge_with_followups` by default, with the exact next action and digest text above. |
+| Only this gap, with `incompleteEvidence` set to `do_not_merge`, then `merge` | The hold text comes first; then plain merge with `success`.                                                     |
+| This gap beside an answered release lookup, then beside a follow-up          | The next action names the other one. The evidence line counts each gap.                                         |
+| A removal and an update, both `partial` with `conflict`                      | Separate gap lines with different text.                                                                         |
+| An unresolved unit with this gap                                             | The decision queue shows the new text.                                                                          |
+| The longest evidence line, with the new count                                | Fits the digest limit test.                                                                                     |
+| Actions, uv, and declaration changes                                         | Unchanged.                                                                                                      |
+
+The rows about registry answers run through `enrichNpmEvidence`, not metadata
+built by hand, so a change to the reader's reasons can't silently widen the
+rule. The analysis request stays byte-identical for every existing fixture. Each
+new check must fail on a plausible wrong rule: any removal, any `conflict`, any
+`partial`, or any category.
+
+**Live check.** In a no-write run on the PR above, `fsevents@2.3.2` must no
+longer be a blocking gap. That PR doesn't change `fsevents@2.3.3`. Record the
+outcome and every remaining blocking gap and stage. Anything else that blocks
+needs its own decision; it doesn't fail this amendment.
+
+**Live result.** On 2026-12-29 a no-write run at `f4846aac` on that PR ended
+complete in 209 s, with no blocking gap, no stopped stage, and all 165 units
+assessed. `fsevents@2.3.2` was the only gap of this kind, and the comment
+counted it. The run used real evidence and a stand-in for the model, because
+this amendment doesn't change the analysis request.
+
+### Removed script boundaries
+
+- **Always:** show the gap; keep blocking on code the PR installs.
+- **Ask first:** extend this to updates, additions, failed lookups, or another
+  category.
+- **Never:** say an unconfirmed script was checked.
 
 ## Commands
 

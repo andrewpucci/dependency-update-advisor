@@ -594,10 +594,21 @@ type Analysis = Extract<
   Awaited<ReturnType<typeof batchesModule.analyzeDecisionUnits>>,
   { ok: true }
 >;
-type Reply = 'valid' | 'json' | 'schema' | 'reference' | 'policy' | 'envelope' | 'http-server';
+type Reply =
+  | 'valid'
+  | 'repairable'
+  | 'json'
+  | 'schema'
+  | 'reference'
+  | 'policy'
+  | 'envelope'
+  | 'http-server';
 
-/** Cites one upstream source in the first row that has one, on the side it covers or the other. */
-async function citing(batch: Batch, document: Document, wrongSide: boolean) {
+/**
+ * Cites one upstream source in the first row that has one. A `repairable` reply names the other
+ * side; a `reference` reply also cites it under a category it does not have, which nothing repairs.
+ */
+async function citing(batch: Batch, document: Document, reply: Reply) {
   const { preparedSnapshot } = await import('./analysis/contract.js');
   const snapshot = preparedSnapshot(batch)!;
   for (const unit of snapshot.units)
@@ -609,15 +620,20 @@ async function citing(batch: Batch, document: Document, wrongSide: boolean) {
         const sides = provenance.subjects.filter((subject) => subject.memberId === member.id);
         if (sides.length !== 1) continue;
         const other = sides[0].side === 'head' ? 'base' : 'head';
-        document.assessments
-          .find((row) => row.unitId === unit.alias)!
-          .reason.references.push({
-            kind: 'source',
-            sourceId: source.alias,
-            memberId: member.alias,
-            side: wrongSide ? other : sides[0].side,
-            category: 'upstream',
-          });
+        const right = {
+          kind: 'source',
+          sourceId: source.alias,
+          memberId: member.alias,
+          side: sides[0].side,
+          category: 'upstream',
+        };
+        const { references } = document.assessments.find(
+          (row) => row.unitId === unit.alias,
+        )!.reason;
+        if (reply === 'repairable' || reply === 'reference')
+          references.push({ ...right, side: other });
+        else references.push(right);
+        if (reply === 'reference') references.push({ ...right, category: 'malware' });
         return document;
       }
   throw new Error('fixture has no one-sided upstream source');
@@ -627,7 +643,7 @@ async function citing(batch: Batch, document: Document, wrongSide: boolean) {
 async function replyFor(reply: Reply, batch: Batch): Promise<Response> {
   const { analysisDocument } = await import('../tests/parity/analysis.js');
   if (reply === 'http-server') return new Response('{}', { status: 503 });
-  const document = await citing(batch, analysisDocument(batch), reply === 'reference');
+  const document = await citing(batch, analysisDocument(batch), reply);
   if (reply === 'schema') delete (document.assessments[0] as { reason?: unknown }).reason;
   // Follow-ups that do not match the verdict.
   if (reply === 'policy') {
@@ -698,7 +714,15 @@ async function assessReplies(replies: readonly Reply[], settings?: Record<string
   return { result, calls, records, unitIds: input.unitIds };
 }
 
-test('a reply rejected for one wrong-side citation recovers, and the review is complete', async () => {
+test('a reply whose only mistake is a swapped side is used without a retry', async () => {
+  const { result, calls, records } = await assessReplies(['repairable']);
+  expect(calls).toEqual([0, 8]);
+  expect(records.every((record) => record.state.state === 'assessed')).toBe(true);
+  expect(result.kind).toBe('complete');
+  expect(result.body).toContain('(new version)');
+});
+
+test('a reply rejected for one wrong-category citation recovers, and the review is complete', async () => {
   const { result, calls, records, unitIds } = await assessReplies(['reference', 'valid']);
   expect(calls).toEqual([0, 8, 0]);
   expect(unitIds.length).toBeGreaterThan(8);

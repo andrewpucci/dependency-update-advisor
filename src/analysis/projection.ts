@@ -235,14 +235,32 @@ function preparedInput(value: unknown, ceilings: AnalysisLimits) {
   return { ...runPolicy(base), selected };
 }
 
+// Unneeded evidence would read as a gap, and the unit doesn't list it either.
+const shownEvidence = (change: Packet['changes'][number]) =>
+  Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== 'unneeded');
+
 function makeAliases(input: ReturnType<typeof preparedInput>) {
   const { inventory, selected, policy } = input,
     packet = inventory.packet;
   const memberIds = selected.flatMap((unit) => unit.memberIds);
   const coverageSources = Object.values(packet.coverage).flatMap((entry) => entry.sourceIds);
+  const listed = new Set([
+    ...coverageSources,
+    ...packet.changes
+      .filter((change) => memberIds.includes(change.id))
+      .flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds)),
+  ]);
+  // The entry that lists a failed lookup reports it. Sent as a source, it would look citable.
+  const omitted = new Set(
+    packet.sources
+      .filter((source) => source.status === 'unavailable' && listed.has(source.id))
+      .map((source) => source.id),
+  );
   const sources = packet.sources.filter(
     (source) =>
-      source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id),
+      !omitted.has(source.id) &&
+      (source.memberIds.some((id) => memberIds.includes(id)) ||
+        coverageSources.includes(source.id)),
   );
   const findings = selected.flatMap((unit) => unit.findings);
   const holds = policy.units
@@ -273,6 +291,7 @@ function makeAliases(input: ReturnType<typeof preparedInput>) {
       (change) => change.id,
     ),
     sources: aliases(sources, 's', (source) => source.id),
+    omitted,
     findings: aliases(findings, 'f', (finding) => finding.id),
     holds: aliases(holds, 'h', (hold) =>
       JSON.stringify([
@@ -306,17 +325,15 @@ function wireEvidence<
   T extends Readonly<{ sourceIds: readonly string[]; disposition?: UpstreamDisposition }>,
 >(entry: T, maps: Aliases) {
   const { disposition: _disposition, ...shown } = entry;
-  return { ...shown, sourceIds: ids(maps.sources, entry.sourceIds) };
+  const sent = entry.sourceIds.filter((id) => !maps.omitted.has(id));
+  return { ...shown, sourceIds: ids(maps.sources, sent) };
 }
 function wireChange(change: Packet['changes'][number], alias: string, maps: Aliases) {
   return {
     ...change,
     id: alias,
     evidence: Object.fromEntries(
-      Object.entries(change.evidence)
-        // Unneeded evidence would read as a gap, and the unit doesn't list it either.
-        .filter(([, entry]) => entry.disposition !== 'unneeded')
-        .map(([category, entry]) => [category, wireEvidence(entry, maps)]),
+      shownEvidence(change).map(([category, entry]) => [category, wireEvidence(entry, maps)]),
     ),
     from: wireSide(change.from, maps),
     to: wireSide(change.to, maps),
@@ -579,6 +596,7 @@ function projected(
   try {
     const input = prepare();
     const maps = makeAliases(input);
+    const { omitted: _omitted, ...sent } = maps;
     const projection = wireProjection(input, maps);
     const request: AnalysisRequest = {
       model: input.config.config.analysis!.model,
@@ -602,7 +620,7 @@ function projected(
       selected: batch.selected,
       projection,
     })}`;
-    return freeze({ ...batch, ...maps, batchId, request, requestBytes });
+    return freeze({ ...batch, ...sent, batchId, request, requestBytes });
   } catch (error) {
     return analysisFailure(error);
   }
