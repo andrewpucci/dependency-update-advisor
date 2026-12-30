@@ -2507,47 +2507,71 @@ test('an advisory on both versions still holds the update, and nowhere offers th
   expect(body).not.toContain('or keep the current version');
 });
 
-test.each(['current', 'proposed'] as const)(
-  'a package with an advisory on its %s version is not listed as having none found',
-  async (affected) => {
+/** The checks a comment says found nothing for a package, from its line or the list under it. */
+function checkedNoneFound(body: string, name: string) {
+  const coverage = body.split('## Decision coverage')[1].split('\n## ')[0];
+  const lines =
+    /^- (?:upstream: release evidence read; )?(.*): checked, none found for .*(?:\n\n<details>[^]*?<\/details>)?/gmu;
+  return [...coverage.matchAll(lines)].flatMap(([entry, checks]) =>
+    entry.includes(name) ? [checks] : [],
+  );
+}
+
+test.each([
+  ['current', 'resolved_by_proposed'],
+  ['proposed', 'affects_proposed'],
+  ['proposed, but withdrawn,', 'withdrawn'],
+] as const)(
+  'an advisory on the %s version is not reported as none found',
+  async (_, applicability) => {
     const { fixture, packet } = await scenario({ vulnerableNpm: true });
     const input = base(fixture, packet);
     // The fixture answers orbit@2.0.0, the proposed version, with the advisory, and 1.0.0 with none.
     const swapped: Record<string, string> = { '1.0.0': '2.0.0', '2.0.0': '1.0.0' };
-    const fetch: typeof input.fetch = (url, init) =>
-      input.fetch(
-        affected === 'current' && url.includes('/advisories?') && url.includes('ecosystem=npm')
-          ? url.replace(
-              /(orbit(?:%40|@))([12]\.0\.0)/gu,
-              (_, name, version) => name + swapped[version],
-            )
-          : url,
-        init,
-      );
+    const fetch: typeof input.fetch = async (url, init) => {
+      if (!url.includes('/advisories?') || !url.includes('ecosystem=npm'))
+        return input.fetch(url, init);
+      if (applicability === 'resolved_by_proposed')
+        return input.fetch(
+          url.replace(/(?<=orbit(?:%40|@))[12]\.0\.0/u, (version) => swapped[version]),
+          init,
+        );
+      const response = await input.fetch(url, init);
+      if (applicability !== 'withdrawn') return response;
+      const found = (await response.json()) as object[];
+      return Response.json(found.map((a) => ({ ...a, withdrawn_at: '2026-01-01T00:00:00Z' })));
+    };
     const result = await runResearch({ ...input, fetch });
     if (result.kind !== 'ready') throw new Error('research');
+    const found = result.packet.findings.filter(({ kind }) => kind === 'vulnerability');
+    expect(found).toMatchObject([{ applicability }]);
     const rendered = await renderResearched(result);
     if (!rendered.ok) throw new Error('render');
     const { body } = rendered as unknown as { body: string };
-    const applicability = affected === 'current' ? 'resolved_by_proposed' : 'affects_proposed';
-    const found = result.packet.findings.filter(({ kind }) => kind === 'vulnerability');
-    expect(found).toMatchObject([{ applicability }]);
-    // Each checked line, with the list of its packages under it when it has one.
-    const coverage = body.split('## Decision coverage')[1].split('\n## ')[0];
-    const checked = coverage.match(
-      /^- .*: checked, none found for .*(?:\n\n<details>[^]*?<\/details>)?/gmu,
-    );
-    const checksOf = (name: string) =>
-      (checked ?? [])
-        .filter((entry) => entry.includes(name))
-        .map((entry) => entry.split(' for ')[0]);
     // Its other checks found nothing, so it keeps a line for them.
-    expect(checksOf('`orbit` (npm)')).toEqual([expect.stringContaining('install script')]);
-    expect(checksOf('`orbit` (npm)')[0]).not.toContain('vulnerability');
+    expect(checkedNoneFound(body, '`orbit` (npm)')).toEqual([
+      expect.stringContaining('install script'),
+    ]);
+    expect(checkedNoneFound(body, '`orbit` (npm)')[0]).not.toContain('vulnerability');
     // A package with no advisory still says so.
-    expect(checksOf('`child-0`')).toEqual([expect.stringContaining('vulnerability')]);
+    expect(checkedNoneFound(body, '`child-0`')).toEqual([
+      'vulnerability, malware, and install script',
+    ]);
   },
 );
+
+test('a package that adds an install script is not reported as having none', async () => {
+  const { fixture, packet } = await scenario({ addedInstallScript: true });
+  const result = await runResearch(base(fixture, packet));
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.packet.findings).toContainEqual(
+    expect.objectContaining({ kind: 'supplyChainChange', change: 'install_script' }),
+  );
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  expect(checkedNoneFound(body, '`orbit` (npm)')).toEqual(['vulnerability and malware']);
+});
 
 test.each(['strip', 'revert'] as const)(
   'after revalidation must %s members over a packet limit, their attempts cite only kept sources and the brief renders',

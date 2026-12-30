@@ -1269,9 +1269,9 @@ const REQUIRED_CATEGORIES = ['upstream', 'vulnerability', 'malware', 'installScr
 
 /**
  * Action-free lines for available required categories with no finding. Each package is named
- * once, on the line for the exact set of categories checked for it. A finding belongs to the
- * category it is a kind of, or whose sources it cites: a vulnerability finding cites its advisory,
- * which is not the source of the check that found it.
+ * once, on the line for the exact set of categories checked for it. A finding counts
+ * against a category when its kind is that category or it cites one of the category's sources. The
+ * kind is needed because a vulnerability finding cites its advisory, not the lookup that found it.
  */
 function checkedNoneFoundLines(r: Review): string[][] {
   const attributed = new Set(
