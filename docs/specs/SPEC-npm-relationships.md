@@ -435,8 +435,9 @@ Eligibility items 1 and 4 above describe the initial single-anchor rule; with
 ## Removed Package Script Amendment
 
 **Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
-which gaps block a successful review, in three modules and several approved
-specs.
+which gaps block a successful review and what several approved
+specs say about them. One fresh-context review covered the first draft and
+found five blocking problems, which this text fixes.
 
 ### Removed script problem and evidence
 
@@ -466,9 +467,12 @@ comment names only the first cause, and the diagnostic didn't record the rest.
    - the evidence status is `partial`; and
    - its only reason is `conflict`.
 
-   The lifecycle interpreter gives that combination only when the registry
-   answered with metadata that matches the locked name, version, and integrity,
-   and the disagreement is between the flag and the commands or `gypfile`.
+   The registry reader and the lifecycle interpreter together give that
+   combination only when the registry answered with metadata that matches the
+   locked name, version, and integrity, and that metadata and the flag don't
+   settle the script question. The reader turns an identity mismatch into
+   `unavailable`. Usually the two disagree. With a `true` flag, `gypfile: true`,
+   and no commands they agree, but the commands are unknown.
 
 2. Every other `installScript` gap blocks as before. That includes any update
    or addition, and a removal whose lookup failed, was refused, hit a limit, or
@@ -476,21 +480,34 @@ comment names only the first cause, and the diagnostic didn't record the rest.
 3. The gap stays a gap. It keeps its status, reason, and source, it still
    triggers `incompleteEvidence`, and the model still sees it. No
    supply-chain finding is inferred from it.
-4. The one check in `src/required-evidence.ts` decides this, so the status and
-   the comment can't disagree. It reads the packet; no field is added to it.
+4. `src/required-evidence.ts` classifies the gap, for the status and the
+   comment alike. `src/reporting.ts` renders that classification in the next
+   action, the evidence line, the gap lines, and the decision queue. Both read
+   the packet; no field is added to it.
 5. The comment:
-   - lists the gap under Non-blocking follow-ups as: "npm's record and the
-     lockfile disagree about its install script. This PR removes this copy, so
-     the script won't run from it after the merge." The current text asks for a
-     manual review;
+   - lists the gap under Non-blocking follow-ups, in its own group, as: "The
+     lockfile and npm's record don't settle whether this version had an install
+     script. This PR removes this copy, so no script will run from it after the
+     merge." The decision queue uses the same text. Neither asks for a manual
+     review or sends the reader to the project's notes;
    - never says plain "Complete" when such a gap exists. It counts the
      packages: "1 package has a removed copy with unconfirmed install script
-     details", joined to the existing counts; and
-   - doesn't pick the gap as the next action, because there is nothing to do.
-     The next cause in the existing order is used.
+     details", joined to the existing counts. A package can count here and in a
+     release-notes count, because they are different gaps; and
+   - picks the gap as the next action only when nothing else is left: after
+     every blocking cause, answered release lookup, and follow-up. It then says
+     "You can merge. 1 removed package has a note under Non-blocking
+     follow-ups." The digest ends "has a note in the step summary." instead.
+     "You can merge." is left out when a finding limits the verdict, as today.
+6. The verdict setting for `incompleteEvidence` applies as it does to an
+   answered release lookup. With `do_not_merge` the gap is the hold, so the
+   existing hold text comes first. With `merge` a review can say plain merge and
+   succeed.
 
 A package that moves to another path is a removal and an addition. The addition
-has its own evidence, so a mismatch there still blocks.
+has its own evidence, so it blocks if its own script question isn't settled. An
+unchanged copy elsewhere can still run its script, but this PR doesn't change
+that, which is why the text says "from it".
 
 ### Removed script alternatives
 
@@ -508,39 +525,51 @@ Approving this accepts that a review can succeed without knowing whether a
 removed copy had an install script. It narrows one sentence of the [Answered
 Release Lookup
 Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment), which
-says install-script gaps block success as before. The specs that repeat that
-rule get a pointer here with the implementation: decision units, decision
-brief, comment experience, execution status, shared review, and advisory
-policy.
+says install-script gaps block success as before. It also adds a next action to
+the decision brief's opening table and to section 2.2 of the comment experience
+spec. The implementation adds a pointer
+here to every place that repeats the old rule: the contract and test table
+above, decision units, decision brief, comment experience, execution status,
+shared review, advisory policy, review orchestration, policy signals, evidence
+coverage, and `docs/policy-guide.md`. It records the difference from the source
+reviewer under the [parity contract](SPEC-parity-cutover.md).
 
 **Known limit.** An update of a package with this mismatch still fails on every
 rerun.
 
 ### Removed script checks
 
-| Case                                                      | Required result                                                     |
-| --------------------------------------------------------- | ------------------------------------------------------------------- |
-| Removal; no flag; registry has an `install` command       | Doesn't block. Fails on the current code.                           |
-| Removal; no flag; no command, but `gypfile: true`         | Doesn't block.                                                      |
-| Removal; `true` flag; registry has no command             | Doesn't block.                                                      |
-| The same three on an update and on an addition            | Block.                                                              |
-| Removal; integrity, name, or version mismatch             | Blocks.                                                             |
-| Removal; timeout, 404, rate limit, or budget              | Blocks.                                                             |
-| Removal; `partial` with `conflict` and a second reason    | Blocks.                                                             |
-| Removal with this gap and a vulnerability or malware gap  | Blocks on the other gap.                                            |
-| The same package removed at one path and added at another | Blocks on the addition.                                             |
-| Only this gap; every unit assessed                        | `complete`; status `success`; verdict still `merge_with_followups`. |
-| This gap beside an upstream gap, or a follow-up           | The next action names the other one; the evidence line counts both. |
-| Actions, uv, and declaration changes                      | Unchanged.                                                          |
+| Case                                                                         | Required result                                                                                                 |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Removal; no flag; registry has an `install` command                          | Doesn't block. Fails on the current code.                                                                       |
+| Removal; no flag; no command, but `gypfile: true`                            | Doesn't block.                                                                                                  |
+| Removal; `true` flag; registry has no command                                | Doesn't block.                                                                                                  |
+| Removal; `true` flag; no command, but `gypfile: true`                        | Doesn't block.                                                                                                  |
+| The same four on an update and on an addition                                | Block.                                                                                                          |
+| Removal; integrity, name, or version mismatch                                | Blocks.                                                                                                         |
+| Removal; timeout, 404, rate limit, or budget                                 | Blocks.                                                                                                         |
+| Removal; `partial` with `conflict` and a second reason (built by hand)       | Blocks.                                                                                                         |
+| Removal; a vulnerability or malware gap that is `partial` with `conflict`    | Blocks.                                                                                                         |
+| Removed at one path and added at another, both unsettled                     | Blocks, and the next action names the addition.                                                                 |
+| Removed at one path and added at another, the addition settled               | Doesn't block.                                                                                                  |
+| Only this gap; every unit assessed; no follow-ups                            | `complete`, `success`, and `merge_with_followups` by default, with the exact next action and digest text above. |
+| Only this gap, with `incompleteEvidence` set to `do_not_merge`, then `merge` | The hold text comes first; then plain merge with `success`.                                                     |
+| This gap beside an answered release lookup, then beside a follow-up          | The next action names the other one. The evidence line counts each gap.                                         |
+| A removal and an update, both `partial` with `conflict`                      | Separate gap lines with different text.                                                                         |
+| An unresolved unit with this gap                                             | The decision queue shows the new text.                                                                          |
+| The longest evidence line, with the new count                                | Fits the digest limit test.                                                                                     |
+| Actions, uv, and declaration changes                                         | Unchanged.                                                                                                      |
 
-The first six rows run the real registry reader and interpreter, so a change to
-their reasons can't silently widen the rule. The analysis request stays
-byte-identical for every existing fixture. Each new check must fail on a
-plausible wrong rule: any removal, any `conflict`, or any `partial`.
+The rows about registry answers run through `enrichNpmEvidence`, not metadata
+built by hand, so a change to the reader's reasons can't silently widen the
+rule. The analysis request stays byte-identical for every existing fixture. Each
+new check must fail on a plausible wrong rule: any removal, any `conflict`, any
+`partial`, or any category.
 
-**Live check.** A no-write run on the PR above must end `complete`. If it
-doesn't, the run must record what still blocks it, and that needs its own
-decision.
+**Live check.** In a no-write run on the PR above, `fsevents@2.3.2` must no
+longer be a blocking gap. That PR doesn't change `fsevents@2.3.3`. Record the
+outcome and every remaining blocking gap and stage. Anything else that blocks
+needs its own decision; it doesn't fail this amendment.
 
 ### Removed script boundaries
 
