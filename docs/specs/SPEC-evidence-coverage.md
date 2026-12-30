@@ -1291,11 +1291,11 @@ would read again in smaller pieces counted once.
 
 ### Required requests: decisions for approval
 
-1. **Required lookups can use the ceiling.** Until the last required lookup ends,
-   the upstream reader may send up to
-   `limit:evidence.allocation.upstream.maxRequests` requests, whatever the
-   size of the change. That includes registry metadata and the tag existence query, which
-   come first.
+1. **Required lookups can use the ceiling.** Until the last required lookup
+   ends, the upstream reader may send up to
+   `limit:evidence.allocation.upstream.maxRequests` requests, whatever the size
+   of the change. That includes registry metadata and the tag existence query,
+   which come first.
 2. **Optional lookups stay inside today's share.** Once the required pass has
    ended, the reader may send another request only while its total is below the
    share that [F2](#f2-request-values) gives. If the required lookups already
@@ -1307,8 +1307,8 @@ would read again in smaller pieces counted once.
    and so do the byte share, the other readers' shares, the quota guard, and the
    evidence deadline.
 4. **A stop in the required pass keeps the metadata already read** for each npm
-   or uv member it didn't reach, in research order, while it fits in the packet: its
-   sources, its identity proofs, and its `metadata` attempts.
+   or uv member it didn't reach, in research order, while it fits in the packet:
+   its sources, its identity proofs, and its `metadata` attempts.
 5. **Such a member still blocks success.** It has no disposition. Its upstream
    evidence is `partial` with its metadata source when the target's metadata was
    read, and `unavailable` when it wasn't. Its only reason is the stop's, without
