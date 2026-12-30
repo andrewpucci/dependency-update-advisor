@@ -409,8 +409,8 @@ By convention, specs are value-free: they cite a register entry as
   [quota counter amendment](SPEC-evidence-coverage.md#quota-counter-amendment)
   ([#447](https://github.com/andrewpucci/dependency-update-advisor/issues/447)),
   approved for execution 2026-11-26, keeps one guard estimate per GitHub
-  quota counter. An
-  [upstream request share amendment](SPEC-evidence-coverage.md#upstream-request-share-amendment)
+  quota counter. A
+  [required lookup requests amendment](SPEC-evidence-coverage.md#required-lookup-requests-amendment)
   is a draft, awaiting the maintainer's approval. A
   [uv share sizing amendment](SPEC-evidence-coverage.md#uv-share-sizing-amendment)
   ([#467](https://github.com/andrewpucci/dependency-update-advisor/issues/467)),

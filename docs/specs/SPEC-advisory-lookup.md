@@ -1185,24 +1185,30 @@ advisory, but not when the current version already has it.
 
 ### Shared advisory: decisions for approval
 
-1. **The text follows what the current version's lookup shows.** It applies to an
-   active advisory on the proposed version:
+1. **The text follows what each version's lookup shows.** The first row that fits
+   applies:
 
-   | Current version                                   | Rationale                                                                | Remediation                                                                                                                      |
-   | ------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-   | A complete check excludes the advisory            | As today: the update introduces it                                       | As today: use a version outside the range, or keep the current version                                                           |
-   | The advisory is found on it                       | The current version has this advisory too, so this update doesn't fix it | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
-   | Its check is missing or incomplete, and not found | As today: the advisory affects the exact proposed target                 | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
-   | There is none: the package is added               | As today: the advisory affects the exact proposed target                 | Use a version of `name` outside the affected range.                                                                              |
+   | Case                                                                          | Rationale                                                                 | Remediation                                                                                                                      |
+   | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+   | The advisory is withdrawn                                                     | As today                                                                  | As today                                                                                                                         |
+   | Only the current version has it: the update resolves it                       | As today                                                                  | No further change is needed for `name`; the proposed version is outside the affected range.                                      |
+   | No current version of the same package, so there is none to keep              | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range.                                                                              |
+   | A complete check of the current version excludes it: the update introduces it | As today                                                                  | As today: use a version outside the range, or keep the current version                                                           |
+   | It is found, active, on the current version, with no conflict                 | The current version has this advisory too, so this update doesn't fix it. | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
+   | Anything else: the current version's check doesn't settle it                  | As today: the advisory affects the exact proposed target                  | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
 
-   The affected range stays in the remediation wherever it is there today.
+   The affected range stays in the remediation wherever it is there today. Each
+   remediation is one list entry, because the comment's next action shows only the
+   first.
 
-2. **The second row needs the same package on both sides**, by the test that
-   already guards "introduces". A match found by an incomplete check counts,
-   because a found advisory is proof on its own.
+2. **What counts as found on the current version.** The same advisory, not
+   withdrawn, on the same package, by the test that already guards "introduces".
+   A match from an incomplete check counts. It doesn't count when the evidence on
+   that side conflicts, such as a PR comparison that lists an advisory which
+   GitHub's complete lookup excludes.
 3. **The policy result doesn't change.** `highOrCriticalVulnerability` still
    gives `do_not_merge` when the current version has the advisory too.
-4. **The text stays advisory-specific.** It doesn't say that the update is worse,
+4. **The text stays about one advisory.** It doesn't say that the update is worse,
    better, or equal overall, and it names no fixed version.
 
 ### Shared advisory: what approving this accepts
@@ -1224,11 +1230,13 @@ base evidence.
 ### Shared advisory verification
 
 - One test per row of the table, through the enrichment, checks the exact
-  rationale and remediation. The second and third rows fail on the code before
-  this change.
-- An advisory found by an incomplete current-version check uses the second row.
-- A different package on the current side never uses the second row.
+  rationale and remediation. Every row but the withdrawn and "introduces" ones
+  fails on the code before this change.
+- An advisory found by an incomplete current-version check says that the current
+  version has it. One that conflicts with a complete lookup, or that is withdrawn
+  on the current side, doesn't.
+- No finding offers to keep the current version unless a complete check excludes
+  the advisory from it.
 - With both versions affected by a high advisory, the verdict is still
   `do_not_merge`, and the comment's next action and reason both have the new
   text and nowhere offer the current version.
-- Withdrawn and resolved advisories keep today's text.
