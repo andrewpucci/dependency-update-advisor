@@ -1149,6 +1149,7 @@ describe('what a vulnerability finding says about the current version', () => {
     options: {
       compared?: 'base' | 'both';
       emptyRows?: boolean;
+      badRows?: boolean;
       copies?: boolean;
       noBaseProof?: boolean;
     } = {},
@@ -1191,7 +1192,7 @@ describe('what a vulnerability finding says about the current version', () => {
         : [
             {
               severity: 'high',
-              advisory_ghsa_id: advisory.ghsa_id,
+              advisory_ghsa_id: options.badRows ? 'unreadable' : advisory.ghsa_id,
               advisory_url: advisory.html_url,
               advisory_summary: advisory.summary,
             },
@@ -1319,6 +1320,27 @@ describe('what a vulnerability finding says about the current version', () => {
     );
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject(SHARED);
+  });
+
+  test('two copies of one package still say the update introduces an advisory', async () => {
+    // Mutation "any conflict on that side leaves it unsettled": the advice to keep it is lost.
+    const introduced = await findings(
+      { base: {}, head: hit },
+      { compared: 'both', emptyRows: true, copies: true },
+    );
+    expect(introduced).toHaveLength(1);
+    expect(introduced[0].rationale).toContain('The update introduces this advisory');
+    expect(introduced[0].remediation[0]).toContain(KEEP);
+    // A row that lists it for one of the copies, though not which, is enough not to say so.
+    const listed = await findings({ base: {}, head: hit }, { compared: 'both', copies: true });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject(UNSETTLED);
+  });
+
+  test("a comparison row that can't be read leaves an introduced advisory unsettled", async () => {
+    const found = await findings({ base: {}, head: hit }, { compared: 'base', badRows: true });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(UNSETTLED);
   });
 
   test('a comparison that disagrees on severity does not undo what the lookup found', async () => {

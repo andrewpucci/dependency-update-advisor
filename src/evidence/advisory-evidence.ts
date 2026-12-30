@@ -207,11 +207,18 @@ function remediation(change: PacketChange, record: AdvisoryRecord, step: Step): 
     }[step],
   ];
 }
+/**
+ * The advisories the PR comparison lists for a target, by id, from every row about its exact name
+ * and version: one that can't say which copy it is about still counts as listing them. `readable` is
+ * false when a row couldn't be read, so what it lists isn't known.
+ */
+export type ComparedAdvisories = Readonly<{ ids: ReadonlySet<string>; readable: boolean }>;
 export type SideResult = {
   target: AdvisoryTarget | null;
   /** The target's own lookup, before the PR comparison was merged into `lookup`. */
   own: AdvisoryLookup | null;
   lookup: AdvisoryLookup | null;
+  compared: ComparedAdvisories;
   records: Map<string, PacketSource>;
 };
 function samePackage(base: SideResult | null, head: SideResult | null) {
@@ -224,8 +231,9 @@ function samePackage(base: SideResult | null, head: SideResult | null) {
 }
 /**
  * What the current version's side shows about an advisory on the proposed one. Its own lookup
- * outranks the PR comparison: a match there counts even when the side is incomplete or conflicts
- * over something else, and a comparison match counts only while that lookup is incomplete.
+ * outranks the PR comparison: what it finds or excludes counts even when the side conflicts over
+ * something else, and a comparison match counts only while that lookup is incomplete. Excluded means
+ * that the comparison doesn't list the advisory either.
  */
 function currentVersion(
   change: PacketChange,
@@ -236,10 +244,10 @@ function currentVersion(
   if (!change.from) return 'added';
   if (!samePackage(base, head) || !base?.own || !base.lookup) return 'unsettled';
   const own = base.own.records.find((r) => r.id === id);
-  const merged = base.lookup.records.find((r) => r.id === id);
   if (own) return own.withdrawn ? 'unsettled' : 'shared';
-  if (base.lookup.complete && !merged) return 'introduced';
-  return !base.own.complete && merged && !merged.withdrawn ? 'shared' : 'unsettled';
+  const { ids, readable } = base.compared;
+  if (base.own.complete) return readable && !ids.has(id) ? 'introduced' : 'unsettled';
+  return base.lookup.records.some((r) => r.id === id) ? 'shared' : 'unsettled';
 }
 export function attachFindings(
   change: PacketChange,

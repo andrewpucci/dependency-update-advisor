@@ -3,6 +3,7 @@ import {
   publicRegistry,
   unresolvedReasons,
   attachFindings,
+  type ComparedAdvisories,
   reconcileRecords,
   addSource,
   type SideResult,
@@ -262,20 +263,24 @@ function comparisonRecords(
 ) {
   const records: AdvisoryRecord[] = [],
     reasons: EvidenceReason[] = [];
+  const ids = new Set<string>();
+  let readable = true;
   const rows = (input.comparisons ?? []).flatMap((c) => c.records);
   for (const row of rows) {
     if (!rowApplies(row, change, side, target)) continue;
-    if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
-      reasons.push('conflict');
-      continue;
-    }
+    const isOneChange = matchingChanges(input, change, side, target, row.manifest).length === 1;
+    if (!isOneChange) reasons.push('conflict');
+    const found: AdvisoryRecord[] = [];
     try {
-      appendComparisonRecords(row, target, records);
+      appendComparisonRecords(row, target, found);
     } catch (error) {
-      reasons.push(error instanceof AdvisoryFailure ? error.reason : 'malformed');
+      readable = false;
+      if (isOneChange) reasons.push(error instanceof AdvisoryFailure ? error.reason : 'malformed');
     }
+    for (const { id } of found) ids.add(id);
+    if (isOneChange) records.push(...found);
   }
-  return { records, reasons };
+  return { records, reasons, compared: { ids, readable } };
 }
 function withComparison(
   input: AdvisoryInput,
@@ -283,7 +288,7 @@ function withComparison(
   side: 'head' | 'base',
   target: AdvisoryTarget,
   lookup: AdvisoryLookup,
-): AdvisoryLookup {
+): { lookup: AdvisoryLookup; compared: ComparedAdvisories } {
   const compared = comparisonRecords(input, change, side, target);
   if (
     lookup.complete &&
@@ -295,13 +300,14 @@ function withComparison(
   const reconciled = reconcileRecords([...lookup.records, ...compared.records]);
   const records = reconciled.records;
   const reasons = [...new Set([...lookup.reasons, ...compared.reasons, ...reconciled.reasons])];
-  return {
+  const merged: AdvisoryLookup = {
     ...lookup,
     records,
     reasons,
     complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
     status: reasons.length ? (records.length ? 'partial' : 'unavailable') : lookup.status,
   };
+  return { lookup: merged, compared: compared.compared };
 }
 async function collectSide(
   input: AdvisoryInput,
@@ -314,6 +320,7 @@ async function collectSide(
   const target = resolveAdvisoryTarget(input, change, side);
   let own: AdvisoryLookup | null = null;
   let lookup: AdvisoryLookup | null = null;
+  let compared: ComparedAdvisories = { ids: new Set(), readable: true };
   if (target) {
     const key = JSON.stringify(target);
     let checked = cache.get(key);
@@ -322,7 +329,7 @@ async function collectSide(
       cache.set(key, checked);
     }
     own = checked;
-    lookup = withComparison(input, change, side, target, checked);
+    ({ lookup, compared } = withComparison(input, change, side, target, checked));
   }
   const missing = unresolvedReasons(input, change, side);
   const evidence = source(change, side, lookup, undefined, missing);
@@ -345,7 +352,7 @@ async function collectSide(
     addSource(output, positive);
     records.set(record.id, positive);
   }
-  return { target, own, lookup, records };
+  return { target, own, lookup, compared, records };
 }
 function instanceKey(instance: NonNullable<ReadonlyData<PacketChange>['from']>) {
   if ('action' in instance)

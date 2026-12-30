@@ -1657,6 +1657,46 @@ test('a stop in the required upstream pass leaves the packages after it their se
     expect(evidence.malware.status, id).toBe('available');
     expect(evidence.upstream.reasons, id).toContain('budget');
   }
+  // An Action's version comes from GitHub, so it gets neither check.
+  const actions = result.packet.changes.filter((change) => change.ecosystem === 'actions');
+  expect(actions.length).toBeGreaterThan(0);
+  for (const { id, evidence } of actions)
+    for (const { status, reasons } of [evidence.vulnerability, evidence.malware])
+      expect([status, ...reasons], id).toEqual(['unavailable', 'budget']);
+  // The same review at a higher setting has enough, though its share is unchanged.
+  const raised = { base: maxRequests, ceiling: 1000, rates: {} };
+  const longer = await runResearch({
+    ...base(fixture, packet),
+    shareParameters: { ...parameters, upstream: { ...parameters.upstream, requests: raised } },
+  });
+  if (longer.kind !== 'ready') throw new Error('research');
+  expect(longer.unavailable.every((stop) => stop.everyChangeDecided)).toBe(true);
+});
+
+test('a timeout in the required upstream pass still advises rerunning CI', async () => {
+  const { fixture, packet } = await scenario({ children: 4 });
+  let time = 0;
+  const input = base(fixture, packet);
+  const result = await runResearch({
+    ...input,
+    now: () => time,
+    fetch: (url, init) => {
+      // The first change's first GitHub read uses up the research time.
+      if (url.startsWith('https://api.github.com/repos/')) time = input.deadline + 1;
+      return input.fetch(url, init);
+    },
+  });
+  if (result.kind !== 'ready') throw new Error('research');
+  expect(result.unavailable).toContainEqual({ stage: 'upstream', reason: 'timeout' });
+  const later = result.packet.changes.filter(
+    (change) => change.ecosystem === 'npm' && change.evidence.upstream.status === 'partial',
+  );
+  expect(later.length).toBeGreaterThan(1);
+  const rendered = await renderResearched(result);
+  if (!rendered.ok) throw new Error('render');
+  const { body } = rendered as unknown as { body: string };
+  // The last package was never reached, and nothing else limits its upstream evidence.
+  expect(body).toContain('`child-2`: upstream evidence is partial (timed out). Rerun CI later.');
 });
 
 test('publish-time reads run in research order, and members past the share keep budget coverage, not a gap', async () => {

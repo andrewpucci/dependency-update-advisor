@@ -1121,8 +1121,8 @@ function attachMetadata(
   return lookups;
 }
 /**
- * A reader stop while reading ahead: every member keeps the metadata read for it, and ends as one a
- * later stop didn't reach does, with no GitHub stage read.
+ * A reader stop while reading ahead: every member keeps the metadata read for it, with the reasons
+ * that metadata alone gives, and no GitHub stage is read.
  */
 async function stopAfterPrefetch(
   input: UpstreamInput,

@@ -20604,17 +20604,18 @@ function samePackage(base, head) {
 }
 /**
 * What the current version's side shows about an advisory on the proposed one. Its own lookup
-* outranks the PR comparison: a match there counts even when the side is incomplete or conflicts
-* over something else, and a comparison match counts only while that lookup is incomplete.
+* outranks the PR comparison: what it finds or excludes counts even when the side conflicts over
+* something else, and a comparison match counts only while that lookup is incomplete. Excluded means
+* that the comparison doesn't list the advisory either.
 */
 function currentVersion(change, id, base, head) {
 	if (!change.from) return "added";
 	if (!samePackage(base, head) || !base?.own || !base.lookup) return "unsettled";
 	const own = base.own.records.find((r) => r.id === id);
-	const merged = base.lookup.records.find((r) => r.id === id);
 	if (own) return own.withdrawn ? "unsettled" : "shared";
-	if (base.lookup.complete && !merged) return "introduced";
-	return !base.own.complete && merged && !merged.withdrawn ? "shared" : "unsettled";
+	const { ids, readable } = base.compared;
+	if (base.own.complete) return readable && !ids.has(id) ? "introduced" : "unsettled";
+	return base.lookup.records.some((r) => r.id === id) ? "shared" : "unsettled";
 }
 function attachFindings(change, output, base, head) {
 	for (const record of head?.lookup?.records ?? []) {
@@ -26130,8 +26131,8 @@ function attachMetadata(input, research, part, prefetched) {
 	return lookups;
 }
 /**
-* A reader stop while reading ahead: every member keeps the metadata read for it, and ends as one a
-* later stop didn't reach does, with no GitHub stage read.
+* A reader stop while reading ahead: every member keeps the metadata read for it, with the reasons
+* that metadata alone gives, and no GitHub stage is read.
 */
 async function stopAfterPrefetch(input, research, members, reader, reason) {
 	research.output.stopped = reason;
@@ -26536,22 +26537,30 @@ function appendComparisonRecords(row, target, records) {
 }
 function comparisonRecords(input, change, side, target) {
 	const records = [], reasons = [];
+	const ids = /* @__PURE__ */ new Set();
+	let readable = true;
 	const rows = (input.comparisons ?? []).flatMap((c) => c.records);
 	for (const row of rows) {
 		if (!rowApplies(row, change, side, target)) continue;
-		if (matchingChanges(input, change, side, target, row.manifest).length !== 1) {
-			reasons.push("conflict");
-			continue;
-		}
+		const isOneChange = matchingChanges(input, change, side, target, row.manifest).length === 1;
+		if (!isOneChange) reasons.push("conflict");
+		const found = [];
 		try {
-			appendComparisonRecords(row, target, records);
+			appendComparisonRecords(row, target, found);
 		} catch (error) {
-			reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
+			readable = false;
+			if (isOneChange) reasons.push(error instanceof AdvisoryFailure ? error.reason : "malformed");
 		}
+		for (const { id } of found) ids.add(id);
+		if (isOneChange) records.push(...found);
 	}
 	return {
 		records,
-		reasons
+		reasons,
+		compared: {
+			ids,
+			readable
+		}
 	};
 }
 function withComparison(input, change, side, target, lookup) {
@@ -26565,17 +26574,24 @@ function withComparison(input, change, side, target, lookup) {
 		...reconciled.reasons
 	])];
 	return {
-		...lookup,
-		records,
-		reasons,
-		complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
-		status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		lookup: {
+			...lookup,
+			records,
+			reasons,
+			complete: lookup.complete && compared.reasons.length === 0 && reconciled.reasons.length === 0,
+			status: reasons.length ? records.length ? "partial" : "unavailable" : lookup.status
+		},
+		compared: compared.compared
 	};
 }
 async function collectSide(input, change, side, output, reader, cache) {
 	const target = resolveAdvisoryTarget(input, change, side);
 	let own = null;
 	let lookup = null;
+	let compared = {
+		ids: /* @__PURE__ */ new Set(),
+		readable: true
+	};
 	if (target) {
 		const key = JSON.stringify(target);
 		let checked = cache.get(key);
@@ -26584,7 +26600,7 @@ async function collectSide(input, change, side, output, reader, cache) {
 			cache.set(key, checked);
 		}
 		own = checked;
-		lookup = withComparison(input, change, side, target, checked);
+		({lookup, compared} = withComparison(input, change, side, target, checked));
 	}
 	const missing = unresolvedReasons(input, change, side);
 	const evidence = source$1(change, side, lookup, void 0, missing);
@@ -26610,6 +26626,7 @@ async function collectSide(input, change, side, output, reader, cache) {
 		target,
 		own,
 		lookup,
+		compared,
 		records
 	};
 }

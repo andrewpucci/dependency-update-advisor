@@ -1458,7 +1458,9 @@ describe('a package the required pass never reached', () => {
       if (url.hostname !== 'registry.npmjs.org' || name !== 'later') return undefined;
       const dist = { integrity: 'sha512-' + Buffer.alloc(64, 7).toString('base64') };
       const description = 'Long. '.repeat(1000);
-      return Response.json({ _id: `${name}@${version}`, name, version, dist, description });
+      const repository = { url: 'https://github.com/fixture/later' };
+      const metadata = { name, version, dist, description, repository };
+      return Response.json({ _id: `${name}@${version}`, ...metadata });
     };
     const few = [wanting('first'), { ...noted('later') }, members[4]];
     const { calls } = await reviewPasses(few, { limits: many, answer });
@@ -1466,6 +1468,8 @@ describe('a package the required pass never reached', () => {
     const whole = await reviewPasses(few, { limits, answer });
     const removal = whole.of('gone');
     expect(kept(whole, 'gone')).toEqual(['base']);
+    expect(kept(whole, 'later')).toEqual(['base', 'head']);
+    expect(whole.upstream('later')).not.toHaveProperty('disposition');
     // The removal comes last, so without its sources `later` just fits; with 1,000 bytes less, not.
     const room = packetPart(whole) - Buffer.byteLength(JSON.stringify(removal.sources));
     const run = await reviewPasses(few, { limits, answer, packetBytes: room - 1000 });

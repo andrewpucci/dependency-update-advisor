@@ -249,7 +249,7 @@ describe('readTagList', () => {
         { status, headers: links.length ? { link: links.join(', ') } : {} },
       );
     };
-    // As in a review, where a reader's page count is its request share.
+    // As in a review, where a reader's page and request limits are the same number.
     const opened = createUpstreamReader(
       { ...limits, maxRequests, maxPages: maxRequests },
       { fetch, now: () => 0, cache },
