@@ -1269,13 +1269,15 @@ const REQUIRED_CATEGORIES = ['upstream', 'vulnerability', 'malware', 'installScr
 
 /**
  * Action-free lines for available required categories with no finding. Each package is named
- * once, on the line for the exact set of categories checked for it.
+ * once, on the line for the exact set of categories checked for it. A finding belongs to the
+ * category it is a kind of, or whose sources it cites: a vulnerability finding cites its advisory,
+ * which is not the source of the check that found it.
  */
 function checkedNoneFoundLines(r: Review): string[][] {
   const attributed = new Set(
     r.units.flatMap((unit) =>
       unit.findings.flatMap((finding) =>
-        finding.references.map((id) => JSON.stringify([finding.memberId, id])),
+        [finding.kind, ...finding.references].map((key) => JSON.stringify([finding.memberId, key])),
       ),
     ),
   );
@@ -1288,7 +1290,9 @@ function checkedNoneFoundLines(r: Review): string[][] {
         );
         return (
           link?.status === 'available' &&
-          !link.sourceIds.some((id) => attributed.has(JSON.stringify([member.id, id])))
+          ![category, ...link.sourceIds].some((key) =>
+            attributed.has(JSON.stringify([member.id, key])),
+          )
         );
       });
       if (!categories.length) continue;

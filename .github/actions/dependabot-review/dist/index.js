@@ -32697,15 +32697,17 @@ const REQUIRED_CATEGORIES = [
 ];
 /**
 * Action-free lines for available required categories with no finding. Each package is named
-* once, on the line for the exact set of categories checked for it.
+* once, on the line for the exact set of categories checked for it. A finding belongs to the
+* category it is a kind of, or whose sources it cites: a vulnerability finding cites its advisory,
+* which is not the source of the check that found it.
 */
 function checkedNoneFoundLines(r) {
-	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => finding.references.map((id) => JSON.stringify([finding.memberId, id])))));
+	const attributed = new Set(r.units.flatMap((unit) => unit.findings.flatMap((finding) => [finding.kind, ...finding.references].map((key) => JSON.stringify([finding.memberId, key])))));
 	const sets = /* @__PURE__ */ new Map();
 	for (const unit of r.units) for (const member of unit.members) {
 		const categories = REQUIRED_CATEGORIES.filter((category) => {
 			const link = unit.evidenceLinks.find((entry) => entry.memberId === member.id && entry.category === category);
-			return link?.status === "available" && !link.sourceIds.some((id) => attributed.has(JSON.stringify([member.id, id])));
+			return link?.status === "available" && ![category, ...link.sourceIds].some((key) => attributed.has(JSON.stringify([member.id, key])));
 		});
 		if (!categories.length) continue;
 		const key = categories.join();

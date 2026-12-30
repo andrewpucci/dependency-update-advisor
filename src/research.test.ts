@@ -2507,6 +2507,48 @@ test('an advisory on both versions still holds the update, and nowhere offers th
   expect(body).not.toContain('or keep the current version');
 });
 
+test.each(['current', 'proposed'] as const)(
+  'a package with an advisory on its %s version is not listed as having none found',
+  async (affected) => {
+    const { fixture, packet } = await scenario({ vulnerableNpm: true });
+    const input = base(fixture, packet);
+    // The fixture answers orbit@2.0.0, the proposed version, with the advisory, and 1.0.0 with none.
+    const swapped: Record<string, string> = { '1.0.0': '2.0.0', '2.0.0': '1.0.0' };
+    const fetch: typeof input.fetch = (url, init) =>
+      input.fetch(
+        affected === 'current' && url.includes('/advisories?') && url.includes('ecosystem=npm')
+          ? url.replace(
+              /(orbit(?:%40|@))([12]\.0\.0)/gu,
+              (_, name, version) => name + swapped[version],
+            )
+          : url,
+        init,
+      );
+    const result = await runResearch({ ...input, fetch });
+    if (result.kind !== 'ready') throw new Error('research');
+    const rendered = await renderResearched(result);
+    if (!rendered.ok) throw new Error('render');
+    const { body } = rendered as unknown as { body: string };
+    const applicability = affected === 'current' ? 'resolved_by_proposed' : 'affects_proposed';
+    const found = result.packet.findings.filter(({ kind }) => kind === 'vulnerability');
+    expect(found).toMatchObject([{ applicability }]);
+    // Each checked line, with the list of its packages under it when it has one.
+    const coverage = body.split('## Decision coverage')[1].split('\n## ')[0];
+    const checked = coverage.match(
+      /^- .*: checked, none found for .*(?:\n\n<details>[^]*?<\/details>)?/gmu,
+    );
+    const checksOf = (name: string) =>
+      (checked ?? [])
+        .filter((entry) => entry.includes(name))
+        .map((entry) => entry.split(' for ')[0]);
+    // Its other checks found nothing, so it keeps a line for them.
+    expect(checksOf('`orbit` (npm)')).toEqual([expect.stringContaining('install script')]);
+    expect(checksOf('`orbit` (npm)')[0]).not.toContain('vulnerability');
+    // A package with no advisory still says so.
+    expect(checksOf('`child-0`')).toEqual([expect.stringContaining('vulnerability')]);
+  },
+);
+
 test.each(['strip', 'revert'] as const)(
   'after revalidation must %s members over a packet limit, their attempts cite only kept sources and the brief renders',
   async (mode) => {
