@@ -272,13 +272,17 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
    eligible context. Retain declaration-only npm changes, additions/removals,
    Actions occurrences, uv variants, and null absent sides. Proven grouping
    reduces assessment count, not member identity or evidence obligations.
+   A failed lookup that an evidence entry lists is not a relevant source
+   ([Uncitable Sources Amendment](#uncitable-sources-amendment)).
 4. Preserve all three ecosystem inventory statuses and packet-wide coverage
    limits even when a batch contains one ecosystem. An unrelated ecosystem's
    complete evidence cannot conceal an inventory gap. Do not project unrelated
    source text or unrelated units merely because they share a source URL.
 5. For sources cited by a batch member, retain source IDs, vetted URLs,
    titles, exact subjects/ranges, source status/reasons, and existing
-   truncation flags. A coverage-only source keeps its ID, vetted URL, and
+   truncation flags. The sources that the
+   [Uncitable Sources Amendment](#uncitable-sources-amendment) leaves out are
+   the exception. A coverage-only source keeps its ID, vetted URL, and
    status/reasons, with its text and ranges withheld and marked truncated.
    Shorten only eligible text fields with explicit truncation metadata.
    Never shorten or drop identity, source destinations, findings, required
@@ -821,8 +825,10 @@ Write each check first and show it failing on the prior code.
 
 ## Citation Repair Amendment
 
-**Status: approved by the maintainer, 2026-12-29. Implemented; its live check
-has not run.** Effort tier: L, because it changes approved validation rules. It
+**Status: approved by the maintainer, 2026-12-29. Implemented. The first
+run of its live check failed on two rules it does not repair; see the
+[Uncitable Sources Amendment](#uncitable-sources-amendment).** Effort tier: L,
+because it changes approved validation rules. It
 loosens reference checks, which [Boundaries](#boundaries) here and in the
 [provider contract](SPEC-analysis-providers.md) list under Ask first; the
 approval covers that. One fresh-context review covered the first draft and
@@ -983,7 +989,9 @@ Write each check first and show it failing on the prior code.
   merging would shorten it.
 - **Limits of the repair.** An unknown source, a source of another member, an
   unavailable source, a wrong category and a wrong context fact each still
-  fail, with a right or a wrong `kind` and `side`.
+  fail, with a right or a wrong `kind` and `side`. The
+  [Uncitable Sources Amendment](#uncitable-sources-amendment) tests the
+  unavailable source in the validator, because most are no longer sent.
 - **Capability.** Add a fixture whose anchor lists a source covering only
   `base` under its `upstream` evidence. A capability that cites it fails, with
   everything else valid.
@@ -1021,8 +1029,8 @@ not enough, and the next step needs its own decision.
 
 ## Uncitable Sources Amendment
 
-**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
-the approved M1 request.
+**Status: approved 2026-12-29, implemented. The live check has not run.**
+Effort tier: L, because it changes the approved M1 request.
 
 ### Uncitable problem and evidence
 

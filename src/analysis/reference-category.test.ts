@@ -340,7 +340,7 @@ test('the prompt category rule picks only categories the validator accepts', asy
   // linked only through another member. A fixture change that moves them needs a look at which
   // triples moved before re-pinning.
   expect(counts).toEqual({
-    outOfScope: 7_937,
+    outOfScope: 6_801,
     noCategory: 311,
     crossMember: 2,
     byKey: 482,

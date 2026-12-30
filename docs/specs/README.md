@@ -269,7 +269,11 @@ By convention, specs are value-free: they cite a register entry as
   ([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
   A [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
   is approved and implemented, 2026-12-29: two mistakes in a model citation are
-  corrected instead of rejecting the reply. Its live check has not run.
+  corrected instead of rejecting the reply. The first run of its live check
+  failed on two rules it does not repair. An
+  [uncitable sources amendment](SPEC-mistral-transport.md#uncitable-sources-amendment)
+  is approved and implemented, 2026-12-29: the request leaves out a failed
+  lookup that an evidence entry already reports. Its live check has not run.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison

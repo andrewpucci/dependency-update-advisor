@@ -311,21 +311,11 @@ test('a wrong source, member, category or fact is never repaired', async () => {
   const right = trustReference(snapshot, 'base');
   const member = snapshot.members.find(({ alias }) => alias === right.memberId)!;
   const foreign = snapshot.sources.find(({ value }) => !value.memberIds.includes(member.id))!;
-  const [unavailable, holder] = snapshot.sources
-    .filter(({ value }) => value.status === 'unavailable')
-    .map(
-      (source) =>
-        [source, snapshot.members.find(({ id }) => source.value.memberIds.includes(id))!] as const,
-    )[0];
-  const category = Object.entries(holder.value.evidence).find(([, { sourceIds }]) =>
-    sourceIds.includes(unavailable.id),
-  )![0];
   const wrong: Wire[] = [
     { ...right, sourceId: 'sunknown' },
     { ...right, sourceId: foreign.alias },
     { ...right, category: 'publisher' },
     { ...right, category: 'invented' },
-    { ...right, sourceId: unavailable.alias, memberId: holder.alias, category },
   ];
   for (const ref of wrong)
     for (const side of ['base', 'head'])

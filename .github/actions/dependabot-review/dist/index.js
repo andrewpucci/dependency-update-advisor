@@ -29201,11 +29201,14 @@ function selectUnits({ inventory, limits }, ids) {
 	requireValue$1(isDeepStrictEqual(selected.map((unit) => unit.id), ids));
 	return selected;
 }
+const shownEvidence = (change) => Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded");
 function makeAliases(input) {
 	const { inventory, selected, policy } = input, packet = inventory.packet;
 	const memberIds = selected.flatMap((unit) => unit.memberIds);
 	const coverageSources = Object.values(packet.coverage).flatMap((entry) => entry.sourceIds);
-	const sources = packet.sources.filter((source) => source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id));
+	const listed = /* @__PURE__ */ new Set([...coverageSources, ...packet.changes.filter((change) => memberIds.includes(change.id)).flatMap((change) => shownEvidence(change).flatMap(([, entry]) => entry.sourceIds))]);
+	const omitted = packet.sources.filter((source) => source.status === "unavailable" && listed.has(source.id)).map((source) => source.id);
+	const sources = packet.sources.filter((source) => !omitted.includes(source.id) && (source.memberIds.some((id) => memberIds.includes(id)) || coverageSources.includes(source.id)));
 	const findings = selected.flatMap((unit) => unit.findings);
 	const holds = policy.units.filter((unit) => selected.some((s) => s.id === unit.id)).flatMap((unit) => unit.rules.filter((trace) => trace.effectiveVerdict === "do_not_merge").map((trace) => ({
 		unitId: unit.id,
@@ -29228,6 +29231,7 @@ function makeAliases(input) {
 		units: aliases(selected, "u", (unit) => unit.id),
 		members: aliases(memberIds.map((id) => packet.changes.find((change) => change.id === id)), "m", (change) => change.id),
 		sources: aliases(sources, "s", (source) => source.id),
+		omitted,
 		findings: aliases(findings, "f", (finding) => finding.id),
 		holds: aliases(holds, "h", (hold) => JSON.stringify([
 			hold.unitId,
@@ -29255,16 +29259,17 @@ function wireSide(side, maps) {
 }
 function wireEvidence(entry, maps) {
 	const { disposition: _disposition, ...shown } = entry;
+	const sent = entry.sourceIds.filter((id) => !maps.omitted.includes(id));
 	return {
 		...shown,
-		sourceIds: ids(maps.sources, entry.sourceIds)
+		sourceIds: ids(maps.sources, sent)
 	};
 }
 function wireChange(change, alias, maps) {
 	return {
 		...change,
 		id: alias,
-		evidence: Object.fromEntries(Object.entries(change.evidence).filter(([, entry]) => entry.disposition !== "unneeded").map(([category, entry]) => [category, wireEvidence(entry, maps)])),
+		evidence: Object.fromEntries(shownEvidence(change).map(([category, entry]) => [category, wireEvidence(entry, maps)])),
 		from: wireSide(change.from, maps),
 		to: wireSide(change.to, maps)
 	};
