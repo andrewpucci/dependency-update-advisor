@@ -39,7 +39,7 @@ const complete = (gaps: Gap[], extra?: object, stages: UnavailableStage[] = []) 
   requiredEvidence(coverageOf(gaps, extra), stages).complete;
 
 test.each(['npm', 'uv'])('only answered %s upstream lookups do not block success', (ecosystem) => {
-  for (const disposition of ['clipped', 'limited', 'unlinked', 'none'] as const) {
+  for (const disposition of ['clipped', 'limited', 'unlinked', 'none', 'unsourced'] as const) {
     expect(complete([{ ecosystem, disposition }]), disposition).toBe(true);
     const { answeredGaps, blockingGaps } = requiredEvidence(
       coverageOf([{ ecosystem, disposition }]),
@@ -52,8 +52,9 @@ test.each(['npm', 'uv'])('only answered %s upstream lookups do not block success
   }
   expect(complete([{ ecosystem, disposition: 'failed' }])).toBe(false);
   expect(complete([{ ecosystem }])).toBe(false);
-  // The packet never holds this one; a gap it could not explain would still block.
+  // No gap ever has these; one it could not explain would still block.
   expect(complete([{ ecosystem, disposition: 'reviewed' }])).toBe(false);
+  expect(complete([{ ecosystem, disposition: 'unneeded' }])).toBe(false);
 });
 
 test.each<[string, Gap]>([

@@ -24,6 +24,8 @@ export type PassMember = {
   pin?: 'commit' | 'tag' | 'annotated';
   /** A repository shared with other members, in place of the package's own. */
   repository?: string;
+  /** The repository link the registry gives in place of the usual one; null for none. */
+  link?: string | null;
   /** The folder the registry names, if any. */
   directory?: string;
   /** Where the npm manifest really is; the root one is then another package's. */
@@ -41,7 +43,7 @@ export type PassOptions = {
   /** Whether the reader can ask about many tags in one request, as in a review with a token. */
   batched?: boolean;
   /** Answers a request in place of the registry or GitHub. */
-  answer?: (url: URL) => Response | undefined;
+  answer?: (url: URL) => Response | Promise<Response> | undefined;
 };
 export const passSha = (name: string, version: string) =>
   createHash('sha1').update(`${name}@${version}`).digest('hex');
@@ -66,7 +68,8 @@ function file(text: string) {
 }
 function registry(member: PassMember, version: string) {
   if (member.unregistered) return missing();
-  const url = `https://github.com/fixture/${home(member)}`;
+  const url =
+    member.link === undefined ? `https://github.com/fixture/${home(member)}` : member.link;
   const common = { name: member.name, version, description: 'Exact version description.' };
   return Response.json(
     member.ecosystem === 'npm'
@@ -74,9 +77,16 @@ function registry(member: PassMember, version: string) {
           ...common,
           _id: `${member.name}@${version}`,
           dist: { integrity },
-          repository: { url, ...(member.directory ? { directory: member.directory } : {}) },
+          ...(url === null
+            ? {}
+            : {
+                repository: {
+                  url,
+                  ...(member.directory ? { directory: member.directory } : {}),
+                },
+              }),
         }
-      : { info: { ...common, project_urls: { Source: url } } },
+      : { info: { ...common, project_urls: url === null ? null : { Source: url } } },
   );
 }
 /** GitHub's answer about a member's repository. */
@@ -285,6 +295,7 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
     ...options.limits,
   };
   const calls: string[] = [];
+  const queries: string[] = [];
   const cache = createResearchCache({ maxEntryBytes: 1 << 20, maxTotalBytes: 1 << 26 });
   const opened = createUpstreamReader(limits, {
     now: options.now ?? (() => 0),
@@ -293,7 +304,10 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
     fetch: async (value, init) => {
       calls.push(value);
       const url = new URL(value);
-      if (url.pathname === '/graphql') return existence(members, String(init.body));
+      if (url.pathname === '/graphql') {
+        queries.push(String(init.body));
+        return existence(members, String(init.body));
+      }
       const given = options.answer?.(url);
       if (given) return given;
       const parts = url.pathname.split('/').map(decodeURIComponent);
@@ -315,7 +329,7 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
   );
   opened.reader.close();
   if (result.kind !== 'enriched') throw new Error('enrichment: ' + JSON.stringify(result));
-  return passReview(result, calls, limits);
+  return { ...passReview(result, calls, limits), queries };
 }
 function passReview(result: Readonly<UpstreamEnrichment>, calls: string[], limits: UpstreamLimits) {
   const id = (name: string) => result.changes.find((c) => c.id.endsWith(':' + name))!.id;

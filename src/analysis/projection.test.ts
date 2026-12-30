@@ -200,6 +200,51 @@ test('the request is the same with and without an upstream disposition', async (
   expect(disposed.text).toBe(request(false).text);
 });
 
+test('a removal shows the model no release evidence to complete', async () => {
+  const { input, scenario } = await analysisScenario({ inventory: { extras: true } });
+  const packet = structuredClone(input.inventory.packet) as unknown as {
+    changes: { id: string; kind: string; evidence: Record<string, Record<string, unknown>> }[];
+  };
+  const removal = packet.changes.find((change) => change.kind === 'removal')!;
+  const shown = (disposition: string) => {
+    removal.evidence.upstream = {
+      status: 'partial',
+      reasons: ['unsupported'],
+      sourceIds: [],
+      disposition,
+    };
+    const accepted = validateReviewPacket(packet, scenario.fixture.expected);
+    if (!accepted.ok) throw new Error('fixture packet rejected');
+    const inventory = formDecisionUnits(accepted.packet);
+    const result = prepareAnalysisBatch({ ...input, inventory, limits: analysisLimits() });
+    if (result.kind !== 'prepared') throw new Error('preparation');
+    const { alias } = preparedSnapshot(result.batch)!.members.find((m) => m.id === removal.id)!;
+    const { units } = JSON.parse(result.batch.request.messages[1].content) as {
+      units: {
+        members: { id: string; evidence: object }[];
+        evidence: { memberId: string; category: string }[];
+        policy: { gaps: { memberId: string; category: string }[] };
+      }[];
+    };
+    const ofRemoval = (links: { memberId: string; category: string }[]) =>
+      links.filter((link) => link.memberId === alias).map((link) => link.category);
+    return {
+      member: units.flatMap((unit) => unit.members).find((m) => m.id === alias)!.evidence,
+      links: units.flatMap((unit) => ofRemoval(unit.evidence)),
+      gaps: units.flatMap((unit) => ofRemoval(unit.policy.gaps)),
+    };
+  };
+  const [none, unneeded] = [shown('none'), shown('unneeded')];
+  expect(none.member).toHaveProperty('upstream');
+  expect(none.gaps).toContain('upstream');
+  const { upstream: _upstream, ...rest } = none.member as Record<string, unknown>;
+  expect(unneeded).toEqual({
+    member: rest,
+    links: none.links.filter((category) => category !== 'upstream'),
+    gaps: none.gaps.filter((category) => category !== 'upstream'),
+  });
+});
+
 test('shortens multibyte upstream text without changing source identity or other evidence', async () => {
   const { input, scenario } = await analysisScenario();
   const candidate = {

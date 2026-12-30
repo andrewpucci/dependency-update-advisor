@@ -81,6 +81,8 @@ export type UpstreamResearch = {
   /** The target's checked tags, in order; empty when its repository could not be read. */
   tags?: TagRead[];
   comparison?: ComparisonEnd;
+  /** The registry names no public GitHub repository this review can read; no tag was looked for. */
+  unsourced?: true;
 };
 export async function githubData(
   reader: UpstreamReader,
@@ -89,7 +91,7 @@ export async function githubData(
 ) {
   const result = await reader.read({ kind: 'github', ...target }, fresh);
   if (result.status !== 'available' || !result.data)
-    throw new UpstreamFailure(result.reasons[0] ?? 'unknown', result.refusedBy);
+    throw new UpstreamFailure(result.reasons[0] ?? 'unknown', result.refusedBy, result.moved);
   return result.data;
 }
 /** A read whose 404, and only that, is the given answer; the reader's `missing` is always a 404. */
@@ -115,48 +117,82 @@ export async function publicRepository(repository: string, reader: UpstreamReade
     'conflict',
   );
 }
+/**
+ * The registry names no repository this review can read, which a rerun would find again: no link, one
+ * to another host, or one in a form that isn't accepted (Repository Links Amendment, rule 2).
+ */
+class UnsourcedFailure extends UpstreamFailure {}
+// The link patterns have no `u` flag: with it, `i` also reads letters such as the Kelvin sign as `k`.
 /** npm's short forms for a GitHub repository: `owner/repo` and `github:owner/repo`. */
-const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/iu;
-function fullRepositoryUrl(value: unknown) {
-  const short = typeof value === 'string' ? SHORT_REPOSITORY.exec(value) : null;
-  return short ? 'https://github.com/' + short[1] : value;
+const SHORT_REPOSITORY = /^(?:github:)?([a-z\d][a-z\d-]*\/[a-z\d_.-]+)$/i;
+/**
+ * The start of npm's other links to GitHub, up to `OWNER/REPO`. Only `git` may be the user name. An
+ * SSH link may have `:` there too, but digits after it are a port.
+ */
+const NPM_LINK =
+  /^(?:git:\/\/github\.com\/|(?:git\+)?(?:http:\/\/|https:\/\/git@)github\.com\/|(?:git\+)?ssh:\/\/git@github\.com(?:\/|:(?!\d+\/))|git@github\.com:)/i;
+/** The web URL an npm link stands for, without the branch, tag, or commit after its `#`. */
+function npmRepositoryUrl(value: unknown) {
+  if (typeof value !== 'string') return value;
+  const link = value.replace(/#.*$/su, '');
+  const short = SHORT_REPOSITORY.exec(link);
+  return short ? 'https://github.com/' + short[1] : link.replace(NPM_LINK, 'https://github.com/');
+}
+/** A web URL that is nothing but a GitHub repository, matched as written: a URL parser hides `..`. */
+const WEB_LINK = /^(?:git\+)?https:\/\/github\.com\/([a-z\d][a-z\d-]*\/[a-z\d_.-]+)\/?$/i;
+/** The lowercase `owner/repo` a web URL names on GitHub. */
+function githubPath(link: string): string {
+  const path = WEB_LINK.exec(link.trim())?.[1]
+    .replace(/\.git$/u, '')
+    .toLowerCase();
+  requireUpstream(path && !/\/\.{0,2}$/u.test(path), 'unsupported');
+  return path;
+}
+/**
+ * The one repository the links name. A single link that can't be read is an answer; one beside
+ * another link is not, because the two may name different repositories.
+ */
+function linkedRepository(links: readonly string[]): string {
+  const distinct = [...new Set(links)];
+  if (!distinct.length) throw new UnsourcedFailure('unsupported');
+  try {
+    const named = new Set(distinct.map(githubPath));
+    requireUpstream(named.size === 1, 'conflict');
+    return [...named][0];
+  } catch (error) {
+    if (distinct.length > 1) throw error;
+    throw new UnsourcedFailure(upstreamFailureReason(error));
+  }
 }
 export function repositoryCandidate(
   metadata: Readonly<Record<string, unknown>>,
 ): UpstreamRepository {
   const repo = metadata.repository;
-  const candidates: unknown[] = [];
-  if (typeof repo === 'string') candidates.push(fullRepositoryUrl(repo));
-  if (isPlainObject(repo)) candidates.push(fullRepositoryUrl(repo.url));
+  const links: unknown[] = [npmRepositoryUrl(isPlainObject(repo) ? repo.url : repo)];
   if (isPlainObject(metadata.project_urls))
     for (const [key, value] of Object.entries(metadata.project_urls)) {
-      if (['source', 'source code', 'repository'].includes(key.toLowerCase()))
-        candidates.push(value);
+      if (['source', 'source code', 'repository'].includes(key.toLowerCase())) links.push(value);
     }
-  const normalized = new Set(
-    candidates
-      .filter((v): v is string => typeof v === 'string')
-      .map((value) => {
-        const url = new URL(value.replace(/^git\+https:/u, 'https:'));
-        requireUpstream(
-          url.origin === 'https://github.com' &&
-            !url.username &&
-            !url.password &&
-            !url.search &&
-            !url.hash,
-          'unsupported',
-        );
-        requireUpstream(/^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/iu.test(url.pathname), 'unsupported');
-        return url.pathname
-          .replace(/^\/|\/$/gu, '')
-          .replace(/\.git$/u, '')
-          .toLowerCase();
-      }),
-  );
-  requireUpstream(normalized.size === 1, normalized.size ? 'conflict' : 'unsupported');
-  const directory = isPlainObject(repo) && repo.directory !== undefined ? repo.directory : '';
-  requireUpstream(directory === '' || isEvidencePath(directory), 'unsupported');
-  return { repository: [...normalized][0], directory: String(directory) };
+  const repository = linkedRepository(links.filter((v): v is string => typeof v === 'string'));
+  if (!isPlainObject(repo) || repo.directory === undefined) return { repository, directory: '' };
+  const { directory } = repo;
+  // Publishers write a folder as `./packages/orbit/` too.
+  const folder =
+    typeof directory === 'string'
+      ? directory.replace(/^\.\//u, '').replace(/(?<=.)\/$/u, '')
+      : directory;
+  if (folder !== '' && !isEvidencePath(folder)) throw new UnsourcedFailure('unsupported');
+  return { repository, directory: String(folder) };
+}
+/** Whether the metadata alone says that no repository can be read, so nothing is asked of GitHub. */
+export function namesNoRepository(metadata: Readonly<Record<string, unknown>>): boolean {
+  try {
+    repositoryCandidate(metadata);
+    return false;
+  } catch (error) {
+    if (error instanceof UpstreamFailure) return error instanceof UnsourcedFailure;
+    throw error;
+  }
 }
 /** GitHub repository names are case-insensitive; tag names are compared exactly. */
 function existenceKey(repository: string, tag: string) {
@@ -203,19 +239,14 @@ export function packageTagCandidates(
   try {
     repo = repositoryCandidate(target.metadata);
   } catch (error) {
-    // The release stage skips exactly these, so there is nothing to ask about: a refusal of the
-    // metadata's repository (unsupported or conflicting URLs) or a repository string that is not a
-    // URL at all. Anything else is a bug and propagates.
-    if (error instanceof UpstreamFailure || invalidUrl(error)) return [];
+    // The release stage skips exactly these, so there is nothing to ask about. Anything else is a
+    // bug and propagates.
+    if (error instanceof UpstreamFailure) return [];
     throw error;
   }
   return packageTags(target, repo)
     .slice(0, reader.limits.maxTagCandidates)
     .map((tag) => ({ repository: repo.repository, tag }));
-}
-/** The error `new URL` throws for a string it cannot parse. */
-function invalidUrl(error: unknown) {
-  return error instanceof TypeError && (error as { code?: unknown }).code === 'ERR_INVALID_URL';
 }
 /** `fresh` reads the ref itself again rather than from the run cache; objects never change. */
 export async function resolveUpstreamRef(
@@ -523,6 +554,9 @@ export async function collectTargetRelease(
     }
   } catch (error) {
     const reason = upstreamFailureReason(error);
+    // Tags catch their own failures, so a 301 here is GitHub's answer about the repository.
+    const isRenamed = error instanceof UpstreamFailure && error.moved;
+    if (error instanceof UnsourcedFailure || isRenamed) result.unsourced = true;
     result.reasons.push(reason);
     result.attempts.push({
       stage: 'release',
@@ -986,7 +1020,7 @@ function comparable(base: PackageResearchTarget, head: PackageResearchTarget): b
     const before = repositoryCandidate(base.metadata);
     return before.repository === after.repository && before.directory === after.directory;
   } catch (error) {
-    return !(error instanceof UpstreamFailure || invalidUrl(error));
+    return !(error instanceof UpstreamFailure);
   }
 }
 /** The proven tag, or a throw that first says whether every tag was answered. */

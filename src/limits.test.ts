@@ -1725,8 +1725,9 @@ test('no heap setting at its hard maximum takes packet.bytes below its floor', (
   // confirmed by 20 runs on the CI runner (2026-12-13) takes 48,235 (from 106,840,456). G1's
   // supersession watch response and comment-list response (#282) take 305,373 (from 106,792,221).
   // The change default of 160 (#583) takes 4,549,348 (from 106,486,848). The upstream disposition
-  // in the floor packet (#607) takes 2,140 (from 101,937,500).
-  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(101_935_360);
+  // in the floor packet (#607) takes 2,140 (from 101,937,500), and the longer `unsourced` one takes
+  // 86 (from 101,935,360).
+  expect(limit('runner.maxEvidenceRetainedBytes')).toBe(101_935_274);
   expect(limit('runner.maxEvidenceRetainedBytes')).toBeGreaterThan(defaults);
   const share = 'evidence.allocation.session.maxTotalBytes';
   const raised = hardMaximum(REGISTER, share);

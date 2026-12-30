@@ -286,6 +286,8 @@ const ANSWERED_CASES: Record<AnsweredCase, string> = {
   unlinked:
     "A matching tag exists, but the manifest there doesn't prove it is this package and version.",
   none: 'This review matched no release notes to the version it checked, under the tag names it tries. The project may still have some.',
+  unsourced:
+    "The registry names no public GitHub repository this review can read, so its release notes weren't looked for.",
 };
 
 /**
@@ -874,8 +876,8 @@ function mergeLead({ evidence, summary }: Review, action: string): string {
 
 /**
  * What an answered lookup left out for `named` packages and for `rest` more transitive updates, in
- * the words after "this review". A removal's lookup reads its old version, so none of these says
- * which version was checked.
+ * the words after "this review". A removed Action's lookup reads its old version, so none of these
+ * says which version was checked.
  */
 const ANSWERED_ACTIONS: Record<AnsweredCase, (named: number, rest: number) => string> = {
   clipped: (named, rest) =>
@@ -890,6 +892,7 @@ const ANSWERED_ACTIONS: Record<AnsweredCase, (named: number, rest: number) => st
       : '';
     return `matched none to the ${named === 1 ? 'version' : 'versions'} it checked${others}`;
   },
+  unsourced: (named, rest) => `found no GitHub repository it can read ${forEach(named, rest)}`,
 };
 
 function forEach(named: number, rest: number): string {

@@ -1190,7 +1190,7 @@ function floorParts(changes: number, caps: FloorCaps, shape: FloorShape) {
         reasons: [...FLOOR_EVIDENCE_REASONS],
         sourceIds: [],
         // The longest disposition an unavailable entry admits; Actions has none.
-        ...(key === 'upstream' && shape !== 'actions' ? { disposition: 'unlinked' } : {}),
+        ...(key === 'upstream' && shape !== 'actions' ? { disposition: 'unsourced' } : {}),
       },
     ]),
   );

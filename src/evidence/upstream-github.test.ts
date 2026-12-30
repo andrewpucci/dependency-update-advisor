@@ -18,6 +18,7 @@ import {
   collectPackageComparison,
   packageVersionTags,
   resolvePackageVersion,
+  namesNoRepository,
   packageTagCandidates,
   packageTags,
   settleTagExistence,
@@ -1640,6 +1641,8 @@ describe('package tag candidates', () => {
     ['owner/repo inside url', { type: 'git', url: 'fixture/orbit' }],
     ['github:owner/repo', 'github:fixture/orbit'],
     ['github:owner/repo inside url', { url: 'github:Fixture/Orbit' }],
+    ['owner/repo with a branch', 'fixture/orbit#main'],
+    ['github:owner/repo with a tag range', 'github:fixture/orbit#semver:^2'],
   ])('npm short form %s names a GitHub repository', (_name, repository) => {
     const { reader } = setup();
     expect(packageTagCandidates({ ...target, metadata: { repository } }, reader)).toEqual([
@@ -1659,6 +1662,162 @@ describe('package tag candidates', () => {
     reader.close();
   });
 
+  // Each form is one a package published before 2026-12-29.
+  test.each<[string, string]>([
+    ['git://', 'git://github.com/fixture/orbit.git'],
+    ['ssh://', 'ssh://git@github.com/fixture/orbit.git'],
+    ['git+ssh://', 'git+ssh://git@github.com/fixture/orbit'],
+    ['git@', 'git@github.com:fixture/orbit.git'],
+    ['a branch', 'git+https://github.com/fixture/orbit.git#main'],
+    ['a branch after a Git link', 'git@github.com:Fixture/Orbit.git#feat/x'],
+    ['git+https:// with the user git', 'git+https://git@github.com/fixture/orbit.git'],
+    ['https:// with the user git', 'https://git@github.com/fixture/orbit'],
+    ['git+ssh:// with a colon', 'git+ssh://git@github.com:fixture/orbit.git'],
+    ['ssh:// with a colon', 'ssh://git@github.com:fixture/orbit'],
+    ['http://', 'http://github.com/fixture/orbit'],
+    ['git+http://', 'git+http://github.com/fixture/orbit.git'],
+  ])('npm link form %s reads what the plain link does', async (_name, link) => {
+    const read = async (repository: unknown) => {
+      const { calls, reader } = setup();
+      const result = await collectTargetRelease({ ...target, metadata: { repository } }, reader);
+      reader.close();
+      return { calls, result };
+    };
+    const plain = await read({ url: 'https://github.com/fixture/orbit.git' });
+    expect(plain.result.status).toBe('available');
+    expect(await read({ url: link })).toEqual(plain);
+    expect(await read(link)).toEqual(plain);
+    // PyPI documents no such forms, so there they stay unread.
+    const { reader } = setup();
+    const metadata = { project_urls: { Source: link } };
+    expect(packageTagCandidates({ ...target, ecosystem: 'uv', metadata }, reader)).toEqual([]);
+    reader.close();
+  });
+
+  const candidates = (metadata: Record<string, unknown>) => {
+    const { reader } = setup();
+    const found = packageTagCandidates({ ...target, metadata }, reader);
+    reader.close();
+    return found;
+  };
+  test.each([
+    'git+ssh://git:secret@github.com/fixture/orbit',
+    'git+ssh://root@github.com/fixture/orbit',
+    'root@github.com:fixture/orbit',
+    'ssh://git@github.com:22/fixture/orbit',
+    'ssh://git@github.com:22/orbit',
+    'git+https://git:secret@github.com/fixture/orbit',
+    'git+https://root@github.com/fixture/orbit',
+    'https://git@github.com:443/fixture/orbit',
+    'https://git@github.com:fixture/orbit',
+    'https://git@github.com@example.com/fixture/orbit',
+    'http://git@github.com/fixture/orbit',
+    'http://github.com:80/fixture/orbit',
+    'http://github.com.example/fixture/orbit',
+    'http://github.com/evil/../fixture/orbit',
+    'git+ssh://git@github.com:evil/../fixture/orbit',
+    'fixture/..#main',
+    '#fixture/orbit',
+    'git://github.com:9418/fixture/orbit',
+    'git://user@github.com/fixture/orbit',
+    'git://github.com/fixture/orbit?ref=main',
+    'git@github.com.example:fixture/orbit',
+    'git://github.com.example/fixture/orbit',
+    'git@example.com:github.com/fixture/orbit',
+    'git@github.com:fixture/orbit/extra',
+    'git@github.com:/fixture/orbit',
+    'git@github.com:fixture/..',
+    'https://github.com/\u212Aelvin/orbit',
+    'git@github.com:fixture/\u212Ait',
+    'github:o\u212A/orbit',
+    'http\u017F://github.com/fixture/orbit',
+    'git://github.com/../fixture',
+    'git://github.com/evil/../fixture/orbit',
+    'git@github.com:evil/../fixture/orbit',
+    'https://github.com/evil/../fixture/orbit',
+    'https://github.com/evil/%2e%2e/fixture/orbit',
+    'https://github.com/evil\\..\\fixture/orbit',
+    'https://github.com/fixture/..git',
+    'https://github.com/fixture/.git',
+    'https://github.com:443/fixture/orbit',
+    'https://@github.com/fixture/orbit',
+    'https://github.com/fixture/orbit?',
+    'https://github.com/fixture/or\nbit',
+    'https://github.com#@github.com/fixture/orbit',
+    'https://user@github.com/fixture/orbit#main',
+  ])('%j names no repository', (url) => {
+    expect(candidates({ repository: { url } })).toEqual([]);
+    expect(candidates({ repository: url })).toEqual([]);
+  });
+
+  test.each(['./packages/orbit/', './packages/orbit', 'packages/orbit/', 'packages/orbit'])(
+    'the folder %j is packages/orbit',
+    async (directory) => {
+      const { calls, reader } = setup();
+      const repository = { url: 'https://github.com/fixture/orbit', directory };
+      const { repository: read } = await collectTargetRelease(
+        { ...target, metadata: { repository } },
+        reader,
+      );
+      reader.close();
+      expect(read).toEqual({ repository: 'fixture/orbit', directory: 'packages/orbit' });
+      expect(calls.length).toBeGreaterThan(0);
+    },
+  );
+  test.each([
+    '../orbit',
+    './../orbit',
+    '././packages/orbit',
+    'packages/../orbit',
+    '/packages/orbit',
+    '/',
+    '//',
+    null,
+    7,
+  ])('the folder %j is refused, which is an answer', async (directory) => {
+    const repository = { url: 'https://github.com/fixture/orbit', directory };
+    expect(candidates({ repository })).toEqual([]);
+    const { calls, reader } = setup();
+    const result = await collectTargetRelease({ ...target, metadata: { repository } }, reader);
+    reader.close();
+    expect(result.unsourced).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  test.each([
+    { repository: ' https://github.com/fixture/orbit\n' },
+    { project_urls: { Source: ' https://github.com/fixture/orbit\n' } },
+  ])('space around a web link is ignored: %j', (metadata) => {
+    expect(candidates(metadata)).toHaveLength(2);
+  });
+
+  test('metadata alone names no repository only when its one link is unreadable', () => {
+    const [github, gitlab] = ['https://github.com/fixture/a', 'https://gitlab.com/fixture/a'];
+    expect(namesNoRepository({})).toBe(true);
+    expect(namesNoRepository({ repository: gitlab })).toBe(true);
+    expect(namesNoRepository({ repository: github })).toBe(false);
+    // Two links that disagree are a failure, not an answer.
+    expect(namesNoRepository({ repository: github, project_urls: { Source: gitlab } })).toBe(false);
+  });
+
+  test('one unreadable link is an answer, but not beside a different link', async () => {
+    const unsourced = async (repository: unknown, Source?: string) => {
+      const { calls, reader } = setup();
+      const metadata = { repository, project_urls: { Source } };
+      const result = await collectTargetRelease({ ...target, metadata }, reader);
+      reader.close();
+      expect(calls).toEqual([]);
+      return result.unsourced ?? false;
+    };
+    const [github, gitlab] = ['https://github.com/fixture/a', 'https://gitlab.com/fixture/a'];
+    expect(await unsourced(undefined)).toBe(true);
+    expect(await unsourced(gitlab)).toBe(true);
+    expect(await unsourced(gitlab, gitlab)).toBe(true);
+    expect(await unsourced(gitlab, github)).toBe(false);
+    expect(await unsourced(gitlab, 'https://gitlab.com/fixture/b')).toBe(false);
+    expect(await unsourced(github, 'https://github.com/fixture/b')).toBe(false);
+  });
+
   test.each([
     'gitlab:fixture/orbit',
     'gist:11081aaa281',
@@ -1667,7 +1826,6 @@ describe('package tag candidates', () => {
     'fixture/..',
     '../fixture/orbit',
     './fixture',
-    'fixture/orbit#main',
     'fixture/orbit?x=1',
     'user@fixture/orbit',
     ' fixture/orbit',

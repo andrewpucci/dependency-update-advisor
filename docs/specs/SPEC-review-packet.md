@@ -221,18 +221,19 @@ malware evidence, plus install-script metadata for npm, under the
 Each category has status `available`, `partial`, or `unavailable`, source IDs,
 and fixed reasons when incomplete. The upstream entry of a resolved npm or uv
 change may also carry a `disposition`: `reviewed`, `clipped`, `limited`,
-`unlinked`, `none`, or `failed`
+`unlinked`, `none`, `unsourced`, `unneeded`, or `failed`
 ([Answered Release Lookup Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
-rule 1). `reviewed` goes with `available` and only with it. A missing
+rule 1). `reviewed` goes with `available` and only with it, and only a removal
+carries `unneeded`. A missing
 disposition means `failed`, and T4 rejects one anywhere else. The model isn't
-shown it. A failed lookup may omit a URL, but cannot
-claim successful evidence or zero findings. `group_backed` is reserved for
-T5's proven grouping; a collector packet cannot assert that grouping itself.
-T5 maps these category records onto C3's `EvidenceSource` shape, including
-its single `reason` and `coverageLimits`; T4 does not produce C3 sources.
-The optional `publishTime`, `deprecation`, `trust`, and `publisher` lookups
-retain their status as unchecked signals when unavailable; T4 must not turn
-them into required gaps or policy findings.
+shown it, nor the upstream entry of a change that is `unneeded`. A failed lookup
+may omit a URL, but cannot claim successful evidence or zero findings.
+`group_backed` is reserved for T5's proven grouping; a collector packet cannot
+assert that grouping itself. T5 maps these category records onto C3's
+`EvidenceSource` shape, including its single `reason` and `coverageLimits`; T4
+does not produce C3 sources. The optional `publishTime`, `deprecation`, `trust`,
+and `publisher` lookups retain their status as unchecked signals when
+unavailable; T4 must not turn them into required gaps or policy findings.
 
 Validate all source IDs against the exact table, their ecosystem/member
 scope, category, side, and version/ref attribution. A shared file-list source

@@ -109,7 +109,8 @@ is a planning choice.
      every blocking one. When only such gaps remain, the evidence line never
      says plain "Complete". It says the lookups finished, how many packages
      have no reviewed notes, and how many have notes kept or read only in
-     part. A package counts once, by name: one with versions in both groups
+     part. One with no repository to read counts as having no reviewed notes. A
+     package counts once, by name: one with versions in both groups
      counts as having no reviewed notes. If another of its versions has whole
      reviewed notes, the line says instead that the package has a version with
      no reviewed notes. A stop of the upstream reader that left every change

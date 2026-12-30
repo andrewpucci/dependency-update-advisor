@@ -94,13 +94,15 @@ retained bytes. Package count overstates the first and ignores the second.
    `partial` or `unavailable`. Other members and categories keep their
    results.
 2. When a stage's request, byte, or time share is exhausted, every completed
-   member result is retained. Members not yet researched become
-   `unavailable` with the stage's actual reason, such as `budget` or
-   `timeout`, never a substituted `missing` or `unsupported`. A stop in the
-   upstream stage's optional pass leaves no member unresearched. Each optional
-   stage a stop prevented gets one `skipped` attempt with the stop's reason,
-   and the member's evidence stays as its required lookups left it (rule 6 of
-   the [Required Lookups First
+   member result is retained. Members not yet researched become `unavailable`
+   with the stage's actual reason, such as `budget` or `timeout`, never a
+   substituted `missing` or `unsupported`. A package that its registry metadata
+   alone decides, once read, counts as researched ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 5). A
+   stop in the upstream stage's optional pass leaves no member unresearched.
+   Each optional stage a stop prevented gets one `skipped` attempt with the
+   stop's reason, and the member's evidence stays as its required lookups left
+   it (rule 6 of the [Required Lookups First
    Amendment](SPEC-upstream-evidence.md#required-lookups-first-amendment)).
 3. Public identity proofs established from npm registry reads are retained
    when the upstream stage stops early, so S1 lookups can run for every
@@ -279,9 +281,10 @@ owns how these states and actions are rendered.
 Amended ([Answered Release Lookup
 Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
 rule 7): an upstream gap whose disposition is `clipped`, `limited`,
-`unlinked`, or `none` doesn't use the table. A rerun gives the same answer, so
-whatever its reasons, it says which case applies and to read the project's own
-notes. An upstream gap that is `failed` or has no disposition uses the table.
+`unlinked`, `none`, or `unsourced` doesn't use the table. A rerun gives the same
+answer, so whatever its reasons, it says which case applies and to read the
+project's own notes. An upstream gap that is `failed` or has no disposition uses
+the table.
 
 ## Demand corpus and measurement tooling
 

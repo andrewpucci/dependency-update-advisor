@@ -156,7 +156,9 @@ test('the PR #579 shape has direct, transitive, added and removed updates that r
   expect(roles.filter((role) => role === 'transitive').length).toBeGreaterThan(100);
   expect(packet.changes.filter((change) => !change.from).map(nameOf)).toContain('added');
   expect(packet.changes.filter((change) => !change.to).map(nameOf)).toEqual(['removed']);
-  const gaps = packet.changes.filter((change) => change.evidence.upstream?.status === 'partial');
+  const gaps = packet.changes.filter(
+    ({ kind, evidence }) => kind !== 'removal' && evidence.upstream?.status === 'partial',
+  );
   expect(gaps.length).toBeGreaterThan(100);
   expect(new Set(gaps.map((change) => String(change.evidence.upstream.reasons))).size).toBe(1);
   const followups = render.records.flatMap((record) => record.assessment?.followups ?? []);

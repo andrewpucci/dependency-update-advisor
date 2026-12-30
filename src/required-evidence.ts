@@ -19,12 +19,13 @@ export type RequiredEvidence = Readonly<{
 }>;
 
 /** An answered upstream lookup that found nothing usable, or could not be kept whole. */
-export type AnsweredCase = Exclude<UpstreamDisposition, 'reviewed' | 'failed'>;
+export type AnsweredCase = Exclude<UpstreamDisposition, 'reviewed' | 'unneeded' | 'failed'>;
 const ANSWERED: readonly (UpstreamDisposition | undefined)[] = [
   'clipped',
   'limited',
   'unlinked',
   'none',
+  'unsourced',
 ] satisfies readonly AnsweredCase[];
 
 /**

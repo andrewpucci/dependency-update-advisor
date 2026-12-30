@@ -104,7 +104,9 @@ reviewed head SHA in machine-readable metadata.
    Amendment](SPEC-upstream-evidence.md#answered-release-lookup-amendment),
    rule 7): an upstream gap that got an answer says which case it is, here and
    in the decision queue. Packages share a line only when their case is the
-   same too.
+   same too. A package whose registry entry names no GitHub repository this
+   review can read says so ([Repository Links
+   Amendment](SPEC-upstream-evidence.md#repository-links-amendment), rule 3).
 3. Summarize coverage near the top: changed updates, and how many of them were
    assessed and are unresolved. A direct-update group counts each of its
    updates; say that they are assessed together rather than claiming each
