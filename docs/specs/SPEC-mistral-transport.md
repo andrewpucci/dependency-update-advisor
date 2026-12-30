@@ -827,7 +827,8 @@ Write each check first and show it failing on the prior code.
 
 **Status: approved by the maintainer, 2026-12-29. Implemented. The first
 run of its live check failed on two rules it does not repair; see the
-[Uncitable Sources Amendment](#uncitable-sources-amendment).** Effort tier: L,
+[Uncitable Sources Amendment](#uncitable-sources-amendment). With both
+amendments, two runs passed the same day.** Effort tier: L,
 because it changes approved validation rules. It
 loosens reference checks, which [Boundaries](#boundaries) here and in the
 [provider contract](SPEC-analysis-providers.md) list under Ask first; the
@@ -1029,7 +1030,7 @@ not enough, and the next step needs its own decision.
 
 ## Uncitable Sources Amendment
 
-**Status: approved 2026-12-29, implemented. The live check has not run.**
+**Status: approved 2026-12-29, implemented. The live check passed the same day.**
 Effort tier: L, because it changes the approved M1 request.
 
 ### Uncitable problem and evidence
@@ -1171,6 +1172,20 @@ assess every unit. Record, for each run, every rejected reply by rule, whether
 a cited unavailable source was listed, and whether follow-ups were missing or
 came with a `merge` verdict. The `policy` rejection above is not addressed
 here. If it stops a run, it needs its own decision.
+
+**Live result.** On 2026-12-29 two no-write runs at `c9a6d41f` on that PR each
+assessed all 165 units:
+
+| Run    | Calls | Rejected replies | Citation repairs | Time  |
+| ------ | ----- | ---------------- | ---------------- | ----- |
+| First  | 21    | 0                | 0                | 692 s |
+| Second | 21    | 0                | 0                | 703 s |
+
+No reply cited an unavailable source or broke the follow-up rule. No reply
+needed a citation repair, so these runs don't show that repair working live.
+Nothing prevents another follow-up mismatch. Both runs still ended
+`incomplete-evidence`; the first blocking gap their comments name is an install
+script mismatch on a removed package, which neither amendment covers.
 
 ### Uncitable boundaries
 
