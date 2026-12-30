@@ -208,9 +208,9 @@ function remediation(change: PacketChange, record: AdvisoryRecord, step: Step): 
   ];
 }
 /**
- * The advisories the PR comparison lists for a target, by id, from every row about its exact name
- * and version: one that can't say which copy it is about still counts as listing them. `readable` is
- * false when a row couldn't be read, so what it lists isn't known.
+ * The advisories the PR comparison lists for a target, by id, from every row in the change's own
+ * manifests about its exact name and version: one that can't say which copy it is about still counts
+ * as listing them. `readable` is false when a row couldn't be read, so what it lists isn't known.
  */
 export type ComparedAdvisories = Readonly<{ ids: ReadonlySet<string>; readable: boolean }>;
 export type SideResult = {

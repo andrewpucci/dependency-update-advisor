@@ -1150,6 +1150,7 @@ describe('what a vulnerability finding says about the current version', () => {
       compared?: 'base' | 'both';
       emptyRows?: boolean;
       badRows?: boolean;
+      badEntryAfter?: boolean;
       copies?: boolean;
       noBaseProof?: boolean;
     } = {},
@@ -1196,6 +1197,7 @@ describe('what a vulnerability finding says about the current version', () => {
               advisory_url: advisory.html_url,
               advisory_summary: advisory.summary,
             },
+            ...(options.badEntryAfter ? [{ advisory_ghsa_id: 'unreadable' }] : []),
           ],
     });
     const rows = [
@@ -1338,9 +1340,27 @@ describe('what a vulnerability finding says about the current version', () => {
   });
 
   test("a comparison row that can't be read leaves an introduced advisory unsettled", async () => {
-    const found = await findings({ base: {}, head: hit }, { compared: 'base', badRows: true });
+    // The same goes for a row that may be about either of two copies.
+    for (const copies of [false, true]) {
+      const options = { compared: 'both' as const, badRows: true, copies };
+      const found = await findings({ base: {}, head: hit }, options);
+      expect(found, `copies: ${copies}`).toHaveLength(1);
+      expect(found[0], `copies: ${copies}`).toMatchObject(UNSETTLED);
+    }
+  });
+
+  test('a comparison row that may be about another copy is no evidence for this one', async () => {
+    const sides = { base: { complete: false }, head: hit };
+    const found = await findings(sides, { compared: 'both', copies: true });
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject(UNSETTLED);
+  });
+
+  test('a comparison row keeps the advisories before an entry it cannot read', async () => {
+    const sides = { base: { complete: false }, head: hit };
+    const found = await findings(sides, { compared: 'base', badEntryAfter: true });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject(SHARED);
   });
 
   test('a comparison that disagrees on severity does not undo what the lookup found', async () => {
