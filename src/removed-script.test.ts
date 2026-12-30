@@ -154,8 +154,9 @@ test('the incomplete evidence verdict still applies to the gap', async () => {
   const held = await review({ verdict: 'do_not_merge' });
   expect(held.kind).toBe('complete');
   expect(held.recommendation).toContain('Hold; verified blockers require action.');
-  expect(held.next).not.toContain('You can merge');
-  expect(held.next).not.toContain(NOTE);
+  expect(held.next).toBe(
+    '**Next action:** `removed`: Resolve the named policy finding or evidence gap.',
+  );
   expect(await review({ verdict: 'merge' })).toMatchObject({
     kind: 'complete',
     recommendation: expect.stringMatching(/^\*\*Recommendation:\*\* Merge\b(?! with)/u),
@@ -252,40 +253,90 @@ test('a stopped stage still blocks, and is the next action', async () => {
   expect(found.next).toContain('Package signal research did not finish');
 });
 
-test('two removed packages are counted by name and share one line in the plural', async () => {
-  const remove = (packet: ReviewPacket) => {
-    const removed = packet.changes.find(
-      (change) => change.kind === 'removal' && change.ecosystem === 'npm',
-    )!;
-    const copy = structuredClone(removed) as typeof removed & { from: { name: string } };
-    Object.assign(copy, { id: `${removed.id}:second` });
-    Object.assign(copy.from, {
-      name: 'removed-too',
-      lockPath: 'node_modules/removed-too',
-    });
-    const entries = packet.changes as unknown[];
-    entries.push(copy);
-    for (const source of packet.sources)
-      if (source.memberIds.includes(removed.id)) (source.memberIds as string[]).push(copy.id);
-    for (const source of packet.sources)
-      if (source.provenance.kind === 'upstream')
-        (source.provenance.subjects as unknown[]).push(
-          ...source.provenance.subjects
-            .filter((subject) => subject.memberId === removed.id)
-            .map((subject) => ({ ...subject, memberId: copy.id })),
-        );
-  };
-  const found = await review({ edit: remove });
-  expect(found.kind).toBe('complete');
+/** Copies the removed package, with its evidence, to another name, path, or side of the PR. */
+function copyRemoved(
+  packet: ReviewPacket,
+  { name, lockPath, to = false }: { name: string; lockPath: string; to?: boolean },
+) {
+  const removed = packet.changes.find((change) => change.kind === 'removal')!;
+  const id = `${removed.id}:copy`;
+  const side = { ...structuredClone(removed.from!), name, lockPath };
+  const copy = { ...structuredClone(removed), id, from: side } as Record<string, unknown>;
+  // A copy at the new path is an addition, read from the proposed lockfile.
+  if (to) {
+    const added = packet.changes.find((change) => change.kind === 'addition')!;
+    const { sourceId } = added.to as { sourceId: string };
+    Object.assign(copy, { kind: 'addition', from: null, to: { ...side, sourceId } });
+  }
+  (packet.changes as unknown[]).push(copy);
+  for (const source of packet.sources) {
+    const cited = to
+      ? source.id === (copy.to as { sourceId: string }).sourceId ||
+        source.memberIds.includes(removed.id)
+      : source.memberIds.includes(removed.id);
+    if (cited) (source.memberIds as string[]).push(id);
+    if (source.provenance.kind !== 'upstream') continue;
+    (source.provenance.subjects as unknown[]).push(
+      ...source.provenance.subjects
+        .filter((subject) => subject.memberId === removed.id)
+        .map((subject) => ({ ...subject, memberId: id, ...(to ? { side: 'head' } : {}) })),
+    );
+  }
+  return copy as { evidence: { installScript: ChangeEvidence } };
+}
+
+const PLURAL_LINE =
+  "- 2 transitive updates: install script evidence is partial (details don't match). The lockfile and npm's record don't settle whether these versions had an install script. This PR removes these copies, so no script will run from them after the merge.";
+
+test.each([
+  [
+    'two packages',
+    'removed-too',
+    '2 removed packages have a note',
+    '2 packages have a removed copy',
+  ],
+  ['one package', 'removed', '1 removed package has a note', '1 package has a removed copy'],
+])('two removed copies of %s are counted by name', async (_label, name, noted, counted) => {
+  const found = await review({
+    edit: (packet) => {
+      copyRemoved(packet, { name, lockPath: 'node_modules/orbit/node_modules/removed' });
+    },
+  });
+  expect(found).toMatchObject({
+    kind: 'complete',
+    next: `**Next action:** You can merge. ${noted} under Non-blocking follow-ups.`,
+    evidence: `Required evidence: Lookups finished, but ${counted} with unconfirmed install script details.`,
+  });
+  expect(found.gaps).toHaveLength(1);
+  expect(found.gaps[0].replace(/^- .*?: /u, '')).toBe(PLURAL_LINE.replace(/^- .*?: /u, ''));
+});
+
+test.each([
+  ['unsettled', 'incomplete-evidence'],
+  ['settled', 'complete'],
+] as const)('a package that moves, with its new copy %s, is %s', async (state, kind) => {
+  const found = await review({
+    edit: (packet) => {
+      const copy = copyRemoved(packet, {
+        name: 'removed',
+        lockPath: 'node_modules/orbit/node_modules/removed',
+        to: true,
+      });
+      if (state === 'settled')
+        copy.evidence.installScript = {
+          ...copy.evidence.installScript,
+          status: 'available',
+          reasons: [],
+        };
+    },
+  });
+  expect(found.kind).toBe(kind);
   expect(found.next).toBe(
-    '**Next action:** You can merge. 2 removed packages have a note under Non-blocking follow-ups.',
+    state === 'settled'
+      ? `**Next action:** You can merge. ${NOTE}`
+      : "**Next action:** 1 transitive update: install script evidence is partial (details don't match). Source could not be trusted; check manually: review its install scripts. Listed under Non-blocking follow-ups.",
   );
-  expect(found.evidence).toBe(
-    'Required evidence: Lookups finished, but 2 packages have a removed copy with unconfirmed install script details.',
-  );
-  expect(found.gaps).toEqual([
-    "- 2 transitive updates: install script evidence is partial (details don't match). The lockfile and npm's record don't settle whether these versions had an install script. This PR removes these copies, so no script will run from them after the merge.",
-  ]);
+  expect(found.gaps.filter((line) => line.endsWith(TEXT))).toHaveLength(1);
 });
 
 test('the decision queue gives an unresolved removed package the same text', async () => {
@@ -296,8 +347,8 @@ test('the decision queue gives an unresolved removed package the same text', asy
   expect(queue).not.toContain(MANUAL);
 });
 
-test('the digest points to the step summary', async () => {
-  // Long names, not long follow-ups, which would become the next action.
+/** The rendered parts of a review whose model asked for nothing, for tests that edit them. */
+async function renderedParts() {
   const { renderDecisionBrief } = await import('./reporting.js');
   const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
   const { render } = await largeInventoryScenario({
@@ -307,49 +358,43 @@ test('the digest points to the step summary', async () => {
     evidenceAlso: ['removed'],
     evidence: onRemoved,
   });
-  const long = JSON.parse(
-    JSON.stringify(render).replaceAll('child-', 'c'.repeat(limit('comment.maxBodyCodeUnits') / 4)),
-  ) as typeof render;
-  for (const record of long.records)
+  const parts = structuredClone(render);
+  for (const record of parts.records)
     if (record.assessment) Object.assign(record.assessment, { followups: [] });
-  const result = renderDecisionBrief(long);
-  if (!result.ok) throw new Error(result.category);
-  expect(result.body).toContain('## Decision digest');
-  expect(result.body).toContain(
+  return {
+    parts,
+    brief: (edited: typeof parts) => {
+      const result = renderDecisionBrief(edited);
+      if (!result.ok) throw new Error(result.category);
+      return result;
+    },
+  };
+}
+
+test('the digest points to the step summary', async () => {
+  const { parts, brief } = await renderedParts();
+  // Long names, not long follow-ups, which would become the next action.
+  const name = 'c'.repeat(limit('comment.maxBodyCodeUnits') / 4);
+  const { body, summary } = brief(JSON.parse(JSON.stringify(parts).replaceAll('child-', name)));
+  expect(body).toContain('## Decision digest');
+  expect(body).toContain(
     '**Next action:** You can merge. 1 removed package has a note in the step summary.',
   );
-  expect(result.summary).toContain(`**Next action:** You can merge. ${NOTE}`);
+  expect(summary).toContain(`**Next action:** You can merge. ${NOTE}`);
 });
 
 test('a finding that limits the verdict keeps "You can merge" out', async () => {
-  const { renderDecisionBrief } = await import('./reporting.js');
-  const { largeInventoryScenario } = await import('../tests/parity/large-inventory.js');
-  const { render } = await largeInventoryScenario({
-    members: 3,
-    duplicateNames: 0,
-    inventory: { extras: true, extrasCarrier: true },
-    evidenceAlso: ['removed'],
-    evidence: onRemoved,
-  });
-  const edited = structuredClone(render);
-  for (const record of edited.records)
-    if (record.assessment) Object.assign(record.assessment, { followups: [] });
-  const unit = edited.coverage.policyProvenance.assessments.units.find(
+  const { parts, brief } = await renderedParts();
+  const unit = parts.coverage.policyProvenance.assessments.units.find(
     ({ findings }) => findings.length,
   )!;
-  Object.assign(unit, {
-    rules: [
-      ...unit.rules,
-      {
-        rule: 'supplyChainChange',
-        findingId: unit.findings[0].id,
-        effectiveVerdict: 'merge_with_followups',
-      },
-    ],
-  });
-  const result = renderDecisionBrief(edited);
-  if (!result.ok) throw new Error(result.category);
-  expect(result.body).toContain(`**Next action:** ${NOTE}`);
+  const limiting = {
+    rule: 'supplyChainChange',
+    findingId: unit.findings[0].id,
+    effectiveVerdict: 'merge_with_followups',
+  };
+  Object.assign(unit, { rules: [...unit.rules, limiting] });
+  expect(brief(parts).body).toContain(`**Next action:** ${NOTE}`);
 });
 
 test('only an npm removal has the case', () => {

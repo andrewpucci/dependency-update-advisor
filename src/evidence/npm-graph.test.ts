@@ -448,14 +448,16 @@ test('one immutable N2 handoff composes proven paths and lifecycle evidence with
  */
 async function goneCases(
   packages: { base?: Record<string, unknown>; head?: Record<string, unknown> },
-  document: Record<string, unknown> | Response | (() => never),
+  document: Record<string, unknown> | Response | (() => Response),
+  limitChanges: Partial<typeof registryLimits> = {},
+  now = () => 0,
 ) {
   const input = await graphFixture(packages.head, packages.base);
   const respond = registryFetch([]);
   const result = await enrichNpmEvidence(
-    { ...input, limits: { ...input.limits, ...registryLimits } },
+    { ...input, limits: { ...input.limits, ...registryLimits, ...limitChanges } },
     {
-      now: () => 0,
+      now,
       fetch: async (url: string) => {
         const response = await respond(url);
         if (!url.includes('/gone/')) return response;
@@ -503,7 +505,7 @@ test.each(unsettledAnswers)(
   },
 );
 
-test.each<[string, Record<string, unknown> | Response | (() => never)]>([
+test.each<[string, Record<string, unknown> | Response | (() => Response)]>([
   ['another name', { name: 'other' }],
   ['another version', { version: '9.9.9' }],
   [
@@ -529,6 +531,20 @@ test.each<[string, Record<string, unknown> | Response | (() => never)]>([
   expect(await goneCases({ base: { [GONE]: pkg('1.0.0') } }, answer)).toEqual({
     removal: { status: 'unavailable', answered: null },
   });
+});
+
+test('a removal whose lookup times out or never starts keeps blocking', async () => {
+  const removal = { base: { [GONE]: pkg('1.0.0') } };
+  const command = { scripts: { install: 'node-gyp rebuild' } };
+  const blocked = { removal: { status: 'unavailable', answered: null } };
+  // The request limit is spent before `gone`; without it, the same answer has the case.
+  expect(await goneCases(removal, command, { maxRequests: 1 })).toEqual(blocked);
+  let time = 0;
+  const late = () => {
+    time += registryLimits.totalTimeoutMs + 1;
+    return Response.json({});
+  };
+  expect(await goneCases(removal, late, {}, () => time)).toEqual(blocked);
 });
 
 test('a package that moves has the case for the old path only', async () => {
