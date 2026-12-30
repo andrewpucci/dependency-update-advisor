@@ -306,7 +306,7 @@ By convention, specs are value-free: they cite a register entry as
   [reachability amendment](SPEC-npm-relationships.md#reachability-amendment).
   A [removed package script
   amendment](SPEC-npm-relationships.md#removed-package-script-amendment) is
-  approved and implemented, 2026-12-29. Its live check has not run.
+  approved and implemented, 2026-12-29. Its live check passed the same day.
   [Verification #140](https://github.com/andrewpucci/dependency-update-advisor/issues/140)
   retains downstream research, workflow, publication, adoption, and cutover gates.
 - [GitHub Actions evidence](SPEC-actions-evidence.md) — approved for planning.

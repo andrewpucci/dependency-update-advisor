@@ -439,8 +439,8 @@ Eligibility items 1 and 4 above describe the initial single-anchor rule; with
 
 ## Removed Package Script Amendment
 
-**Status: approved by the maintainer, 2026-12-29. Implemented. The live check has
-not run.** Effort tier: L, because it changes
+**Status: approved by the maintainer, 2026-12-29. Implemented. The live check
+passed the same day.** Effort tier: L, because it changes
 which gaps block a successful review and what several approved
 specs say about them. One fresh-context review covered the first draft and
 found five blocking problems, which this text fixes.
@@ -576,6 +576,12 @@ new check must fail on a plausible wrong rule: any removal, any `conflict`, any
 longer be a blocking gap. That PR doesn't change `fsevents@2.3.3`. Record the
 outcome and every remaining blocking gap and stage. Anything else that blocks
 needs its own decision; it doesn't fail this amendment.
+
+**Live result.** On 2026-12-29 a no-write run at `f4846aac` on that PR ended
+complete in 209 s, with no blocking gap, no stopped stage, and all 165 units
+assessed. `fsevents@2.3.2` was the only gap of this kind, and the comment
+counted it. The run used real evidence and a stand-in for the model, because
+this amendment doesn't change the analysis request.
 
 ### Removed script boundaries
 
