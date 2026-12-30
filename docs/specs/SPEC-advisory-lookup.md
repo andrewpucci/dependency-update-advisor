@@ -1163,3 +1163,72 @@ the bullets below means that room.
   the
   [policy signals spec](SPEC-policy-signals.md#approved-batch-values) keeps
   those lookups per target.
+
+## Shared Advisory Wording Amendment
+
+**Status: draft, awaiting the maintainer's approval.** Effort tier: M: it changes
+fixed text on a finding, and no verdict, status, or packet field.
+
+### Shared advisory: problem
+
+An active advisory on the proposed version always gets the same remediation: use
+a version outside the affected range, "or keep the current version". On
+2026-12-30 a consumer's live review gave that advice for `markdown-it`, 14.3.0 to
+15.0.1, and two high-severity advisories
+([GHSA-gfr2-rv44-r23c](https://github.com/advisories/GHSA-gfr2-rv44-r23c) and
+[GHSA-r7fv-28h4-cvq7](https://github.com/advisories/GHSA-r7fv-28h4-cvq7)). Both
+also affect 14.3.0, so keeping it doesn't help. The model, which is sent the same
+text, wrote that merging "would introduce" them.
+
+The review had looked up both versions. It says when an update introduces an
+advisory, but not when the current version already has it.
+
+### Shared advisory: decisions for approval
+
+1. **The text follows what the current version's lookup shows.** It applies to an
+   active advisory on the proposed version:
+
+   | Current version                                   | Rationale                                                                | Remediation                                                                                                                      |
+   | ------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+   | A complete check excludes the advisory            | As today: the update introduces it                                       | As today: use a version outside the range, or keep the current version                                                           |
+   | The advisory is found on it                       | The current version has this advisory too, so this update doesn't fix it | Use a version of `name` outside the affected range. Keeping the current version doesn't avoid this advisory.                     |
+   | Its check is missing or incomplete, and not found | As today: the advisory affects the exact proposed target                 | Use a version of `name` outside the affected range. This review couldn't tell whether the current version has this advisory too. |
+   | There is none: the package is added               | As today: the advisory affects the exact proposed target                 | Use a version of `name` outside the affected range.                                                                              |
+
+   The affected range stays in the remediation wherever it is there today.
+
+2. **The second row needs the same package on both sides**, by the test that
+   already guards "introduces". A match found by an incomplete check counts,
+   because a found advisory is proof on its own.
+3. **The policy result doesn't change.** `highOrCriticalVulnerability` still
+   gives `do_not_merge` when the current version has the advisory too.
+4. **The text stays advisory-specific.** It doesn't say that the update is worse,
+   better, or equal overall, and it names no fixed version.
+
+### Shared advisory: what approving this accepts
+
+- **An update that improves things can still be held.** The measured update fixes
+  one advisory on `markdown-it` and adds none, and the recommendation is still
+  "Hold". The owner now learns that waiting doesn't help. Changing the verdict
+  would be a separate amendment to [SPEC-advisory-policy](SPEC-advisory-policy.md).
+- **The model can still get it wrong.** The finding's text is an input to its
+  explanation, not a check on it.
+
+### Text the shared advisory wording supersedes
+
+In [Findings and two-side conclusions](#findings-and-two-side-conclusions), the
+row for a base that is "affected or unknown" now also says which of the two it
+is. Its rule stays: the finding isn't called newly introduced without complete
+base evidence.
+
+### Shared advisory verification
+
+- One test per row of the table, through the enrichment, checks the exact
+  rationale and remediation. The second and third rows fail on the code before
+  this change.
+- An advisory found by an incomplete current-version check uses the second row.
+- A different package on the current side never uses the second row.
+- With both versions affected by a high advisory, the verdict is still
+  `do_not_merge`, and the comment's next action and reason both have the new
+  text and nowhere offer the current version.
+- Withdrawn and resolved advisories keep today's text.

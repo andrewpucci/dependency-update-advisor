@@ -1246,3 +1246,108 @@ still include it.
 
 None. The retained-byte cap and the advisory ceiling, open in the first
 draft, are settled by U4 and U5 (maintainer, 2026-11-27).
+
+## Upstream Request Share Amendment
+
+**Status: draft, awaiting the maintainer's approval.** Effort tier: L, because it
+changes a fitted allowance and amends approved text.
+
+### Upstream share: problem and evidence
+
+On 2026-12-30 a consumer's live review of a Dependabot PR with 13 npm members, 2
+direct and 11 transitive, ended incomplete. Three members had no upstream,
+vulnerability, or malware evidence, each with the reason `budget`. Two demand
+runs of the same PR at `ceec33c7` that day showed why:
+
+| Run                          | Upstream requests | Upstream stage            | Vulnerability and malware checks |
+| ---------------------------- | ----------------- | ------------------------- | -------------------------------- |
+| The consumer's live settings | 86                | Stopped, on `maxRequests` | 10 of 13 members                 |
+| `MEASURE_SCALE=10`           | 198               | Finished, in 50 s         | 13 of 13 members                 |
+
+Two separate causes combine:
+
+1. **The share follows the wrong thing.** It grows with the number of members
+   ([F2](#f2-request-values)), but most of the cost comes from release
+   comparisons, which grow with the commits between two versions. One member of
+   that PR compares 324 commits. Alone, it would get a share of 15 requests. The
+   fit's corpus was one repository's PRs on 2026-11-26, and later amendments added
+   lookups. The consumer had raised `limits.githubRequests.upstream`, but that
+   setting is only the share's ceiling, so it had no effect on a PR this small.
+2. **A stop discards proofs that were already read.** The stage reads every
+   member's registry metadata before its first GitHub lookup. If it stops during
+   the required pass, the members it hasn't reached lose that metadata, and with
+   it the identity their vulnerability and malware checks need. Section 1.3 says
+   such proofs are retained. A stop while the metadata itself is being read
+   already keeps them.
+
+Rerunning doesn't help with either.
+
+### Upstream share: decisions for approval
+
+1. **The upstream request share is its ceiling for a PR of any size**, as it
+   already is for the registry and upstream signals readers. Its base becomes a
+   `derived` copy of `limit:evidence.allocation.upstream.maxRequests`, and its
+   rates leave the register. The ceiling's default and maximum don't change. So
+   `limits.githubRequests.upstream` sets the allowance itself.
+2. **A stop in the required pass keeps the metadata already read** for each
+   member it didn't reach, in research order, while it fits in the packet. This
+   is what a stop during the metadata read does today.
+3. **Those members' upstream evidence stays `unavailable`** with the stop's
+   reason, so the review still can't succeed on the strength of the kept proofs.
+   What changes is that their vulnerability and malware checks run and are shown.
+4. **Nothing else moves:** the order of lookups, the upstream byte share, the
+   other readers' shares, the quota guard, and the evidence deadline.
+
+A larger fitted rate was considered and not chosen. No rate on member count
+covers one member with a long history without also reaching the ceiling for a
+handful of ordinary members.
+
+### Upstream share: what approving this accepts
+
+- **A small PR can use more GitHub requests**, up to the ceiling. It uses only
+  what its lookups need. The quota guard still stops research before it uses up
+  the repository's allowance.
+- **A runaway reader on a small PR stops later**, at the ceiling or the evidence
+  deadline and not after a few requests.
+- **A small PR can take longer.** The measured PR's upstream stage took 50 s and
+  not 26 s.
+- **Less headroom than the fit's 1.25 ×** at the default ceiling: 198 requests is
+  83% of it. A PR that needs more still fails, and its owner can raise the
+  setting.
+
+### Text the upstream share supersedes
+
+- **Section 3.2** and the one-member sentences under
+  [Verification](#verification) and
+  [Amendment verification](#amendment-verification): the upstream request share
+  no longer shrinks with the change.
+- **[F1.4](#f1-method)** and the upstream row of [F2](#f2-request-values), with
+  F2's sentence about one-member shares, for this share only.
+- **[Fitted share verification](#fitted-share-verification)**, first bullet, for
+  this share only.
+- **[U1](#u1-upstream-byte-share)** names the members the upstream request share
+  rates. It keeps its own rates for direct and transitive members.
+- The statement in the
+  [Actions Tag List Amendment](SPEC-upstream-evidence.md#tag-list-problem) that
+  one update's share is far smaller than a long tag list becomes history.
+- The budget guide's text for the setting, which is generated from the register.
+
+### Upstream share verification
+
+Each check must fail on the code before this change or on the named mutation:
+
+- One member, 13 members, and #276 all get the ceiling, at the default setting
+  and at a raised and a lowered one. Restoring any rate fails.
+- One member whose required lookups need more than 15 requests finishes within
+  the default share.
+- After a stop in the required pass, every member not yet reached keeps the
+  identity proofs its metadata gives, and its vulnerability and malware lookups
+  run. Its upstream evidence still has the stop's reason, and the review still
+  ends incomplete. Dropping the kept metadata fails, and so does marking such a
+  member as decided.
+- A member whose kept metadata doesn't fit in the packet loses only its own.
+- A stop during the metadata read, and a run that never stops, give the same
+  result as before.
+
+**Live check.** One no-write run of the measured PR, at the consumer's settings,
+must end with no `budget` reason on a required category.
