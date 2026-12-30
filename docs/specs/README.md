@@ -267,6 +267,9 @@ By convention, specs are value-free: they cite a register entry as
   its live remeasure passed, with `category` failures from 21 to 0 and units
   rejected as `reference` from 32 to 8
   ([record](https://github.com/andrewpucci/dependency-update-advisor/issues/413#issuecomment-7829975786)).
+  A [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
+  is approved and implemented, 2026-12-29: two mistakes in a model citation are
+  corrected instead of rejecting the reply. Its live check has not run.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison

@@ -118,15 +118,20 @@ function citable(member: WireMember, source: WireSource, side: SideName): boolea
   return provenance.kind === 'file' && provenance.revision === side;
 }
 
-async function accepted(
+/** The side the validated reference has, with `!` when the validator corrected it, or null. */
+async function resolvedSide(
   batch: PreparedAnalysisBatch,
   unitId: string,
   reference: Readonly<Record<string, string>>,
-): Promise<boolean> {
+): Promise<string | null> {
   const document = analysisDocument(batch);
   document.assessments.find((row) => row.unitId === unitId)!.reason.references = [reference];
   const reply = await receiveAnalysisReply(batch, async () => document);
-  return validateAnalysisReply(batch, reply).kind === 'validated';
+  const result = validateAnalysisReply(batch, reply);
+  if (result.kind !== 'validated') return null;
+  const [resolved] = result.assessments.flatMap((row) => row.reason.references);
+  if (resolved.kind !== 'source') throw new Error('expected a source reference');
+  return resolved.side + ('sideCorrected' in resolved ? '!' : '');
 }
 
 /** Every category a reply could name: evidence keys, source kinds, and finding kinds. */
@@ -219,8 +224,10 @@ const MODES = [
   'trust-downgrade',
 ] as const;
 
-test('the prompt category rule picks only categories the validator accepts', async () => {
+/** Holds the validator to the wire rule for every member, source, side, and category. */
+async function sweep(batches: readonly (readonly [string, PreparedAnalysisBatch])[]) {
   const disagreements: string[] = [];
+  const misrepaired: string[] = [];
   const counts = {
     outOfScope: 0,
     noCategory: 0,
@@ -229,21 +236,24 @@ test('the prompt category rule picks only categories the validator accepts', asy
     byCitedSide: 0,
     byFinding: 0,
   };
-  const batches: [string, PreparedAnalysisBatch][] = [];
-  for (const mode of MODES) batches.push([mode, (await preparedAnalysis({ mode })).batch]);
-  batches.push(['cross-member', await crossMemberBatch()]);
+  // Category by category: the sides accepted as named, and what the validator made of each side.
+  const sides = { corrected: 0, both: 0, neither: 0 };
   for (const [mode, batch] of batches) {
     const wire = JSON.parse(batch.request.messages[1].content) as Wire;
     const names = candidates(wire);
     for (const unit of wire.units)
       for (const member of unit.members)
-        for (const source of wire.sources)
+        for (const source of wire.sources) {
+          const outcomes = new Map<string, Record<SideName, string | null>>();
           for (const side of ['base', 'head'] as const) {
             const reference = { kind: 'source', sourceId: source.id, memberId: member.id, side };
             const passing: string[] = [];
-            for (const category of names)
-              if (await accepted(batch, unit.id, { ...reference, category }))
-                passing.push(category);
+            for (const category of names) {
+              const outcome = await resolvedSide(batch, unit.id, { ...reference, category });
+              if (outcome === side) passing.push(category);
+              const row = outcomes.get(category) ?? { base: null, head: null };
+              outcomes.set(category, { ...row, [side]: outcome });
+            }
             const label = `${mode} ${unit.id}/${member.id}/${source.id}/${side}`;
             if (!citable(member, source, side)) {
               counts.outOfScope++;
@@ -281,7 +291,10 @@ test('the prompt category rule picks only categories the validator accepts', asy
             // Categories are exact names: a validator that ignored case would accept these.
             for (const category of passing)
               if (
-                await accepted(batch, unit.id, { ...reference, category: category.toUpperCase() })
+                await resolvedSide(batch, unit.id, {
+                  ...reference,
+                  category: category.toUpperCase(),
+                })
               )
                 disagreements.push(`${label}: validator accepts ${category.toUpperCase()}`);
             const listed = Object.values(member.evidence).some((entry) =>
@@ -291,7 +304,35 @@ test('the prompt category rule picks only categories the validator accepts', asy
             else if (sideOf(member, side)?.sourceId === source.id) counts.byCitedSide++;
             else counts.byFinding++;
           }
+          // Citation Repair Amendment, decision 2, from the sides that pass as named, which the
+          // checks above hold to the wire: keep a side that passes, else take the other if it does.
+          for (const [category, { base, head }] of outcomes) {
+            const passes = { base: base === 'base', head: head === 'head' };
+            const expected = {
+              base: passes.base ? 'base' : passes.head ? 'head!' : null,
+              head: passes.head ? 'head' : passes.base ? 'base!' : null,
+            };
+            if (base !== expected.base || head !== expected.head)
+              misrepaired.push(
+                `${mode} ${member.id}/${source.id}/${category}: base became ${base}, head ${head}`,
+              );
+            if (passes.base && passes.head) sides.both++;
+            else if (passes.base || passes.head) sides.corrected++;
+            else sides.neither++;
+          }
+        }
   }
+  return { disagreements, misrepaired, counts, sides };
+}
+
+test('the prompt category rule picks only categories the validator accepts', async () => {
+  const batches: [string, PreparedAnalysisBatch][] = [];
+  for (const mode of MODES) batches.push([mode, (await preparedAnalysis({ mode })).batch]);
+  batches.push(['cross-member', await crossMemberBatch()]);
+  const { disagreements, misrepaired, counts, sides } = await sweep(batches);
+  expect(misrepaired).toEqual([]);
+  expect(sides.corrected).toBeGreaterThan(0);
+  expect(sides.both).toBeGreaterThan(0);
   expect(disagreements).toEqual([]);
   // Pinned so the check can't pass by emptying its scope: a validator that rejects every category
   // for a citable triple moves it to noCategory, where the rule must pick none. Each clause of the
@@ -306,4 +347,17 @@ test('the prompt category rule picks only categories the validator accepts', asy
     byCitedSide: 112,
     byFinding: 14,
   });
+}, 60_000);
+
+test('a side is corrected by the same rule for added and removed packages', async () => {
+  const { batch } = await preparedAnalysis({ inventory: { extras: true } });
+  const wire = JSON.parse(batch.request.messages[1].content) as Wire;
+  const members = wire.units.flatMap((unit) => unit.members);
+  expect(members.some((member) => !member.from)).toBe(true);
+  expect(members.some((member) => !member.to)).toBe(true);
+  // Not held to the prompt rule here: a removed package's unneeded upstream lookup is left out of
+  // the wire, but the validator still accepts a citation of its source.
+  const { misrepaired, sides } = await sweep([['extras', batch]]);
+  expect(misrepaired).toEqual([]);
+  expect(sides.corrected).toBeGreaterThan(0);
 }, 60_000);

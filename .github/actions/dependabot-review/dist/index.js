@@ -29650,12 +29650,47 @@ function contextReference$1(value, scope) {
 		path: fact.value.path
 	};
 }
+/** A source reference as named, or on the other side when only that side passes every check. */
+function repairedSource(value, scope) {
+	try {
+		return sourceReference(value, scope);
+	} catch (error) {
+		if (!(error instanceof ValidationError)) throw error;
+		if (value.side !== "base" && value.side !== "head") throw error;
+		const side = value.side === "base" ? "head" : "base";
+		try {
+			return {
+				...sourceReference({
+					...value,
+					side
+				}, scope),
+				sideCorrected: true
+			};
+		} catch {
+			throw error;
+		}
+	}
+}
+/** Keeps the first of any equal references, marked if any of them had its side corrected. */
+function merged(references) {
+	const kept = /* @__PURE__ */ new Map();
+	for (const reference of references) {
+		const key = JSON.stringify({
+			...reference,
+			sideCorrected: void 0
+		});
+		if (!kept.has(key) || "sideCorrected" in reference) kept.set(key, reference);
+	}
+	return [...kept.values()];
+}
+/**
+* One list of references, after the only repairs a reply gets (SPEC-mistral-transport.md, Citation
+* Repair Amendment): the fields decide `kind`, and a swapped `side` is corrected.
+*/
 function references(value, scope) {
-	return unique(list(value, scope.snapshot.limits.references).map((entry) => {
-		check(isPlainObject(entry));
-		if (entry.kind === "source") return sourceReference(entry, scope);
-		check(entry.kind === "context", "reference");
-		return contextReference$1(entry, scope);
+	return merged(list(value, scope.snapshot.limits.references).map((entry) => {
+		check(isPlainObject(entry) && typeof entry.kind === "string");
+		return Object.hasOwn(entry, "sourceId") ? repairedSource(entry, scope) : contextReference$1(entry, scope);
 	}));
 }
 function claim(value, scope) {
@@ -31992,8 +32027,16 @@ function fileReference(ref, revision, short) {
 	if (short) return citationLabel("file", ref.side);
 	return ref.side === "base" ? "Base repository file evidence" : "Proposed repository file evidence";
 }
+/** The version a citation covers, when the model named the other one; else nothing. */
+function sideNote(ref) {
+	if (ref.kind !== "source" || !ref.sideCorrected) return "";
+	return ref.side === "base" ? " (old version)" : " (new version)";
+}
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
 function reference(ref, unit, input, short = false) {
+	return `${citation(ref, unit, input, short)}${sideNote(ref)}`;
+}
+function citation(ref, unit, input, short) {
 	if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure("reference");
 	const packet = input.coverage.inventory.packet;
 	if (ref.kind === "context") return contextReference(ref, input);
@@ -32881,9 +32924,10 @@ function assessmentSections({ input, units, summary }) {
 		if (!assessment) continue;
 		const evaluation = summary.units[index];
 		lines.push(...assessedUpdate(input, unit));
-		const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
+		const cited = assessment.reason.references;
+		const citations = cited.map((ref) => reference(ref, unit, input));
 		const upstream = assessmentSource(unit, input);
-		if (upstream && !citations.includes(upstream)) citations.push(upstream);
+		if (upstream && !cited.some((ref) => citation(ref, unit, input, false) === upstream)) citations.push(upstream);
 		lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
 		lines.push(`  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ""}; evidence: ${evaluation.gaps.length ? "partial" : "complete"}. ${citations.join(" ")}`);
 	}

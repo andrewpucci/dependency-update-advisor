@@ -409,12 +409,27 @@ function fileReference(
     : 'Proposed repository file evidence';
 }
 
+/** The version a citation covers, when the model named the other one; else nothing. */
+function sideNote(ref: ResolvedReference): string {
+  if (ref.kind !== 'source' || !ref.sideCorrected) return '';
+  return ref.side === 'base' ? ' (old version)' : ' (new version)';
+}
+
 /** A vetted citation; `short` labels it by its source kind (finding lines and follow-ups only). */
 function reference(
   ref: ResolvedReference,
   unit: DecisionUnit,
   input: DecisionBriefInput,
   short = false,
+): string {
+  return `${citation(ref, unit, input, short)}${sideNote(ref)}`;
+}
+
+function citation(
+  ref: ResolvedReference,
+  unit: DecisionUnit,
+  input: DecisionBriefInput,
+  short: boolean,
 ): string {
   if (!unit.memberIds.includes(ref.memberId)) throw new RenderFailure('reference');
   const packet = input.coverage.inventory.packet;
@@ -1732,9 +1747,11 @@ function assessmentSections({ input, units, summary }: Review): Section[] {
     if (!assessment) continue;
     const evaluation = summary.units[index];
     lines.push(...assessedUpdate(input, unit));
-    const citations = assessment.reason.references.map((ref) => reference(ref, unit, input));
+    const cited = assessment.reason.references;
+    const citations = cited.map((ref) => reference(ref, unit, input));
     const upstream = assessmentSource(unit, input);
-    if (upstream && !citations.includes(upstream)) citations.push(upstream);
+    if (upstream && !cited.some((ref) => citation(ref, unit, input, false) === upstream))
+      citations.push(upstream);
     lines.push(`  - Assessment: ${text(assessment.reason.text)}`);
     lines.push(
       `  - [Policy](<${POLICY_GUIDE_URL}>): ${readableLabel(evaluation.effectiveCeiling)}${isStricter(assessment, evaluation) ? `; model: ${readableLabel(assessment.verdict)}` : ''}; evidence: ${evaluation.gaps.length ? 'partial' : 'complete'}. ${citations.join(' ')}`,

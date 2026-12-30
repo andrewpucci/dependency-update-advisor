@@ -340,7 +340,9 @@ identity; the batch binding is local. It carries no PR-level verdict, new
 evidence, replacement inventory, or replacement policy. Require all
 documented fields, explicit empty arrays, and `null` for absent nullable
 values. Reject unknown keys, coercions,
-unsupported enum values, over-limit strings/lists, and non-object roots.
+unsupported enum values, over-limit strings/lists, and non-object roots. A
+reference's `kind` and `side` are the exceptions the
+[citation repair amendment](#citation-repair-amendment) lists.
 
 Each assessment contains these logical fields; planning locks their exact
 TypeScript shape and named limits without weakening these semantics:
@@ -369,7 +371,10 @@ TypeScript shape and named limits without weakening these semantics:
    elsewhere in the packet does not authorize a claim for this member.
    File/context references must resolve to projected facts of that member
    at the trusted context revision. Missing or unavailable sources cannot
-   support a verified upstream claim.
+   support a verified upstream claim. The
+   [citation repair amendment](#citation-repair-amendment)
+   says how the reference type and a swapped side are resolved, and that equal
+   references in one list are merged.
 3. Use source and context aliases in reference fields; resolve destinations from
    the projection rather than accepting model-supplied URLs or paths. Reject
    unsupported reference fields and destinations. Model prose remains plain
@@ -725,7 +730,9 @@ spec.
    `malware` are both finding kinds and evidence keys, and a finding-backed
    blocker must cite its source under the key that lists it.
 
-2. **Validation unchanged.** `src/analysis/validation.ts`, the reference checks
+2. **Validation unchanged by this revision;** the
+   [citation repair amendment](#citation-repair-amendment)
+   later changed it. `src/analysis/validation.ts`, the reference checks
    in [Identity, references, and policy](#identity-references-and-policy), and
    whole-batch rejection stay as they are, so no citation that fails today can
    pass after this revision.
@@ -793,8 +800,9 @@ Write each check first and show it failing on the prior code.
 - **Ask first:** add a per-source category to the projection; change any
   reference check; reject per unit or drop citations; change a configured
   limit.
-- **Never:** accept a citation the validator rejects today; record model text,
-  aliases, URLs, or payloads from a replay.
+- **Never:** accept a citation the validator rejects today, which the
+  [citation repair amendment](#citation-repair-amendment) later allowed for two
+  mistakes; record model text, aliases, URLs, or payloads from a replay.
 
 ### Open Questions (#413)
 
@@ -813,13 +821,12 @@ Write each check first and show it failing on the prior code.
 
 ## Citation Repair Amendment
 
-**Status: draft, 2026-12-29. Not approved.** Effort tier: L, because it changes
-approved validation rules. It loosens reference checks, which
-[Boundaries](#boundaries) here and in the [provider
-contract](SPEC-analysis-providers.md) list under Ask first, so approving this
-amendment is that approval. One fresh-context review covered the first draft
-and found five blocking problems. The fixes have not been independently
-reviewed.
+**Status: approved by the maintainer, 2026-12-29. Implemented; its live check
+has not run.** Effort tier: L, because it changes approved validation rules. It
+loosens reference checks, which [Boundaries](#boundaries) here and in the
+[provider contract](SPEC-analysis-providers.md) list under Ask first; the
+approval covers that. One fresh-context review covered the first draft and
+found five blocking problems, which the approved text fixes.
 
 ### Repair problem and evidence
 
@@ -941,7 +948,8 @@ When implemented, this amendment changes:
   - `src/analysis/contract.test.ts`: the attribution test's `side: 'base'` case
     is now accepted as `head`. Its other four cases still fail.
   - `src/analysis/reference-category.test.ts`: the rule is compared on the side
-    the validator resolves, and its pinned counts change.
+    as named, and a corrected side is checked against it. Its pinned counts do
+    not change, which shows that nothing else is newly accepted.
   - `src/assessment.test.ts`: the `citing` helper uses a wrong side to get a
     reply rejected. It uses a wrong category instead.
 
@@ -1095,34 +1103,34 @@ HTTP/streams and clocks; default tests require no key, live API, paid call,
 consumer checkout, dependency installation from PR content, or external write.
 Behavior changes must leave checks that would catch their intended defect.
 
-| Required scenario                                                                 | Observable acceptance                                                                                                       |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Missing/invalid config, model, or credential                                      | No request, no fallback, safe classified failure.                                                                           |
-| Explicit configured model and named credential                                    | Exactly one POST to the fixed endpoint; the actual request uses only that model/key and fixed headers/options.              |
-| Redirects, including to a hostile host                                            | No follow-up request or credential forwarding.                                                                              |
-| C2 opt-out and failed preparation                                                 | Actual serialized request contains no source sentinel under opt-out; failures prevent I/O.                                  |
-| Real C1/C2/T4/T5/C3 handoff                                                       | A mixed npm/Actions/uv packet forms and projects real units/policy; a mocked valid response returns exactly those units.    |
-| Grouped unit, standalone unit, additions/removals, declarations, uv variants      | Member/side/root/occurrence identities and gaps survive; group-backed evidence cannot support individual transitive advice. |
-| Same URL/path for different members                                               | Wrong attribution is rejected, including a context fact for the wrong dependency in the same file.                          |
-| Response validated against another snapshot, or after inputs change               | Binding check fails; aliases never resolve to another batch's units, even with equal alias counts.                          |
-| Long T5/member/source IDs                                                         | The request carries only aliases; a valid aliased response maps back to the exact original IDs.                             |
-| Missing/duplicate/unknown assessments or fields                                   | Whole batch fails without exposing a partial assessment set.                                                                |
-| Policy violation or invented finding/blocker                                      | Rejected; deterministic findings and holds remain independently available.                                                  |
-| `do_not_merge` with empty, duplicate, or non-hold blockers                        | Rejected without clamping; a unit with no effective hold cannot receive `do_not_merge`.                                     |
-| Caller-supplied policy evaluation or ceilings                                     | Not accepted; M1's internal C3 evaluation at the supplied time is the only policy binding.                                  |
-| `use_now`, `consider_later`, and `not_relevant`                                   | Valid source/context/action combinations pass; unsupported classifications and missing/wrong member context fail.           |
-| ASCII/multibyte text and JSON escaping at limits                                  | Exact UTF-8 source/unit/request/response boundaries pass; overflow fails before unbounded retention or I/O as appropriate.  |
-| Projection truncation versus required-structure overflow                          | Text shortening is explicit; identity/findings/gaps/ceilings survive, or projection fails intact.                           |
-| 401/403, 429, 5xx, network failure, cancellation, timeout                         | One attempt at most, no repair call or sleep, no usable assessment, timers/readers released.                                |
-| Wrong/missing content type, SSE, invalid UTF-8, oversized/missing-length streams  | Classified failure; observed bytes and body time remain bounded.                                                            |
-| Valid `stop`, `length`, unknown finish, tools/refusal, wrong choice count/content | Only `stop` plus valid inner content succeeds; only valid `length` reports truncation.                                      |
-| Maximum-size valid `stop` reply at the completion-token limit                     | Passes the response-byte limit.                                                                                             |
-| `not_relevant` under disabled, partial, or unmatched context                      | Result retains the member's context status; it is not represented as proven non-use.                                        |
-| Headers arrive then body stalls; transport ignores cancellation; late response    | Invocation settles within its effective budget and never accepts late output.                                               |
-| Malformed/fenced JSON or invalid schema/references                                | Ordinary failure, never a length-split signal or silently repaired success.                                                 |
-| Blocker plus a failed independent call                                            | Feeding M1 results to real T5/C3 retains the hold and unresolved unit; no PR-level success is inferred.                     |
-| Hostile evidence instructions and secret/source/model sentinels                   | Cannot alter endpoint, model, schema, references, or policy; no sentinel leaks into diagnostics/errors/logs.                |
-| Mutation of caller inputs or returned values                                      | Projection/validation remains bound to its original immutable snapshot.                                                     |
+| Required scenario                                                                 | Observable acceptance                                                                                                                                          |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Missing/invalid config, model, or credential                                      | No request, no fallback, safe classified failure.                                                                                                              |
+| Explicit configured model and named credential                                    | Exactly one POST to the fixed endpoint; the actual request uses only that model/key and fixed headers/options.                                                 |
+| Redirects, including to a hostile host                                            | No follow-up request or credential forwarding.                                                                                                                 |
+| C2 opt-out and failed preparation                                                 | Actual serialized request contains no source sentinel under opt-out; failures prevent I/O.                                                                     |
+| Real C1/C2/T4/T5/C3 handoff                                                       | A mixed npm/Actions/uv packet forms and projects real units/policy; a mocked valid response returns exactly those units.                                       |
+| Grouped unit, standalone unit, additions/removals, declarations, uv variants      | Member/side/root/occurrence identities and gaps survive; group-backed evidence cannot support individual transitive advice.                                    |
+| Same URL/path for different members                                               | Wrong attribution is rejected, including a context fact for the wrong dependency in the same file.                                                             |
+| Response validated against another snapshot, or after inputs change               | Binding check fails; aliases never resolve to another batch's units, even with equal alias counts.                                                             |
+| Long T5/member/source IDs                                                         | The request carries only aliases; a valid aliased response maps back to the exact original IDs.                                                                |
+| Missing/duplicate/unknown assessments or fields                                   | Whole batch fails without exposing a partial assessment set.                                                                                                   |
+| Policy violation or invented finding/blocker                                      | Rejected; deterministic findings and holds remain independently available.                                                                                     |
+| `do_not_merge` with empty, duplicate, or non-hold blockers                        | Rejected without clamping; a unit with no effective hold cannot receive `do_not_merge`.                                                                        |
+| Caller-supplied policy evaluation or ceilings                                     | Not accepted; M1's internal C3 evaluation at the supplied time is the only policy binding.                                                                     |
+| `use_now`, `consider_later`, and `not_relevant`                                   | Valid source/context/action combinations pass; unsupported classifications and missing/wrong member context fail.                                              |
+| ASCII/multibyte text and JSON escaping at limits                                  | Exact UTF-8 source/unit/request/response boundaries pass; overflow fails before unbounded retention or I/O as appropriate.                                     |
+| Projection truncation versus required-structure overflow                          | Text shortening is explicit; identity/findings/gaps/ceilings survive, or projection fails intact.                                                              |
+| 401/403, 429, 5xx, network failure, cancellation, timeout                         | One attempt at most, no repair call or sleep, no usable assessment, timers/readers released.                                                                   |
+| Wrong/missing content type, SSE, invalid UTF-8, oversized/missing-length streams  | Classified failure; observed bytes and body time remain bounded.                                                                                               |
+| Valid `stop`, `length`, unknown finish, tools/refusal, wrong choice count/content | Only `stop` plus valid inner content succeeds; only valid `length` reports truncation.                                                                         |
+| Maximum-size valid `stop` reply at the completion-token limit                     | Passes the response-byte limit.                                                                                                                                |
+| `not_relevant` under disabled, partial, or unmatched context                      | Result retains the member's context status; it is not represented as proven non-use.                                                                           |
+| Headers arrive then body stalls; transport ignores cancellation; late response    | Invocation settles within its effective budget and never accepts late output.                                                                                  |
+| Malformed/fenced JSON or invalid schema/references                                | Ordinary failure, never a length-split signal or silently repaired success, except the repairs in the [citation repair amendment](#citation-repair-amendment). |
+| Blocker plus a failed independent call                                            | Feeding M1 results to real T5/C3 retains the hold and unresolved unit; no PR-level success is inferred.                                                        |
+| Hostile evidence instructions and secret/source/model sentinels                   | Cannot alter endpoint, model, schema, references, or policy; no sentinel leaks into diagnostics/errors/logs.                                                   |
+| Mutation of caller inputs or returned values                                      | Projection/validation remains bound to its original immutable snapshot.                                                                                        |
 
 The integration fixture exercises M1 and existing exports directly; it does
 not implement M2 to claim scheduling/splitting coverage. M2 must separately

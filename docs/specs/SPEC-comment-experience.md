@@ -653,6 +653,10 @@ it cannot close #412 by itself.
    say what each link leads to, as §3.2 and O1's descriptive-link rule ask,
    and context stays labeled apart from upstream evidence, as §2.4 asks.
    Changelog context is a `metadata` source, so it reads as metadata.
+   In every section, a citation whose side was corrected ends with "(old
+   version)" or "(new version)", as decision 3 of the
+   [citation repair amendment](SPEC-mistral-transport.md#citation-repair-amendment)
+   says.
 
 3. **Acceptance.** There is no size bar; the checks below fix the structure
    that produces the saving.

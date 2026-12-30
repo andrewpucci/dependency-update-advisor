@@ -154,6 +154,16 @@ test('accepts only member-side-category source attribution, even within one grou
   expect(
     valid.assessments.find((row) => row.unitId === example.unit.id)!.reason.references[0],
   ).toMatchObject({ sourceId: example.source.id, memberId: example.member.id });
+  // A swapped side is the one mistake here with a single right answer, so it is corrected.
+  assessment.reason.references = [{ ...example.ref, side: 'base' }];
+  const corrected = validateAnalysisReply(
+    batch,
+    await receiveAnalysisReply(batch, async () => document),
+  );
+  if (corrected.kind !== 'validated') throw new Error('validation');
+  expect(
+    corrected.assessments.find((row) => row.unitId === example.unit.id)!.reason.references,
+  ).toMatchObject([{ sourceId: example.source.id, side: 'head', sideCorrected: true }]);
   const otherMember = preparedSnapshot(batch)!.members.find(
     (member) =>
       example.unit.value.memberIds.includes(member.id) &&
@@ -162,7 +172,6 @@ test('accepts only member-side-category source attribution, even within one grou
   expect(otherMember).toBeDefined();
   for (const ref of [
     { ...example.ref, memberId: otherMember.alias },
-    { ...example.ref, side: 'base' },
     { ...example.ref, category: 'invented' },
     { ...example.ref, sourceId: 'sunknown' },
     { ...example.ref, url: 'https://example.invalid/invented' },
