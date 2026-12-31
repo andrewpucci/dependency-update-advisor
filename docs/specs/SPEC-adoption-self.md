@@ -132,9 +132,13 @@ GitHub App token.
    #689 had failed on the earlier pin, because the reviewer couldn't read
    `minimatch`'s repository link. The maintainer waived the gate on 2026-12-30
    for what those runs did not exercise, listed in the
-   [re-pin gate waiver](#waiver-of-2026-12-30). No re-pin changes the caller's
-   permissions, secrets, or trigger, and only the comment permission re-pin adds
-   to the App token's permissions.
+   [re-pin gate waiver](#waiver-of-2026-12-30). It was then re-pinned to
+   `8587bb5143ebac1eb946a636ad51293ff18f0cac`, the passing `main` revision that
+   merges stream-json 3.9.1 (PR #684). The bundled code is identical to the
+   earlier pin's, and the maintainer
+   [waived the gate](#second-waiver-of-2026-12-30). No re-pin changes the
+   caller's permissions, secrets, or trigger, and only the comment permission
+   re-pin adds to the App token's permissions.
 
 ## Commands
 
@@ -253,6 +257,17 @@ Reason: the earlier pin failed #689 and this revision completes it, the
 gate. The second adopter's live reviews on this revision showed the #683 and
 #685 items, the shared-advisory advice of #688, and the action and bundle, but
 they are not an R1 measurement.
+
+### Second waiver of 2026-12-30
+
+The maintainer waived the gate for the re-pin to
+`8587bb5143ebac1eb946a636ad51293ff18f0cac` only. No no-write run was made at that
+revision, and #684 can't have one because it is merged.
+
+Reason: the bundled `index.js`, `src/`, and the shared workflow are identical to
+those at `c689e5e3`. In the shipped action, only the versions of `stream-json`
+and `stream-chain` in the third-party notices changed. The parser the reviewer
+imports is the same in both `stream-json` releases.
 
 ## Rollback
 
