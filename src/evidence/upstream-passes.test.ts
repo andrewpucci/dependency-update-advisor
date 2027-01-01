@@ -772,6 +772,148 @@ describe('notes under another tag', () => {
       },
     );
 
+    /** A package in its own folder, which npm names when `listed`. */
+    const inside = (name: string, listed: boolean, more: Partial<PassMember>): PassMember => ({
+      ...noted(name),
+      folder: 'packages/' + name,
+      ...(listed ? { directory: 'packages/' + name } : {}),
+      ...more,
+    });
+    test.each<[string, string, number, (name: string) => PassMember, TagStyle, boolean]>(
+      (
+        [
+          ['a folder npm names', 'v', true],
+          ['a guessed folder', 'v', false],
+          ['a guessed folder', 'name', false],
+        ] as const
+      ).flatMap(([where, tagged, listed]) => [
+        [
+          'a release tagged short-v',
+          `${tagged}, in ${where}`,
+          45,
+          (name: string) => inside(name, true, { repository: 'mono', tagged: 'short-v' }),
+          tagged,
+          listed,
+        ],
+        [
+          'packages at their root tagged name',
+          `${tagged}, in ${where}`,
+          30,
+          (name: string): PassMember => ({ ...noted(name), tagged: 'name' }),
+          tagged,
+          listed,
+        ],
+      ]),
+    )(
+      "in %s don't take the requests of packages already read under %s",
+      async (_, __, count, found, tagged, listed) => {
+        const first = Array.from({ length: count }, (_, i) => found('member-' + i));
+        const others = Array.from({ length: 10 }, (_, i) =>
+          inside('other-' + i, listed, { tagged }),
+        );
+        const run = await reviewPasses([...first, ...others], { batched: true });
+        const reviewed = (members: PassMember[]) =>
+          members.filter(({ name }) => run.upstream(name).disposition === 'reviewed').length;
+        // Too few requests for everyone, or the order wouldn't matter.
+        expect(run.result.stopped).toBe('budget');
+        expect(reviewed(others)).toBe(others.length);
+        expect(reviewed(first)).toBeGreaterThan(0);
+        expect(reviewed(first)).toBeLessThan(first.length);
+      },
+    );
+
+    /** The repositories read after the last query, in order. */
+    const readAfterQuery = (run: Review) => {
+      const last = run.calls.findLastIndex((url) => url.endsWith('/graphql'));
+      const read = run.calls.slice(last + 1).map((url) => new URL(url).pathname.split('/')[3]);
+      return read.filter((name, i) => name !== read[i - 1]);
+    };
+    test.each<[string, string[], PassOptions]>([
+      [
+        'after every package read as before, and then at the root',
+        ['root', 'named', 'plain', 'short', 'root'],
+        {},
+      ],
+      [
+        'in the given order when the query fails',
+        ['short', 'root', 'named', 'plain'],
+        { unanswered: () => true },
+      ],
+    ])('are looked for %s', async (_, order, options) => {
+      const members = [
+        inside('short', true, { kind: 'addition', tagged: 'short-v' }),
+        { ...noted('root'), kind: 'addition' as const, tagged: 'name' as const },
+        inside('named', false, { kind: 'addition', tagged: 'name' }),
+        inside('plain', true, { kind: 'addition' }),
+      ];
+      const run = await reviewPasses(members, { ...batched, ...options });
+      expect(readAfterQuery(run)).toEqual(order);
+    });
+
+    test.each<[string, PassMember[], string[]]>([
+      [
+        'at the root before a later package under a new tag',
+        [
+          { ...noted('root'), kind: 'addition', tagged: 'name' },
+          inside('short', true, { kind: 'addition', tagged: 'short-v' }),
+          inside('plain', true, { kind: 'addition' }),
+        ],
+        ['root', 'plain', 'root', 'short'],
+      ],
+      [
+        "early under today's tag, though another named tag exists",
+        [
+          inside('short', true, { kind: 'addition', tagged: 'short-v' }),
+          inside('both', false, { kind: 'addition', tagged: 'name', alsoTagged: 'short-v' }),
+        ],
+        ['both', 'short'],
+      ],
+    ])('are looked for %s', async (_, members, order) => {
+      expect(readAfterQuery(await reviewPasses(members, batched))).toEqual(order);
+    });
+
+    test("aren't looked for at the root when the folder is right but its tag has no release", async () => {
+      const { notes: _, ...silent } = kit;
+      const run = await reviewPasses(
+        [{ ...silent, kind: 'addition', folder: 'packages/kit', tagged: 'short-v' }],
+        batched,
+      );
+      expect(releases(run).at(-1)).toMatchObject({ target: tags['short-v'], reasons: ['missing'] });
+      expect(paths(run)).not.toContain('/contents/package.json');
+    });
+
+    test("are looked for at the root before any package's other context", async () => {
+      const members: PassMember[] = [wanting('first'), { ...noted('root'), tagged: 'short-v' }];
+      const { calls, upstream } = await reviewPasses(members, batched);
+      const root = calls.findIndex((url) => url.includes('/fixture/root/contents/package.json'));
+      expect(upstream('root').disposition).toBe('reviewed');
+      expect(root).toBeGreaterThan(0);
+      expect(root).toBeLessThan(calls.findIndex(isOptional));
+    });
+
+    test('at the root that a stop prevents are recorded once', async () => {
+      const members: PassMember[] = [
+        { ...noted('root'), kind: 'addition', tagged: 'name' },
+        { ...noted('next'), kind: 'addition', tagged: 'name' },
+        inside('plain', true, { kind: 'addition' }),
+      ];
+      const normal = await reviewPasses(members, batched);
+      const isRoot = (url: string) => url.includes('/fixture/root/contents/package.json');
+      const maxRequests = normal.calls.findIndex(isRoot);
+      expect(maxRequests).toBeGreaterThan(0);
+      const run = await reviewPasses(members, { ...batched, limits: { maxRequests } });
+      expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+      expect(run.upstream('plain').disposition).toBe('reviewed');
+      const last = (name: string) =>
+        run
+          .attempts(name)
+          .filter((a) => a.stage === 'release' && a.target === name + '@2.0.0')
+          .map((a) => [a.outcome, a.reasons]);
+      // The first is refused a request, which is the stop; the next is never begun.
+      expect(last('root')).toEqual([['unavailable', ['budget']]]);
+      expect(last('next')).toEqual([['skipped', ['budget']]]);
+    });
+
     test("that don't fit the packet are recorded under the tag that was read", async () => {
       const addition: PassMember = {
         ...kit,

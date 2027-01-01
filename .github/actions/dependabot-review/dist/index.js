@@ -22066,16 +22066,9 @@ async function unmoved(repository, tag, sha, reader, fresh) {
 	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader, fresh);
 	return again.status === "available" && again.sha === sha;
 }
-async function targetAtTag(target, repo, tag, reader, orRoot = false) {
+async function targetAtTag(target, repo, tag, reader) {
 	const resolved = await tagCommit(repo.repository, tag, reader);
-	await packageCorrespondence(target, repo, resolved.sha, reader).catch(async (error) => {
-		const isEmpty = error instanceof AnsweredFailure && error.reason === "missing";
-		if (!orRoot || !isEmpty) throw error;
-		await packageCorrespondence(target, {
-			...repo,
-			directory: ""
-		}, resolved.sha, reader);
-	});
+	await packageCorrespondence(target, repo, resolved.sha, reader);
 	const still = (fresh) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
 	let document;
 	try {
@@ -22108,8 +22101,8 @@ function releaseAttempt(target, { repository }, tag, reasons) {
 	};
 }
 /** The notes at a tag proven to be the target's, as a source, with the record of reading them. */
-async function releaseAtTag(target, repo, tag, reader, orRoot = false) {
-	const { document, resolved } = await targetAtTag(target, repo, tag, reader, orRoot);
+async function releaseAtTag(target, repo, tag, reader) {
+	const { document, resolved } = await targetAtTag(target, repo, tag, reader);
 	return {
 		source: {
 			...document,
@@ -22228,22 +22221,35 @@ function foundTag({ repo, named, unasked }, reader) {
 function chosenTag(other, reader) {
 	return foundTag(other, reader) ?? other.fallback;
 }
-/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
-async function collectOtherTagNotes(target, other, reader) {
-	const { repo } = other;
+/**
+* Reads the notes at one other tag, with the manifest in the package's folder or at the root. Its
+* reasons are the attempt's alone: a miss decides nothing. Null when the folder was a guess and has
+* no manifest, so the root is still to be read.
+*/
+async function collectOtherTagNotes(target, other, reader, atRoot) {
+	const repo = atRoot ? {
+		...other.repo,
+		directory: ""
+	} : other.repo;
 	const found = foundTag(other, reader);
 	const tag = chosenTag(other, reader);
-	return await releaseAtTag(target, repo, tag, reader, found !== void 0 && other.guessed).then(({ source, attempt }) => ({
+	const mayBeRoot = !atRoot && found !== void 0 && other.guessed;
+	return await releaseAtTag(target, repo, tag, reader).then(({ source, attempt }) => ({
 		status: "available",
 		reasons: [],
 		sources: [source],
 		attempts: [attempt]
-	}), (error) => ({
-		status: "unavailable",
-		reasons: [],
-		sources: [],
-		attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])]
-	}));
+	}), (error) => {
+		const { outcome } = failedTag(tag, error);
+		const reason = upstreamFailureReason(error);
+		if (mayBeRoot && outcome === "other_package" && reason === "missing") return null;
+		return {
+			status: "unavailable",
+			reasons: [],
+			sources: [],
+			attempts: [releaseAttempt(target, repo, tag, [reason])]
+		};
+	});
 }
 /** Records a problem and whether it leaves the comparison `limited` or `failed`. */
 function problem(state, end, reason) {
@@ -25866,15 +25872,21 @@ function otherTagStage(input, target, other, reader) {
 			outcome
 		}]);
 	};
+	let atRoot = false;
 	return {
 		name: "release",
 		tags: [...other.named, other.fallback].map((tag) => ({
 			repository: other.repo.repository,
 			tag
 		})),
+		underNewTag: () => chosenTag(other, reader) !== other.fallback,
 		run: async (part) => {
 			const [change] = part.changes;
-			const research = await collectOtherTagNotes(target, other, reader);
+			const research = await collectOtherTagNotes(target, other, reader, atRoot);
+			if (!research) {
+				atRoot = true;
+				return "unfinished";
+			}
 			if (!research.sources.length) return researchAttempts(part, change, research.attempts);
 			attachUpstreamResearch(input, part, change, research);
 			change.evidence.upstream.disposition = upstreamComplete(change) ? "reviewed" : "clipped";
@@ -26381,28 +26393,43 @@ function recordIfFits(input, research, before, record) {
 	}
 }
 /**
+* Runs the stage that reads a package's notes at one more tag, and takes it off `due` unless it must
+* run again. A package whose notes are kept whole needs no other context; a result that doesn't fit
+* is dropped alone.
+*/
+async function readOtherTag(input, research, part, due) {
+	const [stage] = due;
+	const before = checkpoint(part);
+	try {
+		if (await stage.run(part)) return "unfinished";
+		requireFit(input, research, part);
+	} catch (error) {
+		const reason = upstreamFailureReason(error);
+		recordIfFits(input, research, before, () => stage.drop(before, reason));
+	}
+	due.shift();
+	if (!upstreamComplete(part.changes[0])) return;
+	const rest = due.splice(0).map(({ name }) => name);
+	recordIfFits(input, research, checkpoint(part), () => skippedStages(part, part.changes[0], rest, [], "Target notes satisfied upstream research"));
+}
+/**
 * Reads each package's notes at one more tag, where that is due, until the reader stops. The tags
-* are asked about together first, so one that doesn't exist costs no request of its own. A package
-* whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
+* are asked about together first, so one that doesn't exist costs no request of its own. What is
+* found only by the package's name, or at the root, waits for every other read, so a large group
+* found that way can't use up the requests the others need.
 */
 async function otherTagPass(input, research, due, reader) {
 	const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tags);
 	await settleTagExistence(reader, waiting.flatMap(([index]) => due[index][0].tags)).catch(() => {});
-	for (const [index, part] of waiting) {
+	const later = new Set(waiting.filter(([index]) => due[index][0].underNewTag()));
+	for (const entry of waiting.filter((one) => !later.has(one))) {
 		if (reader.stopped?.()) return;
-		const stage = due[index].shift();
-		const before = checkpoint(part);
-		try {
-			await stage.run(part);
-			requireFit(input, research, part);
-		} catch (error) {
-			const reason = upstreamFailureReason(error);
-			recordIfFits(input, research, before, () => stage.drop(before, reason));
-		}
-		if (upstreamComplete(part.changes[0])) {
-			const rest = due[index].splice(0).map(({ name }) => name);
-			recordIfFits(input, research, checkpoint(part), () => skippedStages(part, part.changes[0], rest, [], "Target notes satisfied upstream research"));
-		}
+		const [index, part] = entry;
+		if (await readOtherTag(input, research, part, due[index])) later.add(entry);
+	}
+	for (const [index, part] of waiting.filter((one) => later.has(one))) {
+		if (reader.stopped?.()) return;
+		if (await readOtherTag(input, research, part, due[index])) await readOtherTag(input, research, part, due[index]);
 	}
 }
 /**

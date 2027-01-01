@@ -461,15 +461,9 @@ export async function targetAtTag(
   repo: UpstreamRepository,
   tag: string,
   reader: UpstreamReader,
-  orRoot = false,
 ) {
   const resolved = await tagCommit(repo.repository, tag, reader);
-  await packageCorrespondence(target, repo, resolved.sha, reader).catch(async (error: unknown) => {
-    // A folder that holds another package is an answer; only one without a manifest isn't.
-    const isEmpty = error instanceof AnsweredFailure && error.reason === 'missing';
-    if (!orRoot || !isEmpty) throw error;
-    await packageCorrespondence(target, { ...repo, directory: '' }, resolved.sha, reader);
-  });
+  await packageCorrespondence(target, repo, resolved.sha, reader);
   const still = (fresh: boolean) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
   let document: Omit<UpstreamDocument, 'range'>;
   try {
@@ -512,9 +506,8 @@ async function releaseAtTag(
   repo: UpstreamRepository,
   tag: string,
   reader: UpstreamReader,
-  orRoot = false,
 ) {
-  const { document, resolved } = await targetAtTag(target, repo, tag, reader, orRoot);
+  const { document, resolved } = await targetAtTag(target, repo, tag, reader);
   const source: UpstreamDocument = {
     ...document,
     text: `Tag ${tag} resolves to ${resolved.sha}; package identity verified.\n${document.text}`,
@@ -637,30 +630,41 @@ function foundTag({ repo, named, unasked }: OtherTags, reader: UpstreamReader): 
 export function chosenTag(other: OtherTags, reader: UpstreamReader): string {
   return foundTag(other, reader) ?? other.fallback;
 }
-/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
+/**
+ * Reads the notes at one other tag, with the manifest in the package's folder or at the root. Its
+ * reasons are the attempt's alone: a miss decides nothing. Null when the folder was a guess and has
+ * no manifest, so the root is still to be read.
+ */
 export async function collectOtherTagNotes(
   target: PackageResearchTarget,
   other: OtherTags,
   reader: UpstreamReader,
-): Promise<UpstreamResearch> {
-  const { repo } = other;
+  atRoot: boolean,
+): Promise<UpstreamResearch | null> {
+  const repo = atRoot ? { ...other.repo, directory: '' } : other.repo;
   const found = foundTag(other, reader);
   const tag = chosenTag(other, reader);
   // The fallback's root manifest was already refused, or the query failed and may not cost more.
-  const orRoot = found !== undefined && other.guessed;
-  return await releaseAtTag(target, repo, tag, reader, orRoot).then(
+  const mayBeRoot = !atRoot && found !== undefined && other.guessed;
+  return await releaseAtTag(target, repo, tag, reader).then(
     ({ source, attempt }) => ({
       status: 'available',
       reasons: [],
       sources: [source],
       attempts: [attempt],
     }),
-    (error: unknown) => ({
-      status: 'unavailable',
-      reasons: [],
-      sources: [],
-      attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])],
-    }),
+    (error: unknown) => {
+      // A folder that holds another package is an answer; only one without a manifest isn't.
+      const { outcome } = failedTag(tag, error);
+      const reason = upstreamFailureReason(error);
+      if (mayBeRoot && outcome === 'other_package' && reason === 'missing') return null;
+      return {
+        status: 'unavailable',
+        reasons: [],
+        sources: [],
+        attempts: [releaseAttempt(target, repo, tag, [reason])],
+      };
+    },
   );
 }
 

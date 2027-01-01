@@ -679,7 +679,8 @@ function decide(
 /** A lookup that decides nothing required, left for the optional pass. */
 type OptionalStage = Readonly<{
   name: UpstreamAttempt['stage'];
-  run: (part: Part) => Promise<void>;
+  /** Resolves to `unfinished` when it must be run again to end: see `otherTagPass`. */
+  run: (part: Part) => Promise<void | 'unfinished'>;
   /** Records that a stop prevented it; the change's evidence stays as it is. */
   skip: (part: Part, reason: EvidenceReason) => void;
   /** Puts back what was there before it, and records why its result was dropped. */
@@ -689,6 +690,8 @@ type OptionalStage = Readonly<{
    * tags to ask about first.
    */
   tags?: readonly TagCandidate[];
+  /** Set with `tags`: whether the tag it will read isn't the one read when none is found by name. */
+  underNewTag?: () => boolean;
 }>;
 /** A package's optional stage, which adds partial context. */
 function contextStage(
@@ -718,15 +721,21 @@ function otherTagStage(
     const outcome = skipped ? 'skipped' : 'unavailable';
     researchAttempts(part, part.changes[0], [{ ...attempt, outcome }]);
   };
+  let atRoot = false;
   return {
     name: 'release',
     tags: [...other.named, other.fallback].map((tag) => ({
       repository: other.repo.repository,
       tag,
     })),
+    underNewTag: () => chosenTag(other, reader) !== other.fallback,
     run: async (part) => {
       const [change] = part.changes;
-      const research = await collectOtherTagNotes(target, other, reader);
+      const research = await collectOtherTagNotes(target, other, reader, atRoot);
+      if (!research) {
+        atRoot = true;
+        return 'unfinished';
+      }
       if (!research.sources.length) return researchAttempts(part, change, research.attempts);
       attachUpstreamResearch(input, part, change, research);
       change.evidence.upstream.disposition = upstreamComplete(change) ? 'reviewed' : 'clipped';
@@ -1375,9 +1384,37 @@ function recordIfFits(
   }
 }
 /**
+ * Runs the stage that reads a package's notes at one more tag, and takes it off `due` unless it must
+ * run again. A package whose notes are kept whole needs no other context; a result that doesn't fit
+ * is dropped alone.
+ */
+async function readOtherTag(
+  input: UpstreamInput,
+  research: Research,
+  part: Part,
+  due: OptionalStage[],
+): Promise<void | 'unfinished'> {
+  const [stage] = due;
+  const before = checkpoint(part);
+  try {
+    if (await stage.run(part)) return 'unfinished';
+    requireFit(input, research, part);
+  } catch (error) {
+    const reason = upstreamFailureReason(error);
+    recordIfFits(input, research, before, () => stage.drop(before, reason));
+  }
+  due.shift();
+  if (!upstreamComplete(part.changes[0])) return;
+  const rest = due.splice(0).map(({ name }) => name);
+  recordIfFits(input, research, checkpoint(part), () =>
+    skippedStages(part, part.changes[0], rest, [], 'Target notes satisfied upstream research'),
+  );
+}
+/**
  * Reads each package's notes at one more tag, where that is due, until the reader stops. The tags
- * are asked about together first, so one that doesn't exist costs no request of its own. A package
- * whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
+ * are asked about together first, so one that doesn't exist costs no request of its own. What is
+ * found only by the package's name, or at the root, waits for every other read, so a large group
+ * found that way can't use up the requests the others need.
  */
 async function otherTagPass(
   input: UpstreamInput,
@@ -1392,23 +1429,17 @@ async function otherTagPass(
   ).catch(() => {
     // Unanswered tags are probed over REST.
   });
-  for (const [index, part] of waiting) {
+  const later = new Set(waiting.filter(([index]) => due[index][0].underNewTag!()));
+  for (const entry of waiting.filter((one) => !later.has(one))) {
     if (reader.stopped?.()) return;
-    const stage = due[index].shift()!;
-    const before = checkpoint(part);
-    try {
-      await stage.run(part);
-      requireFit(input, research, part);
-    } catch (error) {
-      const reason = upstreamFailureReason(error);
-      recordIfFits(input, research, before, () => stage.drop(before, reason));
-    }
-    if (upstreamComplete(part.changes[0])) {
-      const rest = due[index].splice(0).map(({ name }) => name);
-      recordIfFits(input, research, checkpoint(part), () =>
-        skippedStages(part, part.changes[0], rest, [], 'Target notes satisfied upstream research'),
-      );
-    }
+    const [index, part] = entry;
+    if (await readOtherTag(input, research, part, due[index])) later.add(entry);
+  }
+  for (const [index, part] of waiting.filter((one) => later.has(one))) {
+    if (reader.stopped?.()) return;
+    // Under a new tag nothing was read yet, so its folder comes first and then the root.
+    if (await readOtherTag(input, research, part, due[index]))
+      await readOtherTag(input, research, part, due[index]);
   }
 }
 /**

@@ -2223,8 +2223,8 @@ a large group from one repository it used requests that other packages needed.
 2. **Where.** At most one tag is read. A package whose usual tag is proven,
    without notes, gets no lookup. For any other, it is the first [tag with the
    package's name](#release-names-part-a-more-tag-names) that exists. This table
-   gives the tag when none of those is known to exist, and the folder for every
-   tag:
+   gives the tag when none of those is known to exist or the query fails, and the
+   folder for every tag:
 
    | npm names a folder | Usual tags                                | Tag tried                 | Folder                     |
    | ------------------ | ----------------------------------------- | ------------------------- | -------------------------- |
@@ -2243,7 +2243,8 @@ a large group from one repository it used requests that other packages needed.
    lookup has ended. They come after the Actions' old versions and before any
    package's in-range releases or changelog, which could use up the requests.
    First one [existence query](#batched-tag-existence-amendment) asks about all
-   of their tags. No request share changes.
+   of their tags. Packages are then read in the order [Part A, rule
+   7](#release-names-part-a-more-tag-names) gives. No request share changes.
 5. **Result.** Notes kept whole make the change `reviewed`, and its in-range and
    changelog stages are recorded as not needed. Shortened notes make it
    `clipped`, and those stages still run. Anything else, including a stop, a
@@ -2547,9 +2548,9 @@ name the main package's folder as their own.
 ### Release names: Part A, more tag names
 
 This replaces the tags and folders in rule 2 of the Other Tag Notes Amendment.
-Its rules on when the lookup runs, its order, its result, and its wording stay.
-So does the last row of its table: a package with no npm folder whose usual tag
-is proven, but has no notes, gets no lookup.
+Its rules on when the lookup runs, its result, and its wording stay. Rule 7 adds
+to its order. The last row of its table stays too: a package with no npm folder
+whose usual tag is proven, but has no notes, gets no lookup.
 
 1. **Names.** The lookup considers these tags, in this order:
 
@@ -2569,9 +2570,10 @@ is proven, but has no notes, gets no lookup.
    first name the query says exists is the only one read. If its proof or notes
    fail, no later name is tried.
 3. **When the query can't answer.** A name without an answer is passed over. If
-   no name is known to exist, the one tag the Other Tag Notes Amendment would
-   try is handled as today: read over REST if it has no answer, and recorded as
-   `missing` if it doesn't exist. A stop records that same tag as skipped.
+   no name is known to exist, or this query answers none of the names a package
+   still needs, the one tag the Other Tag Notes Amendment would try is handled as
+   today: read over REST if it has no answer, and recorded as `missing` if it
+   doesn't exist. A stop records that same tag as skipped.
 4. **Folder.** When npm names a folder, only that folder is read. Otherwise
    `packages/<short>` is read. If that has no manifest, the root is read too,
    but only when the query said the tag exists and it isn't the usual tag in
@@ -2581,6 +2583,15 @@ is proven, but has no notes, gets no lookup.
    name and version, and the tag is checked again after the notes are read.
 6. **Attempts.** Unchanged: a package records at most one more `release`
    attempt.
+7. **Order.** After the query, the reads the Other Tag Notes Amendment would also
+   make go first: each package whose tag is the one it would try, in the folder
+   it would read. Then come packages read under any other tag, and the root reads
+   that rule 4 adds. Each round keeps the packages' order. So when requests run
+   short, a large group that newly finds its notes can't take the requests of
+   packages read as before. Only the query itself can cost them more. A stop
+   before a package's root read begins records its tag as skipped; the read that
+   meets the stop is recorded as unavailable. The maintainer approved reading
+   those packages first on 2027-01-01, after Part A was built.
 
 ### Release names: Part B, notes shared with platform packages
 
@@ -2653,7 +2664,8 @@ is proven, but has no notes, gets no lookup.
   root manifest read can take a request an in-range release would have used.
 - **Notes lost in a narrow case.** A package that gets its notes from
   `v<version>` today loses them if a tag with its name also exists, but has no
-  notes or fails its proof.
+  notes or fails its proof, or if requests run out before its turn in the second
+  round.
 - **Slightly less room for notes.** Each npm release source spends a few more
   bytes on its package's name, so notes at the edge of the cap can become
   `clipped`.
@@ -2688,6 +2700,12 @@ Part A:
   `packages/<short>`. Leaving out every tag already tried fails it.
 - A root package whose usual tag is proven without notes still gets no lookup.
 - The 45-package criterion of the Other Tag Notes Amendment still holds.
+- With a 45-package release under `<short>-v<version>` listed first and too few
+  requests for every package, 10 other packages whose notes are under
+  `v<version>` all end as `reviewed`. Reading in the given order fails it. The
+  same holds with 30 packages at their repositories' root under `<name>@<version>`
+  listed first, and with the 10 under `<name>@<version>` in `packages/<short>`.
+  Reading each root right after its folder fails it.
 
 Part B:
 
