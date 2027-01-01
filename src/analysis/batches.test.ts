@@ -522,6 +522,63 @@ test('a unit too large to prepare alone reports budget without a call', async ()
   }
 });
 
+/** Runs a real inventory of one large npm group and smaller units, answering every request. */
+async function runWithLargeGroup(children: number) {
+  const { input } = await analysisScenario({ inventory: { children } });
+  const group = input.inventory.units.find((unit) => unit.memberCount > children)!;
+  const sent: { unitIds: readonly string[]; bytes: number }[] = [];
+  const result = await analyzeDecisionUnits(
+    input,
+    { apiKey: 'test-key', deadlineMs: 700_000 },
+    {
+      now: () => 0,
+      analyze: (batch, options) =>
+        analyzeMistralBatch(batch, options, {
+          now: () => 0,
+          fetch: async (_url, init) => {
+            sent.push({ unitIds: batch.unitIds, bytes: Buffer.byteLength(String(init!.body)) });
+            return Response.json({
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: { role: 'assistant', content: JSON.stringify(analysisDocument(batch)) },
+                },
+              ],
+            });
+          },
+        }),
+    },
+  );
+  if (!result.ok) throw new Error('fixture failed');
+  return { input, group, sent, result };
+}
+
+test('a large group whose request fits alone is split from its batch and assessed', async () => {
+  const { input, sent, result } = await runWithLargeGroup(15);
+  expect(result.records.every((record) => record.state.state === 'assessed')).toBe(true);
+  // One call would hold every unit, so the second shows the batch was over the request cap.
+  expect(input.unitIds.length).toBeLessThanOrEqual(limit('analysis.maxUnits'));
+  expect(sent).toHaveLength(2);
+  expect(sent.flatMap(({ unitIds }) => unitIds).sort()).toEqual([...input.unitIds].sort());
+  for (const { bytes } of sent) expect(bytes).toBeLessThanOrEqual(limit('analysis.requestBytes'));
+  expect(result.diagnostics.truncationSplits).toBe(0);
+});
+
+test('a group whose own request is over the cap is never sent, and the other units are', async () => {
+  const { input, group, sent, result } = await runWithLargeGroup(20);
+  const others = input.unitIds.filter((id) => id !== group.id);
+  expect(others.length).toBeGreaterThan(0);
+  expect(sent.flatMap(({ unitIds }) => unitIds).sort()).toEqual([...others].sort());
+  const record = (id: string) => result.records.find(({ unitId }) => unitId === id)!;
+  expect(record(group.id)).toMatchObject({
+    state: { state: 'unavailable' },
+    attempted: false,
+    category: 'budget',
+  });
+  for (const id of others) expect(record(id).state.state).toBe('assessed');
+});
+
 test('a stale response cannot attach an assessment to the current batch', async () => {
   const { input } = await analysisScenario();
   const result = await analyzeDecisionUnits(

@@ -524,23 +524,7 @@ function wireProjection(input: ReturnType<typeof preparedInput>, maps: Aliases) 
         .map((entry) => entry.alias),
     };
   });
-  const units = maps.units.map(({ value: unit, alias }) => {
-    const projected = wireUnit(input, maps, unit, alias);
-    const sourceIds = maps.sources
-      .filter((source) => source.value.memberIds.some((id) => unit.memberIds.includes(id)))
-      .map((source) => source.alias);
-    const own = {
-      unit: projected,
-      sources: sources.filter((source) => sourceIds.includes(String(source.id))),
-      contexts: contexts.filter((context) => projected.memberIds.includes(context.memberId)),
-      contextStates: dependencies.filter((dependency) =>
-        projected.memberIds.includes(dependency.memberId),
-      ),
-      findings: findings.filter((finding) => projected.findingIds.includes(String(finding.id))),
-    };
-    requireValue(Buffer.byteLength(JSON.stringify(own)) <= input.limits.unitBytes, 'budget');
-    return projected;
-  });
+  const units = maps.units.map(({ value: unit, alias }) => wireUnit(input, maps, unit, alias));
   return {
     version: 1,
     coverage: Object.fromEntries(

@@ -490,9 +490,6 @@ test('enforces the final escaped UTF-8 request boundary, and truncates only sour
   ).toBe(true);
   for (const source of upstream)
     expect(Buffer.byteLength(source.provenance.excerpt)).toBeLessThanOrEqual(20);
-  expect(
-    prepareAnalysisBatch({ ...input, limits: { ...analysisLimits(), unitBytes: 1 } }).kind,
-  ).toBe('invalid');
 });
 
 test('does not execute supplied accessors or accept invalid limits, duplicate or empty units', async () => {

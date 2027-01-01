@@ -2401,7 +2401,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["analysis.unitBytes", "packet.listEntries"],
 			formula: (unitBytes, listEntries) => Math.floor(unitBytes / listEntries),
-			description: "A list of limit:packet.listEntries text fields, each at this cap, fits one unit's attributable byte budget, limit:analysis.unitBytes, so one unit's longest list of excerpts cannot alone exceed the unit cap. Approved by the maintainer on 2026-11-27, #383."
+			description: "A list of limit:packet.listEntries text fields, each at this cap, fits limit:analysis.unitBytes, so one unit's longest list of excerpts always fits one request. Approved by the maintainer on 2026-11-27, #383."
 		},
 		test: "src/schema.test.ts > enforces text and reference-list bounds independently of the packet size"
 	},
@@ -2426,7 +2426,7 @@ const DEFINITIONS = [
 			kind: "derived",
 			inputs: ["analysis.unitBytes"],
 			formula: copy,
-			description: "The whole source context is sent with the analysis input, so it must fit one unit's attributable byte budget, limit:analysis.unitBytes. Approved by the maintainer on 2026-11-27, #383."
+			description: "The whole source context is sent with the analysis input, so it must fit limit:analysis.unitBytes, the unit size that always fits one request. Approved by the maintainer on 2026-11-27, #383."
 		},
 		test: "src/schema.test.ts > enforces exactly the serialized context byte cap at the most dependencies"
 	},
@@ -4023,14 +4023,14 @@ const DEFINITIONS = [
 		test: "src/analysis/projection.test.ts > enforces the final escaped UTF-8 request boundary, and truncates only source text"
 	}),
 	derived("analysis.fixedRequestBytes", "bytes", ["config.maxModelCodeUnits"], (modelCodeUnits) => ANALYSIS_REQUEST_TEXT.fixedBytes + modelCodeUnits, "The fixed part of every analysis request: the request skeleton and system prompt, ANALYSIS_REQUEST_TEXT.fixedBytes serialized, plus the model id, at most limit:config.maxModelCodeUnits ASCII characters (src/config.ts), so one byte each. Approved by the maintainer on 2026-11-27 (L11, Q15(a), #383).", {
-		protects: "States the request bytes no unit can use, so the unit cap can be derived from the request cap.",
+		protects: "States the request bytes no unit can use, so limit:analysis.unitBytes can be derived from the request cap.",
 		effect: "Not enforced: limit:analysis.unitBytes subtracts it.",
 		test: "src/analysis/projection.test.ts > the fixed request bytes are the skeleton and system prompt the projection sends"
 	}),
-	derived("analysis.unitBytes", "bytes", ["analysis.requestBytes", "analysis.fixedRequestBytes"], (requestBytes, fixedBytes) => Math.floor((requestBytes - fixedBytes) / 2), "A lone unit at the cap, with the fixed request, fits one request after JSON escaping: the projection is stringified into the user message (src/analysis/projection.ts), where only a quote, a backslash or a packet-permitted line break or tab grows, to 2 bytes, so the unit's bytes at most double. So the cap is half of limit:analysis.requestBytes less the fixed request, limit:analysis.fixedRequestBytes, rounded down. The bound does not cover the run-wide projection fields sent beside the unit (version, coverage and the coverage-only sources it names, context status and reasons, policy). Packet caps bound them, but their worst case leaves no room for a unit: coverage alone may name 3 × limit:packet.listEntries = 96 sources outside the unit, whose locators of up to limit:packet.identityBytes are 98,304 bytes before keys, reasons and escaping. So they are not counted in the fixed part, and a request they push past limit:analysis.requestBytes is refused with budget at preparation, before any call. Approved by the maintainer on 2026-11-27 (L11, Q15(a), #383).", {
-		protects: "One unit's attributable JSON is capped, so a single unit cannot push the request over its byte cap.",
-		effect: "A unit over the cap is refused with budget. Alone it is reported budget with no call; in a batch the batch is split first. No partial unit record is sent.",
-		test: "src/analysis/bounds.test.ts > exact attributable unit bytes retain every required record or reject the whole unit"
+	derived("analysis.unitBytes", "bytes", ["analysis.requestBytes", "analysis.fixedRequestBytes"], (requestBytes, fixedBytes) => Math.floor((requestBytes - fixedBytes) / 2), "A lone unit of this size, with the fixed request, fits one request after JSON escaping: the projection is stringified into the user message (src/analysis/projection.ts), where only a quote, a backslash or a packet-permitted line break or tab grows, to 2 bytes, so the unit's bytes at most double. So the size is half of limit:analysis.requestBytes less the fixed request, limit:analysis.fixedRequestBytes, rounded down. The bound does not cover the run-wide projection fields sent beside the unit (version, coverage and the coverage-only sources it names, context status and reasons, policy). Packet caps bound them, but their worst case leaves no room for a unit: coverage alone may name 3 × limit:packet.listEntries = 96 sources outside the unit, whose locators of up to limit:packet.identityBytes are 98,304 bytes before keys, reasons and escaping. So they are not counted in the fixed part, and a request they push past limit:analysis.requestBytes is refused with budget at preparation, before any call. Until 2026-12-31 a larger unit was refused on this size alone, although real escaping adds far less than double. Approved by the maintainer on 2026-11-27 (L11, Q15(a), #383). Amended by the maintainer on 2026-12-31 (SPEC-mistral-transport, Unit Size Amendment).", {
+		protects: "States the unit size that fits one request however much JSON escaping adds, so the text and context caps can be derived from it.",
+		effect: "Not enforced. limit:packet.textBytes and limit:packet.contextBytes derive from it. limit:analysis.requestBytes alone refuses a unit that is too large.",
+		test: "src/analysis/bounds.test.ts > only the request cap refuses a lone unit, however large its attributable bytes"
 	}),
 	{
 		id: "analysis.model.contextTokens",
@@ -4068,7 +4068,7 @@ const DEFINITIONS = [
 		"analysis.model.templateTokens"
 	], (context, completion, template) => context - completion - template, "Mistral requires \"the token count of your prompt plus max_tokens\" not to exceed the model's context length (https://docs.mistral.ai/api/endpoint/chat). Tekken is a byte-level BPE tokenizer, so every text token covers at least one byte, and the message text is at most the serialized request bytes. So a request body of this many bytes, with limit:analysis.completionTokens of output and the template's limit:analysis.model.templateTokens, fits limit:analysis.model.contextTokens. Reasoning tokens count against max_tokens. Approved by the maintainer on 2026-11-27 (L11, Q13(a), #383).", {
 		protects: "The serialized request body is capped before dispatch, so an oversized body is never sent, and a body at the cap leaves the completion budget inside the context window.",
-		effect: "A body over the cap is refused with budget at preparation (invalid, not attempted) and again before fetch (failed, not attempted). No call is made.",
+		effect: "A body over the cap is refused with budget at preparation (invalid, not attempted) and again before fetch (failed, not attempted). No call is made. A batch of several units is split first; a unit whose own request is over the cap is reported budget.",
 		test: "src/analysis/projection.test.ts > enforces the final escaped UTF-8 request boundary, and truncates only source text"
 	}),
 	configured("analysis.completionTokens", 16384, "tokens", {
@@ -29563,19 +29563,7 @@ function wireProjection(input, maps) {
 			factIds: maps.contexts.filter((entry) => entry.value.memberId === member.id).map((entry) => entry.alias)
 		};
 	});
-	const units = maps.units.map(({ value: unit, alias }) => {
-		const projected = wireUnit(input, maps, unit, alias);
-		const sourceIds = maps.sources.filter((source) => source.value.memberIds.some((id) => unit.memberIds.includes(id))).map((source) => source.alias);
-		const own = {
-			unit: projected,
-			sources: sources.filter((source) => sourceIds.includes(String(source.id))),
-			contexts: contexts.filter((context) => projected.memberIds.includes(context.memberId)),
-			contextStates: dependencies.filter((dependency) => projected.memberIds.includes(dependency.memberId)),
-			findings: findings.filter((finding) => projected.findingIds.includes(String(finding.id)))
-		};
-		requireValue$1(Buffer.byteLength(JSON.stringify(own)) <= input.limits.unitBytes, "budget");
-		return projected;
-	});
+	const units = maps.units.map(({ value: unit, alias }) => wireUnit(input, maps, unit, alias));
 	return {
 		version: 1,
 		coverage: Object.fromEntries(Object.entries(input.inventory.packet.coverage).map(([ecosystem, entry]) => [ecosystem, wireEvidence(entry, maps)])),
@@ -30006,7 +29994,6 @@ function parseAssessments(value, snapshot) {
 const analysisLimits = perRun(() => Object.freeze({
 	maxUnits: limit("analysis.maxUnits"),
 	sourceBytes: limit("analysis.sourceBytes"),
-	unitBytes: limit("analysis.unitBytes"),
 	requestBytes: limit("analysis.requestBytes"),
 	completionTokens: limit("analysis.completionTokens"),
 	requestTimeoutMs: limit("analysis.requestTimeoutMs"),

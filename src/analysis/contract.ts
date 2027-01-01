@@ -15,7 +15,6 @@ export const analysisLimits = perRun(() =>
   Object.freeze({
     maxUnits: limit('analysis.maxUnits'),
     sourceBytes: limit('analysis.sourceBytes'),
-    unitBytes: limit('analysis.unitBytes'),
     requestBytes: limit('analysis.requestBytes'),
     completionTokens: limit('analysis.completionTokens'),
     requestTimeoutMs: limit('analysis.requestTimeoutMs'),

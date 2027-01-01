@@ -826,5 +826,17 @@
     "line": "package versions are listed by a main package that has notes, and 92 of them",
     "values": [92],
     "reason": "measurement: a count of package versions in two lockfiles, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-mistral-transport.md",
+    "line": "| Projection, before JSON escaping | 163,369 | 120,585 |",
+    "values": [120585],
+    "reason": "measurement: a cap as it was when one live review was measured"
+  },
+  {
+    "file": "docs/specs/SPEC-mistral-transport.md",
+    "line": "| Serialized request               | 190,096 | 245,755 |",
+    "values": [245755],
+    "reason": "measurement: a cap as it was when one live review was measured"
   }
 ]
