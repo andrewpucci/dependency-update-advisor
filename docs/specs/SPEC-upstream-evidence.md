@@ -1530,8 +1530,9 @@ repository this review can read. These still do:
   an endpoint and requests. Their data must be called registry-reported until
   signatures are verified. They would also narrow the wrong-link case.
 - More PyPI labels for a GitHub link; see decision 4.
-- Longer excerpts, new tag naming rules, following renamed repositories, other
-  forms of repository link, and hosts other than GitHub.
+- Longer excerpts, following renamed repositories, other forms of repository
+  link, and hosts other than GitHub. New tag naming rules were deferred here too,
+  until the [Release Name Tags Amendment](#release-name-tags-amendment).
 - Actions references. No Actions gap was measured here.
 
 ### Decisions for approval
@@ -2219,7 +2220,9 @@ a large group from one repository it used requests that other packages needed.
    the in-range releases, and the changelog still use the usual tags. uv and
    Actions changes don't get it, and neither does a package that has used up
    `limits.coverage.tagCandidates`.
-2. **Where.** One tag and one folder:
+2. **Where.** One tag is read: the first [tag with the package's
+   name](#release-names-part-a-more-tag-names) that exists. This table gives the
+   tag when none of those is known to exist, and the folder for every tag:
 
    | npm names a folder | Usual tags                                | Tag tried                 | Folder                     |
    | ------------------ | ----------------------------------------- | ------------------------- | -------------------------- |
@@ -2227,6 +2230,9 @@ a large group from one repository it used requests that other packages needed.
    | No                 | One exists, and its root manifest differs | That tag                  | `packages/<unscoped name>` |
    | No                 | None exists                               | `<name>@<version>`        | `packages/<unscoped name>` |
    | No                 | One is proven, without notes              | None; the package is root |                            |
+
+   When a tag with the package's name exists and `packages/<unscoped name>` has
+   no manifest there, the root is read too.
 
 3. **Proof.** As for every tag: the manifest in that folder, at the tag's commit,
    must have the exact name and version, and the tag is checked again after the
@@ -2263,8 +2269,9 @@ two.
 - **A sentence that is loose in two rare cases.** When notes were found but
   didn't fit the packet, or this lookup was stopped, the comment still says the
   review matched none. The attempts record the reason.
-- **Still missed:** other folders and tag styles, such as `name-v1.2.3`, uv
-  packages, and a package in a repository npm doesn't name.
+- **Still missed:** other folders, tag styles the [Release Name Tags
+  Amendment](#release-name-tags-amendment) doesn't list, uv packages, and a
+  package in a repository npm doesn't name.
 
 ### Other tags: success criteria
 
@@ -2488,9 +2495,11 @@ already follow them.
 
 ## Release Name Tags Amendment
 
-**Status: approved for planning, 2026-12-31.** Effort tier: L. The maintainer
-approved both parts: [A, more tag names](#release-names-part-a-more-tag-names),
-and [B, notes shared with platform
+**Status: Part A approved for execution, 2027-01-01, and implemented by
+[#696](https://github.com/andrewpucci/dependency-update-advisor/issues/696).
+Part B approved for planning, 2026-12-31, and not implemented.** Effort tier: L.
+The parts are [A, more tag names](#release-names-part-a-more-tag-names), and [B,
+notes shared with platform
 packages](#release-names-part-b-notes-shared-with-platform-packages). Part B
 makes an exception to approved text in
 [SPEC-evidence-coverage](SPEC-evidence-coverage.md#boundaries); see [decision
@@ -2751,7 +2760,8 @@ already follow these decisions.
 
 ### Release names: text this changes
 
-The approved text below is amended when this is implemented, not before.
+The approved text below is amended when each part is implemented, not before.
+Part A's is amended.
 
 - This spec: rule 2, the "Still missed" line, and the guessed folder in the
   [Other Tag Notes Amendment](#other-tag-notes-amendment); and "new tag naming
