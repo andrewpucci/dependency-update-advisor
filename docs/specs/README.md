@@ -282,7 +282,10 @@ By convention, specs are value-free: they cite a register entry as
   [uncitable sources amendment](SPEC-mistral-transport.md#uncitable-sources-amendment)
   is approved and implemented, 2026-12-29: the request leaves out a failed
   lookup that an evidence entry already reports. With both amendments, the
-  live check passed the same day.
+  live check passed the same day. A
+  [unit size amendment](SPEC-mistral-transport.md#unit-size-amendment) is
+  approved and implemented, 2026-12-31: only the request cap refuses a unit for
+  its size. Its live check is outstanding.
 - [Immutable GitHub evidence reads](SPEC-github-read.md) — implemented for
   D1 #13 and #101–#107 in `shared-review`, merged into `main`. Caller-supplied
   budgets cover discovery, immutable file bytes, and independent comparison

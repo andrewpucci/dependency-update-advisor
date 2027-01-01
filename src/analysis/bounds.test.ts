@@ -137,16 +137,20 @@ test('capability feature, action and rationale use their own byte ceilings', asy
   }
 });
 
-test('exact attributable unit bytes retain every required record or reject the whole unit', async () => {
-  const { input } = await analysisScenario();
-  const ready = prepareAnalysisBatch({
-    ...input,
-    unitIds: [input.unitIds[0]],
-    limits: analysisLimits(),
-  });
-  if (ready.kind !== 'prepared') throw new Error('fixture');
+test('only the request cap refuses a lone unit, however large its attributable bytes', async () => {
+  const children = 13;
+  const { input } = await analysisScenario({ inventory: { children } });
+  const group = input.inventory.units.find((unit) => unit.memberCount > children)!;
+  const prepare = (requestBytes: number) =>
+    prepareAnalysisBatch({
+      ...input,
+      unitIds: [group.id],
+      limits: { ...analysisLimits(), requestBytes },
+    });
+  const ready = prepare(limit('analysis.requestBytes'));
+  if (ready.kind !== 'prepared') throw new Error('preparation: ' + JSON.stringify(ready));
   const wire = JSON.parse(ready.batch.request.messages[1].content);
-  const unit = wire.units[0];
+  const [unit] = wire.units;
   const own = {
     unit,
     sources: wire.sources.filter((source: { memberIds: string[] }) =>
@@ -156,22 +160,18 @@ test('exact attributable unit bytes retain every required record or reject the w
     contextStates: wire.context.dependencies,
     findings: wire.findings,
   };
-  const unitBytes = Buffer.byteLength(JSON.stringify(own));
-  const exact = prepareAnalysisBatch({
-    ...input,
-    unitIds: [input.unitIds[0]],
-    limits: { ...analysisLimits(), unitBytes },
-  });
-  expect(exact.kind).toBe('prepared');
-  if (exact.kind !== 'prepared') throw new Error('fixture');
+  // The bytes limit:analysis.unitBytes once capped on their own.
+  expect(Buffer.byteLength(JSON.stringify(own))).toBeGreaterThan(limit('analysis.unitBytes'));
+  expect(unit.members).toHaveLength(group.memberCount);
+  expect(wire.findings).toHaveLength(group.findings.length);
+  const exact = prepare(ready.batch.requestBytes);
+  if (exact.kind !== 'prepared') throw new Error('preparation: ' + JSON.stringify(exact));
   expect(exact.batch.request).toEqual(ready.batch.request);
-  expect(
-    prepareAnalysisBatch({
-      ...input,
-      unitIds: [input.unitIds[0]],
-      limits: { ...analysisLimits(), unitBytes: unitBytes - 1 },
-    }),
-  ).toEqual({ kind: 'invalid', attempted: false, category: 'budget' });
+  expect(prepare(ready.batch.requestBytes - 1)).toEqual({
+    kind: 'invalid',
+    attempted: false,
+    category: 'budget',
+  });
 });
 
 test('every declared resource limit rejects larger, unsafe, fractional and incompatible values before a usable handle', async () => {
@@ -292,7 +292,6 @@ test('budgets fit a reasoning-model reply and keep the response ceiling tied to 
   expect(analysisLimits()).toMatchObject({
     maxUnits: 8,
     sourceBytes: 3_768,
-    unitBytes: 120_585,
     requestBytes: 245_755,
   });
 });

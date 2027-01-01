@@ -289,7 +289,8 @@ policy vocabularies. M2's future `batches.ts` is outside M1.
    reference bindings, coverage status, or policy ceilings to make a request
    fit. If required structure cannot fit, fail projection without sending a
    partial request.
-6. Bound text per source, per unit, and across the serialized projection.
+6. Bound text per source and across the serialized projection
+   ([Unit Size Amendment](#unit-size-amendment)).
    Measure the final UTF-8 JSON bytes, including escaping and prompt/envelope
    overhead, rather than estimating with string length or `Content-Length`.
    Do not read raw files or perform extra research to fill the projection.
@@ -1194,6 +1195,70 @@ script mismatch on a removed package, which neither amendment covers.
   one; change the prompt; change a verdict or follow-up rule.
 - **Never:** present missing evidence as complete.
 
+## Unit Size Amendment
+
+**Status: approved by the maintainer, 2026-12-31, implemented. The live check
+is outstanding.** Effort tier: L, because it changes an approved limit.
+
+### Unit size problem and evidence
+
+`limit:analysis.unitBytes` refused any unit over half the request cap, because
+JSON escaping can at most double a unit's bytes. Real text grows far less, so
+the cap refused units whose request fits.
+
+On 2026-12-31 a live review of one public consumer PR at `8587bb51` ended
+`incomplete-evidence`, because one direct group of 13 changes was refused with
+`budget`. The evidence was collected again and measured offline:
+
+| Group of 13 changes              | Bytes   | Cap     |
+| -------------------------------- | ------- | ------- |
+| Projection, before JSON escaping | 163,369 | 120,585 |
+| Serialized request               | 190,096 | 245,755 |
+
+Upstream excerpts were 31,366 of those bytes. With every excerpt cut to one
+byte, the unit was still over its cap.
+
+### Unit size decisions
+
+1. **The request cap alone decides.** Preparation no longer refuses a unit for
+   its own bytes. `limit:analysis.requestBytes` is measured on the final
+   serialized body, at preparation and again before the request is sent.
+2. **A unit that is too large is still refused before any call.** A unit whose
+   own request is over the request cap is `unavailable` with `budget`. A batch
+   over it is split first. Nothing is shortened or left out to make it fit.
+3. **No limit value changes.** `limit:analysis.unitBytes` stays in the register
+   because `limit:packet.textBytes` and `limit:packet.contextBytes` derive from
+   it. It is no longer a field of the limits a caller passes to preparation.
+4. **Requests are unchanged.** A batch that was prepared before has the same
+   request bytes. Its batch identity changes, because the identity hashes the
+   caller's limits. `IDENTITY_VERSION` stays as it is.
+
+**Remaining risk.** Larger units now reach the model. A reply that is cut off or
+times out for a lone unit leaves it `unavailable`, as before.
+
+### Unit size options compared
+
+| Option                               | Fits the group above | Cost or risk                                         |
+| ------------------------------------ | -------------------- | ---------------------------------------------------- |
+| **Let the request cap decide**       | Yes                  | Larger requests reach the model                      |
+| Raise `limit:analysis.unitBytes`     | Yes                  | Moves every limit derived from it; still an estimate |
+| Shorten excerpts until the unit fits | No                   | The rest of the unit alone is over the cap           |
+| Split a direct group                 | Yes                  | Breaks the rule that a proven group is one decision  |
+
+### Unit size checks
+
+- A lone unit over `limit:analysis.unitBytes` whose request fits is prepared
+  with all its members and findings. It is accepted at exactly its own request
+  size and refused with `budget` one byte below. Fails on the prior code.
+- A batch over the request cap that holds such a unit is split without a
+  truncation split, and every unit is assessed. Fails on the prior code.
+- A unit whose own request is over the cap is never sent, and the units that
+  shared its batch are assessed.
+- The pinned request sizes and hashes, and every register value, are unchanged.
+
+**Live check.** Before a consumer relies on this, one review of the PR above
+must assess every unit.
+
 ## Outcomes, Budgets, and Diagnostics
 
 The single-batch result distinguishes validated success, length truncation,
@@ -1348,8 +1413,8 @@ are proposed. M2/W2 still choose their cumulative budgets and publication reserv
 | Members/sources/findings retained locally          | T4's `limit:packet.changes`/`limit:packet.sources`/`limit:packet.findings` | Preserve the accepted inventory and required findings; no new larger input allowance.                     |
 | Upstream excerpt UTF-8 bytes                       | `limit:analysis.sourceBytes` per source                                    | No larger than T4 text; retain truncation metadata.                                                       |
 | Repository source excerpt                          | C2's existing `limit:context.maxSourceExcerptCodeUnits`                    | Only already eligible C2 text; its `limit:context.maxSourceContextBytes` total context cap still applies. |
-| Serialized projected unit bytes                    | `limit:analysis.unitBytes`                                                 | Reject a unit whose required structure cannot fit; never remove members/findings.                         |
-| Final serialized HTTP request bytes                | `limit:analysis.requestBytes`                                              | Includes fixed prompts, model/options, JSON string escaping, and envelope.                                |
+| Serialized projected unit bytes                    | `limit:analysis.unitBytes`                                                 | Not enforced since the [Unit Size Amendment](#unit-size-amendment); other limits derive from it.          |
+| Final serialized HTTP request bytes                | `limit:analysis.requestBytes`                                              | Includes prompts, options, escaping, envelope. Refuses an oversized unit; never removes its records.      |
 | Completion tokens                                  | `limit:analysis.completionTokens`                                          | Reasoning tokens count against it; live replies used 4.1k-8.0k (2026-11-12).                              |
 | Per-request timeout                                | `limit:analysis.requestTimeoutMs` maximum                                  | Live replies took 58-101 s; clipped to the caller's remaining analysis time.                              |
 | Content allowance per completion token             | `limit:analysis.maxTokenEscapedBytes` bytes                                | Longest vocabulary token after JSON string escaping, over the tokenizers `mistral-large-latest` may name. |

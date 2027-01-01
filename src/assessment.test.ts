@@ -480,7 +480,8 @@ test('reports the first unit in inventory order, not the alphabetically first ca
 
 test('copies unequal M2 durations in wave order after reordered completion', async () => {
   const { analysisDocument, analysisScenario } = await import('../tests/parity/analysis.js');
-  const { scenario, input } = await analysisScenario({ inventory: { children: 12 } });
+  // Together the units are over the request cap, so they take two calls.
+  const { scenario, input } = await analysisScenario({ inventory: { children: 15 } });
   if (!scenario.packet.ok) throw new Error('fixture packet');
   type Batch = Parameters<typeof analyzeMistralBatch>[0];
   let time = 0.4;
