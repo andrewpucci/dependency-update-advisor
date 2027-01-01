@@ -808,5 +808,23 @@
     "line": "approved the 160 default, with the costs in K4, on 2026-12-25 in review of",
     "values": [160],
     "reason": "amendment record: the Change Default Amendment (#583) records the change it approved: the values before and after it, the values it compares or derives at 128, 160 and 256, and the measured counts and timings it rests on"
+  },
+  {
+    "file": "docs/specs/SPEC-upstream-evidence.md",
+    "line": "npm metadata and each repository's public tags: 100 have a tag ending in their",
+    "values": [100],
+    "reason": "measurement: a count of package versions in two lockfiles, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-upstream-evidence.md",
+    "line": "One of the 28, `eslint-visitor-keys` `5.0.1`, isn't among the 100, because its",
+    "values": [100],
+    "reason": "measurement: a count of package versions in two lockfiles, not a register value"
+  },
+  {
+    "file": "docs/specs/SPEC-upstream-evidence.md",
+    "line": "package versions are listed by a main package that has notes, and 92 of them",
+    "values": [92],
+    "reason": "measurement: a count of package versions in two lockfiles, not a register value"
   }
 ]
