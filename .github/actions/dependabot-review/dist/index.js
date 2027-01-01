@@ -22066,9 +22066,16 @@ async function unmoved(repository, tag, sha, reader, fresh) {
 	const again = await resolveUpstreamRef(repository, "tags/" + tag, reader, fresh);
 	return again.status === "available" && again.sha === sha;
 }
-async function targetAtTag(target, repo, tag, reader) {
+async function targetAtTag(target, repo, tag, reader, orRoot = false) {
 	const resolved = await tagCommit(repo.repository, tag, reader);
-	await packageCorrespondence(target, repo, resolved.sha, reader);
+	await packageCorrespondence(target, repo, resolved.sha, reader).catch(async (error) => {
+		const isEmpty = error instanceof AnsweredFailure && error.reason === "missing";
+		if (!orRoot || !isEmpty) throw error;
+		await packageCorrespondence(target, {
+			...repo,
+			directory: ""
+		}, resolved.sha, reader);
+	});
 	const still = (fresh) => unmoved(repo.repository, tag, resolved.sha, reader, fresh);
 	let document;
 	try {
@@ -22101,8 +22108,8 @@ function releaseAttempt(target, { repository }, tag, reasons) {
 	};
 }
 /** The notes at a tag proven to be the target's, as a source, with the record of reading them. */
-async function releaseAtTag(target, repo, tag, reader) {
-	const { document, resolved } = await targetAtTag(target, repo, tag, reader);
+async function releaseAtTag(target, repo, tag, reader, orRoot = false) {
+	const { document, resolved } = await targetAtTag(target, repo, tag, reader, orRoot);
 	return {
 		source: {
 			...document,
@@ -22174,28 +22181,25 @@ async function collectTargetRelease(target, reader) {
 }
 /**
 * Where else an npm package's notes may be, once `release` found none (Release Name Tags Amendment,
-* Part A). The folder is only where to look: the manifest there must still name the package and
-* version. Null when nothing is left to try.
+* Part A). Null when nothing is left to try.
 */
 function otherTags(target, release, reader) {
 	const { repository: repo, tags: tried = [] } = release;
 	if (target.ecosystem !== "npm" || !repo || tried.length >= reader.limits.maxTagCandidates) return null;
 	const { name, version } = target;
 	const short = name.split("/").at(-1);
-	const own = [
-		`${name}@${version}`,
-		`${short}@${version}`,
-		`${short}-v${version}`,
-		`${short}_v${version}`
-	];
-	if (repo.directory) {
-		const fallback = "v" + version;
-		return {
-			repo,
-			tags: [...own.filter((tag) => !tried.some((read) => read.tag === tag)), fallback],
-			fallback
-		};
-	}
+	const named = [
+		`${name}@`,
+		`${short}@`,
+		`${short}-v`,
+		`${short}_v`
+	].map((style) => style + version).filter((tag) => !tried.some((read) => read.tag === tag));
+	if (repo.directory) return {
+		repo,
+		named,
+		fallback: "v" + version,
+		guessed: false
+	};
 	if (tried.some((read) => read.outcome === "no_notes")) return null;
 	const plain = tried.find((read) => read.outcome === "other_package");
 	return {
@@ -22203,20 +22207,25 @@ function otherTags(target, release, reader) {
 			...repo,
 			directory: "packages/" + short
 		},
-		tags: plain ? [...own, plain.tag] : own,
-		fallback: plain?.tag ?? own[0]
+		named,
+		fallback: plain?.tag ?? named[0],
+		guessed: true
 	};
 }
-/** The first of the tags that the reader's existence query found, or the fallback. */
-function chosenTag({ repo, tags, fallback }, reader) {
-	const exists = (tag) => reader.existence?.get(existenceKey(repo.repository, tag)) === "present";
-	return tags.find(exists) ?? fallback;
+/** The first named tag that the reader's existence query found, if any. */
+function foundTag({ repo, named }, reader) {
+	return named.find((tag) => reader.existence?.get(existenceKey(repo.repository, tag)) === "present");
+}
+/** The one tag to read. */
+function chosenTag(other, reader) {
+	return foundTag(other, reader) ?? other.fallback;
 }
 /** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
 async function collectOtherTagNotes(target, other, reader) {
 	const { repo } = other;
+	const found = foundTag(other, reader);
 	const tag = chosenTag(other, reader);
-	return await releaseAtTag(target, repo, tag, reader).then(({ source, attempt }) => ({
+	return await releaseAtTag(target, repo, tag, reader, found !== void 0 && other.guessed).then(({ source, attempt }) => ({
 		status: "available",
 		reasons: [],
 		sources: [source],
@@ -25851,7 +25860,7 @@ function otherTagStage(input, target, other, reader) {
 	};
 	return {
 		name: "release",
-		tags: other.tags.map((tag) => ({
+		tags: [...other.named, other.fallback].map((tag) => ({
 			repository: other.repo.repository,
 			tag
 		})),

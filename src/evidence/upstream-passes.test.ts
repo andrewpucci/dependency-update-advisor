@@ -613,6 +613,56 @@ describe('notes under another tag', () => {
       expect(release.provenance).toMatchObject({ title: tags[tagged] });
     });
 
+    test.each<TagStyle>(['name', 'short@', 'short-v', 'short_v'])(
+      'are found under %s, with the package at the root',
+      async (tagged) => {
+        const run = await reviewPasses([{ ...kit, tagged }], batched);
+        expect(run.upstream('@scope/kit')).toMatchObject({ reasons: [], disposition: 'reviewed' });
+        expect(releases(run).at(-1)).toMatchObject({ target: tags[tagged], outcome: 'available' });
+        // The tag is resolved once, so the root costs one request more than the folder alone.
+        expect(paths(run).filter((path) => path.startsWith('/contents/'))).toEqual([
+          '/contents/packages/kit/package.json',
+          '/contents/package.json',
+        ]);
+      },
+    );
+
+    test("aren't looked for at the root when npm names a folder", async () => {
+      const run = await reviewPasses(
+        [{ ...kit, kind: 'addition', directory: 'lib/kit', tagged: 'short-v' }],
+        batched,
+      );
+      expect(run.upstream('@scope/kit').disposition).toBe('none');
+      expect(releases(run).at(-1)).toMatchObject({ target: tags['short-v'], reasons: ['missing'] });
+      expect(paths(run)).not.toContain('/contents/package.json');
+    });
+
+    test("aren't looked for at the root when the guessed folder holds another package", async () => {
+      const answer = at(
+        /\/contents\/packages\/kit\//u,
+        manifest({ name: 'kit', version: '2.0.0' }),
+      );
+      const run = await reviewPasses([{ ...kit, kind: 'addition', tagged: 'short-v' }], {
+        ...batched,
+        answer,
+      });
+      expect(run.upstream('@scope/kit').disposition).toBe('none');
+      expect(releases(run).at(-1)).toMatchObject({
+        target: tags['short-v'],
+        reasons: ['conflict'],
+      });
+      expect(paths(run)).not.toContain('/contents/package.json');
+    });
+
+    test('are never looked for when a root package has its own tag without notes', async () => {
+      // The second tag has notes, so looking for it would find them.
+      const both: PassMember = { ...kit, kind: 'addition', alsoTagged: 'short-v' };
+      const answer = at(/\/releases\/tags\/v2/u, () => Response.json({}, { status: 404 }));
+      const run = await reviewPasses([both], { ...batched, answer });
+      expect(run.upstream('@scope/kit').disposition).toBe('none');
+      expect(releases(run).map((a) => a.target)).toEqual([tags.v, '2.0.0']);
+    });
+
     // Another package's release can have the plain version tag, so it comes last.
     test.each<[TagStyle, TagStyle, Partial<PassMember>]>([
       ['name', 'short@', { folder: 'packages/kit' }],

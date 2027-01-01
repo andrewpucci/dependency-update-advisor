@@ -720,7 +720,10 @@ function otherTagStage(
   };
   return {
     name: 'release',
-    tags: other.tags.map((tag) => ({ repository: other.repo.repository, tag })),
+    tags: [...other.named, other.fallback].map((tag) => ({
+      repository: other.repo.repository,
+      tag,
+    })),
     run: async (part) => {
       const [change] = part.changes;
       const research = await collectOtherTagNotes(target, other, reader);
