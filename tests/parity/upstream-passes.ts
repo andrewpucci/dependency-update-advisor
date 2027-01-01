@@ -31,8 +31,12 @@ export type PassMember = {
   /** Where the npm manifest really is; the root one is then another package's. */
   folder?: string;
   /** What its versions are tagged: `v<version>` unless given; `not` leaves them without tags. */
-  tagged?: 'v' | 'name' | 'not';
+  tagged?: TagStyle;
+  /** A second tag on the same commits, with the same notes. */
+  alsoTagged?: TagStyle;
 };
+/** A tag's style, named for how `<short>`, the package's name without its scope, appears in it. */
+export type TagStyle = 'v' | 'name' | 'short@' | 'short-v' | 'short_v' | 'not';
 export type PassOptions = {
   limits?: Partial<UpstreamLimits>;
   /** The share optional lookups are held to; a review's own unless this or a request limit is given. */
@@ -44,6 +48,8 @@ export type PassOptions = {
   now?: () => number;
   /** Whether the reader can ask about many tags in one request, as in a review with a token. */
   batched?: boolean;
+  /** The tags that request leaves unanswered; one that answers none of its tags fails whole. */
+  unanswered?: (tag: string) => boolean;
   /** Answers a request in place of the registry or GitHub. */
   answer?: (url: URL) => Response | Promise<Response> | undefined;
 };
@@ -52,8 +58,23 @@ export const passSha = (name: string, version: string) =>
 const integrity = 'sha512-' + Buffer.alloc(64, 7).toString('base64');
 const missing = () => Response.json({}, { status: 404 });
 const home = (member: PassMember) => member.repository ?? member.name;
-const tagOf = ({ name, tagged }: PassMember, version: string) =>
-  ({ v: 'v' + version, name: `${name}@${version}`, not: 'untagged' })[tagged ?? 'v'];
+function styledTag({ name }: PassMember, style: TagStyle, version: string) {
+  const short = name.split('/').at(-1)!;
+  return {
+    v: 'v' + version,
+    name: `${name}@${version}`,
+    'short@': `${short}@${version}`,
+    'short-v': `${short}-v${version}`,
+    short_v: `${short}_v${version}`,
+    not: 'untagged',
+  }[style];
+}
+const tagOf = (member: PassMember, version: string) =>
+  styledTag(member, member.tagged ?? 'v', version);
+const tagsOf = (member: PassMember, version: string) => [
+  tagOf(member, version),
+  ...(member.alsoTagged ? [styledTag(member, member.alsoTagged, version)] : []),
+];
 
 function file(text: string) {
   const bytes = Buffer.from(text);
@@ -100,23 +121,24 @@ function github(member: PassMember, url: URL): Response {
   const between = Array.from({ length: member.between ?? 0 }, (_, i) => `1.${i + 1}.0`);
   const versions = ['1.0.0', ...between, '2.0.0'];
   const versionAt = (sha: string | null) => versions.find((v) => passSha(place, v) === sha);
-  const release = (version: string, body: string) => ({
+  const release = (version: string, body: string, tag = tagOf(member, version)) => ({
     id: versions.indexOf(version) + 1,
-    tag_name: tagOf(member, version),
+    tag_name: tag,
     draft: false,
     published_at: '2026-10-01T00:00:00Z',
-    name: tagOf(member, version),
+    name: tag,
     body,
-    html_url: `https://github.com/${repository}/releases/tag/${encodeURIComponent(tagOf(member, version))}`,
+    html_url: `https://github.com/${repository}/releases/tag/${encodeURIComponent(tag)}`,
   });
   if (!path) return Response.json({ private: false, full_name: repository });
   if (path.startsWith('/commits/')) return Response.json({ sha: path.split('/')[2] });
-  const tagged = versions.find((v) => path === '/git/ref/tags/' + tagOf(member, v));
+  const ref = path.startsWith('/git/ref/tags/') ? path.slice('/git/ref/tags/'.length) : null;
+  const tagged = versions.find((v) => ref !== null && tagsOf(member, v).includes(ref));
   if (tagged) {
     const sha = passSha(place, tagged);
     const annotated = member.pin === 'annotated';
     const object = annotated ? { type: 'tag', sha: passSha('tag', sha) } : { type: 'commit', sha };
-    return Response.json({ ref: 'refs/tags/' + tagOf(member, tagged), object });
+    return Response.json({ ref: 'refs/tags/' + ref, object });
   }
   if (path.startsWith('/git/tags/')) {
     const id = path.slice('/git/tags/'.length);
@@ -132,8 +154,8 @@ function github(member: PassMember, url: URL): Response {
       ...between.map((v) => release(v, 'Notes for ' + v)),
       ...(member.notes ? [release('2.0.0', member.notes)] : []),
     ]);
-  if (path === '/releases/tags/' + tagOf(member, '2.0.0') && member.notes)
-    return Response.json(release('2.0.0', member.notes));
+  const noted = tagsOf(member, '2.0.0').find((tag) => path === '/releases/tags/' + tag);
+  if (noted && member.notes) return Response.json(release('2.0.0', member.notes, noted));
   const version = versionAt(url.searchParams.get('ref'));
   if (path === '/contents/package.json' && member.folder && version)
     return file(JSON.stringify({ name: 'root', version: '0.0.0' }));
@@ -163,22 +185,31 @@ function github(member: PassMember, url: URL): Response {
 function about(members: readonly PassMember[], repository: string, path: string) {
   const inside = members.filter((m) => home(m) === repository);
   return (
-    inside.find((m) => path.includes(`/${m.folder}/`) || path.endsWith('/' + tagOf(m, '2.0.0'))) ??
-    inside[0]
+    inside.find(
+      (m) =>
+        path.includes(`/${m.folder}/`) ||
+        tagsOf(m, '2.0.0').some((tag) => path.endsWith('/' + tag)),
+    ) ?? inside[0]
   );
 }
 /** GraphQL's answer to one existence query, from what the ref endpoint says of each tag. */
-function existence(members: readonly PassMember[], body: string) {
+function existence(
+  members: readonly PassMember[],
+  body: string,
+  unanswered: (tag: string) => boolean = () => false,
+) {
   const { variables } = JSON.parse(body) as { variables: Record<string, string> };
   const data: Record<string, unknown> = {};
   for (let i = 0; variables[`q${i}`]; i++) {
     const name = variables[`n${i}`];
+    if (unanswered(variables[`q${i}`].replace('refs/tags/', ''))) continue;
     const path = '/git/ref/' + variables[`q${i}`].replace('refs/', '');
     const member = about(members, name, path);
     const url = new URL(`https://api.github.com/repos/fixture/${name}${path}`);
     const found = member && github(member, url).status === 200;
     data['c' + i] = { nameWithOwner: 'fixture/' + name, ref: found ? { target: {} } : null };
   }
+  if (!Object.keys(data).length) return Response.json({}, { status: 502 });
   return Response.json({ data: { ...data, rateLimit: { cost: 1 } } });
 }
 
@@ -311,7 +342,7 @@ export async function reviewPasses(members: readonly PassMember[], options: Pass
       const url = new URL(value);
       if (url.pathname === '/graphql') {
         queries.push(String(init.body));
-        return existence(members, String(init.body));
+        return existence(members, String(init.body), options.unanswered);
       }
       const given = options.answer?.(url);
       if (given) return given;

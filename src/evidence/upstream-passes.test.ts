@@ -9,6 +9,7 @@ import {
   reviewPasses,
   type PassMember,
   type PassOptions,
+  type TagStyle,
 } from '../../tests/parity/upstream-passes.js';
 
 /** A package whose deciding stages find nothing whole, so both of its optional ones are due. */
@@ -577,6 +578,145 @@ describe('notes under another tag', () => {
     expect(run.calls.filter((url) => url.endsWith('/graphql'))).toHaveLength(2);
     expect(run.calls.filter((url) => url.includes('/git/ref/tags/v2.0.0'))).toEqual([]);
     for (const { name } of members) expect(run.upstream(name).disposition).not.toBe('failed');
+  });
+
+  describe('in a style with the package name', () => {
+    const kit: PassMember = { ...noted('@scope/kit'), repository: 'mono' };
+    const named = { directory: 'lib/kit', folder: 'lib/kit' };
+    const batched = { limits: many, batched: true };
+    const releases = (run: Review) =>
+      run.attempts('@scope/kit').filter((a) => a.stage === 'release' && a.url);
+    /** The paths read in the shared repository, in order. */
+    const paths = (run: Review) =>
+      run.calls
+        .map((url) => decodeURIComponent(new URL(url).pathname))
+        .filter((path) => path.startsWith('/repos/fixture/mono/'))
+        .map((path) => path.replace('/repos/fixture/mono', ''));
+    const tags: Record<TagStyle, string> = {
+      name: '@scope/kit@2.0.0',
+      'short@': 'kit@2.0.0',
+      'short-v': 'kit-v2.0.0',
+      short_v: 'kit_v2.0.0',
+      v: 'v2.0.0',
+      not: '',
+    };
+
+    test.each<[TagStyle, string, Partial<PassMember>]>(
+      (['short@', 'short-v', 'short_v'] as const).flatMap((style) => [
+        [style, 'the folder npm names', named],
+        [style, 'a guessed folder', { folder: 'packages/kit' }],
+      ]),
+    )('are found under %s, in %s', async (tagged, _, place) => {
+      const run = await reviewPasses([{ ...kit, ...place, tagged }], batched);
+      expect(run.upstream('@scope/kit')).toMatchObject({ reasons: [], disposition: 'reviewed' });
+      const [release] = run.of('@scope/kit').sources.filter((s) => s.kind === 'release');
+      expect(release.provenance).toMatchObject({ title: tags[tagged] });
+    });
+
+    // Another package's release can have the plain version tag, so it comes last.
+    test.each<[TagStyle, TagStyle, Partial<PassMember>]>([
+      ['name', 'short@', { folder: 'packages/kit' }],
+      ['short@', 'short-v', named],
+      ['short-v', 'short_v', named],
+      ['short-v', 'v', named],
+      ['short_v', 'v', named],
+      ['short_v', 'v', { folder: 'packages/kit' }],
+    ])('are read under %s before %s', async (first, second, place) => {
+      const both = { ...kit, ...place, tagged: second, alsoTagged: first };
+      const run = await reviewPasses([both], batched);
+      expect(run.upstream('@scope/kit').disposition).toBe('reviewed');
+      expect(releases(run).at(-1)).toMatchObject({ target: tags[first], outcome: 'available' });
+    });
+
+    test('are read under a later name when the query leaves an earlier one unanswered', async () => {
+      const both: PassMember = { ...kit, ...named, tagged: 'short-v', alsoTagged: 'short_v' };
+      const unanswered = (tag: string) => tag === tags['short-v'];
+      const run = await reviewPasses([both], { ...batched, unanswered });
+      expect(run.upstream('@scope/kit').disposition).toBe('reviewed');
+      expect(releases(run).map((a) => a.target)).toEqual([tags.name, tags.short_v]);
+    });
+
+    test("aren't looked for under a second name when the first holds another package", async () => {
+      const other = 'c'.repeat(40);
+      const both: PassMember = { ...kit, ...named, tagged: 'v', alsoTagged: 'short-v' };
+      // The plain version tag is good, so reading it after the refusal would find notes.
+      const answer = (url: URL) => {
+        if (decodeURIComponent(url.pathname).endsWith('/git/ref/tags/' + tags['short-v']))
+          return Response.json({
+            ref: 'refs/tags/' + tags['short-v'],
+            object: { type: 'commit', sha: other },
+          });
+        return url.searchParams.get('ref') === other
+          ? manifest({ name: 'kit', version: '2.0.0' })()
+          : undefined;
+      };
+      const run = await reviewPasses([both], { ...batched, answer });
+      const before = await reviewPasses([both], {
+        ...batched,
+        limits: { ...many, maxTagCandidates: 1 },
+      });
+      expect(releases(before)).toHaveLength(1);
+      expect(run.upstream('@scope/kit').disposition).toBe('none');
+      expect(before.upstream('@scope/kit').disposition).toBe('none');
+      expect(releases(run).map((a) => [a.target, a.outcome, a.reasons])).toEqual([
+        [tags.name, 'unavailable', ['missing']],
+        [tags['short-v'], 'unavailable', ['conflict']],
+      ]);
+      expect(paths(run)).not.toContain('/git/ref/tags/' + tags.v);
+    });
+
+    test('are still read in a guessed folder under a usual tag of another package', async () => {
+      const run = await reviewPasses([{ ...kit, folder: 'packages/kit' }], batched);
+      expect(run.upstream('@scope/kit').disposition).toBe('reviewed');
+      expect(releases(run).map((a) => a.target)).toEqual([tags.v, '2.0.0', tags.v]);
+    });
+
+    test('cost no more requests when the query fails', async () => {
+      const addition: PassMember = { ...kit, kind: 'addition', tagged: 'name' };
+      const run = await reviewPasses([addition], { ...batched, unanswered: () => true });
+      // What one extra tag cost before there were more names to ask about.
+      expect(paths(run)).toEqual([
+        '/git/ref/tags/v2.0.0',
+        '/git/ref/tags/2.0.0',
+        '/git/ref/tags/@scope/kit@2.0.0',
+        '/contents/packages/kit/package.json',
+      ]);
+      expect(run.upstream('@scope/kit').disposition).toBe('none');
+    });
+
+    test("that a stop prevents are recorded under today's one tag", async () => {
+      const members: PassMember[] = [
+        elsewhere['under a plain tag, with its folder listed'],
+        { ...kit, repository: 'kits', folder: 'packages/kit', tagged: 'short-v' },
+      ];
+      const normal = await reviewPasses(members, batched);
+      const maxRequests = normal.calls.findIndex(isExtra);
+      const run = await reviewPasses(members, { ...batched, limits: { maxRequests } });
+      expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+      expect(releases(run).at(-1)).toMatchObject({ target: tags.name, outcome: 'skipped' });
+    });
+
+    test("that don't fit the packet are recorded under the tag that was read", async () => {
+      const addition: PassMember = {
+        ...kit,
+        ...named,
+        kind: 'addition',
+        tagged: 'short-v',
+        notes: 'y'.repeat(2000),
+      };
+      const without = await reviewPasses([addition], {
+        ...batched,
+        limits: { ...many, maxTagCandidates: 1 },
+      });
+      const packetBytes = packetPart(without) + 20;
+      const run = await reviewPasses([addition], { ...batched, packetBytes });
+      expect(run.result.sources).toEqual(without.result.sources);
+      expect(releases(run).at(-1)).toMatchObject({
+        target: tags['short-v'],
+        outcome: 'unavailable',
+        reasons: ['budget'],
+      });
+    });
   });
 
   // PR #682 looked for these tags in the required pass, and its large groups lost required lookups.

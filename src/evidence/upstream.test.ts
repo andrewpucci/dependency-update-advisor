@@ -1440,8 +1440,15 @@ describe('the batched tag existence pre-pass', () => {
     await run(r);
     expect(r.sent.map(asked)).toEqual([
       ['fixture-anchor@1.0.0', 'fixture-anchor@1.1.0', 'synthetic-child-0@1.0.0'],
-      // Then the other tags, once every required lookup has ended.
-      ['v1.0.0', 'v1.1.0'],
+      // Then every other tag name, once every required lookup has ended.
+      [
+        'fixture-anchor-v1.1.0',
+        'fixture-anchor_v1.1.0',
+        'synthetic-child-0-v1.0.0',
+        'synthetic-child-0_v1.0.0',
+        'v1.0.0',
+        'v1.1.0',
+      ],
     ]);
   });
 

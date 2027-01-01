@@ -22173,30 +22173,49 @@ async function collectTargetRelease(target, reader) {
 	return result;
 }
 /**
-* Where else an npm package's notes may be, once `release` found none (Other Tag Notes Amendment,
-* rule 2). The folder is only where to look: the manifest there must still name the package and
+* Where else an npm package's notes may be, once `release` found none (Release Name Tags Amendment,
+* Part A). The folder is only where to look: the manifest there must still name the package and
 * version. Null when nothing is left to try.
 */
-function otherTag(target, release, reader) {
-	const { repository: repo, tags = [] } = release;
-	if (target.ecosystem !== "npm" || !repo || tags.length >= reader.limits.maxTagCandidates) return null;
-	if (repo.directory) return {
-		repo,
-		tag: "v" + target.version
-	};
-	if (tags.some((read) => read.outcome === "no_notes")) return null;
-	const directory = "packages/" + target.name.split("/").at(-1);
-	const plain = tags.find((read) => read.outcome === "other_package");
+function otherTags(target, release, reader) {
+	const { repository: repo, tags: tried = [] } = release;
+	if (target.ecosystem !== "npm" || !repo || tried.length >= reader.limits.maxTagCandidates) return null;
+	const { name, version } = target;
+	const short = name.split("/").at(-1);
+	const own = [
+		`${name}@${version}`,
+		`${short}@${version}`,
+		`${short}-v${version}`,
+		`${short}_v${version}`
+	];
+	if (repo.directory) {
+		const fallback = "v" + version;
+		return {
+			repo,
+			tags: [...own.filter((tag) => !tried.some((read) => read.tag === tag)), fallback],
+			fallback
+		};
+	}
+	if (tried.some((read) => read.outcome === "no_notes")) return null;
+	const plain = tried.find((read) => read.outcome === "other_package");
 	return {
 		repo: {
 			...repo,
-			directory
+			directory: "packages/" + short
 		},
-		tag: plain?.tag ?? target.name + "@" + target.version
+		tags: plain ? [...own, plain.tag] : own,
+		fallback: plain?.tag ?? own[0]
 	};
 }
+/** The first of the tags that the reader's existence query found, or the fallback. */
+function chosenTag({ repo, tags, fallback }, reader) {
+	const exists = (tag) => reader.existence?.get(existenceKey(repo.repository, tag)) === "present";
+	return tags.find(exists) ?? fallback;
+}
 /** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
-async function collectOtherTagNotes(target, { repo, tag }, reader) {
+async function collectOtherTagNotes(target, other, reader) {
+	const { repo } = other;
+	const tag = chosenTag(other, reader);
 	return await releaseAtTag(target, repo, tag, reader).then(({ source, attempt }) => ({
 		status: "available",
 		reasons: [],
@@ -25822,8 +25841,9 @@ function contextStage(name, run) {
 * change the evidence; anything else leaves what the deciding stages found, with an attempt.
 */
 function otherTagStage(input, target, other, reader) {
-	const record = (part, reason, outcome) => {
-		const attempt = releaseAttempt(target, other.repo, other.tag, [reason]);
+	const record = (part, tag, reason, skipped = false) => {
+		const attempt = releaseAttempt(target, other.repo, tag, [reason]);
+		const outcome = skipped ? "skipped" : "unavailable";
 		researchAttempts(part, part.changes[0], [{
 			...attempt,
 			outcome
@@ -25831,10 +25851,10 @@ function otherTagStage(input, target, other, reader) {
 	};
 	return {
 		name: "release",
-		tag: {
+		tags: other.tags.map((tag) => ({
 			repository: other.repo.repository,
-			tag: other.tag
-		},
+			tag
+		})),
 		run: async (part) => {
 			const [change] = part.changes;
 			const research = await collectOtherTagNotes(target, other, reader);
@@ -25842,10 +25862,10 @@ function otherTagStage(input, target, other, reader) {
 			attachUpstreamResearch(input, part, change, research);
 			change.evidence.upstream.disposition = upstreamComplete(change) ? "reviewed" : "clipped";
 		},
-		skip: (part, reason) => record(part, reason, "skipped"),
+		skip: (part, reason) => record(part, other.fallback, reason, true),
 		drop: (before, reason) => {
 			restore(before);
-			record(before.part, reason, "unavailable");
+			record(before.part, chosenTag(other, reader), reason);
 		}
 	};
 }
@@ -25928,7 +25948,7 @@ async function packageResearch(input, output, change, lookups, reader, save) {
 		metadata: lookup.data
 	};
 	const { disposition } = change.evidence.upstream;
-	const other = disposition === "none" || disposition === "unlinked" ? otherTag(target, research, reader) : null;
+	const other = disposition === "none" || disposition === "unlinked" ? otherTags(target, research, reader) : null;
 	const first = other ? [otherTagStage(input, target, other, reader)] : [];
 	const changelog = contextStage("changelog", async (part, current) => {
 		attachUpstreamResearch(input, part, current, await collectChangelog(target, reader));
@@ -26349,8 +26369,8 @@ function recordIfFits(input, research, before, record) {
 * whose notes are kept whole needs no other context; a result that doesn't fit is dropped alone.
 */
 async function otherTagPass(input, research, due, reader) {
-	const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tag);
-	await settleTagExistence(reader, waiting.map(([index]) => due[index][0].tag)).catch(() => {});
+	const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tags);
+	await settleTagExistence(reader, waiting.flatMap(([index]) => due[index][0].tags)).catch(() => {});
 	for (const [index, part] of waiting) {
 		if (reader.stopped?.()) return;
 		const stage = due[index].shift();

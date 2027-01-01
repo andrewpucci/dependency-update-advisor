@@ -36,13 +36,14 @@ import {
   collectTargetRelease,
   namesNoRepository,
   collectPackageComparison,
-  otherTag,
+  chosenTag,
+  otherTags,
   packageTagCandidates,
   releaseAttempt,
   settleTagExistence,
   type UpstreamResearch,
   type UpstreamDocument,
-  type OtherTag,
+  type OtherTags,
   type PackageResearchTarget,
 } from './upstream-github.js';
 import {
@@ -683,8 +684,11 @@ type OptionalStage = Readonly<{
   skip: (part: Part, reason: EvidenceReason) => void;
   /** Puts back what was there before it, and records why its result was dropped. */
   drop: (before: Checkpoint, reason: EvidenceReason) => void;
-  /** Set on the stage that reads the notes at one more tag, which runs before package context. */
-  tag?: TagCandidate;
+  /**
+   * Set on the stage that reads the notes at one more tag, which runs before package context: the
+   * tags to ask about first.
+   */
+  tags?: readonly TagCandidate[];
 }>;
 /** A package's optional stage, which adds partial context. */
 function contextStage(
@@ -706,16 +710,17 @@ function contextStage(
 function otherTagStage(
   input: UpstreamInput,
   target: PackageResearchTarget,
-  other: OtherTag,
+  other: OtherTags,
   reader: UpstreamReader,
 ): OptionalStage {
-  const record = (part: Part, reason: EvidenceReason, outcome: 'skipped' | 'unavailable') => {
-    const attempt = releaseAttempt(target, other.repo, other.tag, [reason]);
+  const record = (part: Part, tag: string, reason: EvidenceReason, skipped = false) => {
+    const attempt = releaseAttempt(target, other.repo, tag, [reason]);
+    const outcome = skipped ? 'skipped' : 'unavailable';
     researchAttempts(part, part.changes[0], [{ ...attempt, outcome }]);
   };
   return {
     name: 'release',
-    tag: { repository: other.repo.repository, tag: other.tag },
+    tags: other.tags.map((tag) => ({ repository: other.repo.repository, tag })),
     run: async (part) => {
       const [change] = part.changes;
       const research = await collectOtherTagNotes(target, other, reader);
@@ -723,10 +728,10 @@ function otherTagStage(
       attachUpstreamResearch(input, part, change, research);
       change.evidence.upstream.disposition = upstreamComplete(change) ? 'reviewed' : 'clipped';
     },
-    skip: (part, reason) => record(part, reason, 'skipped'),
+    skip: (part, reason) => record(part, other.fallback, reason, true),
     drop: (before, reason) => {
       restore(before);
-      record(before.part, reason, 'unavailable');
+      record(before.part, chosenTag(other, reader), reason);
     },
   };
 }
@@ -833,7 +838,7 @@ async function packageResearch(
   const { disposition } = change.evidence.upstream;
   const other =
     disposition === 'none' || disposition === 'unlinked'
-      ? otherTag(target, research, reader)
+      ? otherTags(target, research, reader)
       : null;
   const first = other ? [otherTagStage(input, target, other, reader)] : [];
   const changelog = contextStage('changelog', async (part, current) => {
@@ -1377,10 +1382,10 @@ async function otherTagPass(
   due: readonly OptionalStage[][],
   reader: UpstreamReader,
 ) {
-  const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tag);
+  const waiting = [...research.parts.entries()].filter(([index]) => due[index][0]?.tags);
   await settleTagExistence(
     reader,
-    waiting.map(([index]) => due[index][0].tag!),
+    waiting.flatMap(([index]) => due[index][0].tags!),
   ).catch(() => {
     // Unanswered tags are probed over REST.
   });
