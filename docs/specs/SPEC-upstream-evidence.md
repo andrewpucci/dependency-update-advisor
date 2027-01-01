@@ -2486,4 +2486,290 @@ already follow them.
 - [SPEC-limit-register](SPEC-limit-register.md): the packet floor carries the
   longer disposition.
 
+## Release Name Tags Amendment
+
+**Status: approved for planning, 2026-12-31.** Effort tier: L. The maintainer
+approved both parts: [A, more tag names](#release-names-part-a-more-tag-names),
+and [B, notes shared with platform
+packages](#release-names-part-b-notes-shared-with-platform-packages). Part B
+makes an exception to approved text in
+[SPEC-evidence-coverage](SPEC-evidence-coverage.md#boundaries); see [decision
+1](#release-names-decisions-for-approval). Plan and execution approval remain
+separate gates.
+
+### Release names: problem
+
+A live review in another repository said it matched no release notes for
+`oxlint` and 19 of its platform packages. The notes exist, under
+`oxlint_v1.100.0`. This review tries only `oxlint@1.100.0` and `v1.100.0`. The
+[Other Tag Notes Amendment](#other-tag-notes-amendment) lists other tag styles
+as still missed.
+
+Measured on 2026-12-31 over the 819 package versions in two npm lockfiles, using
+npm metadata and each repository's public tags: 100 have a tag ending in their
+version, but none under a name this review tries. Some of those tags belong to
+another package in the repository. This table leaves those out. Each package
+version is counted once. `<short>` is the name without its scope.
+
+| Tag style            | Example               | Package versions | Manifest matches | And has notes |
+| -------------------- | --------------------- | ---------------- | ---------------- | ------------- |
+| `<short>-v<version>` | `eslint-scope-v9.1.3` | 28               | 28               | 28            |
+| `<short>_v<version>` | `oxlint_v1.99.0`      | 3                | 3                | 3             |
+| `<short>@<version>`  | `pluginutils@1.0.1`   | 3                | 3                | 3             |
+| `<short>/<version>`  | `gen-mapping/0.3.13`  | 4                | 4                | 0             |
+| `<version>`          | `2.5.0`               | 3                | 0                | 0             |
+
+The last row is packages for which npm names a folder. Without one, the required
+lookups already try `<version>`.
+
+One of the 28, `eslint-visitor-keys` `5.0.1`, isn't among the 100, because its
+repository also has a `v5.0.1` tag. Five of the 34 in the first three rows have
+their manifest at the repository root, where the Other Tag Notes Amendment never
+looks.
+
+Tag names alone don't fix platform packages. npm says
+`@oxlint/binding-darwin-arm64` is in `npm/oxlint`, but the manifest there names
+`oxlint`, so the proof rightly refuses it. In the same lockfiles, 113 platform
+package versions are listed by a main package that has notes, and 92 of them
+name the main package's folder as their own.
+
+### Release names: Part A, more tag names
+
+This replaces the tags and folders in rule 2 of the Other Tag Notes Amendment.
+Its rules on when the lookup runs, its order, its result, and its wording stay.
+So does the last row of its table: a package with no npm folder whose usual tag
+is proven, but has no notes, gets no lookup.
+
+1. **Names.** The lookup considers these tags, in this order:
+
+   1. `<name>@<version>`
+   2. `<short>@<version>`
+   3. `<short>-v<version>`
+   4. `<short>_v<version>`
+   5. When npm names a folder, `v<version>`. Otherwise, the usual tag that
+      exists and whose root manifest is another package, if there is one.
+
+   A tag the required lookups tried is left out, except the usual tag in item 5,
+   which is read again in another folder. Names that carry the package come
+   first because `v<version>` can be another package's release.
+
+2. **One tag is read.** One [existence query](#batched-tag-existence-amendment)
+   pass asks about every name of every package about to have this lookup. The
+   first name the query says exists is the only one read. If its proof or notes
+   fail, no later name is tried.
+3. **When the query can't answer.** A name without an answer is passed over. If
+   no name is known to exist, the one tag the Other Tag Notes Amendment would
+   try is handled as today: read over REST if it has no answer, and recorded as
+   `missing` if it doesn't exist. A stop records that same tag as skipped.
+4. **Folder.** When npm names a folder, only that folder is read. Otherwise
+   `packages/<short>` is read. If that has no manifest, the root is read too,
+   but only when the query said the tag exists and it isn't the usual tag in
+   item 5, whose root manifest was already refused. The root read adds at most
+   one request to a lookup, and none after a failed query.
+5. **Proof.** Unchanged: the manifest at the tag's commit must have the exact
+   name and version, and the tag is checked again after the notes are read.
+6. **Attempts.** Unchanged: a package records at most one more `release`
+   attempt.
+
+### Release names: Part B, notes shared with platform packages
+
+1. **Owner.** An npm change in the same review is a package's owner when all of
+   these hold for their proposed versions:
+
+   - Both have the same version.
+   - The owner's npm metadata for that version lists the package in
+     `optionalDependencies` at exactly that version, not a range.
+   - Both packages' npm metadata name the same GitHub repository. Their folders
+     may differ.
+   - No change in the review meets the three conditions above for the owner. So
+     two packages that list each other have no owner.
+
+   Both documents are already read, so this costs no request.
+
+2. **What is shared.** Only release notes that the owner's own lookups proved,
+   never a comparison, a version in between, or a changelog.
+3. **When.** Only for a package whose disposition is `none` or `unlinked` once
+   the required lookups end. The other-tag pass then runs in this order:
+
+   1. Packages without an owner have their lookup under Part A.
+   2. Each package with an owner takes its notes. With several owners, the first
+      in research order that has notes is used. This needs no request, so after
+      a stop in either pass it still happens for packages that were already
+      decided.
+   3. A package that got no notes has its own lookup under Part A. Its tags are
+      asked about only now.
+
+   A share that finds nothing records no attempt.
+
+4. **One source.** The owner's release source gains the package in `memberIds`
+   and `subjects`, so the notes are kept once. A source holds the owner and as
+   many others as `limit:packet.listEntries` leaves. The inventory readers split
+   longer lists into several sources; this doesn't, because each copy would
+   repeat the notes. A package past the limit, or one that doesn't fit the
+   packet, keeps the evidence it had and goes to step 3 of rule 3.
+5. **Result.** The package is `reviewed` when the shared source is whole and
+   `clipped` when it is shortened, whatever the owner's disposition. An owner
+   can be `reviewed` for its comparison while its notes are shortened. Either
+   way, the package's in-range and changelog stages are recorded as not needed,
+   because the owner's read the same repository. The package records one
+   `release` attempt, at the owner's tag.
+6. **When evidence is reverted.** A package whose research is reverted, for any
+   reason, leaves the source's `memberIds` and `subjects`. The source stays
+   while any package is left, including when the owner is the one reverted.
+7. **Wording.** Every npm release source, shared or not, starts its title and
+   its text with the name and version of the package the tag was proven for,
+   before the text is shortened. Sharing then changes only `memberIds` and
+   `subjects`, so it can't shorten notes that were whole. The model's input and
+   the comment's full links take the title from the source, so they name the
+   owner even when it is in another batch or was reverted. Where the comment
+   uses a short label instead, such as "proposed release", a release source
+   whose title starts with another package's name and version is linked by its
+   title. The packet needs no new field.
+8. **Nothing else is shared.** Vulnerability, malware, install-script,
+   publisher, license, and publish-time checks stay each package's own.
+
+### Release names: what approving this accepts
+
+- **Part B trusts npm metadata for the link.** The commit at the owner's tag
+  proves the owner, not the platform package. The manifest at `oxlint_v1.100.0`
+  lists no optional dependencies; the release process adds them when it
+  publishes. So the link rests on what the publishers say on npm: the owner
+  lists the package, and the package names the owner's repository.
+- **Notes that may not mention the package.** A change to one platform build may
+  be missing from the owner's notes, and the review still counts it as
+  `reviewed`.
+- **Less later context in some reviews**, as in the Other Tag Notes Amendment: a
+  root manifest read can take a request an in-range release would have used.
+- **Notes lost in a narrow case.** A package that gets its notes from
+  `v<version>` today loses them if a tag with its name also exists, but has no
+  notes or fails its proof.
+- **Slightly less room for notes.** Each npm release source spends a few more
+  bytes on its package's name, so notes at the edge of the cap can become
+  `clipped`.
+- **More names in each query.** A package asks about up to five names, not one.
+  Past `limit:upstream.tagExistence.maxCandidatesPerQuery`, that is another
+  query, which counts as one request.
+- **Still missed:** `<short>/<version>` tags, which had no notes; a package
+  whose manifest at the tag has another name or version, as for `typescript`
+  `7.1.2`, and so its platform packages; a related package its sibling doesn't
+  list, such as `@oxlint/plugins`; an owner outside the review; and uv packages.
+- **In-range releases and changelogs still use the usual tags.** Notes at the
+  target satisfy the review, so this matters only when they are missing or
+  clipped.
+
+### Release names: success criteria
+
+Part A:
+
+- Each style in the first three rows of the table ends as `reviewed`, with its
+  manifest in the named folder, in `packages/<short>`, and at the root. Each
+  fails on the current code.
+- With both `<short>-v<version>` and `v<version>` present, the first is read.
+  Trying `v<version>` first fails it.
+- A `core-v1.2.3` tag whose manifest is another package's `core` leaves the
+  disposition as it was. Skipping the manifest check fails it.
+- When the first existing tag fails its proof, no other tag is read and one
+  attempt is recorded. Trying each name in turn fails it.
+- A failed query sends no more REST requests than the current code does. Reading
+  the root after one fails it.
+- When the query answers only for a later name, that name is read.
+- A usual tag whose root manifest is another package is still read in
+  `packages/<short>`. Leaving out every tag already tried fails it.
+- A root package whose usual tag is proven without notes still gets no lookup.
+- The 45-package criterion of the Other Tag Notes Amendment still holds.
+
+Part B:
+
+- An owner found only under `<short>_v<version>` and its 19 platform packages
+  all end as `reviewed` with one release source. The other-tag pass asks about
+  and reads no tag for the 19. Sharing before the owner's lookup fails it, and
+  so does copying the source.
+- Each of these leaves the package without the owner's notes: another version, a
+  version range in `optionalDependencies`, a listing under `dependencies`,
+  another repository, an owner with no notes, an owner with only a comparison,
+  and an owner that has an owner itself. Dropping any one check fails its case.
+- A malware finding on a platform package is reported as before, and a failed
+  malware lookup for it still blocks success.
+- The member past `limit:packet.listEntries`, and one that doesn't fit, keep
+  their evidence and get their own lookup. Dropping the owner's evidence leaves
+  the other packages' citations valid.
+- With a shortened release source and a complete comparison, the owner is
+  `reviewed` and its platform packages are `clipped`, and the packet is valid.
+  Copying the owner's disposition fails it.
+- When a platform package is reverted, to fit the packet or as malformed, and
+  the owner is kept, the package is in neither of the source's lists. A batch
+  without another member of the source has none of the notes. Leaving it in
+  `memberIds` fails it.
+- Notes that just fit whole for an owner stay whole when they are shared. Adding
+  the owner's name only when sharing fails it.
+- The comment and the model's input name the owner wherever they give shared
+  notes, including in follow-ups, in finding lines, and in a batch the owner
+  isn't in.
+- After a stop in either pass, a package already decided whose owner has notes
+  still gets them.
+- A package with shared notes, whole or shortened, has no in-range or changelog
+  lookup.
+
+Before the default changes, `npm run measure:demand` is run again and its
+upstream requests are compared with the current code's. They haven't been
+measured yet.
+
+### Release names: decisions for approval
+
+The maintainer approved both parts as recommended on 2026-12-31. The rules above
+already follow these decisions.
+
+1. **May a platform package use its owner's notes?** Recommended: yes, under
+   Part B only. This reverses approved text in
+   [SPEC-evidence-coverage](SPEC-evidence-coverage.md), which now says:
+
+   - Under Never: "share results between members without each member's own
+     proof".
+   - Under Ask first: "whether an unchecked sibling of a checked release subject
+     may count as checked".
+   - In section 2, item 4: each package "still proves its own package/repository
+     correspondence and target".
+   - As an open question, whether a platform sibling with the same repository,
+     version, and publisher can rely on the checked member. "Fail-secure says no
+     today."
+
+   Part B's proof is the owner's exact listing and the package's own repository
+   link, which is weaker than a manifest. It doesn't require the same publisher,
+   because that would rule out most of these packages. In the 113 measured, the
+   publisher's name always matched. But 102 were published through trusted
+   publishing, where the name is only `GitHub Actions` and every package had a
+   different configuration ID from its owner. An exact match would leave 11.
+
+   If the answer is no, Part A can go ahead alone: `oxlint` gets its notes, and
+   its platform packages stay a gap.
+
+2. **Are the three named styles enough?** Recommended: yes. All 34 tags measured
+   in them had notes, and none of the 7 in the other two styles did.
+3. **Is only the first existing tag read?** Recommended: yes. Reading more would
+   raise the requests and attempts each package can use, for a case the
+   measurement didn't find.
+
+### Release names: text this changes
+
+The approved text below is amended when this is implemented, not before.
+
+- This spec: rule 2, the "Still missed" line, and the guessed folder in the
+  [Other Tag Notes Amendment](#other-tag-notes-amendment); and "new tag naming
+  rules" in the deferred list of the [Answered Release Lookup
+  Amendment](#answered-release-lookup-amendment). For Part B, also its meanings
+  of `reviewed` and `clipped`, and the attribution row for target releases in
+  [Discovery, Ranges, and Fallbacks](#discovery-ranges-and-fallbacks).
+- For Part B, [SPEC-evidence-coverage](SPEC-evidence-coverage.md): the four
+  passages in decision 1, and what happens to a shared source when evidence is
+  reverted.
+- For Part B, [SPEC-review-packet](SPEC-review-packet.md): a release source with
+  several members. [SPEC-comment-experience](SPEC-comment-experience.md): the
+  wording in rule 7, including its rule that follow-ups use short labels and not
+  source titles.
+- The register text of `limit:research.maxAttempts`, which describes the one
+  extra tag, and for Part B that of `limit:packet.listEntries`, which says
+  longer member lists are split. Their values stay.
+- Tests in `src/evidence/upstream-passes.test.ts` that fix today's order of
+  tags. The plan lists them.
+
 [npm-repository]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#repository
