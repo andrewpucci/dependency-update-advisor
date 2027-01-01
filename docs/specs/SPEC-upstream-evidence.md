@@ -2220,9 +2220,11 @@ a large group from one repository it used requests that other packages needed.
    the in-range releases, and the changelog still use the usual tags. uv and
    Actions changes don't get it, and neither does a package that has used up
    `limits.coverage.tagCandidates`.
-2. **Where.** One tag is read: the first [tag with the package's
-   name](#release-names-part-a-more-tag-names) that exists. This table gives the
-   tag when none of those is known to exist, and the folder for every tag:
+2. **Where.** At most one tag is read. A package whose usual tag is proven,
+   without notes, gets no lookup. For any other, it is the first [tag with the
+   package's name](#release-names-part-a-more-tag-names) that exists. This table
+   gives the tag when none of those is known to exist, and the folder for every
+   tag:
 
    | npm names a folder | Usual tags                                | Tag tried                 | Folder                     |
    | ------------------ | ----------------------------------------- | ------------------------- | -------------------------- |
@@ -2231,8 +2233,8 @@ a large group from one repository it used requests that other packages needed.
    | No                 | None exists                               | `<name>@<version>`        | `packages/<unscoped name>` |
    | No                 | One is proven, without notes              | None; the package is root |                            |
 
-   When a tag with the package's name exists and `packages/<unscoped name>` has
-   no manifest there, the root is read too.
+   When npm names no folder, a tag with the package's name exists, and
+   `packages/<unscoped name>` has no manifest there, the root is read too.
 
 3. **Proof.** As for every tag: the manifest in that folder, at the tag's commit,
    must have the exact name and version, and the tag is checked again after the

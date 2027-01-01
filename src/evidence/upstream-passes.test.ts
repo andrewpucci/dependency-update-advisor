@@ -734,17 +734,43 @@ describe('notes under another tag', () => {
       expect(run.upstream('@scope/kit').disposition).toBe('none');
     });
 
-    test("that a stop prevents are recorded under today's one tag", async () => {
-      const members: PassMember[] = [
-        elsewhere['under a plain tag, with its folder listed'],
-        { ...kit, repository: 'kits', folder: 'packages/kit', tagged: 'short-v' },
-      ];
-      const normal = await reviewPasses(members, batched);
-      const maxRequests = normal.calls.findIndex(isExtra);
-      const run = await reviewPasses(members, { ...batched, limits: { maxRequests } });
-      expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
-      expect(releases(run).at(-1)).toMatchObject({ target: tags.name, outcome: 'skipped' });
+    test('cost no more requests when only the query before the required lookups answers', async () => {
+      // That query finds the sibling's own tag, which is also a name to try for the scoped package.
+      const sibling: PassMember = { ...noted('kit'), ...named, repository: 'mono', tagged: 'name' };
+      const scoped: PassMember = { ...kit, kind: 'addition', tagged: 'not' };
+      const late = new Set([tags.name, tags['short-v'], tags.short_v]);
+      const run = await reviewPasses([sibling, scoped], {
+        ...batched,
+        unanswered: (tag) => late.has(tag),
+      });
+      expect(run.upstream('kit').disposition).toBe('reviewed');
+      expect(releases(run).at(-1)).toMatchObject({ target: tags.name, reasons: ['missing'] });
+      expect(paths(run).filter((path) => path.includes('packages/kit'))).toEqual([]);
+      expect(paths(run)).not.toContain('/contents/package.json');
     });
+
+    test.each<[string, Partial<PassMember>, TagStyle]>([
+      ['with no usual tag', { folder: 'packages/kit', tagged: 'short-v' }, 'name'],
+      ['in a folder npm names', { ...named, tagged: 'short-v' }, 'v'],
+      [
+        'whose usual tag holds another package',
+        { folder: 'packages/kit', alsoTagged: 'short-v' },
+        'v',
+      ],
+    ])(
+      "that a stop prevents are recorded under today's one tag, for a package %s",
+      async (_, place, tag) => {
+        const members: PassMember[] = [
+          elsewhere['under a plain tag, with its folder listed'],
+          { ...kit, repository: 'kits', ...place },
+        ];
+        const normal = await reviewPasses(members, batched);
+        const maxRequests = normal.calls.findIndex(isExtra);
+        const run = await reviewPasses(members, { ...batched, limits: { maxRequests } });
+        expect(run.result).toMatchObject({ stopped: 'budget', everyChangeDecided: true });
+        expect(releases(run).at(-1)).toMatchObject({ target: tags[tag], outcome: 'skipped' });
+      },
+    );
 
     test("that don't fit the packet are recorded under the tag that was read", async () => {
       const addition: PassMember = {
@@ -770,9 +796,13 @@ describe('notes under another tag', () => {
   });
 
   // PR #682 looked for these tags in the required pass, and its large groups lost required lookups.
-  test.each([0, 15, 20, 30, 40])(
-    'cost a 45-package release and %i other packages nothing they need',
-    async (count) => {
+  test.each(
+    (['v', 'short-v'] as const).flatMap((tagged) =>
+      [0, 15, 20, 30, 40].map((count) => [tagged, count] as const),
+    ),
+  )(
+    'cost a 45-package release tagged %s and %i other packages nothing they need',
+    async (tagged, count) => {
       const family = Array.from({ length: 45 }, (_, i): PassMember => ({
         name: 'member-' + i,
         ecosystem: 'npm',
@@ -780,6 +810,7 @@ describe('notes under another tag', () => {
         directory: 'packages/member-' + i,
         folder: 'packages/member-' + i,
         notes: 'z'.repeat(20_000),
+        tagged,
       }));
       const others = Array.from({ length: count }, (_, i) => noted('other-' + i));
       const members = [...family, ...others];

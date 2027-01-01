@@ -584,6 +584,8 @@ export type OtherTags = Readonly<{
   repo: UpstreamRepository;
   /** Tags that carry the package's name, in order. */
   named: readonly string[];
+  /** Those the run has no answer for yet, so the next existence query asks about them. */
+  unasked: readonly string[];
   /** The tag to read when none of those is known to exist. */
   fallback: string;
   /** Whether the folder is a guess, so the manifest may be at the root instead. */
@@ -607,23 +609,29 @@ export function otherTags(
   const named = styles
     .map((style) => style + version)
     .filter((tag) => !tried.some((read) => read.tag === tag));
+  const unasked = named.filter((tag) => !reader.existence?.has(existenceKey(repo.repository, tag)));
   // A plain version tag can be another package's release, so it is only the fallback.
-  if (repo.directory) return { repo, named, fallback: 'v' + version, guessed: false };
+  if (repo.directory) return { repo, named, unasked, fallback: 'v' + version, guessed: false };
   // The root manifest already is this package, so its usual tag is the right one.
   if (tried.some((read) => read.outcome === 'no_notes')) return null;
   const plain = tried.find((read) => read.outcome === 'other_package');
   return {
     repo: { ...repo, directory: 'packages/' + short },
     named,
+    unasked,
     fallback: plain?.tag ?? named[0],
     guessed: true,
   };
 }
-/** The first named tag that the reader's existence query found, if any. */
-function foundTag({ repo, named }: OtherTags, reader: UpstreamReader): string | undefined {
-  return named.find(
-    (tag) => reader.existence?.get(existenceKey(repo.repository, tag)) === 'present',
-  );
+/**
+ * The first named tag that is known to exist, if any. None when the query about these tags failed,
+ * even if an earlier one found a tag here: the lookup may then cost no more than the fallback does.
+ */
+function foundTag({ repo, named, unasked }: OtherTags, reader: UpstreamReader): string | undefined {
+  const answer = (tag: string) =>
+    reader.existence?.get(existenceKey(repo.repository, tag)) ?? 'unknown';
+  if (unasked.every((tag) => answer(tag) === 'unknown')) return undefined;
+  return named.find((tag) => answer(tag) === 'present');
 }
 /** The one tag to read. */
 export function chosenTag(other: OtherTags, reader: UpstreamReader): string {

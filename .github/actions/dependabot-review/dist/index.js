@@ -22194,9 +22194,11 @@ function otherTags(target, release, reader) {
 		`${short}-v`,
 		`${short}_v`
 	].map((style) => style + version).filter((tag) => !tried.some((read) => read.tag === tag));
+	const unasked = named.filter((tag) => !reader.existence?.has(existenceKey(repo.repository, tag)));
 	if (repo.directory) return {
 		repo,
 		named,
+		unasked,
 		fallback: "v" + version,
 		guessed: false
 	};
@@ -22208,13 +22210,19 @@ function otherTags(target, release, reader) {
 			directory: "packages/" + short
 		},
 		named,
+		unasked,
 		fallback: plain?.tag ?? named[0],
 		guessed: true
 	};
 }
-/** The first named tag that the reader's existence query found, if any. */
-function foundTag({ repo, named }, reader) {
-	return named.find((tag) => reader.existence?.get(existenceKey(repo.repository, tag)) === "present");
+/**
+* The first named tag that is known to exist, if any. None when the query about these tags failed,
+* even if an earlier one found a tag here: the lookup may then cost no more than the fallback does.
+*/
+function foundTag({ repo, named, unasked }, reader) {
+	const answer = (tag) => reader.existence?.get(existenceKey(repo.repository, tag)) ?? "unknown";
+	if (unasked.every((tag) => answer(tag) === "unknown")) return void 0;
+	return named.find((tag) => answer(tag) === "present");
 }
 /** The one tag to read. */
 function chosenTag(other, reader) {
