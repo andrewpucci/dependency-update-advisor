@@ -2740,8 +2740,29 @@ Part B:
   lookup.
 
 Before the default changes, `npm run measure:demand` is run again and its
-upstream requests are compared with the current code's. They haven't been
-measured yet.
+upstream requests are compared with the current code's.
+
+Part A was measured this way on 2027-01-01, at `6c9d9b45` against `main` at
+`1ce7a6ef`, on two real updates: PR #554 here, and one in another repository.
+#554 stands in for #579, the later pull request for the same group. The command
+measures only a head with a CI run that Dependabot started, and #579's head is a
+maintainer's commit.
+
+| Count                 | #554, `main` | #554, Part A | Other, `main` | Other, Part A |
+| --------------------- | ------------ | ------------ | ------------- | ------------- |
+| Upstream requests     | 148          | 156          | 57            | 60            |
+| GraphQL requests, all | 3            | 5            | 2             | 2             |
+| `reviewed`            | 20           | 20           | 15            | 15            |
+| `clipped`             | 5            | 7            | 1             | 2             |
+| `none`                | 54           | 52           | 20            | 19            |
+| `unlinked`            | 12           | 12           | 0             | 0             |
+| `unneeded`            | 15           | 15           | 0             | 0             |
+
+No run reached its upstream request share, and no stage was cut short. The
+reports hold totals, not package names, so they show no loss but can't rule out
+one package's loss hidden by another's gain. Neither update ran short of
+requests, so the order in rule 7 is covered only by tests. Part B hasn't been
+measured.
 
 ### Release names: decisions for approval
 
