@@ -1530,8 +1530,9 @@ repository this review can read. These still do:
   an endpoint and requests. Their data must be called registry-reported until
   signatures are verified. They would also narrow the wrong-link case.
 - More PyPI labels for a GitHub link; see decision 4.
-- Longer excerpts, new tag naming rules, following renamed repositories, other
-  forms of repository link, and hosts other than GitHub.
+- Longer excerpts, following renamed repositories, other forms of repository
+  link, and hosts other than GitHub. New tag naming rules were deferred here too,
+  until the [Release Name Tags Amendment](#release-name-tags-amendment).
 - Actions references. No Actions gap was measured here.
 
 ### Decisions for approval
@@ -2219,7 +2220,11 @@ a large group from one repository it used requests that other packages needed.
    the in-range releases, and the changelog still use the usual tags. uv and
    Actions changes don't get it, and neither does a package that has used up
    `limits.coverage.tagCandidates`.
-2. **Where.** One tag and one folder:
+2. **Where.** At most one tag is read. A package whose usual tag is proven,
+   without notes, gets no lookup. For any other, it is the first [tag with the
+   package's name](#release-names-part-a-more-tag-names) that exists. This table
+   gives the tag when none of those is known to exist or the query fails, and the
+   folder for every tag:
 
    | npm names a folder | Usual tags                                | Tag tried                 | Folder                     |
    | ------------------ | ----------------------------------------- | ------------------------- | -------------------------- |
@@ -2228,6 +2233,9 @@ a large group from one repository it used requests that other packages needed.
    | No                 | None exists                               | `<name>@<version>`        | `packages/<unscoped name>` |
    | No                 | One is proven, without notes              | None; the package is root |                            |
 
+   When npm names no folder, a tag with the package's name exists, and
+   `packages/<unscoped name>` has no manifest there, the root is read too.
+
 3. **Proof.** As for every tag: the manifest in that folder, at the tag's commit,
    must have the exact name and version, and the tag is checked again after the
    notes are read. The guessed folder only says where to look.
@@ -2235,7 +2243,8 @@ a large group from one repository it used requests that other packages needed.
    lookup has ended. They come after the Actions' old versions and before any
    package's in-range releases or changelog, which could use up the requests.
    First one [existence query](#batched-tag-existence-amendment) asks about all
-   of their tags. No request share changes.
+   of their tags. Packages are then read in the order [Part A, rule
+   7](#release-names-part-a-more-tag-names) gives. No request share changes.
 5. **Result.** Notes kept whole make the change `reviewed`, and its in-range and
    changelog stages are recorded as not needed. Shortened notes make it
    `clipped`, and those stages still run. Anything else, including a stop, a
@@ -2263,8 +2272,9 @@ two.
 - **A sentence that is loose in two rare cases.** When notes were found but
   didn't fit the packet, or this lookup was stopped, the comment still says the
   review matched none. The attempts record the reason.
-- **Still missed:** other folders and tag styles, such as `name-v1.2.3`, uv
-  packages, and a package in a repository npm doesn't name.
+- **Still missed:** other folders, tag styles the [Release Name Tags
+  Amendment](#release-name-tags-amendment) doesn't list, uv packages, and a
+  package in a repository npm doesn't name.
 
 ### Other tags: success criteria
 
@@ -2488,9 +2498,11 @@ already follow them.
 
 ## Release Name Tags Amendment
 
-**Status: approved for planning, 2026-12-31.** Effort tier: L. The maintainer
-approved both parts: [A, more tag names](#release-names-part-a-more-tag-names),
-and [B, notes shared with platform
+**Status: Part A approved for execution, 2027-01-01, and implemented by
+[#696](https://github.com/andrewpucci/dependency-update-advisor/issues/696).
+Part B approved for planning, 2026-12-31, and not implemented.** Effort tier: L.
+The parts are [A, more tag names](#release-names-part-a-more-tag-names), and [B,
+notes shared with platform
 packages](#release-names-part-b-notes-shared-with-platform-packages). Part B
 makes an exception to approved text in
 [SPEC-evidence-coverage](SPEC-evidence-coverage.md#boundaries); see [decision
@@ -2536,9 +2548,9 @@ name the main package's folder as their own.
 ### Release names: Part A, more tag names
 
 This replaces the tags and folders in rule 2 of the Other Tag Notes Amendment.
-Its rules on when the lookup runs, its order, its result, and its wording stay.
-So does the last row of its table: a package with no npm folder whose usual tag
-is proven, but has no notes, gets no lookup.
+Its rules on when the lookup runs, its result, and its wording stay. Rule 7 adds
+to its order. The last row of its table stays too: a package with no npm folder
+whose usual tag is proven, but has no notes, gets no lookup.
 
 1. **Names.** The lookup considers these tags, in this order:
 
@@ -2558,9 +2570,10 @@ is proven, but has no notes, gets no lookup.
    first name the query says exists is the only one read. If its proof or notes
    fail, no later name is tried.
 3. **When the query can't answer.** A name without an answer is passed over. If
-   no name is known to exist, the one tag the Other Tag Notes Amendment would
-   try is handled as today: read over REST if it has no answer, and recorded as
-   `missing` if it doesn't exist. A stop records that same tag as skipped.
+   no name is known to exist, or this query answers none of the names a package
+   still needs, the one tag the Other Tag Notes Amendment would try is handled as
+   today: read over REST if it has no answer, and recorded as `missing` if it
+   doesn't exist. A stop records that same tag as skipped.
 4. **Folder.** When npm names a folder, only that folder is read. Otherwise
    `packages/<short>` is read. If that has no manifest, the root is read too,
    but only when the query said the tag exists and it isn't the usual tag in
@@ -2570,6 +2583,15 @@ is proven, but has no notes, gets no lookup.
    name and version, and the tag is checked again after the notes are read.
 6. **Attempts.** Unchanged: a package records at most one more `release`
    attempt.
+7. **Order.** After the query, the reads the Other Tag Notes Amendment would also
+   make go first: each package whose tag is the one it would try, in the folder
+   it would read. Then come packages read under any other tag, and the root reads
+   that rule 4 adds. Each round keeps the packages' order. So when requests run
+   short, a large group that newly finds its notes can't take the requests of
+   packages read as before. Only the query itself can cost them more. A stop
+   before a package's root read begins records its tag as skipped; the read that
+   meets the stop is recorded as unavailable. The maintainer approved reading
+   those packages first on 2027-01-01, after Part A was built.
 
 ### Release names: Part B, notes shared with platform packages
 
@@ -2642,7 +2664,8 @@ is proven, but has no notes, gets no lookup.
   root manifest read can take a request an in-range release would have used.
 - **Notes lost in a narrow case.** A package that gets its notes from
   `v<version>` today loses them if a tag with its name also exists, but has no
-  notes or fails its proof.
+  notes or fails its proof, or if requests run out before its turn in the second
+  round.
 - **Slightly less room for notes.** Each npm release source spends a few more
   bytes on its package's name, so notes at the edge of the cap can become
   `clipped`.
@@ -2677,6 +2700,12 @@ Part A:
   `packages/<short>`. Leaving out every tag already tried fails it.
 - A root package whose usual tag is proven without notes still gets no lookup.
 - The 45-package criterion of the Other Tag Notes Amendment still holds.
+- With a 45-package release under `<short>-v<version>` listed first and too few
+  requests for every package, 10 other packages whose notes are under
+  `v<version>` all end as `reviewed`. Reading in the given order fails it. The
+  same holds with 30 packages at their repositories' root under `<name>@<version>`
+  listed first, and with the 10 under `<name>@<version>` in `packages/<short>`.
+  Reading each root right after its folder fails it.
 
 Part B:
 
@@ -2711,8 +2740,29 @@ Part B:
   lookup.
 
 Before the default changes, `npm run measure:demand` is run again and its
-upstream requests are compared with the current code's. They haven't been
-measured yet.
+upstream requests are compared with the current code's.
+
+Part A was measured this way on 2027-01-01, at `6c9d9b45` against `main` at
+`1ce7a6ef`, on two real updates: PR #554 here, and one in another repository.
+#554 stands in for #579, the later pull request for the same group. The command
+measures only a head with a CI run that Dependabot started, and #579's head is a
+maintainer's commit.
+
+| Count                 | #554, `main` | #554, Part A | Other, `main` | Other, Part A |
+| --------------------- | ------------ | ------------ | ------------- | ------------- |
+| Upstream requests     | 148          | 156          | 57            | 60            |
+| GraphQL requests, all | 3            | 5            | 2             | 2             |
+| `reviewed`            | 20           | 20           | 15            | 15            |
+| `clipped`             | 5            | 7            | 1             | 2             |
+| `none`                | 54           | 52           | 20            | 19            |
+| `unlinked`            | 12           | 12           | 0             | 0             |
+| `unneeded`            | 15           | 15           | 0             | 0             |
+
+No run reached its upstream request share, and no stage was cut short. The
+reports hold totals, not package names, so they show no loss but can't rule out
+one package's loss hidden by another's gain. Neither update ran short of
+requests, so the order in rule 7 is covered only by tests. Part B hasn't been
+measured.
 
 ### Release names: decisions for approval
 
@@ -2751,7 +2801,8 @@ already follow these decisions.
 
 ### Release names: text this changes
 
-The approved text below is amended when this is implemented, not before.
+The approved text below is amended when each part is implemented, not before.
+Part A's is amended.
 
 - This spec: rule 2, the "Still missed" line, and the guessed folder in the
   [Other Tag Notes Amendment](#other-tag-notes-amendment); and "new tag naming

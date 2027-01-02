@@ -140,9 +140,11 @@ By convention, specs are value-free: they cite a register entry as
   amendment](SPEC-upstream-evidence.md#other-tag-notes-amendment), approved
   2026-12-29, then looks for an npm package's notes under one other tag.
   A [release name tags
-  amendment](SPEC-upstream-evidence.md#release-name-tags-amendment) is
-  approved for planning, 2026-12-31: more tag names, and release notes shared
-  with platform packages.
+  amendment](SPEC-upstream-evidence.md#release-name-tags-amendment) adds more
+  tag names to that lookup, approved for execution 2027-01-01 and implemented by
+  [#696](https://github.com/andrewpucci/dependency-update-advisor/issues/696).
+  Its second part, release notes shared with platform packages, is approved for
+  planning only, 2026-12-31.
 - [Applicable vulnerability advisories](SPEC-advisory-lookup.md) — S1 #19 and
   #173–#181 implemented and merged into `main` in
   [PR #182](https://github.com/andrewpucci/dependency-update-advisor/pull/182).

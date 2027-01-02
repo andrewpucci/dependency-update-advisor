@@ -571,37 +571,81 @@ export async function collectTargetRelease(
   return result;
 }
 
-/** One more tag to try for a version's notes, and the folder its manifest must be in there. */
-export type OtherTag = Readonly<{ repo: UpstreamRepository; tag: string }>;
+/** Where else a version's notes may be. One of these tags is read: see `chosenTag`. */
+export type OtherTags = Readonly<{
+  /** The folder is only where to look: the manifest there must name the package and version. */
+  repo: UpstreamRepository;
+  /** Tags that carry the package's name, in order. */
+  named: readonly string[];
+  /** Those the run has no answer for yet, so the next existence query asks about them. */
+  unasked: readonly string[];
+  /** The tag to read when none of those is known to exist. */
+  fallback: string;
+  /** Whether the folder is a guess, so the manifest may be at the root instead. */
+  guessed: boolean;
+}>;
 /**
- * Where else an npm package's notes may be, once `release` found none (Other Tag Notes Amendment,
- * rule 2). The folder is only where to look: the manifest there must still name the package and
- * version. Null when nothing is left to try.
+ * Where else an npm package's notes may be, once `release` found none (Release Name Tags Amendment,
+ * Part A). Null when nothing is left to try.
  */
-export function otherTag(
+export function otherTags(
   target: PackageResearchTarget,
   release: UpstreamResearch,
   reader: UpstreamReader,
-): OtherTag | null {
-  const { repository: repo, tags = [] } = release;
-  if (target.ecosystem !== 'npm' || !repo || tags.length >= reader.limits.maxTagCandidates)
+): OtherTags | null {
+  const { repository: repo, tags: tried = [] } = release;
+  if (target.ecosystem !== 'npm' || !repo || tried.length >= reader.limits.maxTagCandidates)
     return null;
-  if (repo.directory) return { repo, tag: 'v' + target.version };
-  // The root manifest already is this package, so it isn't in a folder of its own.
-  if (tags.some((read) => read.outcome === 'no_notes')) return null;
-  const directory = 'packages/' + target.name.split('/').at(-1);
-  const plain = tags.find((read) => read.outcome === 'other_package');
+  const { name, version } = target;
+  const short = name.split('/').at(-1)!;
+  const styles = [`${name}@`, `${short}@`, `${short}-v`, `${short}_v`];
+  const named = styles
+    .map((style) => style + version)
+    .filter((tag) => !tried.some((read) => read.tag === tag));
+  const unasked = named.filter((tag) => !reader.existence?.has(existenceKey(repo.repository, tag)));
+  // A plain version tag can be another package's release, so it is only the fallback.
+  if (repo.directory) return { repo, named, unasked, fallback: 'v' + version, guessed: false };
+  // The root manifest already is this package, so its usual tag is the right one.
+  if (tried.some((read) => read.outcome === 'no_notes')) return null;
+  const plain = tried.find((read) => read.outcome === 'other_package');
   return {
-    repo: { ...repo, directory },
-    tag: plain?.tag ?? target.name + '@' + target.version,
+    repo: { ...repo, directory: 'packages/' + short },
+    named,
+    unasked,
+    fallback: plain?.tag ?? named[0],
+    guessed: true,
   };
 }
-/** Reads the notes at one other tag. Its reasons are the attempt's alone: a miss decides nothing. */
+/**
+ * The first named tag that is known to exist, if any. None when the query about these tags failed,
+ * even if an earlier one found a tag here: the lookup may then cost no more than the fallback does.
+ */
+function foundTag({ repo, named, unasked }: OtherTags, reader: UpstreamReader): string | undefined {
+  const answer = (tag: string) =>
+    reader.existence?.get(existenceKey(repo.repository, tag)) ?? 'unknown';
+  if (unasked.every((tag) => answer(tag) === 'unknown')) return undefined;
+  return named.find((tag) => answer(tag) === 'present');
+}
+/** The one tag to read. */
+export function chosenTag(other: OtherTags, reader: UpstreamReader): string {
+  return foundTag(other, reader) ?? other.fallback;
+}
+/**
+ * Reads the notes at one other tag, with the manifest in the package's folder or at the root. Its
+ * reasons are the attempt's alone: a miss decides nothing. Null when the folder was a guess and has
+ * no manifest, so the root is still to be read.
+ */
 export async function collectOtherTagNotes(
   target: PackageResearchTarget,
-  { repo, tag }: OtherTag,
+  other: OtherTags,
   reader: UpstreamReader,
-): Promise<UpstreamResearch> {
+  atRoot: boolean,
+): Promise<UpstreamResearch | null> {
+  const repo = atRoot ? { ...other.repo, directory: '' } : other.repo;
+  const found = foundTag(other, reader);
+  const tag = chosenTag(other, reader);
+  // The fallback's root manifest was already refused, or the query failed and may not cost more.
+  const mayBeRoot = !atRoot && found !== undefined && other.guessed;
   return await releaseAtTag(target, repo, tag, reader).then(
     ({ source, attempt }) => ({
       status: 'available',
@@ -609,12 +653,18 @@ export async function collectOtherTagNotes(
       sources: [source],
       attempts: [attempt],
     }),
-    (error: unknown) => ({
-      status: 'unavailable',
-      reasons: [],
-      sources: [],
-      attempts: [releaseAttempt(target, repo, tag, [upstreamFailureReason(error)])],
-    }),
+    (error: unknown) => {
+      // A folder that holds another package is an answer; only one without a manifest isn't.
+      const { outcome } = failedTag(tag, error);
+      const reason = upstreamFailureReason(error);
+      if (mayBeRoot && outcome === 'other_package' && reason === 'missing') return null;
+      return {
+        status: 'unavailable',
+        reasons: [],
+        sources: [],
+        attempts: [releaseAttempt(target, repo, tag, [reason])],
+      };
+    },
   );
 }
 
